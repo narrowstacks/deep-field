@@ -13,6 +13,10 @@ license-file = "../../LICENSE"
 name = "deepfield-settings"
 path = "src/main.rs"
 
+# the app icon as a Windows resource (assets/icon.rs)
+[build-dependencies]
+embed-resource = "3"
+
 [dependencies]
 deepfield = { path = ".." }
 gpui-kit = "0.10.0"

@@ -5,7 +5,7 @@
 #
 # Steps: the three programs with the dist profile (thin LTO), staged in windows\dist\stage beside
 # the DXC compiler DLLs (from the Windows SDK), WinSparkle (pinned, checked by its hash), the
-# Earth maps, the license and an icon made from Design\Icons\AppIcon.png; then Inno Setup.
+# Earth maps, the license and the icon (windows\assets\DeepField.ico); then Inno Setup.
 #
 # Signing happens when one of these is set, and is skipped with a warning otherwise:
 #   WINDOWS_SIGN_PFX_B64, WINDOWS_SIGN_PFX_PASSWORD     a code signing certificate (.pfx, base64)
@@ -63,40 +63,6 @@ function Find-Iscc {
         if (Test-Path $p) { return $p }
     }
     throw 'Inno Setup 7 not found (winget install JRSoftware.InnoSetup)'
-}
-
-# A multi-size .ico with PNG entries (Windows Vista on reads them), for the setup, the Start menu
-# entry and Apps & features.
-function New-Icon([string]$png, [string]$out) {
-    Add-Type -AssemblyName System.Drawing
-    $src = [System.Drawing.Image]::FromFile($png)
-    $sizes = 16, 24, 32, 48, 64, 128, 256
-    $blobs = foreach ($s in $sizes) {
-        $bmp = New-Object System.Drawing.Bitmap $s, $s
-        $g = [System.Drawing.Graphics]::FromImage($bmp)
-        $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-        $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
-        $g.DrawImage($src, 0, 0, $s, $s)
-        $ms = New-Object System.IO.MemoryStream
-        $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-        $g.Dispose(); $bmp.Dispose()
-        , $ms.ToArray()
-    }
-    $src.Dispose()
-    $fs = [System.IO.File]::Create($out)
-    $w = New-Object System.IO.BinaryWriter $fs
-    $w.Write([uint16]0); $w.Write([uint16]1); $w.Write([uint16]$sizes.Count)
-    $offset = 6 + 16 * $sizes.Count
-    for ($i = 0; $i -lt $sizes.Count; $i++) {
-        $s = $sizes[$i]; $len = $blobs[$i].Length
-        $w.Write([byte]($s % 256)); $w.Write([byte]($s % 256))   # 256 is written as 0
-        $w.Write([byte]0); $w.Write([byte]0)
-        $w.Write([uint16]1); $w.Write([uint16]32)
-        $w.Write([uint32]$len); $w.Write([uint32]$offset)
-        $offset += $len
-    }
-    foreach ($b in $blobs) { $w.Write($b) }
-    $w.Dispose()
 }
 
 # The installer's artwork in windows\dist\stage\Art: the Black Hole scene as the wizard's
@@ -191,7 +157,7 @@ Copy-Item "$dxc\dxcompiler.dll", "$dxc\dxil.dll" $stage
 Copy-Item (Get-WinSparkle) $stage
 Copy-Item "$repo\Resources\Earth" (Join-Path $stage 'Earth') -Recurse
 Copy-Item "$repo\LICENSE" (Join-Path $stage 'LICENSE.txt')
-New-Icon "$repo\Design\Icons\AppIcon.png" (Join-Path $stage 'DeepField.ico')
+Copy-Item "$repo\windows\assets\DeepField.ico" (Join-Path $stage 'DeepField.ico')
 
 # the staged copy reports the version this installer is for
 $reported = & (Join-Path $stage 'deepfield.exe') version
