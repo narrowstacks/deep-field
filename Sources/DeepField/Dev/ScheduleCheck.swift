@@ -26,21 +26,7 @@ enum ScheduleCheck {
         expect(s0.key == s1.key, "rotation key changed within a step")
         expect(s0.next == r.anchor.addingTimeInterval(1800), "rotation next switch")
 
-        // a shuffled round covers every entry once and never repeats across a round boundary
-        let bases = [-800_000_000, 800_000_000, 1_000_000_000_000]
-        for n in 1...12 {
-            for round in Array(-60...60) + bases.flatMap({ $0...($0 + 60) }) {
-                let order = WallpaperSchedule.shuffled(n, round: round)
-                expect(order.sorted() == Array(0..<n), "shuffle of \(n), round \(round) isn't a permutation")
-                expect(n == 1 || order.first != WallpaperSchedule.shuffled(n, round: round - 1).last,
-                       "shuffle of \(n) repeats at round \(round)")
-            }
-        }
-        // saved rotations of three or more depend on these orders, so they can't change
-        for (round, order) in [(-1, [2, 0, 1]), (2, [2, 1, 0]), (-7, [1, 3, 2, 4, 0]), (800_000_000, [3, 0, 1, 4, 2]),
-                               (817_000_000, [9, 1, 4, 6, 2, 8, 11, 10, 3, 7, 0, 5])] {
-            expect(WallpaperSchedule.shuffled(order.count, round: round) == order, "shuffle of \(order.count), round \(round) changed")
-        }
+        // (the shuffle's orders are a core test: core/src/schedule.rs)
 
         // editing a running rotation keeps the current slot (entry, key and next switch) and goes on from it
         r.enabled = true

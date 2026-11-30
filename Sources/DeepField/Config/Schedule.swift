@@ -135,123 +135,15 @@ struct WallpaperSchedule: Codable, Equatable {
         let next: Date?
     }
 
+    /// Worked out by the core (`ScheduleCore.swift`), with this app's calendar for timed entries.
     func slot(at date: Date, calendar: Calendar = .current) -> Slot? {
-        guard !entries.isEmpty else { return nil }
-        switch mode {
-        case .rotate: return rotationSlot(at: date)
-        case .timed: return timedSlot(at: date, calendar: calendar)
-        }
-    }
-
-    private func rotationSlot(at date: Date) -> Slot {
-        let step = step(at: date)
-        let entry = removed?.step == step ? removed!.entry : entry(atStep: step)
-        return Slot(entry: entry, key: "rotate \(step) \(entry.id) \(entry.target)",
-                    next: anchor.addingTimeInterval(Double(step + 1) * interval))
-    }
-
-    private var interval: TimeInterval { max(intervalMinutes, 1) * 60 }
-
-    private func step(at date: Date) -> Int { Int(floor(date.timeIntervalSince(anchor) / interval)) }
-
-    private func entry(atStep step: Int) -> ScheduleEntry {
-        let n = entries.count, place = step + shift
-        let index = ((place % n) + n) % n
-        return entries[shuffle ? Self.shuffled(n, round: Int(floor(Double(place) / Double(n))))[index] : index]
+        coreSlot(at: date, calendar: calendar)
     }
 
     /// This schedule as it should run when it replaces `old` at `now`. A rotation that was already
     /// running keeps its current entry and goes on from there; one that wasn't starts at the top.
     func continued(from old: WallpaperSchedule, at now: Date) -> WallpaperSchedule {
-        guard enabled, mode == .rotate, !entries.isEmpty else { return self }
-        var s = self
-        // whole seconds, so counting steps back from here can't round into the step before
-        let seconds = now.timeIntervalSinceReferenceDate.rounded(.down)
-        guard old.enabled, old.mode == .rotate, !old.entries.isEmpty else {
-            s.anchor = Date(timeIntervalSinceReferenceDate: seconds)
-            // the time picks the shuffled round (or which of two goes first), so starts differ
-            s.shift = Int(seconds) * (shuffle && entries.count == 2 ? 1 : entries.count)
-            s.removed = nil
-            return s
-        }
-        let step = old.step(at: now)
-        if interval != old.interval {
-            // a full interval from now: counted from the last switch, the next could be overdue
-            s.anchor = Date(timeIntervalSinceReferenceDate: seconds - Double(step) * interval)
-        }
-        guard shuffle != old.shuffle || entries.map(\.id) != old.entries.map(\.id) else { return s }
-
-        // Line up the current entry with this step or, if it's gone, the first one left of those
-        // that were to follow with the next step. Two rounds reach them all when shuffled.
-        let current = old.rotationSlot(at: now).entry
-        let index = entries.firstIndex { $0.id == current.id }
-        s.removed = index == nil ? Removed(entry: current, step: step) : nil
-        let following = (step + 1...step + 2 * old.entries.count).lazy
-            .compactMap { i in entries.firstIndex { $0.id == old.entry(atStep: i).id } }
-        let first = index ?? following.first ?? 0
-        let place: Int
-        if shuffle, entries.count > 2 {    // every round of two starts with the same one
-            // a round that starts with it, so every other entry shows before any repeats
-            var round = Int(seconds)
-            while Self.shuffled(entries.count, round: round)[0] != first { round += 1 }
-            place = round * entries.count
-        } else {
-            place = first
-        }
-        s.shift = place - (index == nil ? step + 1 : step)
-        return s
-    }
-
-    /// A fixed shuffle per round, seeded by the round number. A round never starts with the
-    /// entry the round before ended on, so the same look doesn't show twice in a row. Two entries
-    /// can only alternate, so all their rounds are the same; with more, the swap leaves the last
-    /// entry alone, so the round before needn't be swapped to compare with it.
-    static func shuffled(_ n: Int, round: Int) -> [Int] {
-        guard n > 2 else { return Array(0..<n) }
-        func order(_ r: Int) -> [Int] {
-            var rng = SplitMix(seed: UInt64(bitPattern: Int64(r)) &* 0x9E37_79B9_7F4A_7C15 &+ 1)
-            var a = Array(0..<n)
-            for i in stride(from: n - 1, to: 0, by: -1) { a.swapAt(i, Int(rng.next() % UInt64(i + 1))) }
-            return a
-        }
-        var a = order(round)
-        if a.first == order(round - 1).last { a.swapAt(0, 1) }
-        return a
-    }
-
-    /// The latest start at or before `date` across the past week, and the first one after it.
-    private func timedSlot(at date: Date, calendar: Calendar) -> Slot? {
-        var best: (Date, ScheduleEntry)?, next: Date?
-        let today = calendar.startOfDay(for: date)
-        for offset in -7...7 {
-            guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
-            let weekday = calendar.component(.weekday, from: day)
-            for entry in entries where entry.weekdays.contains(weekday) {
-                guard let start = calendar.date(bySettingHour: entry.minute / 60, minute: entry.minute % 60,
-                                                second: 0, of: day) else { continue }
-                if start <= date {
-                    // later entries win a tie, like the last line of a list
-                    if best == nil || start >= best!.0 { best = (start, entry) }
-                } else if next == nil || start < next! {
-                    next = start
-                }
-            }
-        }
-        guard let (start, entry) = best else { return nil }
-        return Slot(entry: entry, key: "timed \(Int(start.timeIntervalSince1970)) \(entry.id) \(entry.target)", next: next)
-    }
-}
-
-/// A small seeded generator, so a shuffle is the same on every launch.
-struct SplitMix: RandomNumberGenerator {
-    var state: UInt64
-    init(seed: UInt64) { state = seed }
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
+        coreContinued(from: old, at: now)
     }
 }
 

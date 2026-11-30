@@ -147,8 +147,9 @@ frame).
 
 ### Schedule and transitions
 
-`Config/Schedule.swift` works out which entry is due from the clock alone (rotation counts
-intervals from a saved anchor; timed entries look back a week for the latest start), and
+The core (`core/src/schedule.rs`, through `Config/ScheduleCore.swift` with the Mac's calendar for
+time zones and daylight saving) works out which entry is due from the clock alone (rotation
+counts intervals from a saved anchor; timed entries look back a week for the latest start), and
 `App/Scheduler.swift` applies it once per slot, so a relaunch or a change made by hand doesn't
 repeat a switch. Nothing switches while a Focus filter is on. A switch goes through
 `ConfigStore.transition(to:seconds:style:)`: each wallpaper view keeps the outgoing bake, draws

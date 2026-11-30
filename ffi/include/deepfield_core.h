@@ -79,6 +79,22 @@ DFBuffer df_clouds_gibs_map(const DFColormap *cmap, double t, size_t count, cons
                             const uint8_t *const *frames);
 DFBuffer df_clouds_flow(const uint8_t *a, const uint8_t *b);
 
+// The schedule (ffi/src/schedule.rs): passed as the Mac's own JSON, with its local calendar.
+// Times are Swift reference seconds (from 2001); days count from 1970-01-01.
+
+typedef struct {
+    void *ctx;
+    int64_t (*local_day)(void *ctx, double t);
+    bool (*start)(void *ctx, int64_t day, int64_t minute, double *out);
+} DFCalendar;
+
+/// The entry due at `date` as JSON {"entry", "key", "next"}, or "null" for none.
+char *df_schedule_slot(const char *schedule_json, double date, DFCalendar cal);
+/// `new` as it runs when it replaces `old` at `now` (a running rotation keeps its entry).
+char *df_schedule_continued(const char *new_json, const char *old_json, double now);
+int64_t df_days_from_civil(int64_t year, int64_t month, int64_t day);
+void df_civil_from_days(int64_t days, int64_t *year, int64_t *month, int64_t *day);
+
 // Bakes and frames (ffi/src/frame.rs): every buffer the CPU hands the GPU, as bytes in the
 // layouts shaders/gpu_layouts.def generates for both languages. Handles are freed by their
 // df_*_free; bytes stay valid until their handle is freed.
