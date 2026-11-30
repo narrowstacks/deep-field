@@ -70,7 +70,7 @@ enum DevCommands {
             // fetch a span's real clouds (from the config's frozen moment) before rendering it in parallel
             let c = args.config()
             let start = LiveEarthClock.date(c)
-            let home = Astronomy.point(latitude: c.homeLatitude, longitude: c.homeLongitude)
+            let home = HistoricalClouds.point(latitude: c.homeLatitude, longitude: c.homeLongitude)
             guard let source = HistoricalClouds.source(for: start, home: home, distance: c.earthDistance) else {
                 print("no past clouds for that moment"); exit(1)
             }

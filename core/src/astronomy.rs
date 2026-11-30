@@ -1,6 +1,5 @@
 //! Where the sun and Moon are for the Live Earth scene, in Earth-fixed coordinates (x toward
-//! 0 N 0 E, y toward 0 N 90 E, z the north pole; lengths in Earth radii), after
-//! Scenes/Astronomy.swift. The sun to about 0.01 degrees (the almanac's low-precision formula)
+//! 0 N 0 E, y toward 0 N 90 E, z the north pole; lengths in Earth radii). The sun to about 0.01 degrees (the almanac's low-precision formula)
 //! and the Moon to about 10 arcseconds, close enough that eclipses happen when and where they
 //! really do. Dates are Unix seconds (Swift's timeIntervalSince1970).
 

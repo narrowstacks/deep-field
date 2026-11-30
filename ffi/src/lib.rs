@@ -50,6 +50,26 @@ pub unsafe extern "C" fn df_color_preset_apply(scene: *const c_char, name: *cons
     out(arg(scene).zip(arg(name)).zip(arg(config_json)).and_then(|((s, n), c)| apply_preset(s, n, c)))
 }
 
+/// The sky at a place and moment (`unix_time`, seconds since 1970): the sun's height above the
+/// horizon in degrees, and the fraction of the Moon that's lit. For Live Earth's note in the
+/// Customize window.
+///
+/// # Safety
+/// The out pointers are NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn df_sky_at(latitude: f64, longitude: f64, unix_time: f64, sun_elevation: *mut f64,
+                                   moon_phase: *mut f64) {
+    use deepfield_core::astronomy;
+    let home = astronomy::point(latitude, longitude);
+    let up = home.dot(astronomy::sun(unix_time)).clamp(-1.0, 1.0).asin().to_degrees();
+    if !sun_elevation.is_null() {
+        *sun_elevation = up;
+    }
+    if !moon_phase.is_null() {
+        *moon_phase = astronomy::moon_phase(unix_time);
+    }
+}
+
 /// # Safety
 /// `s` is NULL or a string this library returned, freed once.
 #[no_mangle]

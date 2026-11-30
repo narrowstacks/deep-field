@@ -18,6 +18,13 @@ import UniformTypeIdentifiers
 /// worked out once (block matching) and the shader carries each frame's clouds along it
 /// toward the other, so they drift the way they really moved.
 final class HistoricalClouds {
+    /// The unit vector at a latitude and longitude, degrees (Earth-fixed: x through 0° E on the
+    /// equator, z through the north pole), for comparing places and satellites' views.
+    static func point(latitude: Double, longitude: Double) -> SIMD3<Double> {
+        let la = latitude * .pi / 180, lo = longitude * .pi / 180
+        return SIMD3(cos(la) * cos(lo), cos(la) * sin(lo), sin(la))
+    }
+
     static let shared = HistoricalClouds()
 
     enum Source: String {
@@ -87,7 +94,7 @@ final class HistoricalClouds {
         let outside = points.filter { p in
             if abs(p.z) > sin(65 * Double.pi / 180) { return false }
             return !satellites.contains { sat in
-                let s = Astronomy.point(latitude: 0, longitude: sat.lon)
+                let s = HistoricalClouds.point(latitude: 0, longitude: sat.lon)
                 return acos(min(max(simd_dot(p, s), -1), 1)) < 72 * Double.pi / 180
             }
         }
@@ -322,7 +329,7 @@ final class HistoricalClouds {
             guard let data = Self.download(url), let rgba = Self.decodeRGBA(data, W, H) else { continue }
             any = true
             let doy = Self.dayOfYear(t)
-            let sub = Astronomy.point(latitude: 0, longitude: sat.lon)
+            let sub = HistoricalClouds.point(latitude: 0, longitude: sat.lon)
             for j in 0..<H {
                 let la = 90 - (Double(j) + 0.5) / Double(H) * 180
                 for i in 0..<W {
@@ -334,7 +341,7 @@ final class HistoricalClouds {
                     let lo = -180 + (Double(i) + 0.5) / Double(W) * 360
                     // where satellites overlap, favor the one looking more nearly straight down,
                     // and fade each out toward the edge of its view
-                    let view = acos(min(max(simd_dot(Astronomy.point(latitude: la, longitude: lo), sub), -1), 1)) * 180 / .pi
+                    let view = acos(min(max(simd_dot(HistoricalClouds.point(latitude: la, longitude: lo), sub), -1), 1)) * 180 / .pi
                     let w = Float(min(max((76 - view) / 14, 0), 1))
                     guard w > 0 else { continue }
                     sum[j * W + i] += w * Self.cover(bt: c + 273.15, latitude: la, dayOfYear: doy)

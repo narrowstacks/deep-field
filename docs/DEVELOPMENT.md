@@ -44,8 +44,7 @@ translator takes). The rest is in `Sources/DeepField`:
   scene's, `sceneTilt` and `sharedTilt` hold the others'), and which keys each scene's Reset covers),
   scene kinds and options, star types, palettes and presets, and `ConfigStore`.
 - `Scenes/`: what the app needs of the scenes outside their frames: event kind ids and the
-  core's answers about them (`Events.swift`), Live Earth's clock, and the sun and Moon for the
-  Customize window (`Astronomy.swift`). The scene physics, camera, planets, star systems and
+  core's answers about them (`Events.swift`) and Live Earth's clock. The scene physics, astronomy, camera, planets, star systems and
   events are the Rust core's (`core/src/`); the renderer binds its buffers
   (`Rendering/FrameBuffers.swift`).
 - `Rendering/`: `Renderer` (pipelines, bake, frame encoding), `WallpaperView`, and the uniform
@@ -63,7 +62,7 @@ Way map) are prepared into `Resources/Earth` by `Design/Earth/make_earth_maps.py
 copies that folder into the app, and a `swift build` binary finds it by walking up from its own
 path.
 
-Live Earth works out the sun and Moon on the CPU each frame (`Scenes/Astronomy.swift`: the
+Live Earth works out the sun and Moon on the CPU each frame (`core/src/astronomy.rs`: the
 almanac's sun and the main terms of Meeus' lunar theory, close enough that eclipses fall where
 they really do). Its live clouds and aurora forecast come from `Rendering/LiveEarthFeeds.swift`,
 which fetches them while the scene shows and keeps the last good copy in
