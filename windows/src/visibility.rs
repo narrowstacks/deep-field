@@ -1,0 +1,197 @@
+//! Whether anyone can see the wallpaper, so it draws only when they can (the Mac's
+//! `occlusionState` check and its screensDidSleep and sessionDidResignActive pauses in
+//! AppDelegate.swift and WallpaperView.swift).
+//!
+//! Windows has no occlusion state for a window behind the desktop icons, so each monitor's
+//! visibility is worked out from the windows above it: subtract every visible, opaque top-level
+//! window from the monitor's rectangle and see whether anything is left. The displays going to
+//! sleep, the session locking and another user taking the console come from a hidden top-level
+//! window registered for power and session notifications.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use windows::core::w;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING};
+use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
+use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+static DISPLAYS_OFF: AtomicBool = AtomicBool::new(false);
+static LOCKED: AtomicBool = AtomicBool::new(false);
+static SESSION_AWAY: AtomicBool = AtomicBool::new(false);
+
+/// The displays are asleep, the lock screen is up, or another user has the console: nothing of
+/// the desktop shows anywhere.
+pub fn desktop_hidden() -> bool {
+    DISPLAYS_OFF.load(Ordering::Relaxed) || LOCKED.load(Ordering::Relaxed) || SESSION_AWAY.load(Ordering::Relaxed)
+}
+
+/// `DEEPFIELD_IGNORE_OCCLUSION=1` keeps every screen drawing under other windows, like the Mac's
+/// `ignoreOcclusion` default, for measuring or recording.
+pub fn ignore_occlusion() -> bool {
+    std::env::var_os("DEEPFIELD_IGNORE_OCCLUSION").is_some_and(|v| v != "0")
+}
+
+/// Handles the notifications `watch_system` asks for. Returns true when the message was one.
+pub fn handle_message(msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
+    match msg {
+        WM_POWERBROADCAST if wp.0 as u32 == PBT_POWERSETTINGCHANGE && lp.0 != 0 => {
+            let setting = unsafe { &*(lp.0 as *const POWERBROADCAST_SETTING) };
+            if setting.PowerSetting == GUID_CONSOLE_DISPLAY_STATE && setting.DataLength >= 1 {
+                // 0 off, 1 on, 2 dimmed (still showing)
+                DISPLAYS_OFF.store(setting.Data[0] == 0, Ordering::Relaxed);
+            }
+            true
+        }
+        WM_WTSSESSION_CHANGE => {
+            match wp.0 as u32 {
+                WTS_SESSION_LOCK => LOCKED.store(true, Ordering::Relaxed),
+                WTS_SESSION_UNLOCK => LOCKED.store(false, Ordering::Relaxed),
+                // fast user switching: this session leaves the screen, and comes back to it
+                // locally or over Remote Desktop
+                WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT => SESSION_AWAY.store(true, Ordering::Relaxed),
+                WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT => SESSION_AWAY.store(false, Ordering::Relaxed),
+                _ => {}
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// A hidden top-level window of the wallpaper's class, for the notifications only top-level
+/// windows get: the display power state (sent once at registration, so the flag starts right),
+/// session changes, and display changes. Lives as long as the process.
+pub fn watch_system() -> Option<HWND> {
+    unsafe {
+        let instance = GetModuleHandleW(None).ok()?;
+        let hwnd = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            w!("DeepFieldWallpaper"),
+            w!("Deep Field"),
+            WS_POPUP,
+            0, 0, 0, 0,
+            HWND::default(),
+            HMENU::default(),
+            instance,
+            None,
+        )
+        .ok()?;
+        let _ = RegisterPowerSettingNotification(hwnd, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+        Some(hwnd)
+    }
+}
+
+/// Whether a top-level window hides what's behind it. Layered windows are see-through unless
+/// they're set fully opaque; windows drawn with `UpdateLayeredWindow` (overlays, tooltips,
+/// drop shadows) have no attributes to read and count as see-through.
+unsafe fn is_opaque(hwnd: HWND) -> bool {
+    let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+    if ex & WS_EX_TRANSPARENT.0 != 0 {
+        return false;
+    }
+    if ex & WS_EX_LAYERED.0 != 0 {
+        let mut key = COLORREF(0);
+        let mut alpha = 0u8;
+        let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+        if GetLayeredWindowAttributes(hwnd, Some(&mut key), Some(&mut alpha), Some(&mut flags)).is_err() {
+            return false;
+        }
+        return flags.0 & LWA_COLORKEY.0 == 0 && (flags.0 & LWA_ALPHA.0 == 0 || alpha == 255);
+    }
+    true
+}
+
+struct Coverage {
+    region: HRGN,
+}
+
+unsafe extern "system" fn subtract_window(hwnd: HWND, data: LPARAM) -> BOOL {
+    let c = &mut *(data.0 as *mut Coverage);
+    if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+        return TRUE;
+    }
+    let mut class = [0u16; 32];
+    let n = GetClassNameW(hwnd, &mut class) as usize;
+    let name = String::from_utf16_lossy(&class[..n]);
+    // the desktop itself, which holds the wallpaper
+    if name == "Progman" || name == "WorkerW" {
+        return TRUE;
+    }
+    // windows on other virtual desktops, and suspended or hidden store apps, are cloaked
+    let mut cloaked = 0u32;
+    if DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, 4).is_ok() && cloaked != 0 {
+        return TRUE;
+    }
+    if !is_opaque(hwnd) {
+        return TRUE;
+    }
+    // the frame as drawn, without the invisible resize borders, so two windows snapped side by
+    // side meet edge to edge and one beside the desktop doesn't claim a strip of it
+    let mut r = RECT::default();
+    if DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut RECT as *mut _,
+                             std::mem::size_of::<RECT>() as u32).is_err()
+        && GetWindowRect(hwnd, &mut r).is_err()
+    {
+        return TRUE;
+    }
+    if r.right <= r.left || r.bottom <= r.top {
+        return TRUE;
+    }
+    let w = CreateRectRgn(r.left, r.top, r.right, r.bottom);
+    let left = CombineRgn(c.region, c.region, w, RGN_DIFF);
+    let _ = DeleteObject(w);
+    // nothing left of the monitor: no need to look further down
+    if left == NULLREGION { FALSE } else { TRUE }
+}
+
+/// For each monitor rectangle (virtual-screen pixels), whether some of it is still uncovered by
+/// other windows. One pass over the windows per monitor; a few hundred windows take well under a
+/// millisecond.
+pub fn uncovered(monitors: &[RECT]) -> Vec<bool> {
+    monitors
+        .iter()
+        .map(|m| unsafe {
+            let mut c = Coverage { region: CreateRectRgn(m.left, m.top, m.right, m.bottom) };
+            let _ = EnumWindows(Some(subtract_window), LPARAM(&mut c as *mut Coverage as isize));
+            let mut b = RECT::default();
+            let kind = GetRgnBox(c.region, &mut b);
+            let _ = DeleteObject(c.region);
+            kind != NULLREGION
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Prints whether each monitor shows any desktop right now; run it with windows maximized
+    /// and not: `cargo test --lib -- --ignored --nocapture desktop_coverage`
+    #[test]
+    #[ignore]
+    fn desktop_coverage() {
+        let mut rects: Vec<RECT> = Vec::new();
+        unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
+            let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if GetMonitorInfoW(m, &mut info).as_bool() {
+                (*(out.0 as *mut Vec<RECT>)).push(info.rcMonitor);
+            }
+            TRUE
+        }
+        unsafe {
+            let _ = EnumDisplayMonitors(HDC::default(), None, Some(add), LPARAM(&mut rects as *mut Vec<RECT> as isize));
+        }
+        let t = std::time::Instant::now();
+        let shows = uncovered(&rects);
+        println!("checked in {:?}", t.elapsed());
+        for (r, s) in rects.iter().zip(shows) {
+            println!("{}x{} at {},{}: {}", r.right - r.left, r.bottom - r.top, r.left, r.top, if s { "desktop shows" } else { "covered" });
+        }
+    }
+}

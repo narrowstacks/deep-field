@@ -1,11 +1,17 @@
 name: Release
 
 # Push a tag like v0.2.0 (matching VERSION and a CHANGELOG.md section) to build, sign,
-# notarize and publish. Runs on the self-hosted Mac runner, and only on tag pushes, so
-# pull request code never sees the signing secrets.
+# notarize and publish. Runs on the self-hosted Mac runner, and only on tag pushes or by hand,
+# so pull request code never sees the signing secrets.
+#
+# Running it by hand (Actions > Release > Run workflow, or `gh workflow run release.yml --ref
+# BRANCH`) is a dry run of the Windows half: it builds the installer and its signed appcast for
+# the VERSION on that branch and keeps both as workflow artifacts, without making a release or
+# building the Mac app.
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
 
 concurrency:
   group: release-${{ github.ref }}
@@ -16,7 +22,10 @@ permissions:
 
 jobs:
   release:
+    if: github.event_name == 'push'
     runs-on: [self-hosted, macOS, deep-field]
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
     steps:
@@ -128,3 +137,111 @@ jobs:
         run: |
           security delete-keychain "$RUNNER_TEMP/build.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/cert.p12"
+
+  # The Windows installer, built on a GitHub-hosted Windows runner (the Mac runner can't build
+  # for Windows). Signed when the certificate or Azure Artifact Signing secrets are set, and
+  # unsigned otherwise; handed to windows-publish as an artifact.
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version
+        if: github.event_name == 'push'
+        run: |
+          $v =$env:GITHUB_REF_NAME.Substring(1)
+          if ($v -ne (Get-Content VERSION -Raw).Trim()) { throw "tag $env:GITHUB_REF_NAME does not match VERSION" }
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            windows
+            windows/settings
+
+      # Inno Setup 7, for the installer's dark style and background image; the runner image may
+      # only have 6, so a pinned release is installed, checked against its SHA-256
+      - name: Inno Setup 7
+        run: |
+          if (-not (Test-Path "$env:ProgramFiles\Inno Setup 7\ISCC.exe")) {
+            $setup = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+            Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $setup
+            $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+            if ($hash -ne '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') { throw "Inno Setup download has the wrong SHA-256 ($hash)" }
+            Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/ALLUSERS' -Wait
+          }
+          if (-not (Test-Path "$env:ProgramFiles\Inno Setup 7\ISCC.exe")) { throw 'Inno Setup 7 did not install' }
+
+      - name: Build, sign and package
+        env:
+          WINDOWS_SIGN_PFX_B64: ${{ secrets.WINDOWS_SIGN_PFX_B64 }}
+          WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: windows/scripts/package.ps1
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer
+          path: windows/dist/DeepField-*-Windows-x64.exe
+          if-no-files-found: error
+
+  # Signs the installer for WinSparkle with the same EdDSA key and sign_update as the Mac's
+  # appcast, then adds it and its appcast to the release the Mac job made. Separate from that
+  # job, so a Windows failure never holds up the Mac release.
+  windows-publish:
+    needs: [release, windows]
+    # a dry run skips the release job, so don't wait on its success then
+    if: >-
+      always() && needs.windows.result == 'success' &&
+      (needs.release.result == 'success' || github.event_name == 'workflow_dispatch')
+    runs-on: [self-hosted, macOS, deep-field]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          set-safe-directory: false
+          # keeps .build from the release job, where Sparkle's sign_update is
+          clean: false
+
+      # the runner keeps its checkout between runs; an older version's installer left here
+      # would be uploaded with this one
+      - name: Clear the last run's Windows files
+        run: rm -rf build/release-windows
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-installer
+          path: build/release-windows
+
+      - name: Appcast
+        env:
+          # empty on a dry run, where the script reads VERSION
+          MARKETING_VERSION: ${{ needs.release.outputs.version }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          [[ -x .build/artifacts/sparkle/Sparkle/bin/sign_update ]] || swift package resolve
+          scripts/release/appcast-windows.sh
+
+      - name: Keep the dry run's appcast
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-appcast
+          path: build/release-windows/appcast-windows.xml
+          if-no-files-found: error
+
+      - name: Add to the GitHub release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" build/release-windows/DeepField-*-Windows-x64.exe \
+            build/release-windows/appcast-windows.xml --clobber

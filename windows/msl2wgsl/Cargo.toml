@@ -1,0 +1,14 @@
+[package]
+name = "msl2wgsl"
+version = "0.1.0"
+edition = "2021"
+description = "Translates Deep Field's Metal shaders (Sources/DeepField/Rendering/Shaders) into the WGSL the Windows port runs"
+license-file = "../../LICENSE"
+
+[features]
+# `msl2wgsl --check`: validate the generated modules with naga (the Windows build validates them
+# itself, so the library doesn't need it)
+check = ["dep:naga"]
+
+[dependencies]
+naga = { version = "23", features = ["wgsl-in"], optional = true }

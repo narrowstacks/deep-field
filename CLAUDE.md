@@ -16,6 +16,10 @@ dev command line; read it before touching rendering or adding a scene.
   it on the line that runs the binary, or render with `build/DeepField.app` instead.
 - Scene events fire even with `--no-events` (that flag only stops the shared sky events). Pick a
   calm time with `--list-events`, or force one with `--demo <id>:<start>`.
+- The Windows port (`windows/`) runs the same shaders, translated from the Metal to WGSL at build
+  time, so write each shader once, in Metal, within the subset the translator takes (listed in
+  `windows/shaders/README.md`). `cargo run --features check -- --check` in `windows/msl2wgsl`
+  checks that a shader change translates and validates (CI runs it too).
 - `--benchmark --defaults --scene <kind>`: keep frame GPU time under about 2 ms.
 - `--check-customization` checks per-scene reset and image settings. A scene's new config keys
   need its prefix (or an entry in `ownKeys` in `Config/SceneCustomization.swift`) for Reset to
