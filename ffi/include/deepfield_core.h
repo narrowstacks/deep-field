@@ -33,6 +33,11 @@ char *df_color_preset_apply(const char *scene, const char *name, const char *con
 
 void df_string_free(char *s);
 
+/// The sun's height in degrees at a place and moment (seconds since 1970), and the lit fraction
+/// of the Moon; either out pointer may be NULL.
+void df_sky_at(double latitude, double longitude, double unix_time, double *sun_elevation,
+               double *moon_phase);
+
 /// Every event kind by name, as JSON [{"name", "id", "scene": SceneKind raw value or null}].
 char *df_event_kinds(void);
 

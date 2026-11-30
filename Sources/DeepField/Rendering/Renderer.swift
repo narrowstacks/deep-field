@@ -364,7 +364,7 @@ final class Renderer {
         var moment: HistoricalClouds.Moment?
         if c.earthClouds && c.earthFreezeTime {
             let date = LiveEarthClock.date(c, elapsed: elapsed)
-            let home = Astronomy.point(latitude: c.homeLatitude, longitude: c.homeLongitude)
+            let home = HistoricalClouds.point(latitude: c.homeLatitude, longitude: c.homeLongitude)
             if let source = HistoricalClouds.source(for: date, home: home, distance: c.earthDistance) {
                 moment = HistoricalClouds.shared.moment(date, source: source, device: device, queue: queue)
             }
