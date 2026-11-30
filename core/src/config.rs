@@ -401,8 +401,8 @@ impl StarType {
 }
 
 /// Portrait framing for phone wallpapers (mobile export only; never set on the saved config).
+/// Both fields are needed to read one, as on the Mac.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct PhoneFraming {
     /// > 1 moves in closer
     pub zoom: f64,
@@ -455,8 +455,8 @@ impl PhoneFraming {
 }
 
 /// One scene's own image settings (Config/SceneCustomization.swift).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ImageSettings {
     pub saturation: f64,
     pub brightness: f64,
@@ -476,6 +476,51 @@ impl Default for ImageSettings {
     fn default() -> Self {
         ImageSettings::of(&WallpaperConfig::default())
     }
+}
+
+/// Each field that's missing or doesn't read falls back to its default on its own, as the Mac
+/// has always read these, so one bad value doesn't drop a scene's whole image settings.
+impl<'de> Deserialize<'de> for ImageSettings {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let map = Map::<String, Value>::deserialize(d)?;
+        let mut s = ImageSettings::default();
+        macro_rules! read {
+            ($with:path: $($field:ident $key:literal),*) => {$(
+                if let Some(v) = map.get($key).and_then(|v| $with(v.clone()).ok()) { s.$field = v; }
+            )*};
+        }
+        read!(serde_json::from_value: saturation "saturation", brightness "brightness", contrast "contrast",
+              black_point "blackPoint", highlights "highlights", vignette "vignette", bloom "bloom",
+              bloom_radius "bloomRadius", bloom_threshold "bloomThreshold", dither "dither");
+        read!(whole: pixel_size "pixelSize", levels "levels");
+        Ok(s)
+    }
+}
+
+/// An Int setting as Swift's JSONDecoder reads one: a whole number written as a float (3.0) counts.
+pub fn whole<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    struct V;
+    impl serde::de::Visitor<'_> for V {
+        type Value = i64;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a whole number")
+        }
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<i64, E> {
+            Ok(v)
+        }
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<i64, E> {
+            i64::try_from(v).map_err(|_| E::custom("out of range"))
+        }
+        fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<i64, E> {
+            // 2^63 itself doesn't fit, so the bound is exclusive
+            if v.fract() == 0.0 && v >= -9.223_372_036_854_775_808e18 && v < 9.223_372_036_854_775_808e18 {
+                Ok(v as i64)
+            } else {
+                Err(E::custom("not a whole number"))
+            }
+        }
+    }
+    d.deserialize_any(V)
 }
 
 impl ImageSettings {
@@ -509,7 +554,10 @@ pub fn kept_longitude(x: f64) -> f64 {
     if x.abs() <= 180.0 {
         x
     } else {
-        x - 360.0 * (x / 360.0).round_ties_even() + 0.0
+        // x % 720 is exact and keeps the quotient's parity, so the tie-breaking stays right for
+        // any x; dividing x itself by 360 loses the remainder once x is large
+        let r = x % 720.0;
+        r - 360.0 * (r / 360.0).round_ties_even() + 0.0
     }
 }
 
@@ -544,9 +592,12 @@ config_struct! {
     scene: SceneKind = SceneKind::BlackHole,
 
     // Look
+    #[serde(deserialize_with = "whole")]
     pixel_size: i64 = 3,
+    #[serde(deserialize_with = "whole")]
     levels: i64 = 5,
     dither: DitherPattern = DitherPattern::Bayer8,
+    #[serde(deserialize_with = "whole")]
     fps: i64 = 24,
     saturation: f64 = 1.35,
     /// the exposure: scales the scene's light before tone mapping
@@ -603,6 +654,7 @@ config_struct! {
 
     // Galaxy
     galaxy_type: GalaxyType = GalaxyType::Spiral,
+    #[serde(deserialize_with = "whole")]
     galaxy_arms: i64 = 2,
     galaxy_pitch: f64 = 14.0,
     galaxy_view: f64 = 32.0,
@@ -643,6 +695,7 @@ config_struct! {
 
     // Nebula
     nebula_type: NebulaType = NebulaType::Pillars,
+    #[serde(deserialize_with = "whole")]
     nebula_seed: i64 = 1,
     nebula_flow: f64 = 1.0,
     nebula_ha: Rgb = rgb(1.0, 0.22, 0.35),
@@ -675,6 +728,7 @@ config_struct! {
     ringed_ring_width: f64 = 1.0,
     ringed_ring_density: f64 = 1.0,
     ringed_spokes: bool = true,
+    #[serde(deserialize_with = "whole")]
     ringed_moon_count: i64 = 2,
     ringed_moon_size: f64 = 1.0,
     ringed_moon_speed: f64 = 1.0,
@@ -755,6 +809,7 @@ config_struct! {
     proto_view: f64 = 52.0,
     proto_slant: f64 = -22.0,
     proto_size: f64 = 1.0,
+    #[serde(deserialize_with = "whole")]
     proto_gaps: i64 = 5,
     proto_gap_width: f64 = 1.0,
     proto_flaring: f64 = 1.0,
@@ -801,6 +856,7 @@ config_struct! {
     // Dyson swarm
     dyson_star: StarType = StarType::OrangeDwarf,
     dyson_density: f64 = 0.45,
+    #[serde(deserialize_with = "whole")]
     dyson_rings: i64 = 12,
     dyson_orbit_speed: f64 = 1.0,
     dyson_glint: f64 = 1.0,
@@ -879,12 +935,15 @@ config_struct! {
     galaxies: bool = true,
     milky_way: bool = false,
     /// 0 is the original sky; any other value turns it to a new one
+    #[serde(deserialize_with = "whole")]
     sky_seed: i64 = 0,
 
     // Planets
+    #[serde(deserialize_with = "whole")]
     planet_count: i64 = 3,
     planet_size: f64 = 1.0,
     planet_orbit_minutes: f64 = 40.0,
+    #[serde(deserialize_with = "whole")]
     planet_seed: i64 = 1,
     /// some giants get rings (around the black hole and wormhole)
     planet_rings: bool = true,
@@ -1053,16 +1112,19 @@ impl WallpaperConfig {
 
     // MARK: lenient decoding
 
-    /// Decodes leniently like `WallpaperConfig.decode`: keys missing from older configs fall back
-    /// to defaults (merged one level deep, so older palettes still load), and so does any single
-    /// key that no longer decodes, instead of the whole config resetting. Then `sanitized`.
+    /// The saved-config loader, for saves only (both apps load theirs through it): keys missing
+    /// from older configs fall back to defaults (merged one level deep, so older palettes still
+    /// load), and so does any single key that no longer decodes, instead of the whole config
+    /// resetting. Then `sanitized`. A config held in memory is read with plain serde instead, as
+    /// the migrations would rewrite a current color that happens to equal an old saved value.
     pub fn decode(json: &str) -> Option<WallpaperConfig> {
-        let saved: Value = serde_json::from_str(json).ok()?;
+        let FirstWins(saved) = serde_json::from_str(json).ok()?;
         let Value::Object(mut saved) = saved else { return None };
         let Value::Object(defaults) = serde_json::to_value(WallpaperConfig::default()).ok()? else { return None };
         migrate_tuned_colors(&mut saved);
         // from before scenes had their own tilts, when this was every scene's
-        if !saved.get("sharedTilt").is_some_and(Value::is_number) {
+        // (a saved true counts as there, as an NSNumber does on the Mac, and then falls back alone)
+        if !saved.get("sharedTilt").is_some_and(|v| v.is_number() || v.is_boolean()) {
             if let Some(t) = saved.get("tilt").cloned() {
                 saved.insert("sharedTilt".into(), t);
             }
@@ -1188,6 +1250,56 @@ impl WallpaperConfig {
     }
 }
 
+/// JSON read keeping the first of a repeated key, as the Mac's JSONSerialization does (serde keeps
+/// the last), so a hand-edited save loads the same in both apps.
+struct FirstWins(Value);
+
+impl<'de> Deserialize<'de> for FirstWins {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{MapAccess, SeqAccess, Visitor};
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = FirstWins;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("JSON")
+            }
+            fn visit_bool<E>(self, v: bool) -> Result<FirstWins, E> {
+                Ok(FirstWins(v.into()))
+            }
+            fn visit_i64<E>(self, v: i64) -> Result<FirstWins, E> {
+                Ok(FirstWins(v.into()))
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<FirstWins, E> {
+                Ok(FirstWins(v.into()))
+            }
+            fn visit_f64<E>(self, v: f64) -> Result<FirstWins, E> {
+                Ok(FirstWins(v.into()))
+            }
+            fn visit_str<E>(self, v: &str) -> Result<FirstWins, E> {
+                Ok(FirstWins(v.into()))
+            }
+            fn visit_unit<E>(self) -> Result<FirstWins, E> {
+                Ok(FirstWins(Value::Null))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut s: A) -> Result<FirstWins, A::Error> {
+                let mut out = Vec::new();
+                while let Some(FirstWins(v)) = s.next_element()? {
+                    out.push(v);
+                }
+                Ok(FirstWins(Value::Array(out)))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut m: A) -> Result<FirstWins, A::Error> {
+                let mut out = Map::new();
+                while let Some((k, FirstWins(v))) = m.next_entry::<String, FirstWins>()? {
+                    out.entry(k).or_insert(v);
+                }
+                Ok(FirstWins(Value::Object(out)))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
 /// Settings saved before colors were picks hold the tuned shader light for any default or preset
 /// color. Those become the matching picks, so they keep looking the same.
 fn migrate_tuned_colors(saved: &mut Map<String, Value>) {
@@ -1254,6 +1366,19 @@ mod tests {
         assert_eq!(c.palette.ring, rgb(1.0, 0.0, 0.0));
         assert_eq!(c.palette.receding, PaletteConfig::gargantua().receding);
         assert_eq!(c.levels, 5);
+
+        // read as the Mac's JSONDecoder reads: whole floats are Ints, a Float must fit, the first
+        // of a repeated key counts, and a scene's image settings fall back one field at a time
+        let c = WallpaperConfig::decode(
+            r#"{"levels":4.0,"fps":2.5,"bloom":1,"bloom":2,"gasZone":{"r":1e-300,"g":0,"b":0},
+                "sceneImage":{"comet":{"dither":"sparkles","vignette":0.5}},"phoneFraming":{}}"#,
+        )
+        .unwrap();
+        let d = WallpaperConfig::default();
+        assert_eq!((c.levels, c.fps, c.bloom, c.gas_zone), (4, d.fps, 1.0, d.gas_zone));
+        let comet = c.scene_image["comet"];
+        assert_eq!((comet.dither, comet.vignette), (d.dither, 0.5));
+        assert_eq!(c.phone_framing, None);
     }
 
     #[test]
@@ -1406,6 +1531,21 @@ mod tests {
         assert_eq!(kept_longitude(-190.0), 170.0);
         assert_eq!(kept_longitude(540.0), -180.0); // a tie rounds to even, as in Swift
         assert_eq!(kept_longitude(12.5), 12.5);
+        assert_eq!(kept_longitude(-540.0), 180.0);
+        assert_eq!(kept_longitude(-360.0).to_bits(), 0.0f64.to_bits());
+        // Swift's remainder is exact: 1e20 is 280 past a multiple of 360, so -80
+        assert_eq!(kept_longitude(1e20), -80.0);
+    }
+
+    #[test]
+    fn a_place_that_isnt_a_number_resets() {
+        // JSON can't hold these, so only a config built in memory has them
+        let mut c = WallpaperConfig::default();
+        c.home_latitude = f64::NAN;
+        c.home_longitude = f64::INFINITY;
+        c.bloom = f64::NAN;
+        c.pulsar_period = f64::NAN;
+        assert_eq!(c.sanitized(), WallpaperConfig::default());
     }
 
     #[test]

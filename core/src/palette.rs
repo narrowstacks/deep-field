@@ -10,9 +10,20 @@ use crate::gpu_types::PaletteGpu;
 /// A color as saved (Float components, like the Swift `RGB`).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct Rgb {
+    #[serde(deserialize_with = "float32")]
     pub r: f32,
+    #[serde(deserialize_with = "float32")]
     pub g: f32,
+    #[serde(deserialize_with = "float32")]
     pub b: f32,
+}
+
+/// A Float as Swift's JSONDecoder reads one: a number too big or too small for it is an error,
+/// not infinity or zero.
+fn float32<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    let v = f64::deserialize(d)?;
+    let f = v as f32;
+    if f.is_finite() && (f != 0.0 || v == 0.0) { Ok(f) } else { Err(serde::de::Error::custom("out of a Float's range")) }
 }
 
 pub const fn rgb(r: f32, g: f32, b: f32) -> Rgb {
