@@ -137,7 +137,9 @@ Dwarf irregulars turn almost like a solid body, matching their rising rotation c
 
 ### Phone Live Photos
 
-A Live Photo export is a 3-second loop with events off and planets and star orbits held still,
+The plan (the portrait config, sizes, the still's moment, the loop's timing) and the loop's
+dissolve come from the core (`core/src/phone.rs`, through `Mobile/StillCore.swift`); rendering and
+encoding are the Mac's. A Live Photo export is a 3-second loop with events off and planets and star orbits held still,
 at 2x the wallpaper's speed by default. The pulsar's loop is a whole number of turns; elsewhere
 the last second dissolves, cell by cell along a Bayer threshold, into the frames before the
 start, so it loops without a jump. It's saved as a HEIC still plus a HEVC QuickTime movie that
@@ -161,7 +163,9 @@ transition starts and ends on the exact frames.
 
 Deep Field keeps a still of the current scene as each screen's desktop picture. It re-renders
 when the scene's look or your displays change, leaves alone a screen whose picture you've changed
-since, and puts your original pictures back when you turn the option off.
+since, and puts your original pictures back when you turn the option off. Which config and
+moment the still shows, how finely it's shaded, and which changes need a new one come from the core
+(`core/src/still.rs`); `App/LockScreenStill.swift` renders it and manages the desktop pictures.
 
 ## The `deepfield` command
 

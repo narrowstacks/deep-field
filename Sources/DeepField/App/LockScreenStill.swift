@@ -20,11 +20,6 @@ final class LockScreenStill: ObservableObject {
     static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Deep Field/Lock Screen", isDirectory: true)
 
-    /// Rendering is capped at about this many shaded pixels (larger screens render at half or a
-    /// third of their resolution and are scaled up smoothly), which keeps the transient bake
-    /// under roughly 0.5 GB for the black hole.
-    static let maxShadedPixels = 6_000_000.0
-
     private let defaults = UserDefaults.standard
     private let originalsKey = "lockScreenStillOriginals"   // display UUID -> archived picture
     private let currentKey = "lockScreenStillCurrent"       // display UUID -> path of our still
@@ -95,40 +90,8 @@ final class LockScreenStill: ObservableObject {
 
     // MARK: rendering
 
-    /// What the still depends on: the config minus settings that don't change it (frame rate, other
-    /// scenes' tilts; in smooth mode also the pixel look, which stillConfig overrides).
-    static func look(_ c: WallpaperConfig) -> WallpaperConfig {
-        var c = stillConfig(c)
-        c.fps = 24
-        c.lockScreenStill = false
-        c.sceneTilt = [:]
-        c.sharedTilt = WallpaperConfig.defaultTilt
-        c.normalizeTilts()
-        return c
-    }
-
-    /// Dithered (default): exactly the wallpaper's pixel size, color levels and dither pattern.
-    /// Smooth: no coarse pixels and 256 levels (the fine Bayer dither then only breaks up banding).
-    static func stillConfig(_ c: WallpaperConfig) -> WallpaperConfig {
-        guard c.lockScreenSmooth else { return c }
-        var c = c
-        c.pixelSize = 1
-        c.levels = 256
-        c.dither = .bayer8
-        return c
-    }
-
-    /// A moment where each scene looks like itself (events are off anyway).
-    static func representativeTime(_ c: WallpaperConfig) -> Double {
-        switch c.scene {
-        case .blackHole: 444
-        case .tidalDisruption: 0.55 * c.tdeCycleMinutes * 60     // the stream wrapping round the hole
-        case .pulsar: 20 * c.pulsarPeriod                         // whole turns: beams on the diagonals
-        case .binary: 0.72 * c.starOrbitMinutes * 60              // both stars clear of each other
-        case .trinary: 0.33 * c.starOrbitMinutes * 60
-        default: 130                                              // star close-up: between eruptions
-        }
-    }
+    /// What the still depends on (from the core, `core/src/still.rs`): equal looks need no new still.
+    static func look(_ c: WallpaperConfig) -> WallpaperConfig? { StillCore.lockLook(c) }
 
     private static let leftAlone = "Not updated: you chose another desktop picture. Use Set now to replace it."
 
@@ -207,14 +170,12 @@ final class LockScreenStill: ObservableObject {
         }
         busy = true
         status = ""   // this run's own outcome from here on
-        let c = Self.stillConfig(config)
-        render(targets[...], config: c, time: Self.representativeTime(c), force: force, generation: gen,
-               tally: tally)
+        render(targets[...], config: config, force: force, generation: gen, tally: tally)
     }
 
     /// One screen at a time, so only one full-resolution bake is alive at once.
-    private func render(_ targets: ArraySlice<Target>, config c: WallpaperConfig, time: Double, force: Bool,
-                        generation gen: Int, tally: Tally) {
+    private func render(_ targets: ArraySlice<Target>, config c: WallpaperConfig, force: Bool, generation gen: Int,
+                        tally: Tally) {
         guard let t = targets.first else {
             busy = false
             cleanUp()
@@ -225,18 +186,18 @@ final class LockScreenStill: ObservableObject {
             }   // else it already says why nothing was set
             return
         }
-        // dithered: shade one pixel per wallpaper cell and blow it up with crisp edges, like the
-        // live wallpaper; smooth: shade at (up to) native resolution
-        let dithered = !c.lockScreenSmooth
-        let factor = dithered ? max(1, c.pixelSize)
-            : max(1, Int((Double(t.width * t.height) / Self.maxShadedPixels).squareRoot().rounded(.up)))
+        // the config is Codable with no failing values, so the core always reads it (--check-core)
+        guard let plan = StillCore.lockPlan(c, width: t.width, height: t.height) else {
+            fatalError("the core couldn't read the config")
+        }
+        let factor = plan.factor
         let w = (t.width + factor - 1) / factor, h = (t.height + factor - 1) / factor
         let url = Self.folder.appendingPathComponent("\(t.key)-\(Int(Date().timeIntervalSince1970 * 1000)).png")
         let t0 = CFAbsoluteTimeGetCurrent()
-        FrameCapture.render(config: c, width: w, height: h, time: time, eventsEnabled: false, demo: [:]) { frame in
+        FrameCapture.render(config: plan.config, width: w, height: h, time: plan.time, eventsEnabled: false, demo: [:]) { frame in
             DispatchQueue.global(qos: .utility).async {
                 var error: String?
-                if let frame, let image = FrameCapture.upscaled(frame, factor: factor, width: t.width, height: t.height, nearest: dithered) {
+                if let frame, let image = FrameCapture.upscaled(frame, factor: factor, width: t.width, height: t.height, nearest: plan.nearest) {
                     do {
                         try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
                         try FrameCapture.writePNG(image, to: url)
@@ -263,7 +224,7 @@ final class LockScreenStill: ObservableObject {
                     if outcome != .set { try? FileManager.default.removeItem(at: url) }
                     var tally = tally
                     tally.add(outcome)
-                    self.render(targets.dropFirst(), config: c, time: time, force: force, generation: gen, tally: tally)
+                    self.render(targets.dropFirst(), config: c, force: force, generation: gen, tally: tally)
                 }
             }
         }
