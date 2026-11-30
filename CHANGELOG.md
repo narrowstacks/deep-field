@@ -5,6 +5,7 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 ## [Unreleased]
 
 - Comet's Rose colors now stay Rose after Deep Field restarts; its dust tail used to come back in the default color.
+- `deepfield set` now accepts a color that matches one of the old built-in color values, instead of refusing it as "isn't a valid value".
 - An early Windows 10 and 11 version, `DeepField-<version>-Windows-x64.exe` on each release: every scene on every monitor, with the Customize window, presets, the schedule, the welcome guide, the lock screen still and phone wallpapers. It comes with an installer that updates itself, and the same `deepfield` command line as the Mac (scene, set, keys, presets, events, render and the rest). Like the Mac, it stops drawing when nothing of the desktop shows, Live Earth can follow the PC's location, and the Customize window works with Narrator and Voice Access; see `windows/README.md`.
 
 ## [0.4.10] - 2026-11-25
