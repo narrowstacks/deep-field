@@ -1,11 +1,11 @@
-# Shaders
+# WGSL bindings
 
 The shaders are written once, in Metal, in the repo's `shaders/metal` (which the Mac app compiles
-at startup). The Windows port runs WGSL that `build.rs` generates
-from that source with `msl2wgsl/` on every build, so a shader change made for the Mac reaches
-Windows without a port by hand. Don't write scene code here.
+at startup). The wgpu renderer runs WGSL that `render-wgpu/build.rs` generates from that source
+with `shaders/msl2wgsl` on every build, so a shader change made for the Mac reaches Windows (and
+later Linux) without a port by hand. Don't write scene code here.
 
-This folder holds only what Windows does differently: where each resource lives.
+This folder holds only what wgpu does differently: where each resource lives.
 
 - `<module>.bindings.wgsl`: the module's textures, buffers and samplers, with their binding
   numbers (they match the layouts in `render-wgpu/src/renderer.rs`). Each is joined with the module's
@@ -15,7 +15,7 @@ This folder holds only what Windows does differently: where each resource lives.
 
 ## Modules
 
-`MODULES` in `msl2wgsl/src/lib.rs` lists each module's entry points; a module gets the Metal
+`MODULES` in `shaders/msl2wgsl/src/lib.rs` lists each module's entry points; a module gets the Metal
 functions its entry points reach, and nothing else.
 
 - **bake**: the ray bake kernels and the sky pass.
@@ -35,12 +35,12 @@ bindings file and an entry in its layout in `render-wgpu/src/renderer.rs`.
 
 - `deepfield --check-shaders` validates every module with naga. An error names the generated
   module and the Metal function it came from.
-- Without the Windows build (on a Mac, say), from `windows/msl2wgsl`:
+- Without the Windows build (on a Mac, say), from `shaders/msl2wgsl`:
   `cargo run --features check -- --check` translates and validates every module the same way,
   and `--out DIR` writes them out to read. CI runs the check on every pull request.
-- `DEEPFIELD_METAL=..\shaders` translates the Metal when the program
-  starts instead of using the copy built in, and `DEEPFIELD_SHADERS=shaders` reads the bindings
-  files from this folder, so a shader edit shows up without a rebuild.
+- From the repo root, `DEEPFIELD_METAL=shaders` translates the Metal when the program starts
+  instead of using the copy built in, and `DEEPFIELD_SHADERS=render-wgpu\wgsl` reads the
+  bindings files from this folder, so a shader edit shows up without a rebuild.
 
 A Metal mistake the translator can't make sense of stops the build with the `.metal` file and line.
 

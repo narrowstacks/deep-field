@@ -3,7 +3,7 @@ name = "deepfield-core"
 version = "0.1.0"
 edition = "2021"
 description = "Deep Field's scene logic: config, presets, schedule, events, astronomy and each scene's per-frame parameters, with no platform or GPU code"
-license-file = "../../LICENSE"
+license-file = "../LICENSE"
 
 [dependencies]
 glam.workspace = true

@@ -1,5 +1,5 @@
 # The order the shader files are joined in: Metal needs declarations before use. The Mac app
-# (Rendering/ShaderSource.swift) and the Windows port's translator (windows/msl2wgsl) both read
+# (Rendering/ShaderSource.swift) and the Windows port's translator (shaders/msl2wgsl) both read
 # this list, so a new file goes here too.
 blueNoise.metal
 common.metal

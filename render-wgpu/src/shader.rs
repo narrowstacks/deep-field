@@ -6,7 +6,7 @@
 
 macro_rules! wgsl {
     ($name:literal) => {
-        ($name, include_str!(concat!("../../shaders/", $name)))
+        ($name, include_str!(concat!("../wgsl/", $name)))
     };
 }
 
@@ -42,7 +42,8 @@ pub const PRESENT: &[Part] = &[wgsl!("present.wgsl"), generated!("present")];
 
 /// Each part's source: the copy built into the binary, or while developing, fresh copies so a
 /// shader edit shows up without a rebuild. DEEPFIELD_SHADERS names a folder of bindings files
-/// (usually `shaders`); DEEPFIELD_METAL names the repo's `shaders` folder, translated on the spot.
+/// (usually `render-wgpu/wgsl`); DEEPFIELD_METAL names the repo's `shaders` folder, translated on
+/// the spot.
 fn load(parts: &[Part]) -> Vec<(&'static str, String)> {
     let dir = std::env::var_os("DEEPFIELD_SHADERS").map(std::path::PathBuf::from);
     parts

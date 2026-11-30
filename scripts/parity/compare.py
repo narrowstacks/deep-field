@@ -2,14 +2,14 @@
 """Compares what the Mac app and the Windows port hand the GPU, scene by scene.
 
 Both write `--snapshot X.png --uniforms X.json` for the same scene, size and time: the frame, and
-every buffer the frame bound as plain floats (Dev/UniformTap.swift, windows/render-wgpu/src/uniform_tap.rs).
+every buffer the frame bound as plain floats (Dev/UniformTap.swift, render-wgpu/src/uniform_tap.rs).
 This runs both over every listed scene at a few times and reports where the buffers or the pixels
 differ, so a change to the scene physics, events or config made on one side only shows up.
 
     scripts/parity/compare.py [--scenes galaxy,pulsar] [--times 10,300] [--out DIR]
 
 Known differences, each with its reason, live in known.json beside this script; anything else
-fails. Needs both builds: `swift build -c release` and `cargo build --release` in windows/.
+fails. Needs both builds: `swift build -c release` and `cargo build --release`.
 No packages beyond the standard library, so it runs on a bare CI runner.
 """
 
@@ -150,7 +150,7 @@ def matches(rule, scene, time, diff):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--swift", default=os.path.join(ROOT, ".build/release/DeepField"))
-    ap.add_argument("--rust", default=os.path.join(ROOT, "windows/target/release/deepfield"))
+    ap.add_argument("--rust", default=os.path.join(ROOT, "target/release/deepfield"))
     ap.add_argument("--scenes", help="comma-separated scene kinds (default: every listed scene)")
     ap.add_argument("--times", default="10,300,5000", help="comma-separated seconds")
     ap.add_argument("--size", default="640x270")

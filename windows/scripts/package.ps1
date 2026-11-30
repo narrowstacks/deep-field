@@ -183,7 +183,8 @@ if (-not $SkipBuild) {
 Step "Staging in $stage"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item "$windows\target\dist\deepfield.exe", "$windows\target\dist\deepfield-wallpaper.exe" $stage
+# the workspace (Cargo.toml at the repo root) builds into the root's target folder
+Copy-Item "$repo\target\dist\deepfield.exe", "$repo\target\dist\deepfield-wallpaper.exe" $stage
 Copy-Item "$windows\settings\target\dist\deepfield-settings.exe" $stage
 $dxc = Find-SdkBin @('dxcompiler.dll', 'dxil.dll')
 Copy-Item "$dxc\dxcompiler.dll", "$dxc\dxil.dll" $stage

@@ -1,21 +1,29 @@
 name: Windows
 
 # Builds and tests the Windows port on a hosted Windows runner. It has its own workflow so it runs
-# only when a pull request can break it: the port's Rust, the Metal shaders build.rs translates,
-# and VERSION, which build.rs reads. Swift-side changes that the port should mirror are caught by
+# only when a pull request can break it: the Rust crates, the Metal shaders render-wgpu's build.rs
+# translates, and VERSION, which windows/build.rs reads. Swift-side changes that the port should mirror are caught by
 # CI's parity job on macOS instead.
 on:
   push:
     branches: [main]
     paths:
       - 'windows/**'
+      - 'core/**'
+      - 'render-wgpu/**'
       - 'shaders/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'VERSION'
       - '.github/workflows/windows.yml'
   pull_request:
     paths:
       - 'windows/**'
+      - 'core/**'
+      - 'render-wgpu/**'
       - 'shaders/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'VERSION'
       - '.github/workflows/windows.yml'
   workflow_dispatch:
@@ -41,14 +49,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            windows
+            .
             windows/settings
           # only main saves, so pull requests restore its cache instead of each filling the 10 GB
           # limit with their own and evicting it
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build and test the wallpaper and command line
-        working-directory: windows
         run: |
           cargo build --release --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -61,7 +68,6 @@ jobs:
 
       - name: Render a frame
         # hosted runners have no GPU; Direct3D 12 falls back to WARP, its software rasterizer
-        working-directory: windows
         run: |
           .\target\release\deepfield.exe --snapshot "$env:RUNNER_TEMP\frame.png" --scene blackHole --size 640x360 --defaults
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

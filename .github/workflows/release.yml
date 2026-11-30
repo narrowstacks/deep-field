@@ -160,7 +160,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            windows
+            .
             windows/settings
 
       # Inno Setup 7, for the installer's dark style and background image; the runner image may

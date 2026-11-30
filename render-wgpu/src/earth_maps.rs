@@ -338,7 +338,7 @@ mod tests {
 
     #[test]
     fn finds_the_repo_maps_and_decodes_them() {
-        // the test binary lives under windows\target, so the walk up reaches Resources\Earth
+        // the test binary lives under target, so the walk up reaches Resources\Earth
         let Some(dir) = directory() else { return };
         let g = read(&dir.join("aurora-fallback.png"), false).unwrap();
         assert_eq!((g.width, g.height, g.channels), (360, 181, 1));
