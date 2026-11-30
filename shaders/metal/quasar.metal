@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let quasar = """
 // ---------- per-frame: quasar ----------
 // An active galaxy: a spiral disk around a blazing nucleus, a clumpy dusty torus, and two
 // relativistic jets along the spin axis ending in radio lobes. World space, nucleus at the origin.
@@ -259,6 +257,4 @@ fragment float4 quasarFragment(FRAME_INPUTS)
     col = behind * dusty * transAll + emission * (1.0 - 0.8 * dustOpacity) * mix(1.0, transAll, 0.5)
         + bulge * frontFrac + jetLight[0] * exp(-tauA) + coreSeen + torusGlow;
     return finalize(col, p, F);
-}
-"""
 }

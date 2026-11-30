@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let planets = """
 // ---------- per-frame: planets (lensed scenes and star systems) ----------
 
 // What a planet is made of, unpacked from Planet.misc.w = kind * 8 + ring outer radius (in
@@ -239,6 +237,4 @@ static float4 shadePlanetsOnShell(float3 X, float3 v, int shell, constant Planet
         out = float4(shadePlanetSurfaceEx(pl, normalize(P - C), v, P, lights, lightCount, true), 1.0);
     }
     return out;
-}
-"""
 }

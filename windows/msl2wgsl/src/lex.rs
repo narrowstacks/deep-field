@@ -1,4 +1,4 @@
-//! Swift string extraction, the preprocessor (`#define`, object and function-like) and the lexer.
+//! The preprocessor (`#define`, object and function-like) and the lexer.
 
 use std::collections::HashMap;
 
@@ -15,57 +15,6 @@ pub struct Token {
     /// Where it came from, for error messages and the generated comments: file and line.
     pub file: usize,
     pub line: usize,
-}
-
-/// The Metal source held in one Swift file's `static let name = """ ... """` strings, with the
-/// Swift escapes undone. Returns (property name, source, line of the first source line).
-pub fn swift_strings(text: &str) -> Vec<(String, String, usize)> {
-    let mut out = Vec::new();
-    let lines: Vec<&str> = text.lines().collect();
-    let mut i = 0;
-    while i < lines.len() {
-        let l = lines[i].trim();
-        if let Some(rest) = l.strip_prefix("static let ") {
-            if let Some((name, tail)) = rest.split_once('=') {
-                if tail.trim() == "\"\"\"" {
-                    let start = i + 2; // 1-based line of the first source line
-                    let mut body = String::new();
-                    i += 1;
-                    while i < lines.len() && lines[i].trim() != "\"\"\"" {
-                        body.push_str(&unescape(lines[i]));
-                        body.push('\n');
-                        i += 1;
-                    }
-                    out.push((name.trim().to_string(), body, start));
-                }
-            }
-        }
-        i += 1;
-    }
-    out
-}
-
-fn unescape(l: &str) -> String {
-    let mut s = String::with_capacity(l.len());
-    let mut it = l.chars().peekable();
-    while let Some(c) = it.next() {
-        if c == '\\' {
-            match it.next() {
-                Some('\\') => s.push('\\'),
-                Some('"') => s.push('"'),
-                Some('n') => s.push('\n'),
-                Some('t') => s.push('\t'),
-                Some(o) => {
-                    s.push('\\');
-                    s.push(o)
-                }
-                None => s.push('\\'),
-            }
-        } else {
-            s.push(c);
-        }
-    }
-    s
 }
 
 const PUNCTS: &[&str] = &[

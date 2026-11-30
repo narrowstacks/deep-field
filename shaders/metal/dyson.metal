@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let dyson = """
 // ---------- per-frame: dyson swarm ----------
 // A star partly enclosed by light-collecting panels on many inclined rings. Each ring is a band
 // of panels on its own sphere around the star (no two share a radius, or they'd collide where
@@ -225,6 +223,4 @@ fragment float4 dysonFragment(FRAME_INPUTS)
         col = mix(col, pc.rgb, pc.w);
     }
     return finalize(col, p, F);
-}
-"""
 }

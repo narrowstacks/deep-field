@@ -7,7 +7,7 @@ dev command line; read it before touching rendering or adding a scene.
 ## Build and check
 
 - `./build.sh` makes `build/DeepField.app`; `swift build -c release` is the quick compile.
-- Shaders are Metal source in Swift strings, compiled when the app starts, so a clean build says
+- Shaders are plain Metal in `shaders/metal`, compiled when the app starts, so a clean build says
   nothing about them. Render a snapshot of every scene you touched to prove the shader compiles
   and looks right:
   `.build/release/DeepField --snapshot out.png --defaults --scene <kind> --size 1720x720 --time 300`
@@ -34,7 +34,7 @@ dev command line; read it before touching rendering or adding a scene.
 ## Adding a scene
 
 Copy the shape of an existing one, for example the Gas Giant Storms commit (`git log --grep
-"Gas Giant Storms scene"`): a `Shader<Name>.swift` file, its `SceneKind` case, renderer entries,
+"Gas Giant Storms scene"`): a `shaders/metal/<name>.metal` file (listed in `shaders/metal/order.txt`), its `SceneKind` case, renderer entries,
 `SceneParams` builder, config fields, event `Kind`, and the Customize UI. `shaderIndex` and event
 ids must be unique; check the existing ones.
 

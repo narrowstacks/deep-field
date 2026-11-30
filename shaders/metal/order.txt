@@ -1,0 +1,28 @@
+# The order the shader files are joined in: Metal needs declarations before use. The Mac app
+# (Rendering/ShaderSource.swift) and the Windows port's translator (windows/msl2wgsl) both read
+# this list, so a new file goes here too.
+blueNoise.metal
+common.metal
+bake.metal
+sky.metal
+planets.metal
+lensed.metal
+stars.metal
+galaxy.metal
+pulsar.metal
+comet.metal
+nebula.metal
+planetary.metal
+ringed.metal
+aurora.metal
+skyPlanets.metal
+liveEarth.metal
+labels.metal
+gasGiant.metal
+protoDisk.metal
+neutronMerger.metal
+blackHoleMerger.metal
+dyson.metal
+roguePlanet.metal
+eclipse.metal
+quasar.metal

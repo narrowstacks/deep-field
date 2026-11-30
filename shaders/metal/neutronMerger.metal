@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let neutronMerger = """
 // ---------- per-frame: neutron star merger ----------
 // A loop with no empty moment. A magnetar, the remnant of the last merger, sits in its fading
 // kilonova nebula. A new neutron star falls in from beyond the frame on a long eccentric orbit;
@@ -283,6 +281,4 @@ fragment float4 neutronMergerFragment(FRAME_INPUTS)
         col += fc * 0.015 * flash * flash * flash;
     }
     return finalize(col, p, F);
-}
-"""
 }

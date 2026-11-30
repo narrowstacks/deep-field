@@ -18,7 +18,7 @@ const BINDINGS: &[(&str, &str)] = &[
 
 fn main() {
     let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mut metal = here.join("../../Sources/DeepField/Rendering/Shaders");
+    let mut metal = here.join("../../shaders");
     let mut bindings = here.join("../shaders");
     let mut out = None;
     let mut check = false;
@@ -73,7 +73,7 @@ fn validate(name: &str, src: &str, glue_lines: usize) -> Result<(), String> {
         if line <= glue_lines {
             return format!("in its bindings, line {line}");
         }
-        let f = src.lines().take(line).filter(|s| s.starts_with("// ") && s.contains(".swift:")).last();
+        let f = src.lines().take(line).filter(|s| s.starts_with("// ") && s.contains(".metal:")).last();
         f.map_or(String::new(), |f| format!("in the function from {}", &f[3..]))
     };
     let module = naga::front::wgsl::parse_str(src).map_err(|e| {

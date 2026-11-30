@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let roguePlanet = """
 // ---------- per-frame: rogue planet ----------
 // A planet adrift between the stars with no sun. Its only light is starlight: the Milky Way
 // behind it scatters forward through its thin air into a faint rim and paints a thin crescent on
@@ -286,6 +284,4 @@ fragment float4 rogueFragment(FRAME_INPUTS)
         col += gcol * S.h.z * amp * arc * radial * 1.2;
     }
     return finalize(col, p, F);
-}
-"""
 }

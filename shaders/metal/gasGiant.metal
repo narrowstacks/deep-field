@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let gasGiant = """
 // ---------- per-frame: gas giant storms ----------
 // A giant planet close up: its clouds flow. Each point of the cloud deck is traced back along the
 // wind (alternating jets, and storms spinning in place) to find which bit of cloud texture has
@@ -208,6 +206,4 @@ fragment float4 gasGiantFragment(FRAME_INPUTS)
         }
     }
     return finalize(col, p, F);
-}
-"""
 }

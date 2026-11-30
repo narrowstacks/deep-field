@@ -18,7 +18,13 @@ values (`Resources/AppIntentsProtocols.json` lists the protocols to gather) and 
 
 ## Code layout
 
-Everything is in `Sources/DeepField`:
+The shaders are plain Metal in `shaders/metal`, one file per area. `Rendering/ShaderSource.swift`
+joins them in the order `shaders/metal/order.txt` lists and the app compiles them at runtime, so
+the build needs no Metal toolchain. `build.sh` copies them into the app's `Resources/Shaders`; a
+`swift build` binary finds the repo's copy by walking up from its own path. They're kept out of
+SwiftPM targets, since Xcode's build system would compile them with the Metal toolchain. The Windows port
+translates the same files to WGSL when it builds (`windows/shaders/README.md` lists the Metal the
+translator takes). The rest is in `Sources/DeepField`:
 
 - `App/`: entry point, app delegate and menu bar, the per-screen wallpaper windows, runtime flags.
 - `Config/`: the settings model (`WallpaperConfig`, whose Codable keys are the saved format;
@@ -29,10 +35,6 @@ Everything is in `Sources/DeepField`:
   schedule, and per-frame parameters for the newer scenes (`SceneParams`, `TidalDisruption`).
 - `Rendering/`: `Renderer` (pipelines, bake, frame encoding), `WallpaperView`, and `GPUTypes`
   (uniform layouts mirrored in the shaders).
-- `Rendering/Shaders/`: the Metal source as Swift strings, one file per area, joined in order by
-  `ShaderSource.full` and compiled at runtime, so the build needs no Metal toolchain. The Windows
-  port translates this same source to WGSL when it builds (`windows/shaders/README.md` lists the
-  Metal the translator takes).
 - `UI/`: the SwiftUI Customize window, one file per section, plus the stage, gallery and theme.
 - `Mobile/`: the phone wallpaper export (portrait still, Live Photo pair, Photos library).
 - `CLI/`: the user-facing `deepfield` command (see below).

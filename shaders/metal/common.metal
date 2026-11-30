@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let common = """
 #include <metal_stdlib>
 using namespace metal;
 
@@ -144,16 +142,16 @@ static float3 octDecode(float2 e) {
 
 // Slots a scene doesn't use are bound to a 1x1 placeholder, so kernels only write the slots
 // their scene allocates (see Renderer.Slot).
-#define BAKE_OUTPUTS \\
-    texture2d<float, access::write> hitA     [[texture(0)]], \\
-    texture2d<float, access::write> hitB     [[texture(1)]], \\
-    texture2d<float, access::write> shell0P  [[texture(3)]], \\
-    texture2d<float, access::write> shell0D  [[texture(4)]], \\
-    texture2d<float, access::write> shell1P  [[texture(5)]], \\
-    texture2d<float, access::write> shell1D  [[texture(6)]], \\
-    texture2d<float, access::write> dirTex   [[texture(7)]], \\
-    texture2d<float, access::write> infoTex  [[texture(8)]], \\
-    constant BakeParams& P [[buffer(0)]], \\
+#define BAKE_OUTPUTS \
+    texture2d<float, access::write> hitA     [[texture(0)]], \
+    texture2d<float, access::write> hitB     [[texture(1)]], \
+    texture2d<float, access::write> shell0P  [[texture(3)]], \
+    texture2d<float, access::write> shell0D  [[texture(4)]], \
+    texture2d<float, access::write> shell1P  [[texture(5)]], \
+    texture2d<float, access::write> shell1D  [[texture(6)]], \
+    texture2d<float, access::write> dirTex   [[texture(7)]], \
+    texture2d<float, access::write> infoTex  [[texture(8)]], \
+    constant BakeParams& P [[buffer(0)]], \
     uint2 gid [[thread_position_in_grid]]
 
 struct VOut { float4 pos [[position]]; };
@@ -165,25 +163,25 @@ vertex VOut fullscreenVertex(uint vid [[vertex_id]]) {
     return o;
 }
 
-#define FRAME_INPUTS \\
-    VOut in [[stage_in]], \\
-    texture2d<float> hitA     [[texture(0)]], \\
-    texture2d<float> hitB     [[texture(1)]], \\
-    texture2d<float> skyTex   [[texture(2)]], \\
-    texture2d<float> shell0P  [[texture(3)]], \\
-    texture2d<float> shell0D  [[texture(4)]], \\
-    texture2d<float> shell1P  [[texture(5)]], \\
-    texture2d<float> shell1D  [[texture(6)]], \\
-    texture2d<float> dirTex   [[texture(7)]], \\
-    texture2d<float> infoTex  [[texture(8)]], \\
-    texture2d<uint>  idTex    [[texture(9)]], \\
-    constant FrameParams& F   [[buffer(0)]], \\
-    constant Planet* planets  [[buffer(1)]], \\
-    constant Events& E        [[buffer(2)]], \\
-    constant Palette& Pal     [[buffer(3)]], \\
-    constant Star* stars      [[buffer(4)]], \\
-    constant Light* lights    [[buffer(5)]], \\
-    constant Galaxy& G        [[buffer(6)]], \\
+#define FRAME_INPUTS \
+    VOut in [[stage_in]], \
+    texture2d<float> hitA     [[texture(0)]], \
+    texture2d<float> hitB     [[texture(1)]], \
+    texture2d<float> skyTex   [[texture(2)]], \
+    texture2d<float> shell0P  [[texture(3)]], \
+    texture2d<float> shell0D  [[texture(4)]], \
+    texture2d<float> shell1P  [[texture(5)]], \
+    texture2d<float> shell1D  [[texture(6)]], \
+    texture2d<float> dirTex   [[texture(7)]], \
+    texture2d<float> infoTex  [[texture(8)]], \
+    texture2d<uint>  idTex    [[texture(9)]], \
+    constant FrameParams& F   [[buffer(0)]], \
+    constant Planet* planets  [[buffer(1)]], \
+    constant Events& E        [[buffer(2)]], \
+    constant Palette& Pal     [[buffer(3)]], \
+    constant Star* stars      [[buffer(4)]], \
+    constant Light* lights    [[buffer(5)]], \
+    constant Galaxy& G        [[buffer(6)]], \
     constant SceneParams& S   [[buffer(7)]]
 
 // ---------- per-frame output: tone map, saturate, posterize with ordered dither ----------
@@ -512,6 +510,4 @@ fragment float4 transitionFragment(VOut in [[stage_in]],
     }
     bool late = w > 0.5;
     return float4(requantize(mix(a, b, w), p, late ? T[1].z : T[1].x, late ? T[1].w : T[1].y), 1.0);
-}
-"""
 }

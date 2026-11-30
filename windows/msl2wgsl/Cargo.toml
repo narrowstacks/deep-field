@@ -2,7 +2,7 @@
 name = "msl2wgsl"
 version = "0.1.0"
 edition = "2021"
-description = "Translates Deep Field's Metal shaders (Sources/DeepField/Rendering/Shaders) into the WGSL the Windows port runs"
+description = "Translates Deep Field's Metal shaders (shaders/metal) into the WGSL the Windows port runs"
 license-file = "../../LICENSE"
 
 [features]

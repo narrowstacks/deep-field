@@ -1,6 +1,6 @@
 //! WGSL source, compiled when the app starts (like the macOS app's Metal source). Each module is
 //! its bindings (`shaders/<module>.bindings.wgsl`, where every resource lives on Windows) joined
-//! with the code build.rs generates from the Metal shaders in Sources/DeepField/Rendering/Shaders,
+//! with the code build.rs generates from the Metal shaders in shaders/metal,
 //! the one source both apps share. `check` validates every module with naga and prints readable
 //! errors, pointing at the Metal function an error came from.
 
@@ -42,7 +42,7 @@ pub const PRESENT: &[Part] = &[wgsl!("present.wgsl"), generated!("present")];
 
 /// Each part's source: the copy built into the binary, or while developing, fresh copies so a
 /// shader edit shows up without a rebuild. DEEPFIELD_SHADERS names a folder of bindings files
-/// (usually `shaders`); DEEPFIELD_METAL names the Metal shader folder, translated on the spot.
+/// (usually `shaders`); DEEPFIELD_METAL names the repo's `shaders` folder, translated on the spot.
 fn load(parts: &[Part]) -> Vec<(&'static str, String)> {
     let dir = std::env::var_os("DEEPFIELD_SHADERS").map(std::path::PathBuf::from);
     parts
@@ -84,7 +84,7 @@ pub fn join(parts: &[Part]) -> String {
 }
 
 /// Where a line of the joined source came from: the file and line, and for generated code, the
-/// Metal function it was translated from (each one starts with a `// File.swift:line` comment).
+/// Metal function it was translated from (each one starts with a `// file.metal:line` comment).
 fn locate(parts: &[Part], line: usize) -> String {
     let mut start = 1;
     for (name, src) in load(parts) {
@@ -92,7 +92,7 @@ fn locate(parts: &[Part], line: usize) -> String {
         if line < start + n {
             let l = line.saturating_sub(start);
             if name.starts_with("generated ") {
-                let from = src.lines().take(l).filter(|s| s.starts_with("// ") && s.contains(".swift:")).last();
+                let from = src.lines().take(l).filter(|s| s.starts_with("// ") && s.contains(".metal:")).last();
                 return match from {
                     Some(f) => format!("{name}, line {l}, in the function from {}", &f[3..]),
                     None => format!("{name}, line {l}"),

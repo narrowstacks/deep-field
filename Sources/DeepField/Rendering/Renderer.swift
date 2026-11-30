@@ -1,7 +1,7 @@
 import Metal
 import QuartzCore
 
-/// Static per-pixel lookups from a bake (see the texture slot list in Shaders/ShaderSource.swift).
+/// Static per-pixel lookups from a bake (see the texture slot list in ShaderSource.swift).
 struct Baked {
     /// One per `Renderer.Slot`; slots the scene doesn't use hold a shared 1x1 placeholder.
     let textures: [MTLTexture]

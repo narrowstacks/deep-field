@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let blackHoleMerger = """
 // ---------- per-frame: black hole merger ----------
 // The neutron star merger's loop with black holes: a remnant waits, a companion falls in and is
 // worn down by gravitational waves into the chirp, and the two shadows run together into one
@@ -446,6 +444,4 @@ fragment float4 blackHoleMergerFragment(FRAME_INPUTS)
         }
     }
     return finalize(col, p, F);
-}
-"""
 }

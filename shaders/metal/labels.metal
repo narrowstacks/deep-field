@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let labels = """
 // ---------- labels: text over the finished frame ----------
 // Drawn after tone mapping, dithering and bloom (Renderer.encodeLabels), as solid pixels blended
 // over the image, so the letters stay clean instead of breaking up in the dither. The font is
@@ -50,6 +48,4 @@ fragment float4 labelFragment(VOut in [[stage_in]],
     }
     if (shadow <= 0.0) discard_fragment();
     return float4(0.0, 0.0, 0.0, shadow);
-}
-"""
 }

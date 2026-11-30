@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let comet = """
 // ---------- per-frame: comet ----------
 // Screen-space, in units of half the screen height (y up). S.a = head xy, activity, tail length;
 // S.b = ion tail direction, dust curvature, outburst; S.c = ion color, disconnection position;
@@ -105,6 +103,4 @@ fragment float4 cometFragment(FRAME_INPUTS)
     col += S.d.rgb * mix(float3(1.0), float3(1.05, 1.0, 0.92), exp(-max(ad, 0.0) / 0.3)) * dustT * 0.6 * act;
     col += comaCol * k + float3(1.0) * nucleus;
     return finalize(col, p, F);
-}
-"""
 }

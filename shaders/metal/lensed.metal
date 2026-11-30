@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let lensed = """
 // ---------- per-frame: black hole, tidal disruption and wormhole ----------
 
 static float diskNoise(float r, float ang, float seed) {
@@ -249,6 +247,4 @@ fragment float4 tdeFragment(FRAME_INPUTS)
         col += S.a.rgb * (exp(-d * 10.0) * 0.35 + exp(-d * 3.0) * 0.025);
     }
     return finalize(col, p, F);
-}
-"""
 }

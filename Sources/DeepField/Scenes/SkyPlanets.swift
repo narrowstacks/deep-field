@@ -6,7 +6,7 @@ import simd
 /// Positions from JPL's approximate Keplerian elements (Standish, valid 1800 to 2050), about
 /// 0.1 degree against JPL Horizons; magnitudes from the Astronomical Almanac's formulas (Mallama's
 /// for Venus). A scene turns the results into its own frame with `gpu(_:toScene:)` and draws them
-/// with the shader's `skyPlanets` (Shaders/ShaderSkyPlanets.swift).
+/// with the shader's `skyPlanets` (shaders/metal/skyPlanets.metal).
 enum SkyPlanets {
     struct Planet {
         let index: Int                 // 0 Mercury ... 6 Neptune (also the label)

@@ -1,7 +1,7 @@
 # Shaders
 
-The shaders are written once, in Metal, in `Sources/DeepField/Rendering/Shaders` (the Swift
-strings the Mac app compiles at startup). The Windows port runs WGSL that `build.rs` generates
+The shaders are written once, in Metal, in the repo's `shaders/metal` (which the Mac app compiles
+at startup). The Windows port runs WGSL that `build.rs` generates
 from that source with `msl2wgsl/` on every build, so a shader change made for the Mac reaches
 Windows without a port by hand. Don't write scene code here.
 
@@ -38,11 +38,11 @@ bindings file and an entry in its layout in `src/renderer.rs`.
 - Without the Windows build (on a Mac, say), from `windows/msl2wgsl`:
   `cargo run --features check -- --check` translates and validates every module the same way,
   and `--out DIR` writes them out to read. CI runs the check on every pull request.
-- `DEEPFIELD_METAL=..\Sources\DeepField\Rendering\Shaders` translates the Metal when the program
+- `DEEPFIELD_METAL=..\shaders` translates the Metal when the program
   starts instead of using the copy built in, and `DEEPFIELD_SHADERS=shaders` reads the bindings
   files from this folder, so a shader edit shows up without a rebuild.
 
-A Metal mistake the translator can't make sense of stops the build with the Swift file and line.
+A Metal mistake the translator can't make sense of stops the build with the `.metal` file and line.
 
 ## What the translation does
 
