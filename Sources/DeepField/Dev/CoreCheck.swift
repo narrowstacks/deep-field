@@ -33,6 +33,7 @@ enum CoreCheck {
         }
         failures += colorPresets(varied)
         failures += events()
+        failures += liveEarthFeeds()
 
         for f in failures { print("FAIL \(f)") }
         print(failures.isEmpty ? "core OK" : "\(failures.count) failures")
@@ -59,6 +60,31 @@ enum CoreCheck {
         let list = EventSchedule(seed: 1).list(minutes: 60, config: WallpaperConfig())
         if list.count != 23 || !list.contains(where: { $0.name == "supernova" && !$0.starts.isEmpty }) {
             failures.append("event list: \(list.map(\.name))")
+        }
+        return failures
+    }
+
+    /// Live Earth's feeds through the core: an aurora forecast with one bright point, and the cloud
+    /// history's choice of source.
+    private static func liveEarthFeeds() -> [String] {
+        var failures: [String] = []
+        var coords: [[Double]] = []
+        for lon in 0..<360 { for lat in -90...90 { coords.append([Double(lon), Double(lat), lon == 10 && lat == 65 ? 50 : 0]) } }
+        let json = try! JSONSerialization.data(withJSONObject: ["coordinates": coords])
+        if let g = LiveEarthFeeds.auroraGrid(json) {
+            // 50 * 2.55 + 0.5 is a hair under 128 in floating point, and truncates
+            if g[(90 - 65) * 360 + 10] != 127 || g.filter({ $0 > 0 }).count != 1 { failures.append("aurora grid: wrong values") }
+        } else {
+            failures.append("aurora grid: not read")
+        }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let california = HistoricalClouds.point(latitude: 37, longitude: -120)
+        let europe = HistoricalClouds.point(latitude: 50, longitude: 10)
+        let cases: [(Double, SIMD3<Double>, HistoricalClouds.Source?)] = [
+            (3600, california, nil), (5 * 86400, california, .gibs), (5 * 86400, europe, nil), (30 * 86400, europe, .gridsat),
+        ]
+        for (age, home, want) in cases where HistoricalClouds.source(for: now - age, home: home, distance: 4.2, now: now) != want {
+            failures.append("cloud history source \(age) s ago: not \(want.map(\.rawValue) ?? "none")")
         }
         return failures
     }

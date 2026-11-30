@@ -1,3 +1,4 @@
+import CDeepFieldCore
 import Foundation
 import ImageIO
 import Metal
@@ -156,18 +157,12 @@ final class LiveEarthFeeds {
     }
 
     /// NOAA's OVATION JSON as a 360x181 grid: column i is longitude i degrees east, row j latitude
-    /// 90 - j, value the percent chance of aurora overhead scaled to 0...255 (as in
-    /// make_earth_maps.py's aurora_fallback).
+    /// 90 - j, value the percent chance of aurora overhead scaled to 0...255 (the core parses it).
     static func auroraGrid(_ data: Data) -> [UInt8]? {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let coords = json["coordinates"] as? [[Double]], coords.count > 1000 else { return nil }
-        var grid = [UInt8](repeating: 0, count: 360 * 181)
-        for c in coords where c.count >= 3 {
-            let lon = (Int(c[0].rounded()) % 360 + 360) % 360, lat = Int(c[1].rounded())
-            guard (-90...90).contains(lat) else { continue }
-            grid[(90 - lat) * 360 + lon] = UInt8(min(max(c[2] * 2.55 + 0.5, 0), 255))
-        }
-        return grid
+        let b = data.withUnsafeBytes { df_aurora_grid($0.bindMemory(to: UInt8.self).baseAddress, data.count) }
+        defer { df_buffer_free(b) }
+        guard let p = b.data, b.size == 360 * 181 else { return nil }
+        return Array(UnsafeBufferPointer(start: p, count: b.size))
     }
 
     /// `--fetch-live-earth`: fetch both feeds now and wait, so the cache is fresh.

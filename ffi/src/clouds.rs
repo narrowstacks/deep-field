@@ -1,0 +1,149 @@
+//! Live Earth's cloud history for the Mac (deepfield_core::cloud_history): which source a moment
+//! uses, where its frames are, and turning downloaded bytes into the cached maps and flows. The
+//! Mac downloads, caches and uploads them itself, as the Windows renderer does.
+
+use std::collections::HashMap;
+use std::ffi::c_char;
+
+use deepfield_core::cloud_history as ch;
+use glam::DVec3;
+use serde_json::json;
+
+use crate::{arg, out};
+
+/// Bytes the caller owns, freed with df_buffer_free; empty (NULL, 0) for none.
+#[repr(C)]
+pub struct DFBuffer {
+    pub data: *mut u8,
+    pub size: usize,
+}
+
+fn buffer(v: Option<Vec<u8>>) -> DFBuffer {
+    match v {
+        Some(v) if !v.is_empty() => {
+            let b = v.into_boxed_slice();
+            let size = b.len();
+            DFBuffer { data: Box::into_raw(b).cast(), size }
+        }
+        _ => DFBuffer { data: std::ptr::null_mut(), size: 0 },
+    }
+}
+
+/// # Safety
+/// `b` came from this library and is freed once.
+#[no_mangle]
+pub unsafe extern "C" fn df_buffer_free(b: DFBuffer) {
+    if !b.data.is_null() {
+        drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(b.data, b.size)));
+    }
+}
+
+/// NOAA's OVATION aurora JSON as the 360x181 gray grid the shader reads; empty if it isn't one.
+///
+/// # Safety
+/// `data` holds `size` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn df_aurora_grid(data: *const u8, size: usize) -> DFBuffer {
+    if data.is_null() {
+        return buffer(None);
+    }
+    buffer(deepfield_core::live_earth_feeds::aurora_grid(std::slice::from_raw_parts(data, size)))
+}
+
+/// The source for a moment (Unix seconds) seen from above the unit vector `home` at `distance`
+/// Earth radii: 0 GIBS, 1 GridSat, -1 none (too recent; the live map stands in).
+#[no_mangle]
+pub extern "C" fn df_clouds_source(date: f64, home_x: f64, home_y: f64, home_z: f64, distance: f64, now: f64) -> i32 {
+    match ch::source(date, DVec3::new(home_x, home_y, home_z), distance, now) {
+        Some(ch::Source::Gibs) => 0,
+        Some(ch::Source::Gridsat) => 1,
+        None => -1,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn df_clouds_gridsat_url(t: f64) -> *mut c_char {
+    out(Some(ch::gridsat_url(t)))
+}
+
+/// GridSat's frame at `t`, downloaded from df_clouds_gridsat_url, as the stored gray map.
+///
+/// # Safety
+/// `data` holds `size` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn df_clouds_gridsat_map(data: *const u8, size: usize, t: f64) -> DFBuffer {
+    if data.is_null() {
+        return buffer(None);
+    }
+    let bytes = std::slice::from_raw_parts(data, size);
+    buffer(ch::gridsat_cover(bytes, t).map(ch::finish_map))
+}
+
+/// The GIBS frames at `t`, as JSON [[url, subsatellite longitude]].
+#[no_mangle]
+pub extern "C" fn df_clouds_gibs_urls(t: f64) -> *mut c_char {
+    let list: Vec<_> = ch::gibs_urls(t).into_iter().map(|(u, lon)| json!([u, lon])).collect();
+    out(serde_json::to_string(&list).ok())
+}
+
+#[no_mangle]
+pub extern "C" fn df_clouds_colormap_url() -> *const c_char {
+    static URL: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
+    URL.get_or_init(|| std::ffi::CString::new(ch::GIBS_COLORMAP_URL).unwrap()).as_ptr()
+}
+
+pub struct Colormap(HashMap<u32, f32>);
+
+/// GIBS's colormap XML, read; NULL if it doesn't look like one (100 entries or fewer).
+///
+/// # Safety
+/// `xml` is a NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn df_clouds_colormap_new(xml: *const c_char) -> *mut Colormap {
+    match arg(xml).map(ch::parse_colormap) {
+        Some(m) if m.len() > 100 => Box::into_raw(Box::new(Colormap(m))),
+        _ => std::ptr::null_mut(),
+    }
+}
+
+/// # Safety
+/// `c` is NULL or came from df_clouds_colormap_new, freed once.
+#[no_mangle]
+pub unsafe extern "C" fn df_clouds_colormap_free(c: *mut Colormap) {
+    if !c.is_null() {
+        drop(Box::from_raw(c));
+    }
+}
+
+/// The satellites' frames at `t` that downloaded (each RGBA, map size, with its subsatellite
+/// longitude) as the stored gray map; empty for none.
+///
+/// # Safety
+/// `cmap` is live; `lons` and `frames` hold `count` items, each frame map-size RGBA.
+#[no_mangle]
+pub unsafe extern "C" fn df_clouds_gibs_map(cmap: *const Colormap, t: f64, count: usize, lons: *const f64,
+                                            frames: *const *const u8) -> DFBuffer {
+    if cmap.is_null() || count == 0 || lons.is_null() || frames.is_null() {
+        return buffer(None);
+    }
+    let size = ch::MAP_WIDTH * ch::MAP_HEIGHT * 4;
+    let lons = std::slice::from_raw_parts(lons, count);
+    let ptrs = std::slice::from_raw_parts(frames, count);
+    let list: Vec<(f64, &[u8])> = lons.iter().zip(ptrs).map(|(&l, &p)| (l, std::slice::from_raw_parts(p, size))).collect();
+    buffer(ch::gibs_cover(&list, &(*cmap).0, t).map(ch::finish_map))
+}
+
+/// The motion from gray map `a` to `b` (both map size), as the stored flow: float32 pairs,
+/// little-endian, flow size.
+///
+/// # Safety
+/// `a` and `b` each hold a map's bytes.
+#[no_mangle]
+pub unsafe extern "C" fn df_clouds_flow(a: *const u8, b: *const u8) -> DFBuffer {
+    if a.is_null() || b.is_null() {
+        return buffer(None);
+    }
+    let n = ch::MAP_WIDTH * ch::MAP_HEIGHT;
+    let flow = ch::optical_flow(std::slice::from_raw_parts(a, n), std::slice::from_raw_parts(b, n));
+    buffer(Some(flow.iter().flat_map(|v| v.to_le_bytes()).collect()))
+}

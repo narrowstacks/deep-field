@@ -49,6 +49,36 @@ char *df_event_hidden_reason(uint64_t id, const char *config_json, const double 
 /// When each event kind starts in the first `minutes`, as JSON [[id, name, [seconds]]] (`--list-events`).
 char *df_events_list(uint64_t seed, double minutes, const char *config_json);
 
+// Live Earth's cloud history (ffi/src/clouds.rs): the Mac downloads and caches; the core decides
+// where from and turns the bytes into the stored maps (gray, 2048x1024) and flows (float32
+// pairs, 512x256).
+
+typedef struct {
+    uint8_t *data;
+    size_t size;
+} DFBuffer;
+
+void df_buffer_free(DFBuffer b);
+
+/// NOAA's OVATION aurora JSON as a 360x181 gray grid (longitude east by latitude 90 down to -90).
+DFBuffer df_aurora_grid(const uint8_t *data, size_t size);
+
+/// 0 GIBS, 1 GridSat, -1 none (too recent), for a moment seen from above `home` (a unit vector).
+int32_t df_clouds_source(double date, double home_x, double home_y, double home_z, double distance, double now);
+char *df_clouds_gridsat_url(double t);
+DFBuffer df_clouds_gridsat_map(const uint8_t *data, size_t size, double t);
+/// JSON [[url, subsatellite longitude]] for the GIBS frames at `t`.
+char *df_clouds_gibs_urls(double t);
+const char *df_clouds_colormap_url(void);   // static; don't free
+
+typedef struct DFColormap DFColormap;
+DFColormap *df_clouds_colormap_new(const char *xml);
+void df_clouds_colormap_free(DFColormap *c);
+/// The frames that downloaded (map-size RGBA each, with their longitudes) as one gray map.
+DFBuffer df_clouds_gibs_map(const DFColormap *cmap, double t, size_t count, const double *lons,
+                            const uint8_t *const *frames);
+DFBuffer df_clouds_flow(const uint8_t *a, const uint8_t *b);
+
 // Bakes and frames (ffi/src/frame.rs): every buffer the CPU hands the GPU, as bytes in the
 // layouts shaders/gpu_layouts.def generates for both languages. Handles are freed by their
 // df_*_free; bytes stay valid until their handle is freed.
