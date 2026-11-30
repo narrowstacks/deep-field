@@ -198,6 +198,7 @@ pub mod mp4 {
 #[cfg(all(test, windows))]
 mod movie_tests {
     use super::*;
+    use crate::config::{SceneKind, WallpaperConfig};
     use windows::core::HSTRING;
     use windows::Win32::Media::MediaFoundation::*;
 
