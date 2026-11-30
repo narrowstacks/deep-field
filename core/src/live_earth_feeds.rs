@@ -69,6 +69,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn feed_sources_and_files() {
+        assert_eq!(Feed::from_index(0), Some(Feed::Clouds));
+        assert_eq!(Feed::from_index(1), Some(Feed::Aurora));
+        assert_eq!(Feed::from_index(2), None);
+        assert_eq!(Feed::from_index(-1), None);
+        assert_eq!(Feed::Clouds.url(), "https://clouds.matteason.co.uk/images/2048x1024/clouds.jpg");
+        assert_eq!(Feed::Aurora.url(), "https://services.swpc.noaa.gov/json/ovation_aurora_latest.json");
+        assert_eq!((Feed::Clouds.file_name(), Feed::Clouds.fallback_name()), ("clouds.jpg", "clouds-fallback.jpg"));
+        assert_eq!((Feed::Aurora.file_name(), Feed::Aurora.fallback_name()), ("aurora.png", "aurora-fallback.png"));
+        assert_eq!(Feed::Clouds.refresh_seconds(), 3 * 3600);
+        assert_eq!(Feed::Aurora.refresh_seconds(), 20 * 60);
+    }
+
+    #[test]
     fn ovation_json_to_grid() {
         let mut coords = Vec::new();
         for lon in 0..360 {

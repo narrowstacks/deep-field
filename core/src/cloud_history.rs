@@ -442,6 +442,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cached_file_names() {
+        assert_eq!(file_name(Source::Gibs, 1_790_000_400.0, true), "gibs/1790000400.png");
+        assert_eq!(file_name(Source::Gridsat, 1_789_999_200.7, false), "gridsat/1789999200.flow");
+    }
+
+    #[test]
     fn colormap_entries() {
         let xml = r#"<ColorMapEntry rgb="10,20,30" transparent="false" sourceValue="[0,1)" value="[-90.5,-89.5)" label="x"/>
 <ColorMapEntry rgb="1,2,3" transparent="false" value="(-INF,-110)" label="y"/>"#;

@@ -85,7 +85,8 @@ enum EarthMaps {
 
     private static var sky: SkyTextures?
     private static var triedSky = false
-    static let starMapWidth = 4096
+    /// The core makes the star map, so its size comes from there too.
+    static let starMapWidth = Int(df_star_map_width())
 
     static func skyTextures(_ device: MTLDevice, _ queue: MTLCommandQueue) -> SkyTextures? {
         lock.lock()

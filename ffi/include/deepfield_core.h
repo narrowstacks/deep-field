@@ -64,8 +64,9 @@ void df_buffer_free(DFBuffer b);
 /// "refresh_seconds"}; NULL for another index.
 char *df_live_earth_feed(int32_t feed);
 
-/// The star catalog (stars.bin) as the RGBA star map, 4096x2048.
+/// The star catalog (stars.bin) as the RGBA star map, df_star_map_width() wide and half as tall.
 DFBuffer df_star_map(const uint8_t *data, size_t size);
+size_t df_star_map_width(void);
 
 /// NOAA's OVATION aurora JSON as a 360x181 gray grid (longitude east by latitude 90 down to -90).
 DFBuffer df_aurora_grid(const uint8_t *data, size_t size);

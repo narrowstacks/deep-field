@@ -50,6 +50,12 @@ pub extern "C" fn df_live_earth_feed(feed: i32) -> *mut c_char {
     }))
 }
 
+/// The star map's width; it's half as tall.
+#[no_mangle]
+pub extern "C" fn df_star_map_width() -> usize {
+    deepfield_core::star_map::STAR_MAP_WIDTH
+}
+
 /// The star catalog (Resources/Earth/stars.bin) as the RGBA star map, 4096x2048; empty if it's
 /// too short to hold a star.
 ///
@@ -183,4 +189,41 @@ pub unsafe extern "C" fn df_clouds_flow(a: *const u8, b: *const u8) -> DFBuffer 
     let n = ch::MAP_WIDTH * ch::MAP_HEIGHT;
     let flow = ch::optical_flow(std::slice::from_raw_parts(a, n), std::slice::from_raw_parts(b, n));
     buffer(Some(flow.iter().flat_map(|v| v.to_le_bytes()).collect()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn feeds_as_json() {
+        let read = |i: i32| unsafe {
+            let p = df_live_earth_feed(i);
+            assert!(!p.is_null());
+            let v: serde_json::Value = serde_json::from_str(std::ffi::CStr::from_ptr(p).to_str().unwrap()).unwrap();
+            crate::df_string_free(p);
+            v
+        };
+        let clouds = read(0);
+        assert_eq!(clouds["url"], "https://clouds.matteason.co.uk/images/2048x1024/clouds.jpg");
+        assert_eq!(clouds["file_name"], "clouds.jpg");
+        assert_eq!(clouds["fallback_name"], "clouds-fallback.jpg");
+        assert_eq!(clouds["refresh_seconds"], 10800);
+        let aurora = read(1);
+        assert_eq!(aurora["file_name"], "aurora.png");
+        assert_eq!(aurora["refresh_seconds"], 1200);
+        assert!(df_live_earth_feed(2).is_null());
+        assert!(df_live_earth_feed(-1).is_null());
+    }
+
+    #[test]
+    fn star_map_is_the_advertised_size() {
+        let rec: Vec<u8> = [1.0f32, 0.2, 3.0, 0.6].iter().flat_map(|f| f.to_le_bytes()).collect();
+        let b = unsafe { df_star_map(rec.as_ptr(), rec.len()) };
+        let w = df_star_map_width();
+        assert_eq!(b.size, w * (w / 2) * 4);
+        unsafe { df_buffer_free(b) };
+        let none = unsafe { df_star_map(rec.as_ptr(), 15) };
+        assert!(none.data.is_null() && none.size == 0);
+    }
 }
