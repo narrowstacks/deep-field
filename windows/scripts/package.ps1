@@ -1,4 +1,4 @@
-# Builds the Windows installer: windows\dist\DeepField-Setup.exe.
+# Builds the Windows installer: windows\dist\DeepField-<version>-Windows-x64.exe.
 #
 #   pwsh windows\scripts\package.ps1                  # build, stage, sign (if set up), installer
 #   pwsh windows\scripts\package.ps1 -SkipBuild       # reuse the last dist builds
@@ -55,16 +55,14 @@ function Find-SdkBin([string[]]$names) {
     throw "No Windows SDK under $root has $($names -join ' and ') (install the Windows SDK)"
 }
 
+# Inno Setup 7: the installer's dark style and background image need it, so an older one on the
+# PATH is passed over.
 function Find-Iscc {
-    $found = Get-Command iscc -ErrorAction SilentlyContinue
-    if ($found) { return $found.Source }
     foreach ($base in $env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:LOCALAPPDATA\Programs") {
-        foreach ($v in 7, 6) {
-            $p = Join-Path $base "Inno Setup $v\ISCC.exe"
-            if (Test-Path $p) { return $p }
-        }
+        $p = Join-Path $base 'Inno Setup 7\ISCC.exe'
+        if (Test-Path $p) { return $p }
     }
-    throw 'Inno Setup not found (winget install JRSoftware.InnoSetup)'
+    throw 'Inno Setup 7 not found (winget install JRSoftware.InnoSetup)'
 }
 
 # A multi-size .ico with PNG entries (Windows Vista on reads them), for the setup, the Start menu
@@ -99,6 +97,30 @@ function New-Icon([string]$png, [string]$out) {
     }
     foreach ($b in $blobs) { $w.Write($b) }
     $w.Dispose()
+}
+
+# The installer's artwork in windows\dist\stage\Art: the Black Hole scene as the wizard's
+# background, and the app icon for its corner, each rendered at every size Inno Setup picks
+# between by DPI (its image areas at 100% to 250%), so the dither pixels are never resampled.
+function New-InstallerArt([string]$cli, [string]$png, [string]$out) {
+    New-Item -ItemType Directory -Force $out | Out-Null
+    foreach ($size in '596x432', '796x576', '994x720', '1193x864', '1272x922', '1471x1066', '1630x1148') {
+        # a calm moment with no sky events, so every size shows the same frame
+        Invoke-Checked $cli @('--snapshot', (Join-Path $out "back-$size.png"), '--defaults', '--scene', 'blackHole',
+                              '--size', $size, '--time', '300', '--no-events')
+    }
+    Add-Type -AssemblyName System.Drawing
+    $src = [System.Drawing.Image]::FromFile($png)
+    foreach ($s in 58, 77, 97, 116, 124, 143, 159) {
+        $bmp = New-Object System.Drawing.Bitmap $s, $s
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+        $g.DrawImage($src, 0, 0, $s, $s)
+        $bmp.Save((Join-Path $out "icon-$s.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        $g.Dispose(); $bmp.Dispose()
+    }
+    $src.Dispose()
 }
 
 function Get-WinSparkle {
@@ -174,6 +196,9 @@ New-Icon "$repo\Design\Icons\AppIcon.png" (Join-Path $stage 'DeepField.ico')
 $reported = & (Join-Path $stage 'deepfield.exe') version
 if ($reported -ne $Version) { throw "deepfield.exe says $reported, but this is $Version (rebuild without -SkipBuild)" }
 
+Step 'Rendering the installer artwork'
+New-InstallerArt (Join-Path $stage 'deepfield.exe') "$repo\Design\Icons\AppIcon.png" (Join-Path $stage 'Art')
+
 Invoke-Sign @((Join-Path $stage 'deepfield.exe'), (Join-Path $stage 'deepfield-wallpaper.exe'), (Join-Path $stage 'deepfield-settings.exe'))
 
 # MARK: installer
@@ -181,6 +206,6 @@ Invoke-Sign @((Join-Path $stage 'deepfield.exe'), (Join-Path $stage 'deepfield-w
 Step 'Building the installer'
 $iscc = Find-Iscc
 Invoke-Checked $iscc @('/Q', "/DVersion=$Version", "/DStage=$stage", "/DOutput=$dist", (Join-Path $windows 'installer\DeepField.iss'))
-$setup = Join-Path $dist 'DeepField-Setup.exe'
+$setup = Join-Path $dist "DeepField-$Version-Windows-x64.exe"
 Invoke-Sign @($setup)
 Step "Wrote $setup ($([math]::Round((Get-Item $setup).Length / 1MB, 1)) MB)"

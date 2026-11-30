@@ -7,13 +7,14 @@
 # Env: SPARKLE_ED_PRIVATE_KEY, MARKETING_VERSION, SIGN_UPDATE (optional path).
 set -euo pipefail
 cd "${0:a:h}/../.."
-SETUP=build/release-windows/DeepField-Setup.exe
 VERSION="${MARKETING_VERSION:-$(tr -d '[:space:]' < VERSION)}"
+SETUP_NAME="DeepField-$VERSION-Windows-x64.exe"
+SETUP="build/release-windows/$SETUP_NAME"
 SIGN="${SIGN_UPDATE:-.build/artifacts/sparkle/Sparkle/bin/sign_update}"
 : "${SPARKLE_ED_PRIVATE_KEY:?set SPARKLE_ED_PRIVATE_KEY}"
 [[ -f "$SETUP" ]] || { echo "error: $SETUP is missing" >&2; exit 1; }
 ATTRS=$(print -rn -- "$SPARKLE_ED_PRIVATE_KEY" | "$SIGN" --ed-key-file - "$SETUP")
-URL="https://github.com/narrowstacks/deep-field/releases/download/v$VERSION/DeepField-Setup.exe"
+URL="https://github.com/narrowstacks/deep-field/releases/download/v$VERSION/$SETUP_NAME"
 NOTES=$(scripts/release/notes.sh "$VERSION" | scripts/release/plain-notes.sh | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')
 # the Windows app compares its own version (VERSION) with sparkle:version
 cat > build/release-windows/appcast-windows.xml <<XML

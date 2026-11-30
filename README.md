@@ -29,8 +29,8 @@ guide again.
 
 ### Windows
 
-An early Windows 10 and 11 version is in the same release: download **DeepField-Setup.exe** and
-run it. It installs for your account alone, without an administrator prompt, and updates itself.
+An early Windows 10 and 11 version is in the same release: download
+**DeepField-*version*-Windows-x64.exe** and run it. It installs for your account alone, without an administrator prompt, and updates itself.
 The installer isn't signed yet, so Windows SmartScreen may warn that it's from an unknown
 publisher; choose **More info**, then **Run anyway**. Every scene runs, on every monitor, with
 the Customize window, presets, the schedule and the `deepfield` command line, from the tray icon

@@ -24,7 +24,7 @@ connection or DNS filter means no fix. How the last request went is in `location
 
 ## Install
 
-Each release has `DeepField-Setup.exe`, which installs for your account alone (no administrator
+Each release has `DeepField-<version>-Windows-x64.exe`, which installs for your account alone (no administrator
 prompt) into `%LOCALAPPDATA%\Programs\Deep Field`, adds a Start menu entry, and can start Deep
 Field when you sign in and put `deepfield` on your PATH. Installed copies update themselves with
 [WinSparkle](https://winsparkle.org): it checks once a day (it asks first), and the tray menu has
@@ -227,9 +227,13 @@ current one first: all of them are ready in about two seconds.
 `pwsh windows\scripts\package.ps1` builds the three programs with the dist profile and stages
 them in `windows\dist\stage` with the DXC DLLs (from the newest Windows SDK that has both),
 WinSparkle (a pinned version, checked against its SHA-256), the Earth maps, the license and an
-icon made from `Design\Icons\AppIcon.png`. It then builds `windows\dist\DeepField-Setup.exe` with
-[Inno Setup](https://jrsoftware.org/isinfo.php) from `installer\DeepField.iss`. It needs Inno
-Setup 6 or 7 (`winget install JRSoftware.InnoSetup`).
+icon made from `Design\Icons\AppIcon.png`. It renders the installer's artwork with the staged
+`deepfield.exe`: the Black Hole scene behind every page, at each size Inno Setup picks between by
+DPI so the dither pixels stay sharp, and the app icon for its corner. It then builds
+`windows\dist\DeepField-<version>-Windows-x64.exe` with
+[Inno Setup](https://jrsoftware.org/isinfo.php) from `installer\DeepField.iss`, in its dark style
+with the scene dimmed into navy so the white text reads over it. It needs Inno Setup 7
+(`winget install JRSoftware.InnoSetup`).
 
 Signing: with `WINDOWS_SIGN_PFX_B64` and `WINDOWS_SIGN_PFX_PASSWORD` (a code signing
 certificate) or the `AZURE_SIGNING_*` and `AZURE_*` variables (Azure Artifact Signing; the top of
@@ -239,7 +243,7 @@ Without them it warns and leaves them unsigned, and SmartScreen warns whoever ru
 The Release workflow builds the installer on a GitHub-hosted Windows runner alongside the Mac
 build, with those secrets when they're set. A job on the Mac runner then signs it for WinSparkle
 with the same EdDSA key and `sign_update` as the Mac's appcast
-(`scripts/release/appcast-windows.sh`), and adds `DeepField-Setup.exe` and
+(`scripts/release/appcast-windows.sh`), and adds the installer and
 `appcast-windows.xml` to the release. The app reads
 `releases/latest/download/appcast-windows.xml` and checks the signature with the Mac's public
 key (`src/updater.rs`). WinSparkle asks the wallpaper to quit, then runs the setup silently,

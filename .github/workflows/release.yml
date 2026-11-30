@@ -163,10 +163,16 @@ jobs:
             windows
             windows/settings
 
-      - name: Inno Setup
+      # Inno Setup 7, for the installer's dark style and background image; the runner image may
+      # only have 6, so the current release comes from its makers' site
+      - name: Inno Setup 7
         run: |
-          $have = @("$env:ProgramFiles\Inno Setup 7", "${env:ProgramFiles(x86)}\Inno Setup 6") | Where-Object { Test-Path "$_\ISCC.exe" }
-          if (-not $have) { choco install innosetup -y --no-progress }
+          if (-not (Test-Path "$env:ProgramFiles\Inno Setup 7\ISCC.exe")) {
+            $setup = Join-Path $env:RUNNER_TEMP 'is.exe'
+            Invoke-WebRequest 'https://jrsoftware.org/download.php/is.exe' -OutFile $setup
+            Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/ALLUSERS' -Wait
+          }
+          if (-not (Test-Path "$env:ProgramFiles\Inno Setup 7\ISCC.exe")) { throw 'Inno Setup 7 did not install' }
 
       - name: Build, sign and package
         env:
@@ -183,7 +189,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: windows-installer
-          path: windows/dist/DeepField-Setup.exe
+          path: windows/dist/DeepField-*-Windows-x64.exe
           if-no-files-found: error
 
   # Signs the installer for WinSparkle with the same EdDSA key and sign_update as the Mac's
@@ -202,6 +208,11 @@ jobs:
           set-safe-directory: false
           # keeps .build from the release job, where Sparkle's sign_update is
           clean: false
+
+      # the runner keeps its checkout between runs; an older version's installer left here
+      # would be uploaded with this one
+      - name: Clear the last run's Windows files
+        run: rm -rf build/release-windows
 
       - uses: actions/download-artifact@v8
         with:
@@ -230,5 +241,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "$GITHUB_REF_NAME" build/release-windows/DeepField-Setup.exe \
+          gh release upload "$GITHUB_REF_NAME" build/release-windows/DeepField-*-Windows-x64.exe \
             build/release-windows/appcast-windows.xml --clobber

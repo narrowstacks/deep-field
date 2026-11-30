@@ -1,4 +1,4 @@
-; Deep Field for Windows: the installer (Inno Setup 6).
+; Deep Field for Windows: the installer (Inno Setup 7).
 ;
 ; Built by windows\scripts\package.ps1, which stages the files in windows\dist\stage and passes
 ; the version: iscc /DVersion=0.4.11 /DStage=...\stage /DOutput=...\dist DeepField.iss
@@ -38,11 +38,19 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputDir={#Output}
-OutputBaseFilename=DeepField-Setup
+OutputBaseFilename=DeepField-{#Version}-Windows-x64
 SetupIconFile={#Stage}\DeepField.ico
 UninstallDisplayIcon={app}\DeepField.ico
 UninstallDisplayName=Deep Field
-WizardStyle=modern
+; Dark, with the Black Hole scene behind every page (rendered by package.ps1 at each DPI's size).
+; The scene is dimmed into a deep navy so the white text reads over the bright disk; the
+; uninstaller gets the same colors without the picture.
+WizardStyle=modern dark hidebevels includetitlebar
+WizardBackImageFile={#Stage}\Art\back-*.png
+WizardBackImageOpacity=150
+WizardBackColor=#070a16
+WizardImageFile=
+WizardSmallImageFile={#Stage}\Art\icon-*.png
 Compression=lzma2/ultra64
 SolidCompression=yes
 ; the wallpaper is asked to quit first (see PrepareToInstall), so it can put the desktop back;
