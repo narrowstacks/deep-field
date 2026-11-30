@@ -39,7 +39,7 @@ enum CoreCheck {
     }
 
     /// Every scene's color presets: a fresh config wears the first, and each one applied reads
-    /// back as the one worn, on a config that wears none of them.
+    /// back as the one worn, on a config that wears none of them, also after a save and load.
     private static func colorPresets(_ base: WallpaperConfig) -> [String] {
         var failures: [String] = []
         for scene in SceneKind.allCases {
@@ -53,6 +53,11 @@ enum CoreCheck {
                 }
                 let worn = ColorPreset.all(for: scene, in: c).filter(\.matches).map(\.name)
                 if !worn.contains(preset.name) { failures.append("\(scene.rawValue) \(preset.name): applied but reads as \(worn)") }
+                // and still after a save and a relaunch, whose load migrates old saved colors
+                if let saved = try? JSONEncoder().encode(c), let loaded = WallpaperConfig.decode(saved),
+                   !ColorPreset.all(for: scene, in: loaded).contains(where: { $0.name == preset.name && $0.matches }) {
+                    failures.append("\(scene.rawValue) \(preset.name): changes when saved and loaded")
+                }
             }
         }
         return failures
