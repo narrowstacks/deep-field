@@ -767,6 +767,21 @@ mod tests {
         assert!(status(&p, &c, &[], &state, false, 10.0, &cal).starts_with("The scheduled preset was deleted"));
     }
 
+    #[test]
+    fn a_focus_filter_holds_the_status_line() {
+        let cal = FixedOffset(0.0);
+        let focus = "A Focus filter is choosing the wallpaper. The schedule resumes when it ends.";
+        let s = rotating(2, false);
+        let c = WallpaperConfig::default();
+        let state = ScheduleState::default();
+        assert_eq!(status(&s, &c, &[], &state, true, 3601.0, &cal), focus);
+        // but a schedule that's off, or has nothing to show, says so first
+        let off = WallpaperSchedule { enabled: false, ..s.clone() };
+        assert!(status(&off, &c, &[], &state, true, 3601.0, &cal).starts_with("Off."));
+        let empty = WallpaperSchedule { entries: vec![], ..s };
+        assert_eq!(status(&empty, &c, &[], &state, true, 3601.0, &cal), "Nothing to show yet.");
+    }
+
     impl ScheduleEntry {
         fn target_scene(&self) -> SceneKind {
             match self.target {

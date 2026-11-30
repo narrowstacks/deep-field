@@ -50,7 +50,7 @@ fn schedule(json: *const c_char) -> Option<WallpaperSchedule> {
 
 /// The Schedule section's line at `now`. `presets` is a JSON array of presets; `last_slot` the
 /// key of the slot last switched to and `last_look` (a config) the look that switch left, either
-/// NULL for none. NULL if anything given doesn't parse.
+/// NULL for none. A preset that doesn't parse is left out; NULL if anything else doesn't.
 ///
 /// # Safety
 /// The strings are NULL (`last_slot`, `last_look` only) or NUL-terminated; `cal`'s callbacks work
@@ -61,9 +61,8 @@ pub unsafe extern "C" fn df_schedule_status(schedule_json: *const c_char, config
                                             now: f64, cal: DFCalendar) -> *mut c_char {
     let (Some(s), Some(c)) = (schedule(schedule_json), live_config(config)) else { return std::ptr::null_mut() };
     let Some(Value::Array(list)) = arg(presets).and_then(|p| serde_json::from_str(p).ok()) else { return std::ptr::null_mut() };
-    let Some(presets) = list.into_iter().map(preset_value).collect::<Option<Vec<UserPreset>>>() else {
-        return std::ptr::null_mut();
-    };
+    // a preset that doesn't read is left out (it shows as deleted) rather than losing the whole line
+    let presets: Vec<UserPreset> = list.into_iter().filter_map(preset_value).collect();
     let last_slot = arg(last_slot).map(str::to_string);
     let last_look = if last_look.is_null() {
         None
@@ -115,4 +114,78 @@ pub unsafe extern "C" fn df_civil_from_days(days: i64, year: *mut i64, month: *m
     *year = y;
     *month = m;
     *day = d;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::{CStr, CString};
+
+    use deepfield_core::config::{SceneKind, WallpaperConfig};
+    use deepfield_core::schedule::{FixedOffset, ScheduleEntry, ScheduleTarget};
+
+    // A UTC calendar whose times read as their seconds, to see the next switch in the line.
+    extern "C" fn local_day(_: *mut c_void, t: f64) -> i64 {
+        FixedOffset(0.0).local_day(t)
+    }
+    extern "C" fn start(_: *mut c_void, day: i64, minute: i64, out: *mut f64) -> bool {
+        unsafe { *out = FixedOffset(0.0).start(day, minute).unwrap() };
+        true
+    }
+    extern "C" fn describe(_: *mut c_void, t: f64, _: f64, buf: *mut c_char, len: usize) -> usize {
+        let s = format!("{t}");
+        let n = s.len().min(len);
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), buf.cast(), n) };
+        n
+    }
+    const CAL: DFCalendar = DFCalendar { ctx: std::ptr::null_mut(), local_day, start, describe };
+
+    fn line(schedule: &str, config: &str, presets: &str, last_slot: Option<&str>, last_look: Option<&str>,
+            focus: bool) -> Option<String> {
+        let c = |s: &str| CString::new(s).unwrap();
+        let (s, cf, p) = (c(schedule), c(config), c(presets));
+        let (slot, look) = (last_slot.map(c), last_look.map(c));
+        let ptr = |o: &Option<CString>| o.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
+        let out = unsafe { df_schedule_status(s.as_ptr(), cf.as_ptr(), p.as_ptr(), ptr(&slot), ptr(&look), focus, 30.0, CAL) };
+        if out.is_null() {
+            return None;
+        }
+        let text = unsafe { CStr::from_ptr(out) }.to_string_lossy().into_owned();
+        unsafe { crate::df_string_free(out) };
+        Some(text)
+    }
+
+    #[test]
+    fn status_line_through_the_c_interface() {
+        let mut s = WallpaperSchedule { enabled: true, interval_minutes: 1.0, anchor: 0.0, ..Default::default() };
+        s.entries = vec![
+            ScheduleEntry::new(ScheduleTarget::Scene { kind: SceneKind::Comet }),
+            ScheduleEntry::new(ScheduleTarget::Preset { id: "p".into() }),
+        ];
+        let schedule = serde_json::to_string(&s).unwrap();
+        let config = serde_json::to_string(&WallpaperConfig::default()).unwrap();
+        assert_eq!(line(&schedule, &config, "[]", None, None, false).as_deref(), Some("Now: Comet. Next switch 60."));
+        assert_eq!(line(&schedule, &config, "[]", None, None, true).as_deref(),
+                   Some("A Focus filter is choosing the wallpaper. The schedule resumes when it ends."));
+
+        // a change by hand since the last switch, against the look it left
+        let key = s.slot(30.0, &FixedOffset(0.0)).unwrap().key;
+        let mut changed = WallpaperConfig::default();
+        changed.set_scene(SceneKind::Galaxy);
+        let changed = serde_json::to_string(&changed).unwrap();
+        assert!(line(&schedule, &changed, "[]", Some(&key), Some(&config), false).unwrap().starts_with("Changed by hand"));
+        assert!(line(&schedule, &changed, "[]", Some("another"), Some(&config), false).unwrap().starts_with("Now: Comet."));
+
+        // a preset that doesn't read is left out, and the others still count
+        let good = format!(r#"{{"id": "p", "name": "Dusk", "config": {config}}}"#);
+        let presets = format!(r#"[{{"id": "bad", "name": "Broken", "config": {{"scene": "noSuchScene"}}}}, 7, {good}]"#);
+        s.anchor = -60.0;
+        let second = serde_json::to_string(&s).unwrap();
+        assert_eq!(line(&second, &config, &presets, None, None, false).as_deref(), Some("Now: Dusk. Next switch 60."));
+
+        // what the app itself passes wrong is refused
+        assert_eq!(line("{", &config, "[]", None, None, false), None);
+        assert_eq!(line(&schedule, &config, "{}", None, None, false), None);
+        assert_eq!(line(&schedule, &config, "[]", Some(&key), Some("{"), false), None);
+    }
 }

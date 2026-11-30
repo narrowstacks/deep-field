@@ -27,9 +27,15 @@ extension WallpaperSchedule {
 
 extension ScheduleStatus {
     func coreText(at now: Date, calendar: Calendar) -> String {
-        func json<T: Encodable>(_ v: T) -> String? { (try? JSONEncoder().encode(v)).flatMap { String(data: $0, encoding: .utf8) } }
-        guard let s = json(schedule), let c = json(config), let p = json(presets) else { return "" }
-        let look = lastLook.flatMap(json)
+        // all Codable with no failing values, so the core always reads them; a refusal is a bug
+        func json<T: Encodable>(_ v: T) -> String {
+            guard let text = (try? JSONEncoder().encode(v)).flatMap({ String(data: $0, encoding: .utf8) }) else {
+                fatalError("\(T.self) couldn't be encoded for the core")
+            }
+            return text
+        }
+        let s = json(schedule), c = json(config), p = json(presets)
+        let look = lastLook.map(json)
         let out = CalendarBox.with(calendar) { cal in
             s.withCString { s in c.withCString { c in p.withCString { p in
                 withOptionalCString(lastSlot) { slot in withOptionalCString(look) { look in
@@ -37,7 +43,7 @@ extension ScheduleStatus {
                 } }
             } } }
         }
-        guard let out else { return "" }
+        guard let out else { fatalError("the core couldn't read the schedule, config or last look for the status line") }
         defer { df_string_free(out) }
         return String(cString: out)
     }

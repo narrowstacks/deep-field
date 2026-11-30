@@ -2,6 +2,7 @@
 //! a look depends on (for telling two looks apart), and those a scene's still can't show.
 
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
 
@@ -69,12 +70,22 @@ fn json(c: &WallpaperConfig) -> Map<String, Value> {
     }
 }
 
+/// The config as a map without the text step, for reading back into a config, where a widened
+/// 32-bit color narrows to the same value.
+fn value(c: &WallpaperConfig) -> Map<String, Value> {
+    match serde_json::to_value(c) {
+        Ok(Value::Object(m)) => m,
+        _ => Map::new(),
+    }
+}
+
 /// `c` with `kind`'s own settings put back to their defaults; the sky, image, system settings
 /// and the other scenes stay as they are.
 pub fn resetting_scene(c: &WallpaperConfig, kind: SceneKind) -> WallpaperConfig {
-    let mut dict = json(c);
-    let defaults = json(&WallpaperConfig::default());
-    for (k, v) in &defaults {
+    static DEFAULTS: OnceLock<Map<String, Value>> = OnceLock::new();
+    let defaults = DEFAULTS.get_or_init(|| value(&WallpaperConfig::default()));
+    let mut dict = value(c);
+    for (k, v) in defaults {
         // `tilt` is the active scene's; another scene's is parked
         if owns(kind, k) && (k != "tilt" || kind == c.scene) {
             dict.insert(k.clone(), v.clone());
@@ -251,5 +262,18 @@ mod tests {
         // the active scene's
         let r = resetting_scene(&c, SceneKind::BlackHole);
         assert_eq!((r.tilt, r.scene_tilt.get("comet")), (DEFAULT_TILT, Some(&20.0)));
+    }
+
+    #[test]
+    fn reset_keeps_other_32_bit_colors_exactly() {
+        let mut v = serde_json::to_value(WallpaperConfig::default()).unwrap();
+        v["palette"]["galaxyCore"] = serde_json::json!({ "r": 0.334, "g": 0.1, "b": 0.7000001 });
+        v["palette"]["receding"] = serde_json::json!({ "r": 0.123456789, "g": 0.9, "b": 0.3 });
+        let c: WallpaperConfig = serde_json::from_value(v).unwrap();
+        let r = resetting_scene(&c, SceneKind::BlackHole);
+        assert_eq!(json(&r)["palette"]["galaxyCore"], json(&c)["palette"]["galaxyCore"]);
+        assert_eq!(r.palette.galaxy_core, c.palette.galaxy_core);
+        assert_eq!(r.palette.receding, WallpaperConfig::default().palette.receding);
+        assert!(!is_customized(&r, SceneKind::BlackHole) && is_customized(&r, SceneKind::Galaxy));
     }
 }
