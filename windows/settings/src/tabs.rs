@@ -543,11 +543,12 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
                     .small()
                     .disabled(updating || !running)
                     .tooltip("Ask Windows for this PC's location again")
+                    .accessibility_label("Update location")
                     .on_click(|_, _, _| {
                         let _ = std::fs::write(deepfield::location::request_path(), "");
                     });
                 let control = div().flex().items_center().gap(px(12.0))
-                    .child(div().text_color(theme::secondary()).child(coords))
+                    .child(div().text_color(theme::secondary()).child(crate::controls::readable(coords)))
                     .child(update);
                 place.push(row("Location", None, control));
             } else {
