@@ -70,9 +70,10 @@ pub fn color_from_hex(s: &str) -> Option<Value> {
     if h.len() != 6 {
         return None;
     }
-    // Swift's UInt32(_:radix:) takes a sign, and reads "-00000" as 0
+    // Swift's UInt32(_:radix:) takes one sign, and reads "-00000" as 0
     let v = match h.strip_prefix('-') {
-        Some(rest) => u32::from_str_radix(rest, 16).ok().filter(|v| *v == 0)?,
+        Some(rest) if !rest.starts_with('+') => u32::from_str_radix(rest, 16).ok().filter(|v| *v == 0)?,
+        Some(_) => return None,
         None => u32::from_str_radix(&h, 16).ok()?,
     };
     let c = |shift: u32| (((v >> shift) & 0xff) as f64 / 255.0 * 1000.0).round() / 1000.0;
@@ -470,9 +471,10 @@ pub fn assignments(args: &[String]) -> Result<Vec<Assignment>, String> {
         .collect()
 }
 
-/// A JSON value as an assignment, the way `reset` and `--config` give one.
+/// A JSON value as an assignment, the way `reset` and `--config` give one. Colors go as JSON too:
+/// as hex they'd round to 1/255 and a reset color wouldn't come back exactly.
 pub fn assignment_of(key: &str, v: &Value) -> Assignment {
-    Assignment { key: key.to_string(), raw: if is_color(v) { display(v) } else { json(v, false) } }
+    Assignment { key: key.to_string(), raw: json(v, false) }
 }
 
 /// The raw text as the JSON type the key already holds.
@@ -640,6 +642,13 @@ pub fn scene_named(name: &str, listed_only: bool, current: Option<SceneKind>) ->
     ))
 }
 
+/// Names compared ignoring case as Swift's `caseInsensitiveCompare` does, with full case folding
+/// ("STRASSE" is "straße"). Unlike Swift it doesn't treat composed and decomposed accents as equal.
+fn same_name(a: &str, b: &str) -> bool {
+    let fold = |s: &str| s.to_uppercase().to_lowercase();
+    fold(a) == fold(b)
+}
+
 /// Applies a preset by name: a `.deepfield` file (`path` is `name` resolved the way the platform
 /// resolves paths), else one of the user's `saved` presets, a palette preset, or one of the
 /// scene's color presets.
@@ -655,15 +664,15 @@ pub fn apply_preset(name: &str, path: &Path, saved: &[UserPreset], c: &mut Wallp
         *c = preset.ok_or(format!("{} isn't a Deep Field preset", path.display()))?.applied(c);
         return Ok(());
     }
-    if let Some(p) = saved.iter().find(|p| p.name.to_lowercase() == lower) {
+    if let Some(p) = saved.iter().find(|p| same_name(&p.name, name)) {
         *c = p.applied(c);
         return Ok(());
     }
-    if let Some((_, p)) = crate::palette::PaletteConfig::presets().into_iter().find(|(n, _)| n.to_lowercase() == lower) {
+    if let Some((_, p)) = crate::palette::PaletteConfig::presets().into_iter().find(|(n, _)| same_name(n, name)) {
         c.palette = p;
         return Ok(());
     }
-    if let Some(p) = crate::color_presets::color_presets(c.scene).into_iter().find(|p| p.name.to_lowercase() == lower) {
+    if let Some(p) = crate::color_presets::color_presets(c.scene).into_iter().find(|p| same_name(&p.name, name)) {
         p.apply(c);
         return Ok(());
     }
@@ -760,6 +769,84 @@ mod tests {
         for key in IMAGE_KEYS {
             assert!(paths.contains(&key.to_string()), "{key}");
         }
+    }
+
+    #[test]
+    fn hex_colors_in_every_form() {
+        let hex_of = |s: &str| color_from_hex(s).map(|v| hex(&v));
+        assert_eq!(hex_of("#abc").as_deref(), Some("#aabbcc"));
+        assert_eq!(hex_of("abc").as_deref(), Some("#aabbcc"));
+        assert_eq!(hex_of("#FF8A3D").as_deref(), Some("#ff8a3d"));
+        assert_eq!(hex_of("#+fffff").as_deref(), Some("#0fffff"));
+        assert_eq!(hex_of("#-00000").as_deref(), Some("#000000"));
+        for bad in ["#-00001", "#-+0000", "#+-0000", "#--0000", "#ggg", "#12345", "#1234567", "", "#"] {
+            assert_eq!(hex_of(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn suggestions_by_part_then_by_spelling() {
+        let paths = all_paths(&WallpaperConfig::default());
+        assert_eq!(suggestions("bloomz", &paths), ["bloom"]);
+        assert!(suggestions("BLOOM", &paths).contains(&"bloom".to_string()));
+        assert!(suggestions("palete.core", &paths).contains(&"palette.core".to_string()));
+        assert!(suggestions("xyzzyq", &paths).is_empty());
+        assert!(suggestions("", &paths).iter().all(|p| p.chars().count() <= 3));
+        assert_eq!(edit_distance("kitten", "sitting"), 3);
+        assert_eq!(edit_distance("", "abc"), 3);
+        assert_eq!(did_you_mean(&[]), "");
+    }
+
+    #[test]
+    fn get_takes_paths_the_way_the_mac_did() {
+        let c = WallpaperConfig::default();
+        let whole = get(&c, &["".into()]).unwrap();
+        assert_eq!(whole[0].1, Value::Object(object(&c)));
+        assert_eq!(get(&c, &[".bloom".into()]).unwrap()[0].1, get(&c, &["bloom".into()]).unwrap()[0].1);
+        assert!(get(&c, &["bloomz".into()]).unwrap_err().contains("did you mean bloom"));
+        assert!(set(&c, &["..=1"]).unwrap_err().starts_with("unknown setting"));
+        assert!(set(&c, &["bloom.=0.5"]).is_ok());
+    }
+
+    #[test]
+    fn reset_and_saved_format_values() {
+        let c = set(&WallpaperConfig::default(), &["bloom=0.9", "palette.core=#123456"]).unwrap().0;
+        let back = reset(&["bloom".into(), "palette.core".into()], &c).unwrap();
+        assert_eq!(back, WallpaperConfig::default());
+        assert!(reset(&["nosuch".into()], &c).unwrap_err().contains("unknown setting"));
+        let values = serde_json::json!({ "bloom": 0.5, "palette.core": { "r": 1, "g": 0, "b": 0 } });
+        let (n, w) = apply_values(values.as_object().unwrap(), &WallpaperConfig::default(), false).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(n.bloom, 0.5);
+        assert_eq!(display(value_at(&["palette", "core"], &object(&n)).unwrap()), "#ff0000");
+    }
+
+    #[test]
+    fn presets_by_file_or_name() {
+        let dir = std::env::temp_dir().join(format!("deepfield-keys-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Synthwave")).unwrap();
+        let mut look = WallpaperConfig::default();
+        look.bloom = 0.77;
+        let file = UserPreset::new("File", look.clone()).file_data(false);
+        std::fs::write(dir.join("look.DEEPFIELD"), &file).unwrap();
+        let apply = |name: &str, saved: &[UserPreset]| {
+            let mut c = WallpaperConfig::default();
+            apply_preset(name, &dir.join(name), saved, &mut c).map(|_| c)
+        };
+        // a file, whatever the extension's case
+        assert_eq!(apply("look.DEEPFIELD", &[]).unwrap().bloom, 0.77);
+        assert!(apply("gone.Json", &[]).unwrap_err().starts_with("can't read"));
+        // a folder isn't a preset file, so the name goes on to the palettes
+        let palette = crate::palette::PaletteConfig::presets().into_iter().find(|(n, _)| *n == "Synthwave").unwrap().1;
+        assert_eq!(apply("Synthwave", &[]).unwrap().palette, palette);
+        // saved presets come before palettes, by name ignoring case
+        let mut mine = UserPreset::new("Straße", look.clone());
+        mine.config.bloom = 0.42;
+        assert_eq!(apply("STRASSE", &[mine.clone()]).unwrap().bloom, 0.42);
+        let synth = UserPreset::new("synthwave", mine.config.clone());
+        assert_eq!(apply("Synthwave", &[synth]).unwrap().bloom, 0.42);
+        assert!(apply(" Straße", &[mine]).unwrap_err().contains("no preset called"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

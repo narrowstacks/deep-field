@@ -10,12 +10,8 @@ use deepfield_core::keys;
 use deepfield_core::presets::UserPreset;
 use serde_json::{json, Value};
 
-use crate::presets::preset_value;
+use crate::presets::{live_config, preset_value};
 use crate::{arg, out};
-
-fn live_config(json: *const c_char) -> Option<WallpaperConfig> {
-    serde_json::from_str(unsafe { arg(json) }?).ok()
-}
 
 fn value(json: *const c_char) -> Option<Value> {
     serde_json::from_str(unsafe { arg(json) }?).ok()
@@ -171,4 +167,45 @@ pub unsafe extern "C" fn df_keys_apply_preset(config: *const c_char, name: *cons
         (live_config(config), arg(name), arg(path), value(saved_json).and_then(|v| v.as_array().cloned())) else { return std::ptr::null_mut() };
     let saved: Vec<UserPreset> = saved.into_iter().filter_map(preset_value).collect();
     out(changed(keys::apply_preset(name, Path::new(path), &saved, &mut c).map(|_| (c, vec![]))))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::{CStr, CString};
+
+    use super::*;
+
+    fn call(f: impl FnOnce() -> *mut c_char) -> Option<Value> {
+        let s = f();
+        (!s.is_null()).then(|| {
+            let text = unsafe { CStr::from_ptr(s) }.to_str().unwrap().to_owned();
+            unsafe { crate::df_string_free(s) };
+            serde_json::from_str(&text).unwrap()
+        })
+    }
+
+    #[test]
+    fn failures_come_back_as_an_error_and_bad_input_as_null() {
+        let config = CString::new(serde_json::to_string(&WallpaperConfig::default()).unwrap()).unwrap();
+        let text = |a: &str| CString::new(a).unwrap();
+        let (bloom, bloomz, nosuch, comet) = (text(r#"["bloom=0.5"]"#), text(r#"["bloomz=1"]"#), text("nosuch"), text("Comet"));
+
+        let ok = call(|| unsafe { df_keys_apply(config.as_ptr(), bloom.as_ptr(), true) }).unwrap();
+        assert_eq!(ok["config"]["bloom"], 0.5);
+        assert_eq!(ok["warnings"], json!([]));
+
+        let bad = call(|| unsafe { df_keys_apply(config.as_ptr(), bloomz.as_ptr(), true) }).unwrap();
+        assert!(bad["error"].as_str().unwrap().contains("did you mean bloom"));
+        assert!(bad.get("config").is_none());
+
+        let scene = call(|| unsafe { df_keys_scene_named(nosuch.as_ptr(), true, std::ptr::null()) }).unwrap();
+        assert!(scene["error"].as_str().unwrap().starts_with("no scene called"));
+        let found = call(|| unsafe { df_keys_scene_named(comet.as_ptr(), true, std::ptr::null()) }).unwrap();
+        assert_eq!(found["scene"], "comet");
+
+        // input that isn't the expected JSON is NULL, not an error to print
+        let (junk, empty, object) = (text("not json"), text("[]"), text(r#"{"a":1}"#));
+        assert!(call(|| unsafe { df_keys_apply(junk.as_ptr(), empty.as_ptr(), true) }).is_none());
+        assert!(call(|| unsafe { df_keys_get(config.as_ptr(), object.as_ptr()) }).is_none());
+    }
 }

@@ -27,13 +27,19 @@ enum ConfigKeys {
 
     /// The keys `deepfield keys` lists: every one with `all`, else `c`'s scene's own and the image settings.
     static func names(_ c: WallpaperConfig, all: Bool) -> [String] {
-        call(c) { df_keys_names($0, all) }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String] } ?? []
+        // the config is Codable with no failing values, so the core always reads it (--check-core)
+        guard let list = call(c, { df_keys_names($0, all) }).flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String] }) else {
+            fatalError("the core couldn't read the config")
+        }
+        return list
     }
 
     /// Each key's value as shown and its type, for `deepfield keys`.
     static func rows(_ c: WallpaperConfig, _ keys: [String]) -> [(key: String, value: String, type: String)] {
-        let list = call(c, keys) { df_keys_rows($0, $1) }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: String]] }
-        return (list ?? []).map { ($0["key"] ?? "", $0["value"] ?? "", $0["type"] ?? "") }
+        guard let list = call(c, keys, { df_keys_rows($0, $1) }).flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [[String: String]] }) else {
+            fatalError("the core couldn't read the config")
+        }
+        return list.map { ($0["key"] ?? "", $0["value"] ?? "", $0["type"] ?? "") }
     }
 
     /// A value as `get` shows one: colors as hex, scalars bare, everything else compact JSON.
