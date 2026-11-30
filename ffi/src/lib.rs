@@ -7,6 +7,7 @@ mod clouds;
 mod customization;
 mod events;
 mod frame;
+mod keys;
 mod presets;
 mod schedule;
 mod still;

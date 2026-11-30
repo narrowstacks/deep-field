@@ -215,8 +215,7 @@ fn build_config(a: &ParsedArgs, assignments: &[String], cwd: &Path) -> Result<(W
         let Ok(serde_json::Value::Object(patch)) = serde_json::from_str(&text) else {
             return Err("--config takes a JSON object".into());
         };
-        let list: Vec<keys::Assignment> = patch.iter().map(|(k, v)| keys::assignment_of(k, v)).collect();
-        c = keys::apply(&list, &c, false)?.0;
+        c = keys::apply_values(&patch, &c, false)?.0;
     }
     let (patched, warnings) = keys::apply(&keys::assignments(assignments)?, &c, false)?;
     for w in warnings {

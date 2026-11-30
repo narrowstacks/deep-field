@@ -101,7 +101,7 @@ struct CLIService {
     private func applyChanges(_ assignments: [String], preset: String?, to base: WallpaperConfig) throws -> WallpaperConfig {
         var c = base
         if let preset { try PresetLookup.apply(preset, to: &c, cwd: cwd) }
-        let (new, warnings) = try ConfigKeys.apply(try ConfigKeys.assignments(assignments), to: c)
+        let (new, warnings) = try ConfigKeys.apply(assignments, to: c)
         warnings.forEach { o.warn("note: \($0)") }
         return new
     }
@@ -144,27 +144,14 @@ struct CLIService {
 
     private func get(_ args: [String]) throws {
         let a = try ParsedArgs(args, flags: ["--json", "--raw"])
-        let dict = ConfigKeys.object(store.config)
-        if a.has("--raw") {
-            // everything, per-scene image settings included (for `render`)
-            o.print(ConfigKeys.json(dict, pretty: false))
+        if a.has("--raw") || a.positional.isEmpty {
+            // --raw: everything, per-scene image settings included (for `render`)
+            guard let all = ConfigKeys.settings(store.config, withInternal: a.has("--raw")) else { throw CLIError("the settings couldn't be read") }
+            o.print(ConfigKeys.json(text: all, pretty: !a.has("--raw")))
             return
         }
-        if a.positional.isEmpty {
-            var shown = dict
-            ConfigKeys.internalKeys.forEach { shown[$0] = nil }
-            o.print(ConfigKeys.json(shown, pretty: true))
-            return
-        }
-        let paths = ConfigKeys.allPaths(store.config)
         var values: [String: Any] = [:]
-        for key in a.positional {
-            guard let v = ConfigKeys.value(at: key.split(separator: ".").map(String.init), in: dict) else {
-                let near = ConfigKeys.suggestions(for: key, in: paths)
-                throw CLIError("unknown setting \u{201C}\(key)\u{201D}" + (near.isEmpty ? "" : " (did you mean \(near.joined(separator: ", "))?)"))
-            }
-            values[key] = v
-        }
+        for (key, v) in try ConfigKeys.get(store.config, a.positional) { values[key] = v }
         if a.has("--json") {
             o.print(ConfigKeys.json(a.positional.count == 1 ? values[a.positional[0]]! : values, pretty: true))
         } else if a.positional.count == 1 {
@@ -201,14 +188,7 @@ struct CLIService {
         if a.has("--all") {
             new = UserPreset(name: "", config: WallpaperConfig(), includesPlace: true).applied(over: c)
         } else if !a.positional.isEmpty {
-            let defaults = ConfigKeys.object(WallpaperConfig())
-            let list = try a.positional.map { key -> ConfigKeys.Assignment in
-                guard let v = ConfigKeys.value(at: key.split(separator: ".").map(String.init), in: defaults) else {
-                    throw CLIError("unknown setting \u{201C}\(key)\u{201D}")
-                }
-                return ConfigKeys.Assignment(key: key, raw: ConfigKeys.isColor(v) ? ConfigKeys.display(v) : ConfigKeys.json(v, pretty: false))
-            }
-            new = try ConfigKeys.apply(list, to: c).config
+            new = try ConfigKeys.reset(a.positional, in: c)
         } else {
             let kind = try a.value("--scene").map { try SceneKind.named($0) } ?? c.scene
             new = c.resettingScene(kind)
@@ -219,27 +199,11 @@ struct CLIService {
     private func keys(_ args: [String]) throws {
         let a = try ParsedArgs(args, values: ["--scene"], flags: ["--all", "--names", "--json"])
         var c = store.config
-        let list: [String]
-        if a.has("--all") {
-            list = ConfigKeys.allPaths(c)
-        } else {
-            // switched to, for the tilt and image settings that scene has
-            if let name = a.value("--scene") { c.scene = try SceneKind.named(name, listedOnly: false) }
-            list = WallpaperConfig.sceneKeys(c.scene) + ConfigKeys.imageKeys
-        }
-        let dict = ConfigKeys.object(c)
+        // switched to, for the tilt and image settings that scene has
+        if !a.has("--all"), let name = a.value("--scene") { c.scene = try SceneKind.named(name, listedOnly: false) }
+        let list = ConfigKeys.names(c, all: a.has("--all"))
         if a.has("--names") { list.forEach { o.print($0) }; return }
-        let rows = list.compactMap { key -> (String, String, String)? in
-            guard let v = ConfigKeys.value(at: key.split(separator: ".").map(String.init), in: dict) else { return nil }
-            let kind: String
-            if let choices = ConfigKeys.choices(for: key) { kind = choices.joined(separator: "|") }
-            else if ConfigKeys.isColor(v) { kind = "color" }
-            else if ConfigKeys.isBool(v) { kind = "bool" }
-            else if v is NSNumber { kind = "number" }
-            else if v is String { kind = "text" }
-            else { kind = "json" }
-            return (key, ConfigKeys.display(v), kind)
-        }
+        let rows = ConfigKeys.rows(c, list).map { ($0.key, $0.value, $0.type) }
         if a.has("--json") {
             o.print(ConfigKeys.json(rows.map { ["key": $0.0, "value": $0.1, "type": $0.2] }, pretty: true))
             return

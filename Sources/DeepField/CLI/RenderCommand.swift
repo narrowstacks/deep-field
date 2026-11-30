@@ -134,12 +134,9 @@ enum RenderCommand {
             guard let patch = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
                 throw CLIError("--config takes a JSON object")
             }
-            let list = patch.map { k, v in
-                ConfigKeys.Assignment(key: k, raw: ConfigKeys.isColor(v) ? ConfigKeys.display(v) : ConfigKeys.json(v, pretty: false))
-            }
-            c = try ConfigKeys.apply(list, to: c, listedScenesOnly: false).config
+            c = try ConfigKeys.apply(values: patch, to: c, listedScenesOnly: false).config
         }
-        let (patched, warnings) = try ConfigKeys.apply(try ConfigKeys.assignments(assignments), to: c, listedScenesOnly: false)
+        let (patched, warnings) = try ConfigKeys.apply(assignments, to: c, listedScenesOnly: false)
         warnings.forEach { CLI.stderr("note: \($0)") }
         c = patched
         if a.has("--smooth") {

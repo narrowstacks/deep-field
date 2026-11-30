@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
-use super::keys::{self, Assignment};
+use super::keys;
 use super::ParsedArgs;
 use crate::app_state::AppState;
 use crate::config::{SceneKind, WallpaperConfig};
@@ -189,28 +189,12 @@ impl Service {
     fn get(&self, args: &[String]) -> Result {
         let a = ParsedArgs::new(args, &[], &["--json", "--raw"])?;
         let c = self.config();
-        let dict = keys::object(&c);
-        if a.has("--raw") {
-            // everything, per-scene image settings included
-            println!("{}", keys::json(&Value::Object(dict), false));
+        if a.has("--raw") || a.positional.is_empty() {
+            // --raw: everything, per-scene image settings included
+            println!("{}", keys::json(&Value::Object(keys::settings(&c, a.has("--raw"))), !a.has("--raw")));
             return Ok(());
         }
-        if a.positional.is_empty() {
-            let mut shown = dict;
-            for k in keys::INTERNAL_KEYS {
-                shown.remove(k);
-            }
-            println!("{}", keys::json(&Value::Object(shown), true));
-            return Ok(());
-        }
-        let paths = keys::all_paths(&c);
-        let mut values = Vec::new();
-        for key in &a.positional {
-            let v = keys::value_at(&keys::split(key), &dict).ok_or_else(|| {
-                format!("unknown setting \u{201C}{key}\u{201D}{}", keys::did_you_mean(&keys::suggestions(key, &paths)))
-            })?;
-            values.push((key.clone(), v.clone()));
-        }
+        let values = keys::get(&c, &a.positional)?;
         if a.has("--json") {
             let v = if values.len() == 1 { values[0].1.clone() } else { Value::Object(values.into_iter().collect()) };
             println!("{}", keys::json(&v, true));
@@ -256,12 +240,7 @@ impl Service {
             defaults.includes_place = true;
             defaults.applied(&c)
         } else if !a.positional.is_empty() {
-            let defaults = keys::object(&WallpaperConfig::default());
-            let list = a.positional.iter().map(|key| {
-                keys::value_at(&keys::split(key), &defaults).map(|v| keys::assignment_of(key, v))
-                    .ok_or(format!("unknown setting \u{201C}{key}\u{201D}"))
-            }).collect::<Result<Vec<Assignment>>>()?;
-            keys::apply(&list, &c, true)?.0
+            keys::reset(&a.positional, &c)?
         } else {
             let kind = match a.value("--scene") {
                 Some(s) => keys::scene_named(s, true, None)?,
@@ -275,38 +254,20 @@ impl Service {
     fn keys(&self, args: &[String]) -> Result {
         let a = ParsedArgs::new(args, &["--scene"], &["--all", "--names", "--json"])?;
         let mut c = self.config();
-        let list: Vec<String> = if a.has("--all") {
-            keys::all_paths(&c)
-        } else {
-            // switched to, for the tilt and image settings that scene has
+        // switched to, for the tilt and image settings that scene has
+        if !a.has("--all") {
             if let Some(name) = a.value("--scene") {
                 c.set_scene(keys::scene_named(name, false, None)?);
             }
-            keys::scene_keys(c.scene).into_iter().chain(keys::IMAGE_KEYS.iter().map(|k| k.to_string())).collect()
-        };
+        }
+        let list = keys::listed_keys(&c, a.has("--all"));
         if a.has("--names") {
             for k in list {
                 println!("{k}");
             }
             return Ok(());
         }
-        let dict = keys::object(&c);
-        let rows: Vec<(String, String, String)> = list.into_iter().filter_map(|key| {
-            let v = keys::value_at(&keys::split(&key), &dict)?;
-            let kind = if let Some(choices) = keys::choices(&key) {
-                choices.join("|")
-            } else if keys::is_color(v) {
-                "color".into()
-            } else {
-                match v {
-                    Value::Bool(_) => "bool",
-                    Value::Number(_) => "number",
-                    Value::String(_) => "text",
-                    _ => "json",
-                }.into()
-            };
-            Some((key, keys::display(v), kind))
-        }).collect();
+        let rows: Vec<(String, String, String)> = keys::rows(&c, &list).into_iter().map(|r| (r.key, r.value, r.kind)).collect();
         if a.has("--json") {
             let out: Vec<Value> = rows.iter().map(|(k, v, t)| json!({ "key": k, "value": v, "type": t })).collect();
             println!("{}", keys::json(&Value::Array(out), true));
