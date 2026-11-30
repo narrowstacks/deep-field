@@ -196,8 +196,7 @@ impl SceneKind {
             | ProtoplanetaryDisk | DysonSwarm | RoguePlanet | AuroraOrbit | LiveEarth)
     }
 
-    /// How a scene bends light: 0 not at all, 1 black hole (with a shadow), 2 wormhole
-    /// (Renderer.lensing).
+    /// How a scene bends light: 0 not at all, 1 black hole (with a shadow), 2 wormhole.
     pub fn lensing(self) -> f32 {
         use SceneKind::*;
         match self {

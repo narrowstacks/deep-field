@@ -53,6 +53,16 @@ pub unsafe extern "C" fn df_config_free(c: *mut WallpaperConfig) {
     free(c)
 }
 
+/// Whether a bake for this config traces the orbit shells, so the app can tell when a bake it
+/// holds no longer fits.
+///
+/// # Safety
+/// `c` came from `df_config_new` and is live.
+#[no_mangle]
+pub unsafe extern "C" fn df_config_needs_shells(c: *const WallpaperConfig) -> bool {
+    deepfield_core::scene_params::needs_shells(&*c)
+}
+
 #[no_mangle]
 pub extern "C" fn df_events_new(seed: u64, enabled: bool) -> *mut EventSchedule {
     let mut e = EventSchedule::new(seed);

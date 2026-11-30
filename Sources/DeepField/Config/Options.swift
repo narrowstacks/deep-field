@@ -12,15 +12,6 @@ enum GalaxyType: String, Codable, CaseIterable, Identifiable {
         case .ring: "Ring"
         }
     }
-    var shaderIndex: Float {
-        switch self {
-        case .spiral: 0
-        case .barred: 1
-        case .elliptical: 2
-        case .irregular: 3
-        case .ring: 4
-        }
-    }
 }
 
 enum NebulaType: String, Codable, CaseIterable, Identifiable {
@@ -35,15 +26,6 @@ enum NebulaType: String, Codable, CaseIterable, Identifiable {
         case .dark: "Dark nebula"
         }
     }
-    var shaderIndex: Float {
-        switch self {
-        case .emission: 0
-        case .planetary: 1
-        case .remnant: 2
-        case .pillars: 3
-        case .dark: 4
-        }
-    }
 }
 
 enum RingStyle: String, Codable, CaseIterable, Identifiable {
@@ -55,14 +37,6 @@ enum RingStyle: String, Codable, CaseIterable, Identifiable {
         case .broad: "Broad"
         case .narrow: "Narrow ringlets"
         case .none: "None"
-        }
-    }
-    var shaderIndex: Float {
-        switch self {
-        case .classic: 0
-        case .broad: 1
-        case .narrow: 2
-        case .none: 3
         }
     }
 }
@@ -125,14 +99,6 @@ enum ProtoDiskLook: String, Codable, CaseIterable, Identifiable {
         case .alma: "ALMA glow"
         }
     }
-    /// How much the small grains hide the millimeter glow, scattered light weight, glow weight.
-    var weights: SIMD3<Float> {
-        switch self {
-        case .scattered: SIMD3(1, 1, 0.1)
-        case .blend: SIMD3(0.015, 0.5, 0.8)
-        case .alma: SIMD3(0.02, 0.06, 1.2)
-        }
-    }
 }
 
 /// The eclipse scene: whether the occluder keeps crossing the sun or stays parked on it.
@@ -154,23 +120,6 @@ enum EclipseWorld: String, Codable, CaseIterable, Identifiable {
         case .basalt: "Volcanic basalt"
         }
     }
-    var shaderIndex: Float {
-        switch self {
-        case .rock: 0
-        case .ice: 1
-        case .desert: 2
-        case .basalt: 3
-        }
-    }
-    /// Surface color (shader light) before the ground color tint.
-    var base: SIMD3<Float> {
-        switch self {
-        case .rock: SIMD3(0.62, 0.58, 0.54)
-        case .ice: SIMD3(0.56, 0.66, 0.78)
-        case .desert: SIMD3(0.8, 0.42, 0.22)
-        case .basalt: SIMD3(0.15, 0.14, 0.145)
-        }
-    }
 }
 
 /// The body hanging in the eclipse scene's sky.
@@ -185,35 +134,6 @@ enum EclipseSkyBody: String, Codable, CaseIterable, Identifiable {
         case .iceGiant: "Ice giant"
         case .rockyMoon: "Cratered moon"
         case .none: "None"
-        }
-    }
-    var shaderIndex: Float {
-        switch self {
-        case .tealGiant: 0
-        case .bandedGiant: 1
-        case .ringedGiant: 2
-        case .iceGiant: 3
-        case .rockyMoon: 4
-        case .none: 5
-        }
-    }
-    /// Base color (shader light) before the planet color tint.
-    var base: SIMD3<Float> {
-        switch self {
-        case .tealGiant: SIMD3(0.3, 0.7, 0.85)
-        case .bandedGiant: SIMD3(1.0, 0.8, 0.56)
-        case .ringedGiant: SIMD3(0.95, 0.84, 0.62)
-        case .iceGiant: SIMD3(0.55, 0.8, 0.95)
-        case .rockyMoon, .none: SIMD3(0.62, 0.59, 0.55)
-        }
-    }
-    /// Its size at size 1, relative to the teal giant (the rings reach well past the planet).
-    var scale: Double {
-        switch self {
-        case .ringedGiant: 0.5
-        case .rockyMoon: 0.55
-        case .iceGiant: 0.8
-        default: 1
         }
     }
 }
@@ -257,14 +177,6 @@ enum BlackHoleMergerModel: String, Codable, CaseIterable, Identifiable {
         case .agnDisk: "Stellar, in a quasar's disk"
         case .intermediate: "Intermediate, in a cluster"
         case .supermassive: "Supermassive, with a gas disk"
-        }
-    }
-    var shaderIndex: Float {
-        switch self {
-        case .stellar: 0
-        case .intermediate: 1
-        case .supermassive: 2
-        case .agnDisk: 3
         }
     }
 }

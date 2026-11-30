@@ -73,6 +73,16 @@ pub unsafe extern "C" fn df_sky_at(latitude: f64, longitude: f64, unix_time: f64
     }
 }
 
+/// How a scene bends light (`scene` is a SceneKind raw value): 0 not at all, 1 a black hole's
+/// shadow, 2 a wormhole; 0 for an unknown scene.
+///
+/// # Safety
+/// `scene` is NULL or a NUL-terminated string that lives for the call.
+#[no_mangle]
+pub unsafe extern "C" fn df_scene_lensing(scene: *const c_char) -> f32 {
+    arg(scene).and_then(SceneKind::from_raw).map_or(0.0, SceneKind::lensing)
+}
+
 /// # Safety
 /// `s` is NULL or a string this library returned, freed once.
 #[no_mangle]

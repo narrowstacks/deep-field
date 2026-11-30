@@ -41,38 +41,9 @@ enum StarType: String, Codable, CaseIterable, Identifiable {
         case .neutronStar: 0.14
         }
     }
-    var mass: Double {
-        switch self {
-        case .redDwarf: 0.3
-        case .orangeDwarf: 0.7
-        case .yellow: 1
-        case .white: 1.8
-        case .blueGiant: 8
-        case .redGiant: 1.2
-        case .whiteDwarf: 0.9
-        case .neutronStar: 1.4
-        }
-    }
-    /// Corona size relative to radius; compact stars glow far beyond their tiny disks.
-    var glow: Double {
-        switch self {
-        case .whiteDwarf: 3.0
-        case .neutronStar: 5.0
-        case .blueGiant: 1.4
-        default: 1.0
-        }
-    }
-    /// Sunspot coverage.
-    var activity: Double {
-        switch self {
-        case .redDwarf, .orangeDwarf, .redGiant: 0.8
-        case .yellow: 0.4
-        default: 0.0
-        }
-    }
 
     /// Approximate blackbody color (Tanner Helland's fit), nudged toward saturation for the art style.
-    /// Worked out once per type, since the scenes ask for it every frame.
+    /// For the star type menu's swatches; worked out once per type.
     var color: RGB { Self.colors[self]! }
 
     private static let colors = Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.blackbody) })

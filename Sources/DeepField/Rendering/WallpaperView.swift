@@ -197,7 +197,7 @@ final class WallpaperView: NSView {
             // scenes (a bake is about a millisecond), at most every 0.1 s for the lensed ones
             // (tens of ms), plus once more when the slider stops.
             rebakeWork?.cancel()
-            let gap = Renderer.lensing(config.scene) > 0 ? 0.1 : 0.0
+            let gap = config.scene.lensing > 0 ? 0.1 : 0.0
             let wait = gap - (CACurrentMediaTime() - lastRebake)
             let work = DispatchWorkItem { [weak self] in
                 self?.lastRebake = CACurrentMediaTime()
