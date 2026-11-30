@@ -106,6 +106,28 @@ char *df_schedule_continued(const char *new_json, const char *old_json, double n
 int64_t df_days_from_civil(int64_t year, int64_t month, int64_t day);
 void df_civil_from_days(int64_t days, int64_t *year, int64_t *month, int64_t *day);
 
+// Still plans (ffi/src/still.rs): the phone export's and the lock screen still's, as JSON.
+
+/// The phone models, as JSON [{"key", "name", "width", "height"}].
+char *df_phone_models(void);
+/// A phone side clamped to the export's range (320 to 4096).
+int64_t df_phone_clamped_side(int64_t v);
+/// The phone export's automatic cell size for a desktop cell size.
+int64_t df_phone_auto_pixel_size(int64_t desktop);
+/// The phone export's plan for a config and MobileOptions JSON {"width", "height", "smooth",
+/// "pixelSize", "framing", "motionSpeed"}, as JSON {"config", "width", "height", "factor",
+/// "nearest", "stillTime", "loop": {"duration", "fps", "fade", "speed"}, "baseName"}.
+char *df_phone_plan(const char *config_json, const char *options_json);
+/// Moves 4-byte pixels `a` (rows `width` wide, color first) towards `b` by `weight`, in place:
+/// cell by cell along a Bayer threshold when `cells`, else a cross-fade.
+void df_phone_dissolve(uint8_t *a, const uint8_t *b, size_t len, uint32_t width, double weight, bool cells);
+/// What the lock screen still depends on, as a config's JSON: equal looks need no new still.
+char *df_lock_still_look(const char *config_json);
+/// The moment the lock screen still shows; NaN if the config doesn't parse.
+double df_lock_still_time(const char *config_json);
+/// The lock screen still for a `width` x `height` screen, as JSON {"config", "time", "factor", "nearest"}.
+char *df_lock_still_plan(const char *config_json, uint32_t width, uint32_t height);
+
 // Bakes and frames (ffi/src/frame.rs): every buffer the CPU hands the GPU, as bytes in the
 // layouts shaders/gpu_layouts.def generates for both languages. Handles are freed by their
 // df_*_free; bytes stay valid until their handle is freed.

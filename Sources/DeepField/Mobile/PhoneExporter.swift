@@ -30,7 +30,16 @@ final class PhoneExporter: ObservableObject {
     private var previewRender: DispatchWorkItem?
     private var previewGeneration = 0
 
-    private var plan: MobileExport.Plan { MobileExport.plan(ConfigStore.shared.config, options) }
+    private var lastPlan: (config: WallpaperConfig, options: MobileOptions, plan: MobileExport.Plan)?
+
+    /// The core's plan for the current settings, made again only when they change (main thread).
+    private var plan: MobileExport.Plan {
+        let c = ConfigStore.shared.config
+        if let last = lastPlan, last.config == c, last.options == options { return last.plan }
+        let p = MobileExport.plan(c, options)
+        lastPlan = (c, options, p)
+        return p
+    }
 
     // MARK: preview
 
@@ -76,7 +85,7 @@ final class PhoneExporter: ObservableObject {
         let plan = plan, format = stillFormat
         let panel = NSSavePanel()
         panel.allowedContentTypes = [format == .png ? .png : .heic]
-        panel.nameFieldStringValue = MobileExport.baseName(plan) + (format == .png ? ".png" : ".heic")
+        panel.nameFieldStringValue = plan.baseName + (format == .png ? ".png" : ".heic")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         run("Rendering the still…") { _ in
             guard let image = MobileExport.renderStill(plan) else { throw MobileExport.ExportError.render }
@@ -96,7 +105,7 @@ final class PhoneExporter: ObservableObject {
         panel.message = "Choose a folder for the Live Photo's still (HEIC) and movie (MOV)."
         guard panel.runModal() == .OK, let folder = panel.url else { return }
         run("Rendering the Live Photo…") { progress in
-            let files = try MobileExport.writeLivePhoto(plan, folder: folder, baseName: MobileExport.baseName(plan),
+            let files = try MobileExport.writeLivePhoto(plan, folder: folder, baseName: plan.baseName,
                                                         progress: progress)
             return ("Saved \(files.still.lastPathComponent) and \(files.movie.lastPathComponent). Send both together.", files.still)
         }
@@ -111,7 +120,7 @@ final class PhoneExporter: ObservableObject {
         status = "Rendering the Live Photo…"
         queue.async {
             do {
-                let files = try MobileExport.writeLivePhoto(plan, folder: folder, baseName: MobileExport.baseName(plan)) { p in
+                let files = try MobileExport.writeLivePhoto(plan, folder: folder, baseName: plan.baseName) { p in
                     DispatchQueue.main.async { self.progress = p }
                 }
                 DispatchQueue.main.async {
