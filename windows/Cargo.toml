@@ -20,6 +20,8 @@ name = "deepfield-wallpaper"
 path = "src/wallpaper_main.rs"
 
 [dependencies]
+# the shaders: translated from the Metal by build.rs, or at run time with DEEPFIELD_METAL
+msl2wgsl = { path = "msl2wgsl" }
 wgpu = "23"
 pollster = "0.4"
 glam = { version = "0.29", features = ["serde"] }
@@ -56,6 +58,9 @@ windows = { version = "0.58", features = [
     "System_UserProfile",
 ] }
 
+
+[build-dependencies]
+msl2wgsl = { path = "msl2wgsl" }
 
 [profile.release]
 opt-level = 3

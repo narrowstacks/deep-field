@@ -132,8 +132,9 @@ model key or `WIDTHxHEIGHT`; `--smooth`, `--phone-pixel N`, `--zoom`, `--shift` 
 on the Mac); `--live` adds the loop as `<name>.mp4` and `<name> preview.mp4`, the loop three
 times. `cargo test --lib -- --ignored movie` writes a loop and decodes it back to check it.
 `--benchmark` reports GPU time per frame from timestamp queries; keep it under about 2 ms.
-`DEEPFIELD_SHADERS=shaders` loads the WGSL from that folder instead of the copy built in, so
-shader edits show up without a rebuild. `DEEPFIELD_TRACE=1` prints startup progress, and
+`DEEPFIELD_METAL=..\Sources\DeepField\Rendering\Shaders` translates the Metal shaders at startup
+instead of using the copy built in, and `DEEPFIELD_SHADERS=shaders` reads the bindings from that
+folder, so shader edits show up without a rebuild. `DEEPFIELD_TRACE=1` prints startup progress, and
 `WGPU_BACKEND=vulkan` picks Vulkan instead of Direct3D 12 (at the time of writing NVIDIA's Vulkan
 driver crashed building a pipeline here).
 
@@ -149,9 +150,11 @@ current one first: all of them are ready in about two seconds.
 - `src/renderer.rs` follows `Rendering/Renderer.swift`: the one-time ray bake and sky pass
   (compute), the scene's fragment pass, bloom, and a present pass that scales the frame up with
   nearest-neighbor filtering (DWM would smooth a stretched swap chain).
-- `shaders/` holds the WGSL, one file per Metal file. `shaders/README.md` has the module layout
-  and the rules for translating MSL. Bake lookups that Metal packs into 16-bit normalized
-  textures are float textures here, since WebGPU can't write those formats from a compute shader.
+- The shaders are the Mac's Metal, translated to WGSL by `msl2wgsl/` when `build.rs` runs, so
+  they're written once for both apps. `shaders/` holds each module's bindings; `shaders/README.md`
+  covers the modules, the translation and the Metal it doesn't take. Bake lookups that Metal
+  packs into 16-bit normalized textures are float textures here, since WebGPU can't write those
+  formats from a compute shader.
 - `src/config.rs`, `camera.rs`, `planets.rs`, `star_system.rs`, `events.rs`, `palette.rs` and
   `scene_params.rs` are ports of the Swift scene model, with the same numbers and hashing.
 - `src/wallpaper.rs` hosts a child window per monitor behind the icons. Explorer splits off a
@@ -161,8 +164,8 @@ current one first: all of them are ready in about two seconds.
 
 ## Porting a scene
 
-1. Translate `Sources/DeepField/Rendering/Shaders/Shader<Name>.swift` into `shaders/<name>.wgsl`
-   (see `shaders/README.md`) and add it to `FRAME` in `src/shader.rs`.
+1. Add the scene's fragment entry point to the `frame` module in `MODULES`
+   (`msl2wgsl/src/lib.rs`); its Metal translates on the next build (see `shaders/README.md`).
 2. Port its builder in `Scenes/SceneParams.swift` to `src/scenes/<scene>.rs` (the dispatch in
    `src/scene_params.rs` calls it).
 3. Check its fragment entry in `Renderer::fragment_name` and mark it in `SceneKind::is_ported`.

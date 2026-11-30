@@ -1,70 +1,81 @@
-# WGSL shaders
+# Shaders
 
-Ports of the Metal source in `Sources/DeepField/Rendering/Shaders`, one `.wgsl` file per area,
-joined into modules by `src/shader.rs` (WGSL doesn't need declarations before use, but keep the
-same order as the Metal files anyway). `deepfield --check-shaders` parses and validates every
-module with naga and points at the file and line of an error; run it after every change.
+The shaders are written once, in Metal, in `Sources/DeepField/Rendering/Shaders` (the Swift
+strings the Mac app compiles at startup). The Windows port runs WGSL that `build.rs` generates
+from that source with `msl2wgsl/` on every build, so a shader change made for the Mac reaches
+Windows without a port by hand. Don't write scene code here.
 
-Modules:
+This folder holds only what Windows does differently: where each resource lives.
 
-- **bake**: `common`, `bake_bindings`, `sky_common`, `sky_bake`, `bake`. The ray bake kernels and the sky pass.
-- **frame**: `common`, `frame_bindings`, `output`, `sky_common`, `sky_frame`, `planets`, then one file per scene. Every scene's fragment shader.
-- **bloom**: `common`, `bloom`.
+- `<module>.bindings.wgsl`: the module's textures, buffers and samplers, with their binding
+  numbers (they match the layouts in `src/renderer.rs`). Each is joined with the module's
+  generated code in `src/shader.rs`.
+- `present.wgsl`: the nearest-neighbor upscale onto a screen, which the macOS compositor does for
+  the Mac.
 
-A function needed in both bake and frame goes in a binding-free shared file (`common`,
-`sky_common`).
+## Modules
 
-## Translating MSL to WGSL
+`MODULES` in `msl2wgsl/src/lib.rs` lists each module's entry points; a module gets the Metal
+functions its entry points reach, and nothing else.
 
-Keep the port line for line: same names (camelCase, as in the Metal), same constants, same order
-of operations, same comments (they explain the physics). Never use the em dash character.
+- **bake**: the ray bake kernels and the sky pass.
+- **frame**: every scene's fragment shader.
+- **auroraLUT**: Aurora from Orbit's per-frame table of its curtains.
+- **labels**: planet names over the finished frame.
+- **bloom**: the bloom passes and the composite that tone maps after them.
+- **transition**: the schedule's transitions.
+- **present**: the upscale (Windows only).
 
-- **Uniforms and buffers are globals.** The Metal functions take `constant FrameParams& F`,
-  `constant Events& E`, `constant Palette& Pal`, `constant SceneParams& S`, `constant Galaxy& G`,
-  `constant Planet* planets`, `constant Star* stars`, `constant Light* lights` and, in the bake,
-  `constant BakeParams& P` / `constant SceneParams& T`. In WGSL drop those parameters and use the
-  globals of the same name declared in `frame_bindings.wgsl` / `bake_bindings.wgsl`. Keep count
-  parameters (`int count`, `int lightCount`).
-- **Textures** are globals too (`hitA`, `skyTex`, `dirTex`, `idTex`...). `tex.read(p)` is
-  `readTex(tex, p)` in the frame module (a `textureLoad` helper), `idTex.read(p).r` is
-  `readId(p)`. In the bake, `tex.write(v, gid)` is `textureStore(tex, vec2<i32>(gid), v)`;
-  `dirTex` is rg32float, so store a `vec4<f32>` (only .xy kept). `SKY(p, dir, far)` is a function.
-- **Entry points.** `fragment float4 xFragment(FRAME_INPUTS)` becomes
-  `@fragment fn xFragment(in: VOut) -> @location(0) vec4<f32>`; `uint2(in.pos.xy)` is
-  `vec2<u32>(in.pos.xy)` (same top-left origin). Kernels become
-  `@compute @workgroup_size(8, 8) fn name(@builtin(global_invocation_id) gid3: vec3<u32>)` with
-  `let gid = gid3.xy;` and must bounds-check against `P.width` / `P.height`.
-- **Parameters are immutable.** If the Metal assigns to a parameter, rename it `x_in` and start
-  with `var x = x_in;`. `let` for values that never change, `var` otherwise.
-- **`thread T&` out parameters** become `ptr<function, T>`: declare `name: ptr<function, f32>`,
-  write `*name = ...`, call with `&local` (the local must be a `var`).
-- **No implicit conversions or splats.** `float(i)` is `f32(i)`, `int(x)` is `i32(x)`. Builtins
-  with mixed scalar and vector arguments need explicit splats: `max(v, vec3<f32>(0.0))`,
-  `pow(v, vec3<f32>(2.2))`, `clamp(v, vec3(0.0), vec3(1.0))`, `step(vec3(e), v)`,
-  `smoothstep(vec3(a), vec3(b), v)`, `mix(a, b, t)` is fine with scalar t only when a and b are
-  vectors of floats (WGSL allows `mix(vec, vec, f32)`), `min`/`max`/`clamp` need matching types.
-  Vector times scalar and vector plus scalar are fine.
-- **No ternary.** `c ? a : b` is `select(b, a, c)` (note the order). Both sides are evaluated,
-  so when a side is expensive or unsafe (texture reads at a computed index, divisions that could
-  blow up into a NaN that still propagates) use an `if` instead.
-- **`if`, `for`, `while` bodies need braces.** `for (int i = 0; i < n; i++)` is
-  `for (var i = 0; i < n; i++)`. `switch` cases need braces and have no fallthrough.
-- **Squares:** write `sq(x)` for every `pow(x, 2.0)`; a negative base makes `pow` undefined
-  (NaN on D3D12), and the Metal compiler had been folding those into `x * x`. Keep the base of
-  any other `pow` non-negative (wrap it in `max(..., 0.0)` if it could go below zero).
-- **Renames:** `rsqrt` is `inverseSqrt`, `fmod(a, b)` is `a - b * trunc(a / b)` (WGSL `%` on
-  floats does the same), `M_PI_F` is `PI`, `length_squared(v)` is `dot(v, v)`,
-  `as_type<uint>(x)` is `bitcast<u32>(x)`, `discard_fragment()` is `discard`, `dfdx` is `dpdx`,
-  `fast::` / `precise::` prefixes drop, `half` is `f32`. Swizzle assignment (`v.xz = ...`) isn't
-  allowed: rebuild the vector.
-- **Arrays:** `float a[4] = {...}` is `var a = array<f32, 4>(...)`. Global `constant float X = 1;`
-  is `const X: f32 = 1.0;` (`constant int` is `const X: i32`).
-- **Structs** declare fields as `name: type,` and can be returned and passed by value.
-- **Overloads don't exist.** Two Metal functions with the same name and different parameter
-  types need different names; rename the less common one with a type suffix.
-- **Reserved words** can't be names: rename `out`/`ref`/`self`/`target`/`filter`/`sample`
-  /`module`/`type`/`common`/`meta`/`match`/`final`/`fn`/`let`/`var`/`loop`/`override` and friends
-  with a suffix (`res`, `outv`, `sampleV`). naga reports them. (`in` is fine as a parameter
-  name, as in the entry points.)
-- **Derivatives and implicit-LOD sampling** must be in uniform control flow; use
-  `textureSampleLevel(t, s, uv, 0.0)` instead of `textureSample` inside branches.
+An entry point's resource parameters become the module's globals of the same name, unless
+`renames` in `MODULES` says otherwise (Live Earth's `lightsTex` is `earthLights` here, for
+example). A new entry point goes in `MODULES`; a new resource needs a line in the module's
+bindings file and an entry in its layout in `src/renderer.rs`.
+
+## Checking
+
+- `deepfield --check-shaders` validates every module with naga. An error names the generated
+  module and the Metal function it came from.
+- Without the Windows build (on a Mac, say), from `windows/msl2wgsl`:
+  `cargo run --features check -- --check` translates and validates every module the same way,
+  and `--out DIR` writes them out to read. CI runs the check on every pull request.
+- `DEEPFIELD_METAL=..\Sources\DeepField\Rendering\Shaders` translates the Metal when the program
+  starts instead of using the copy built in, and `DEEPFIELD_SHADERS=shaders` reads the bindings
+  files from this folder, so a shader edit shows up without a rebuild.
+
+A Metal mistake the translator can't make sense of stops the build with the Swift file and line.
+
+## What the translation does
+
+The translator handles the Metal the shaders use, and writes out what Metal does implicitly:
+
+- Implicit conversions and splats: integer literals in float math, `max(v, 0.0)` on a vector,
+  int and float mixed in arithmetic (C's usual conversions), `float3 x = 0.0`.
+- `constant T&`, `constant T*` and texture parameters of helper functions are dropped; the
+  function reads the global the caller passed (a copy is made for each different global).
+- `thread T&` and `thread const T*` parameters become `ptr<function, T>`.
+- A ternary becomes `select`, or an `if` when either side calls a function or reads a texture,
+  so only the chosen side runs.
+- Swizzle assignment (`n.xz = ...`) rebuilds the vector; `x++` inside an expression reads `x`
+  into a temporary first; parameters a function assigns are copied into a `var`.
+- `pow`: Metal leaves a negative base undefined and Direct3D returns NaN. A base raised to an
+  even whole number is taken as its magnitude (what the Metal compiler's folding into `x * x`
+  gave); any other base is kept at zero or above with `max(x, 0.0)`, which leaves a
+  non-negative base exactly as it was. Write `sq(x)` for squares regardless.
+- Samplers: a `constexpr sampler` maps to one of the samplers the bindings declare, by its
+  addressing: clamped (`linearClamp`), repeating east-west and clamped at the poles
+  (`mipRepeat`), or mirrored (`mirrored`). A sampler without a mip filter reads level 0, as on
+  the Mac.
+
+## Metal the translator doesn't take
+
+Keep shader code within what it handles. If the build stops on one of these, rewrite the Metal:
+
+- matrices (`float3x3`), templates, recursion, pointer arithmetic
+- the comma operator, assignment inside an expression (`a = b = c`), several steps in a `for`
+  loop's update
+- a `switch` case that falls through into the next after running code
+- `isnan` and `isinf`
+- a single vector component passed to a `thread` reference (`f(v.x)`); pass a local instead
+- `x++` inside a loop condition or on the right of `&&` or `||`
+- a resource (texture, buffer, sampler) passed to a function as anything but a plain name
+- a new kind of sampler (other addressing or filtering); add a binding for it first

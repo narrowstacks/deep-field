@@ -56,6 +56,3 @@
 // linear with linear mips, wrapping east-west and clamped at the poles (the Earth maps' sampler)
 @group(0) @binding(35) var mipRepeat: sampler;
 
-// Texel read with Metal's tex.read(uint2) semantics.
-fn readTex(t: texture_2d<f32>, p: vec2<u32>) -> vec4<f32> { return textureLoad(t, vec2<i32>(p), 0); }
-fn readId(p: vec2<u32>) -> u32 { return textureLoad(idTex, vec2<i32>(p), 0).x; }

@@ -30,7 +30,9 @@ Everything is in `Sources/DeepField`:
 - `Rendering/`: `Renderer` (pipelines, bake, frame encoding), `WallpaperView`, and `GPUTypes`
   (uniform layouts mirrored in the shaders).
 - `Rendering/Shaders/`: the Metal source as Swift strings, one file per area, joined in order by
-  `ShaderSource.full` and compiled at runtime, so the build needs no Metal toolchain.
+  `ShaderSource.full` and compiled at runtime, so the build needs no Metal toolchain. The Windows
+  port translates this same source to WGSL when it builds (`windows/shaders/README.md` lists the
+  Metal the translator takes).
 - `UI/`: the SwiftUI Customize window, one file per section, plus the stage, gallery and theme.
 - `Mobile/`: the phone wallpaper export (portrait still, Live Photo pair, Photos library).
 - `CLI/`: the user-facing `deepfield` command (see below).

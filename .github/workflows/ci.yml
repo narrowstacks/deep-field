@@ -60,3 +60,14 @@ jobs:
         run: |
           V=$(tr -d '[:space:]' < VERSION)
           test -n "$(scripts/release/notes.sh "$V")" || { echo "CHANGELOG.md has no section for $V" >&2; exit 1; }
+
+  shaders:
+    # The Windows port's WGSL is translated from the Metal shaders; check every module still
+    # translates and validates, so a Metal change can't break the Windows build unnoticed.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Translate the Metal shaders to WGSL and validate them
+        working-directory: windows/msl2wgsl
+        run: cargo run --release --features check -- --check

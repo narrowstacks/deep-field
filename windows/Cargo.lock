@@ -272,6 +272,7 @@ dependencies = [
  "bytemuck",
  "glam",
  "jpeg-decoder",
+ "msl2wgsl",
  "naga",
  "png",
  "pollster",
@@ -1179,6 +1180,10 @@ dependencies = [
  "adler2",
  "simd-adler32",
 ]
+
+[[package]]
+name = "msl2wgsl"
+version = "0.1.0"
 
 [[package]]
 name = "muda"

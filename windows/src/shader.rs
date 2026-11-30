@@ -1,6 +1,8 @@
-//! WGSL source, joined per module in dependency order and compiled when the app starts (like the
-//! macOS app's Metal source). `check` validates every module with naga and prints readable
-//! errors, so a broken shader shows up without starting the GPU.
+//! WGSL source, compiled when the app starts (like the macOS app's Metal source). Each module is
+//! its bindings (`shaders/<module>.bindings.wgsl`, where every resource lives on Windows) joined
+//! with the code build.rs generates from the Metal shaders in Sources/DeepField/Rendering/Shaders,
+//! the one source both apps share. `check` validates every module with naga and prints readable
+//! errors, pointing at the Metal function an error came from.
 
 macro_rules! wgsl {
     ($name:literal) => {
@@ -8,91 +10,67 @@ macro_rules! wgsl {
     };
 }
 
+/// A module's code generated from the Metal, by module name.
+macro_rules! generated {
+    ($name:literal) => {
+        (concat!("generated ", $name), include_str!(concat!(env!("OUT_DIR"), "/", $name, ".wgsl")))
+    };
+}
+
 type Part = (&'static str, &'static str);
 
 /// The bake kernels and the sky pass.
-pub const BAKE: &[Part] = &[
-    wgsl!("common.wgsl"),
-    wgsl!("bake_bindings.wgsl"),
-    wgsl!("sky_common.wgsl"),
-    wgsl!("sky_bake.wgsl"),
-    wgsl!("bake.wgsl"),
-];
+pub const BAKE: &[Part] = &[wgsl!("bake.bindings.wgsl"), generated!("bake")];
 
 /// Every scene's fragment shader, reading the frame bindings.
-pub const FRAME: &[Part] = &[
-    wgsl!("common.wgsl"),
-    wgsl!("frame_bindings.wgsl"),
-    wgsl!("output.wgsl"),
-    wgsl!("sky_common.wgsl"),
-    wgsl!("sky_frame.wgsl"),
-    wgsl!("planets.wgsl"),
-    wgsl!("lensed.wgsl"),
-    wgsl!("stars.wgsl"),
-    wgsl!("gas_giant.wgsl"),
-    wgsl!("comet.wgsl"),
-    wgsl!("pulsar.wgsl"),
-    wgsl!("galaxy.wgsl"),
-    wgsl!("quasar.wgsl"),
-    wgsl!("planetary.wgsl"),
-    wgsl!("ringed.wgsl"),
-    wgsl!("aurora.wgsl"),
-    wgsl!("sky_planets.wgsl"),
-    wgsl!("live_earth.wgsl"),
-    wgsl!("proto_disk.wgsl"),
-    wgsl!("dyson.wgsl"),
-    wgsl!("rogue.wgsl"),
-    wgsl!("neutron_merger.wgsl"),
-    wgsl!("black_hole_merger.wgsl"),
-    wgsl!("eclipse.wgsl"),
-];
+pub const FRAME: &[Part] = &[wgsl!("frame.bindings.wgsl"), generated!("frame")];
 
 /// Aurora from Orbit's per-frame table of its curtains, filled before the scene pass.
-pub const AURORA_LUT: &[Part] = &[
-    wgsl!("common.wgsl"),
-    wgsl!("aurora_lut.wgsl"),
-];
+pub const AURORA_LUT: &[Part] = &[wgsl!("aurora_lut.bindings.wgsl"), generated!("auroraLUT")];
 
 /// Labels (planet names) blended over a finished frame.
-pub const LABELS: &[Part] = &[
-    wgsl!("common.wgsl"),
-    wgsl!("labels.wgsl"),
-];
+pub const LABELS: &[Part] = &[wgsl!("labels.bindings.wgsl"), generated!("labels")];
 
 /// Bloom's bright pass, downsample and blur, and the composite that tone maps after it.
-pub const BLOOM: &[Part] = &[
-    wgsl!("common.wgsl"),
-    wgsl!("output.wgsl"),
-    wgsl!("bloom.wgsl"),
-];
+pub const BLOOM: &[Part] = &[wgsl!("bloom.bindings.wgsl"), generated!("bloom")];
 
-/// The schedule's transitions, mixing two finished frames (output.wgsl for the dither patterns).
-pub const TRANSITION: &[Part] = &[
-    wgsl!("common.wgsl"),
-    wgsl!("output.wgsl"),
-    wgsl!("transition.wgsl"),
-];
+/// The schedule's transitions, mixing two finished frames.
+pub const TRANSITION: &[Part] = &[wgsl!("transition.bindings.wgsl"), generated!("transition")];
 
-/// The nearest-neighbor upscale onto a screen.
-pub const PRESENT: &[Part] = &[
-    wgsl!("common.wgsl"),
-    wgsl!("present.wgsl"),
-];
+/// The nearest-neighbor upscale onto a screen (Windows only: the macOS compositor does this).
+pub const PRESENT: &[Part] = &[wgsl!("present.wgsl"), generated!("present")];
 
-/// Each part's source: the copy built into the binary, or with DEEPFIELD_SHADERS set to a
-/// folder (usually `shaders`), the file there, so a shader edit shows up without a rebuild.
+/// Each part's source: the copy built into the binary, or while developing, fresh copies so a
+/// shader edit shows up without a rebuild. DEEPFIELD_SHADERS names a folder of bindings files
+/// (usually `shaders`); DEEPFIELD_METAL names the Metal shader folder, translated on the spot.
 fn load(parts: &[Part]) -> Vec<(&'static str, String)> {
     let dir = std::env::var_os("DEEPFIELD_SHADERS").map(std::path::PathBuf::from);
     parts
         .iter()
         .map(|(name, built_in)| {
-            let src = dir
-                .as_ref()
-                .and_then(|d| std::fs::read_to_string(d.join(name)).ok())
-                .unwrap_or_else(|| built_in.to_string());
-            (*name, src)
+            let src = match name.strip_prefix("generated ") {
+                Some(module) => fresh_generated(module),
+                None => dir.as_ref().and_then(|d| std::fs::read_to_string(d.join(name)).ok()),
+            };
+            (*name, src.unwrap_or_else(|| built_in.to_string()))
         })
         .collect()
+}
+
+/// With DEEPFIELD_METAL set, `module` translated from that folder's Metal (once per run).
+fn fresh_generated(module: &str) -> Option<String> {
+    static CACHE: std::sync::OnceLock<Option<Vec<(&'static str, String)>>> = std::sync::OnceLock::new();
+    let mods = CACHE.get_or_init(|| {
+        let dir = std::env::var_os("DEEPFIELD_METAL")?;
+        match msl2wgsl::translate(std::path::Path::new(&dir)) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                eprintln!("deepfield: DEEPFIELD_METAL: {e}");
+                None
+            }
+        }
+    });
+    mods.as_ref()?.iter().find(|(n, _)| *n == module).map(|(_, s)| s.clone())
 }
 
 pub fn join(parts: &[Part]) -> String {
@@ -105,17 +83,26 @@ pub fn join(parts: &[Part]) -> String {
     s
 }
 
-/// Which file and line a line of the joined source came from.
-fn locate(parts: &[Part], line: usize) -> (String, usize) {
+/// Where a line of the joined source came from: the file and line, and for generated code, the
+/// Metal function it was translated from (each one starts with a `// File.swift:line` comment).
+fn locate(parts: &[Part], line: usize) -> String {
     let mut start = 1;
     for (name, src) in load(parts) {
         let n = src.lines().count() + 2; // header + trailing newline
         if line < start + n {
-            return (name.to_string(), line.saturating_sub(start));
+            let l = line.saturating_sub(start);
+            if name.starts_with("generated ") {
+                let from = src.lines().take(l).filter(|s| s.starts_with("// ") && s.contains(".swift:")).last();
+                return match from {
+                    Some(f) => format!("{name}, line {l}, in the function from {}", &f[3..]),
+                    None => format!("{name}, line {l}"),
+                };
+            }
+            return format!("{name}, line {l}");
         }
         start += n;
     }
-    ("?".into(), line)
+    format!("line {line}")
 }
 
 /// Parses and validates a module; Err holds a readable report with file names and lines.
@@ -124,8 +111,7 @@ pub fn validate(label: &str, parts: &[Part]) -> Result<(), String> {
     let module = naga::front::wgsl::parse_str(&src).map_err(|e| {
         let mut msg = e.emit_to_string_with_path(&src, label);
         if let Some(loc) = e.location(&src) {
-            let (file, l) = locate(parts, loc.line_number as usize);
-            msg.push_str(&format!("\n  -> in {file}, line {l}\n"));
+            msg.push_str(&format!("\n  -> in {}\n", locate(parts, loc.line_number as usize)));
         }
         msg
     })?;
@@ -134,8 +120,7 @@ pub fn validate(label: &str, parts: &[Part]) -> Result<(), String> {
         let mut msg = e.emit_to_string_with_path(&src, label);
         if let Some((span, _)) = e.spans().next() {
             let loc = span.location(&src);
-            let (file, l) = locate(parts, loc.line_number as usize);
-            msg.push_str(&format!("\n  -> in {file}, line {l}\n"));
+            msg.push_str(&format!("\n  -> in {}\n", locate(parts, loc.line_number as usize)));
         }
         msg
     })?;

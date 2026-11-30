@@ -1269,6 +1269,7 @@ dependencies = [
  "bytemuck",
  "glam",
  "jpeg-decoder",
+ "msl2wgsl",
  "naga 23.1.0",
  "png 0.17.16",
  "pollster",
@@ -4237,6 +4238,10 @@ dependencies = [
  "num-traits",
  "pxfm",
 ]
+
+[[package]]
+name = "msl2wgsl"
+version = "0.1.0"
 
 [[package]]
 name = "muda"
