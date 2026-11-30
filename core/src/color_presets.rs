@@ -123,7 +123,9 @@ pub fn color_presets(scene: SceneKind) -> Vec<ColorPreset> {
                 ("Sungrazer", &[c(0.5, 0.75, 1.0), c(1.0, 0.7, 0.35)]),
                 ("Violet", &[c(0.7, 0.45, 1.0), c(1.0, 0.75, 0.85)]),
                 ("Teal", &[c(0.2, 0.9, 1.0), c(1.0, 0.8, 0.45)]),
-                ("Rose", &[c(1.0, 0.4, 0.7), c(1.0, 0.85, 0.6)]),
+                // dust green 0.86, not 0.85: (1, 0.85, 0.6) is the dust's old saved value, which
+                // loading turns into the default pick
+                ("Rose", &[c(1.0, 0.4, 0.7), c(1.0, 0.86, 0.6)]),
             ],
             "Default",
             None,
@@ -249,3 +251,37 @@ pub fn palette_presets(current: &PaletteConfig) -> Vec<(&'static str, PaletteCon
         .collect()
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A preset must survive being saved and loaded again. Loading turns colors saved before
+    /// picks existed (the old tuned values) into picks, so a preset color equal to one of those
+    /// would come back as a different color after a relaunch.
+    #[test]
+    fn every_preset_survives_a_save_and_load() {
+        let mut bad = Vec::new();
+        for &scene in SceneKind::ALL {
+            for p in color_presets(scene) {
+                let mut c = WallpaperConfig::default();
+                c.scene = scene;
+                p.apply(&mut c);
+                let loaded = WallpaperConfig::decode(&serde_json::to_string(&c).unwrap()).unwrap();
+                if !p.matches(&loaded) {
+                    bad.push(format!("{} {}", scene.raw(), p.name));
+                }
+            }
+            for (name, palette, _) in palette_presets(&PaletteConfig::default()) {
+                let mut c = WallpaperConfig::default();
+                c.palette = palette;
+                let loaded = WallpaperConfig::decode(&serde_json::to_string(&c).unwrap()).unwrap();
+                if loaded.palette != c.palette {
+                    bad.push(format!("palette {name}"));
+                }
+            }
+        }
+        bad.dedup();
+        assert!(bad.is_empty(), "these presets change when saved and loaded: {bad:?}");
+    }
+}
