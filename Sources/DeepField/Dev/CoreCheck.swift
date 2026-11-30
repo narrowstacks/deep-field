@@ -1,0 +1,70 @@
+import Foundation
+
+/// `--check-core`: hands configs to the Rust core and back, so the two config models can't drift
+/// apart. Every key the Mac saves must survive the core unchanged, and the core must add none.
+enum CoreCheck {
+    static func run() -> Bool {
+        var failures: [String] = []
+        print("core \(Core.version)")
+
+        var varied = WallpaperConfig()
+        varied.scene = .gasGiant
+        varied.gasWind = 3
+        varied.gasZone = RGB(1, 0, 0)
+        varied.bloom = 2
+        varied.pixelSize = 6
+        varied.palette.receding = RGB(0, 1, 0)
+        for (name, config) in [("defaults", WallpaperConfig()), ("varied", varied)] {
+            failures += compare(name, config)
+        }
+
+        // the check itself: a key only the Mac has must be reported
+        if let data = try? JSONEncoder().encode(WallpaperConfig()),
+           var dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let probe = try? JSONSerialization.data(withJSONObject: dict.merging(["probeOnlyOnMac": 1]) { a, _ in a }),
+           let back = Core.normalized(probe).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) {
+            dict["probeOnlyOnMac"] = 1
+            var found: [String] = []
+            diff(dict, back, path: "probe", into: &found)
+            if found != ["probe.probeOnlyOnMac: only the Mac has it"] { failures.append("the check missed a key the core dropped: \(found)") }
+        } else {
+            failures.append("probe: the core couldn't read it")
+        }
+        for f in failures { print("FAIL \(f)") }
+        print(failures.isEmpty ? "core OK" : "\(failures.count) failures")
+        return failures.isEmpty
+    }
+
+    private static func compare(_ name: String, _ config: WallpaperConfig) -> [String] {
+        guard let mine = try? JSONEncoder().encode(config) else { return ["\(name): encode"] }
+        guard let theirs = Core.normalized(mine) else { return ["\(name): the core couldn't read it"] }
+        var failures: [String] = []
+        if WallpaperConfig.decode(theirs) != config { failures.append("\(name): changed by the core") }
+        guard let a = (try? JSONSerialization.jsonObject(with: mine)) as? [String: Any],
+              let b = (try? JSONSerialization.jsonObject(with: theirs)) as? [String: Any] else {
+            return failures + ["\(name): not JSON objects"]
+        }
+        diff(a, b, path: name, into: &failures)
+        return failures
+    }
+
+    /// Names every key that one side has and the other lacks, and every value that differs.
+    private static func diff(_ a: Any, _ b: Any, path: String, into failures: inout [String]) {
+        switch (a, b) {
+        case let (a as [String: Any], b as [String: Any]):
+            for k in Set(a.keys).subtracting(b.keys).sorted() { failures.append("\(path).\(k): only the Mac has it") }
+            for k in Set(b.keys).subtracting(a.keys).sorted() { failures.append("\(path).\(k): only the core has it") }
+            for k in Set(a.keys).intersection(b.keys).sorted() { diff(a[k]!, b[k]!, path: "\(path).\(k)", into: &failures) }
+        case let (a as [Any], b as [Any]):
+            guard a.count == b.count else { return failures.append("\(path): \(a.count) items vs \(b.count)") }
+            for (i, (x, y)) in zip(a, b).enumerated() { diff(x, y, path: "\(path)[\(i)]", into: &failures) }
+        case let (a as NSNumber, b as NSNumber):
+            // Float32 values print with different digits in each encoder
+            if abs(a.doubleValue - b.doubleValue) > 1e-6 * max(1, abs(a.doubleValue)) {
+                failures.append("\(path): \(a) vs \(b)")
+            }
+        default:
+            if "\(a)" != "\(b)" { failures.append("\(path): \(a) vs \(b)") }
+        }
+    }
+}

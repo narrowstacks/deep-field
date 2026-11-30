@@ -58,6 +58,9 @@ enum DevCommands {
         if args.has("--check-customization") {
             exit(CustomizationCheck.run() ? 0 : 1)
         }
+        if args.has("--check-core") {
+            exit(CoreCheck.run() ? 0 : 1)
+        }
         if args.has("--fetch-live-earth") {
             exit(LiveEarthFeeds.shared.fetchNow(Renderer.shared.device, Renderer.shared.queue) ? 0 : 1)
         }

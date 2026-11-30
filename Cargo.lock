@@ -300,6 +300,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "deepfield-ffi"
+version = "0.1.0"
+dependencies = [
+ "deepfield-core",
+ "serde_json",
+]
+
+[[package]]
 name = "deepfield-render"
 version = "0.1.0"
 dependencies = [

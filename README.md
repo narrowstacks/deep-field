@@ -234,6 +234,8 @@ of GPU time per frame.
 
 ## Building from source and contributing
 
+You need Xcode (or its Command Line Tools) and [Rust](https://rustup.rs).
+
 ```bash
 git clone https://github.com/narrowstacks/deep-field.git && cd deep-field
 ./build.sh && open build/DeepField.app
