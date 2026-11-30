@@ -1,7 +1,8 @@
-//! Changing the wallpaper over time (Config/Schedule.swift, Config/ScheduleStatus.swift and
-//! App/Scheduler.swift). Rotate steps through the entries every `interval_minutes` (in order or
-//! shuffled); Timed switches to each entry at its time of day on its weekdays, and holds it until
-//! the next one. Each switch takes `fade_seconds`, in the `transition` style.
+//! Changing the wallpaper over time, for both apps (the Mac's reaches slots and continuations
+//! through ffi/src/schedule.rs, with its own calendar). Rotate steps through the entries every
+//! `interval_minutes` (in order or shuffled); Timed switches to each entry at its time of day on
+//! its weekdays, and holds it until the next one. Each switch takes `fade_seconds`, in the
+//! `transition` style.
 //!
 //! The schedule is kept in %APPDATA%\DeepField\schedule.json, in the Mac's format, apart from the
 //! look so presets never carry it. The wallpaper runs it and records the last switch in
@@ -45,6 +46,15 @@ pub enum ScheduleTarget {
 }
 
 impl ScheduleTarget {
+    /// The target as slot keys spell it: Swift's description of the enum, so keys the Mac saved
+    /// before the core made them still match ("scene(DeepField.SceneKind.blackHole)").
+    pub fn key(&self) -> String {
+        match self {
+            ScheduleTarget::Preset { id } => format!("preset({id})"),
+            ScheduleTarget::Scene { kind } => format!("scene(DeepField.SceneKind.{})", kind.raw()),
+        }
+    }
+
     pub fn title(&self, presets: &[UserPreset]) -> String {
         match self {
             ScheduleTarget::Preset { id } => {
@@ -215,7 +225,7 @@ impl WallpaperSchedule {
             _ => self.entry_at_step(step),
         };
         Slot {
-            key: format!("rotate {step} {} {:?}", entry.id, entry.target),
+            key: format!("rotate {step} {} {}", entry.id, entry.target.key()),
             entry,
             next: Some(self.anchor + (step + 1) as f64 * self.interval()),
         }
@@ -327,7 +337,7 @@ impl WallpaperSchedule {
         }
         let (start, entry) = best?;
         Some(Slot {
-            key: format!("timed {} {} {:?}", (start + REFERENCE_UNIX) as i64, entry.id, entry.target),
+            key: format!("timed {} {} {}", (start + REFERENCE_UNIX) as i64, entry.id, entry.target.key()),
             entry: entry.clone(),
             next,
         })
@@ -659,14 +669,23 @@ mod tests {
         assert_eq!(ids[0], s.entries[0].id);
         assert_eq!(ids[1], s.entries[1].id);
         assert_eq!(ids[3], s.entries[0].id);
-        for n in 3..7 {
-            for round in -5..40 {
+        // a shuffled round covers every entry once and never repeats across a round boundary
+        let rounds: Vec<i64> = (-60..=60).chain([-800_000_000i64, 800_000_000, 1_000_000_000_000].iter().flat_map(|&b| b..=b + 60)).collect();
+        for n in 1..=12 {
+            for &round in &rounds {
                 let a = WallpaperSchedule::shuffled(n, round);
                 let mut sorted = a.clone();
                 sorted.sort();
-                assert_eq!(sorted, (0..n).collect::<Vec<_>>());
-                assert_ne!(a.first(), WallpaperSchedule::shuffled(n, round - 1).last(), "a look twice in a row");
+                assert_eq!(sorted, (0..n).collect::<Vec<_>>(), "shuffle of {n}, round {round}");
+                if n > 1 {
+                    assert_ne!(a.first(), WallpaperSchedule::shuffled(n, round - 1).last(), "a look twice in a row");
+                }
             }
+        }
+        // saved rotations of three or more depend on these orders, so they can't change
+        for (round, order) in [(-1i64, vec![2, 0, 1]), (2, vec![2, 1, 0]), (-7, vec![1, 3, 2, 4, 0]),
+                               (800_000_000, vec![3, 0, 1, 4, 2]), (817_000_000, vec![9, 1, 4, 6, 2, 8, 11, 10, 3, 7, 0, 5])] {
+            assert_eq!(WallpaperSchedule::shuffled(order.len(), round), order, "shuffle of {}, round {round}", order.len());
         }
     }
 
