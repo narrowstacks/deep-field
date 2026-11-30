@@ -112,6 +112,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: The buffer layouts match their definition
+        # shaders/gpu_layouts.def is written into the Metal, Swift and Rust by generate_layouts.py
+        run: python3 shaders/generate_layouts.py --check
+
       - name: Translate the Metal shaders to WGSL and validate them
         working-directory: windows/msl2wgsl
         run: cargo run --release --features check -- --check

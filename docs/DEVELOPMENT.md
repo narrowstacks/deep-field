@@ -33,8 +33,10 @@ translator takes). The rest is in `Sources/DeepField`:
   scene kinds and options, star types, palettes and presets, and `ConfigStore`.
 - `Scenes/`: CPU-side scene state: camera, planets, star systems, galaxy kinematics, the event
   schedule, and per-frame parameters for the newer scenes (`SceneParams`, `TidalDisruption`).
-- `Rendering/`: `Renderer` (pipelines, bake, frame encoding), `WallpaperView`, and `GPUTypes`
-  (uniform layouts mirrored in the shaders).
+- `Rendering/`: `Renderer` (pipelines, bake, frame encoding), `WallpaperView`, and the uniform
+  layouts: `GPULayouts.swift` is generated from `shaders/gpu_layouts.def` by
+  `shaders/generate_layouts.py` (which also writes the Metal structs and the Windows port's
+  `gpu_types.rs`), and `GPUTypes.swift` adds helpers.
 - `UI/`: the SwiftUI Customize window, one file per section, plus the stage, gallery and theme.
 - `Mobile/`: the phone wallpaper export (portrait still, Live Photo pair, Photos library).
 - `CLI/`: the user-facing `deepfield` command (see below).

@@ -21,9 +21,13 @@ dev command line; read it before touching rendering or adding a scene.
   `windows/shaders/README.md`). `cargo run --features check -- --check` in `windows/msl2wgsl`
   checks that a shader change translates and validates (CI runs it too).
 - The Windows port keeps a Rust copy of the scene physics, events and config. After changing
-  `SceneParams`, events, `GPUTypes` or config on either side, run `scripts/parity/compare.py`
+  `SceneParams`, events, the buffer layouts or config on either side, run `scripts/parity/compare.py`
   (CI does too): it diffs every buffer both apps hand the GPU, by field name. Mirror the change in
   `windows/src`, or add it to `scripts/parity/known.json` with the reason.
+- The buffers the shaders read (`FrameParams`, `SceneParamsGPU` and the rest) are defined once, in
+  `shaders/gpu_layouts.def`. Change a layout there and run `shaders/generate_layouts.py`, which
+  writes the Metal structs, `Rendering/GPULayouts.swift` and `windows/src/gpu_types.rs`; never
+  edit those by hand (CI checks they match).
 - `--benchmark --defaults --scene <kind>`: keep frame GPU time under about 2 ms.
 - `--check-customization` checks per-scene reset and image settings. A scene's new config keys
   need its prefix (or an entry in `ownKeys` in `Config/SceneCustomization.swift`) for Reset to

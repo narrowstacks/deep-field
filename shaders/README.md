@@ -11,3 +11,8 @@ Deep Field's shaders, written once in Metal and shared by every platform.
   `.metal` file in a target with the Metal toolchain, which the app doesn't need.
 - The Windows port translates the same files to WGSL when it builds (`windows/msl2wgsl`), within
   the Metal subset listed in `windows/shaders/README.md`.
+
+The buffers the shaders read are defined once in `gpu_layouts.def`. `generate_layouts.py` writes
+them into the Metal (between the markers in `common.metal` and `skyPlanets.metal`), the Mac app's
+`Rendering/GPULayouts.swift` and the Windows port's `gpu_types.rs`; `--check` fails if any is out
+of date.

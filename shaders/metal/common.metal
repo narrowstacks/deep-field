@@ -1,77 +1,143 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// Uniform layouts; each mirrors its Swift counterpart in Rendering/GPUTypes.swift.
+// BEGIN generated layouts: edit shaders/gpu_layouts.def, then run shaders/generate_layouts.py
 
 struct BakeParams {
-    float width; float height; float camDist; float camElev;
-    float tanHalfFov; float diskIn; float diskOut; float roll;
-    float shellR0; float shellR1; float throat; float starDensity;
-    float lensing; float galaxies; float lookX; float lookY;   // lensing: 0 none, 1 black hole, 2 wormhole
-    float milkyWay; float nebulaType; float nebulaSeed; float shells;   // shells: 1 = record planet shell crossings
+    float width;
+    float height;
+    float camDist;
+    float camElev;
+    float tanHalfFov;
+    float diskIn;
+    float diskOut;
+    float roll;
+    float shellR0;
+    float shellR1;
+    float throat;
+    float starDensity;
+    float lensing;   // 0 none, 1 black hole, 2 wormhole
+    float galaxies;
+    float lookX;
+    float lookY;
+    float milkyWay;
+    float nebulaType;
+    float nebulaSeed;
+    float shells;   // 1 = record planet shell crossings
     float skySeed;   // 0 = the original sky; otherwise the star field is turned to a new orientation
 };
 
 struct FrameParams {
-    float time; float levels; float diskIn; float diskOut;
-    float exposure; float diskSpeed; float flowPeriod; float planetCount;
-    float shellR0; float shellR1; float saturation; float scene;
-    float dither; float twinkle; float pulsars; float skyBrightness;
-    float pixelAngle; float starCount; float lightCount; float ringStrength;   // pixelAngle: radians per drawable pixel
-    float nebulaType; float screenScale;   // screenScale: screen-space scenes' units per half height
-    float twinkleBrightness; float twinkleSpeed;
-    float4 camPos; float4 camRight; float4 camUp;   // camRight.w / camUp.w = drawable width / height
-    float4 image;    // contrast, black point, highlight rolloff, vignette
-    float4 bloom;    // amount, threshold, 1 = the scene pass writes linear light for the bloom passes, radius (glow scale in imageFragment)
+    float time;
+    float levels;
+    float diskIn;
+    float diskOut;
+    float exposure;
+    float diskSpeed;
+    float flowPeriod;
+    float planetCount;
+    float shellR0;
+    float shellR1;
+    float saturation;
+    float scene;
+    float dither;
+    float twinkle;
+    float pulsars;
+    float skyBrightness;
+    float pixelAngle;   // radians per drawable pixel
+    float starCount;
+    float lightCount;
+    float ringStrength;
+    float nebulaType;
+    float screenScale;   // screen-space scenes' units per half screen height (1 on the desktop)
+    float twinkleBrightness;
+    float twinkleSpeed;
+    float4 camPos;
+    float4 camRight;   // w = drawable width
+    float4 camUp;   // w = drawable height
+    float4 image;   // contrast, black point, highlight rolloff, vignette
+    float4 bloom;   // amount, threshold, 1 = the scene pass writes linear light for the bloom passes, radius (glow scale in imageFragment)
 };
 
 struct Palette {
-    float4 receding; float4 approaching; float4 core; float4 ring;
-    float4 nebulaA; float4 nebulaB; float4 farA; float4 farB;
-    float4 starWarm; float4 starCool; float4 galaxy;
+    float4 receding;
+    float4 approaching;
+    float4 core;
+    float4 ring;
+    float4 nebulaA;
+    float4 nebulaB;
+    float4 farA;
+    float4 farB;
+    float4 starWarm;
+    float4 starCool;
+    float4 galaxy;
 };
 
-// Occasional phenomena, scheduled on the CPU (see EventSchedule).
+// Occasional phenomena, scheduled on the CPU (EventSchedule).
 struct Events {
-    float4 snDir;      // supernova sky direction, w = core brightness
+    float4 snDir;   // supernova sky direction, w = core brightness
     float4 snParams;   // halo brightness, echo radius (rad), echo brightness, cooling 0..1
-    float4 cometHead;  // sky direction, w = brightness
-    float4 cometTail;  // tail-end direction, w = head width (rad)
-    float4 farSn;      // far-universe supernova direction, w = core brightness
-    float4 farSnParams;// halo, cooling
-    float4 flare;      // rim angle, brightness, angular spread
-    float4 obj;        // infalling/emerging object: pixel x, y, brightness, size
-    float4 objDir;     // screen velocity direction, tangential stretch
-    float4 throat;     // throat center (pixels), radius (pixels)
+    float4 cometHead;   // sky direction, w = brightness
+    float4 cometTail;   // tail-end direction, w = head width (rad)
+    // wormhole
+    float4 farSn;   // far-universe supernova direction, w = core brightness
+    float4 farSnParams;   // halo, cooling
+    float4 flare;   // rim angle, brightness, angular spread
+    float4 obj;   // infalling or emerging object: pixel x, y, brightness, size (px)
+    float4 objDir;   // screen velocity direction, tangential stretch
+    float4 throat;   // throat center (pixels), radius (pixels)
 };
 
 struct Planet {
     float4 center;   // xyz position, w = shell index
     float4 colorA;   // rgb, w = radius
     float4 colorB;   // rgb, w = noise seed
-    float4 misc;     // x = spin angle, y = band frequency, z = atmosphere strength
+    float4 misc;   // spin angle, band frequency, atmosphere strength
 };
 
 struct Star {
-    float4 pos;      // xyz, w = radius
-    float4 color;    // rgb, w = glow scale
-    float4 misc;     // x = spin angle, y = seed, z = spot activity
+    float4 pos;   // xyz, w = radius
+    float4 color;   // rgb, w = glow scale
+    float4 misc;   // spin angle, seed, spot activity
 };
 
 struct Light {
-    float4 pos;      // xyz, w = intensity
+    float4 pos;   // xyz, w = intensity
     float4 color;
 };
 
-// Per-scene slots; each fragment shader documents its own use of them.
-struct SceneParams { float4 a; float4 b; float4 c; float4 d; float4 e; float4 f; float4 g; float4 h; float4 i; float4 j; float4 k; float4 l; float4 m; float4 n; float4 o; float4 p; };
+// Per-scene slots, for the scenes built in SceneParams; each fragment shader documents its own
+// use of them.
+struct SceneParams {
+    float4 a;
+    float4 b;
+    float4 c;
+    float4 d;
+    float4 e;
+    float4 f;
+    float4 g;
+    float4 h;
+    float4 i;
+    float4 j;
+    float4 k;
+    float4 l;
+    float4 m;
+    float4 n;
+    float4 o;
+    float4 p;
+};
 
 struct Galaxy {
-    float4 shape;    // type (0 spiral, 1 barred, 2 elliptical, 3 irregular, 4 ring), arms, tan(pitch), bar length
-    float4 motion;   // pattern angle, velocity scale, dark matter, flow period (s)
-    float4 core; float4 arms; float4 nebula; float4 dust;
-    float4 misc;     // radius, solid-body angle
+    float4 shape;   // type (0 spiral, 1 barred, 2 elliptical, 3 irregular, 4 ring), arm count, tan(pitch), bar length (fraction of radius)
+    float4 motion;   // pattern angle, velocity scale, dark matter (0/1), flow period (s)
+    float4 core;
+    float4 arms;
+    float4 nebula;
+    float4 dust;
+    float4 misc;   // radius (scene units), solid-body angle (irregulars)
 };
+
+// END generated layouts
 
 // x squared. (pow(x, 2.0) is undefined for negative x in Metal.)
 static float sq(float x) { return x * x; }

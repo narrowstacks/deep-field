@@ -1,0 +1,147 @@
+# The uniform and storage buffer layouts the CPU hands the shaders, defined once.
+# shaders/generate_layouts.py writes them into the Metal (between the markers in each file named
+# below), Sources/DeepField/Rendering/GPULayouts.swift and windows/src/gpu_types.rs; after an
+# edit here, run it (CI checks the three are up to date).
+#
+#   struct <Metal name> as <Swift name> / <Rust name> in <file in shaders/metal>
+#   /// a line of the struct's description (before the struct line)
+#       float name;                  // what it holds
+#       float4 name = (0, 0, 1, 0);  // a default (Swift's initial value, Rust's Default); else 0
+#       // a comment line inside the struct
+#
+# Only float and float4 fields: Swift's Float and SIMD4<Float>, Rust's f32 and [f32; 4]. A float4
+# must start on a multiple of four floats, so the layouts agree without padding inside a struct;
+# Rust pads the end to 16 bytes, which WGSL's uniform buffers need.
+
+struct BakeParams as BakeParams / BakeParams in common.metal
+    float width;
+    float height;
+    float camDist;
+    float camElev;
+    float tanHalfFov;
+    float diskIn;
+    float diskOut;
+    float roll;
+    float shellR0;
+    float shellR1;
+    float throat;
+    float starDensity;
+    float lensing;       // 0 none, 1 black hole, 2 wormhole
+    float galaxies;
+    float lookX;
+    float lookY;
+    float milkyWay;
+    float nebulaType;
+    float nebulaSeed;
+    float shells;        // 1 = record planet shell crossings
+    float skySeed;       // 0 = the original sky; otherwise the star field is turned to a new orientation
+
+struct FrameParams as FrameParams / FrameParams in common.metal
+    float time;
+    float levels;
+    float diskIn;
+    float diskOut;
+    float exposure;
+    float diskSpeed;
+    float flowPeriod;
+    float planetCount;
+    float shellR0;
+    float shellR1;
+    float saturation;
+    float scene;
+    float dither;
+    float twinkle;
+    float pulsars;
+    float skyBrightness;
+    float pixelAngle;    // radians per drawable pixel
+    float starCount;
+    float lightCount;
+    float ringStrength;
+    float nebulaType;
+    float screenScale;   // screen-space scenes' units per half screen height (1 on the desktop)
+    float twinkleBrightness;
+    float twinkleSpeed;
+    float4 camPos;
+    float4 camRight;     // w = drawable width
+    float4 camUp;        // w = drawable height
+    float4 image;        // contrast, black point, highlight rolloff, vignette
+    float4 bloom;        // amount, threshold, 1 = the scene pass writes linear light for the bloom passes, radius (glow scale in imageFragment)
+
+struct Palette as PaletteGPU / PaletteGpu in common.metal
+    float4 receding;
+    float4 approaching;
+    float4 core;
+    float4 ring;
+    float4 nebulaA;
+    float4 nebulaB;
+    float4 farA;
+    float4 farB;
+    float4 starWarm;
+    float4 starCool;
+    float4 galaxy;
+
+/// Occasional phenomena, scheduled on the CPU (EventSchedule).
+struct Events as EventsGPU / EventsGpu in common.metal
+    float4 snDir = (0, 0, 1, 0);        // supernova sky direction, w = core brightness
+    float4 snParams;                    // halo brightness, echo radius (rad), echo brightness, cooling 0..1
+    float4 cometHead = (0, 0, 1, 0);    // sky direction, w = brightness
+    float4 cometTail = (0, 0, 1, 0.001);   // tail-end direction, w = head width (rad)
+    // wormhole
+    float4 farSn = (0, 0, 1, 0);        // far-universe supernova direction, w = core brightness
+    float4 farSnParams;                 // halo, cooling
+    float4 flare;                       // rim angle, brightness, angular spread
+    float4 obj;                         // infalling or emerging object: pixel x, y, brightness, size (px)
+    float4 objDir = (1, 0, 1, 0);       // screen velocity direction, tangential stretch
+    float4 throat;                      // throat center (pixels), radius (pixels)
+
+struct Planet as PlanetGPU / PlanetGpu in common.metal
+    float4 center;       // xyz position, w = shell index
+    float4 colorA;       // rgb, w = radius
+    float4 colorB;       // rgb, w = noise seed
+    float4 misc;         // spin angle, band frequency, atmosphere strength
+
+struct Star as StarGPU / StarGpu in common.metal
+    float4 pos;          // xyz, w = radius
+    float4 color;        // rgb, w = glow scale
+    float4 misc;         // spin angle, seed, spot activity
+
+struct Light as LightGPU / LightGpu in common.metal
+    float4 pos;          // xyz, w = intensity
+    float4 color;
+
+/// Per-scene slots, for the scenes built in SceneParams; each fragment shader documents its own
+/// use of them.
+struct SceneParams as SceneParamsGPU / SceneParamsGpu in common.metal
+    float4 a;
+    float4 b;
+    float4 c;
+    float4 d;
+    float4 e;
+    float4 f;
+    float4 g;
+    float4 h;
+    float4 i;
+    float4 j;
+    float4 k;
+    float4 l;
+    float4 m;
+    float4 n;
+    float4 o;
+    float4 p;
+
+struct Galaxy as GalaxyGPU / GalaxyGpu in common.metal
+    float4 shape;        // type (0 spiral, 1 barred, 2 elliptical, 3 irregular, 4 ring), arm count, tan(pitch), bar length (fraction of radius)
+    float4 motion;       // pattern angle, velocity scale, dark matter (0/1), flow period (s)
+    float4 core;
+    float4 arms;
+    float4 nebula;
+    float4 dust;
+    float4 misc;         // radius (scene units), solid-body angle (irregulars)
+
+/// One real planet for scenes that draw the real sky (SkyPlanets, the shader's skyPlanets()),
+/// bound as fragment buffer 8.
+struct SkyPlanet as SkyPlanetGPU / SkyPlanetGpu in skyPlanets.metal
+    float4 dir;          // direction in the scene's frame, w = true angular radius (rad)
+    float4 color;        // rgb, w = brightness (the stars' magnitude scale)
+    float4 light;        // toward the sun from the planet, w = label shows (0/1)
+    float4 pole;         // north pole, w = which planet (0 Mercury ... 6 Neptune)

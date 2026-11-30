@@ -3,12 +3,18 @@
 // frame, and calls skyPlanets() where its sky shows. Their names are drawn afterward, over the
 // finished image (labelFragment, Renderer.encodeLabels).
 
+// BEGIN generated layouts: edit shaders/gpu_layouts.def, then run shaders/generate_layouts.py
+
+// One real planet for scenes that draw the real sky (SkyPlanets, the shader's skyPlanets()),
+// bound as fragment buffer 8.
 struct SkyPlanet {
-    float4 dir;     // direction, w = true angular radius (rad)
+    float4 dir;   // direction in the scene's frame, w = true angular radius (rad)
     float4 color;   // rgb, w = brightness (the stars' magnitude scale)
     float4 light;   // toward the sun from the planet, w = label shows (0/1)
-    float4 pole;    // north pole, w = which planet (0 Mercury ... 6 Neptune)
+    float4 pole;   // north pole, w = which planet (0 Mercury ... 6 Neptune)
 };
+
+// END generated layouts
 
 // The planets in direction rd. At true size they're far smaller than a pixel, so each is a point
 // of light spread over about a pixel with its real brightness: the peak doesn't depend on the
