@@ -2,7 +2,7 @@
 //! app compiles at startup). This crate turns that source into the WGSL the Windows
 //! port runs: it reads the files, runs the preprocessor, parses and type-checks the
 //! Metal subset the shaders use, and writes each WGSL module with the functions its entry points
-//! reach. Each module is then joined with its hand-written bindings (`windows/shaders`), which
+//! reach. Each module is then joined with its hand-written bindings (`render-wgpu/wgsl`), which
 //! say where every resource lives on Windows.
 
 pub mod ast;

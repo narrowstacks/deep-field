@@ -23,7 +23,7 @@ joins them in the order `shaders/metal/order.txt` lists and the app compiles the
 the build needs no Metal toolchain. `build.sh` copies them into the app's `Resources/Shaders`; a
 `swift build` binary finds the repo's copy by walking up from its own path. They're kept out of
 SwiftPM targets, since Xcode's build system would compile them with the Metal toolchain. The Windows port
-translates the same files to WGSL when it builds (`windows/shaders/README.md` lists the Metal the
+translates the same files to WGSL when it builds (`render-wgpu/wgsl/README.md` lists the Metal the
 translator takes). The rest is in `Sources/DeepField`:
 
 - `App/`: entry point, app delegate and menu bar, the per-screen wallpaper windows, runtime flags.
@@ -216,11 +216,11 @@ and writes `<name> preview.mp4`, the loop played three times.
 The Windows port (`windows/`) keeps its own Rust copy of the scene physics, events and config, so
 `scripts/parity/compare.py` checks the two agree. It renders every listed scene at a few times with
 both (`--snapshot X.png --uniforms X.json`; `--uniforms` also writes every buffer the frame bound,
-as floats, recorded by `Dev/UniformTap.swift` and `windows/render-wgpu/src/uniform_tap.rs`) and reports each
+as floats, recorded by `Dev/UniformTap.swift` and `render-wgpu/src/uniform_tap.rs`) and reports each
 field that differs by name, and frames that differ in more than 1% of pixels. Build both first:
 
 ```bash
-swift build -c release && (cd windows && cargo build --release)
+swift build -c release && cargo build --release
 scripts/parity/compare.py [--scenes galaxy,pulsar] [--times 10,300] [--out dir]
 ```
 

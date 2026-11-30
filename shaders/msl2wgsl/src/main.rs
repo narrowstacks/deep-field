@@ -1,11 +1,11 @@
 //! `msl2wgsl [--check] [--out DIR]`: translates the Metal shaders and joins each module with its
-//! bindings from windows/shaders, as the Windows build does. `--check` validates every module with
+//! bindings from render-wgpu/wgsl, as the Windows build does. `--check` validates every module with
 //! naga (what CI runs after a shader change); `--out DIR` writes them as DIR/<module>.wgsl, to
 //! read or diff. `--metal DIR` and `--bindings DIR` point at other copies of the two folders.
 
 use std::path::PathBuf;
 
-/// Each module's bindings file in windows/shaders (render-wgpu/src/shader.rs joins the same ones).
+/// Each module's bindings file in render-wgpu/wgsl (render-wgpu/src/shader.rs joins the same ones).
 const BINDINGS: &[(&str, &str)] = &[
     ("bake", "bake.bindings.wgsl"),
     ("frame", "frame.bindings.wgsl"),
@@ -18,8 +18,8 @@ const BINDINGS: &[(&str, &str)] = &[
 
 fn main() {
     let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mut metal = here.join("../../shaders");
-    let mut bindings = here.join("../shaders");
+    let mut metal = here.join("..");
+    let mut bindings = here.join("../../render-wgpu/wgsl");
     let mut out = None;
     let mut check = false;
     let mut args = std::env::args().skip(1);

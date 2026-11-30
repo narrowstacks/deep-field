@@ -18,7 +18,7 @@ dev command line; read it before touching rendering or adding a scene.
   calm time with `--list-events`, or force one with `--demo <id>:<start>`.
 - The Windows port (`windows/`) runs the same shaders, translated from the Metal to WGSL at build
   time, so write each shader once, in Metal, within the subset the translator takes (listed in
-  `windows/shaders/README.md`). `cargo run --features check -- --check` in `windows/msl2wgsl`
+  `render-wgpu/wgsl/README.md`). `cargo run --features check -- --check` in `shaders/msl2wgsl`
   checks that a shader change translates and validates (CI runs it too).
 - The Windows port keeps a Rust copy of the scene physics, events and config. After changing
   `SceneParams`, events, the buffer layouts or config on either side, run `scripts/parity/compare.py`
@@ -26,7 +26,7 @@ dev command line; read it before touching rendering or adding a scene.
   `windows/src`, or add it to `scripts/parity/known.json` with the reason.
 - The buffers the shaders read (`FrameParams`, `SceneParamsGPU` and the rest) are defined once, in
   `shaders/gpu_layouts.def`. Change a layout there and run `shaders/generate_layouts.py`, which
-  writes the Metal structs, `Rendering/GPULayouts.swift` and `windows/core/src/gpu_types.rs`; never
+  writes the Metal structs, `Rendering/GPULayouts.swift` and `core/src/gpu_types.rs`; never
   edit those by hand (CI checks they match).
 - `--benchmark --defaults --scene <kind>`: keep frame GPU time under about 2 ms.
 - `--check-customization` checks per-scene reset and image settings. A scene's new config keys

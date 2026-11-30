@@ -9,8 +9,8 @@ Deep Field's shaders, written once in Metal and shared by every platform.
   `build.sh` copies `metal/` into the app's `Resources/Shaders`; a `swift build` binary reads the
   repo's copy. The files stay out of SwiftPM targets, since Xcode's build system compiles any
   `.metal` file in a target with the Metal toolchain, which the app doesn't need.
-- The Windows port translates the same files to WGSL when it builds (`windows/msl2wgsl`), within
-  the Metal subset listed in `windows/shaders/README.md`.
+- The Windows port translates the same files to WGSL when it builds (`msl2wgsl/` here), within
+  the Metal subset listed in `render-wgpu/wgsl/README.md`.
 
 The buffers the shaders read are defined once in `gpu_layouts.def`. `generate_layouts.py` writes
 them into the Metal (between the markers in `common.metal` and `skyPlanets.metal`), the Mac app's

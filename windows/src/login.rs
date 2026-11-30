@@ -13,8 +13,9 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "Deep Field";
 
 /// One of deepfield.exe, deepfield-wallpaper.exe and deepfield-settings.exe. An installed copy
-/// keeps them side by side; while developing the settings crate builds to its own target folder
-/// (windows\settings\target\<profile>, beside windows\target\<profile>).
+/// keeps them side by side; while developing the settings crate builds to its own target folder,
+/// windows\settings\target\<profile>, and the rest to the workspace's, target\<profile> at the
+/// repo root.
 pub fn sibling_exe(name: &str) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
@@ -24,12 +25,14 @@ pub fn sibling_exe(name: &str) -> Option<PathBuf> {
     }
     let profile = dir.file_name()?.to_owned();
     let target = dir.parent()?;
-    let crate_dir = target.parent()?;
-    let candidates = if crate_dir.file_name().is_some_and(|n| n == "settings") {
-        vec![crate_dir.parent()?.join("target").join(&profile).join(name)]
+    // the folder holding `target`: windows\settings for the Customize window, else the repo root
+    let base = target.parent()?;
+    let candidates = if base.file_name().is_some_and(|n| n == "settings") {
+        let repo = base.parent()?.parent()?;
+        vec![repo.join("target").join(&profile).join(name)]
     } else {
-        vec![crate_dir.join("settings").join("target").join(&profile).join(name),
-             crate_dir.join("settings").join("target").join("release").join(name)]
+        let settings = base.join("windows").join("settings").join("target");
+        vec![settings.join(&profile).join(name), settings.join("release").join(name)]
     };
     candidates.into_iter().find(|p| p.exists())
 }

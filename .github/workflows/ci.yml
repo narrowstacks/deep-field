@@ -77,8 +77,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: windows
 
       - name: Cache SwiftPM
         uses: actions/cache@v6
@@ -93,7 +91,7 @@ jobs:
       - name: Build both
         run: |
           swift build -c release
-          (cd windows && cargo build --release --locked)
+          cargo build --release --locked
 
       - name: Compare every scene
         run: scripts/parity/compare.py --out "$RUNNER_TEMP/parity"
@@ -117,7 +115,7 @@ jobs:
         run: python3 shaders/generate_layouts.py --check
 
       - name: Translate the Metal shaders to WGSL and validate them
-        working-directory: windows/msl2wgsl
+        working-directory: shaders/msl2wgsl
         run: cargo run --release --features check -- --check
 
   rust-linux:
@@ -130,18 +128,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: windows
 
       - name: Build and test
-        working-directory: windows
         run: |
           cargo build --release --locked
           cargo test --release --locked --workspace --lib
 
       - name: Render a frame
         # no GPU on hosted runners: Mesa's lavapipe is a software Vulkan driver
-        working-directory: windows
         run: |
           sudo apt-get update -q && sudo apt-get install -yq mesa-vulkan-drivers
           ./target/release/deepfield --snapshot "$RUNNER_TEMP/frame.png" --scene blackHole --size 640x360 --defaults

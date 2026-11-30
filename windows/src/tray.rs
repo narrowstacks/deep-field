@@ -268,7 +268,7 @@ pub fn request_customize(request: &str) {
 
 /// Opens the Customize window, deepfield-settings.exe. A packaged build puts it beside this
 /// program; while developing it's in the settings crate's own target folder
-/// (windows\settings\target\<profile>, next to windows\target\<profile>). A second launch only
+/// (windows\settings\target\<profile>; the wallpaper's is target\<profile> at the repo root). A second launch only
 /// brings the open window forward.
 pub fn open_customize() {
     if let Err(e) = start_customize() {

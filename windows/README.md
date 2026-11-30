@@ -35,10 +35,12 @@ Check for Updates. Uninstall from Settings > Apps; your settings in `%APPDATA%\D
 You need Rust (stable, MSVC toolchain).
 
 ```powershell
-cd windows
 cargo build --release
 .\target\release\deepfield.exe launch
 ```
+
+From the repo root: `Cargo.toml` there is the Rust workspace, with this crate, the scene logic
+(`core/`) and the renderer (`render-wgpu/`), and builds into the root's `target` folder.
 
 That builds two programs: `deepfield.exe`, the command line (a console program), and
 `deepfield-wallpaper.exe`, the wallpaper itself (a windowed program, so starting it at login opens
@@ -46,9 +48,9 @@ no console). `deepfield launch` starts the wallpaper and returns once it answers
 no arguments lists the commands. For a build to hand out, use `cargo build --profile dist` (thin
 LTO; plain release builds skip it to stay quick).
 
-The same crate also builds on macOS and Linux, without the wallpaper, tray, commands or other
-Win32 calls: `cargo build --release` and `cargo test --lib` there give the scene logic, the
-renderer (Metal on a Mac, Vulkan on Linux) and the developer flags, so
+The same workspace also builds on macOS and Linux, without the wallpaper, tray, commands or other
+Win32 calls: `cargo build --release` and `cargo test --workspace --lib` there give the scene logic,
+the renderer (Metal on a Mac, Vulkan on Linux) and the developer flags, so
 `./target/release/deepfield --snapshot out.png --defaults --scene galaxy` on a Mac renders the
 same frame as the Mac app's `--snapshot`. CI builds it on Linux for every pull request.
 
@@ -87,7 +89,7 @@ copy runs; opening it again brings the window forward. Ctrl+1 to Ctrl+6 pick a s
 Ctrl+[ and Ctrl+] step through the scenes.
 
 The tray menu's Customize item starts `deepfield-settings.exe` from the wallpaper's own folder,
-falling back to `..\..\settings\target\<profile>` while developing. The installer puts
+falling back to `windows\settings\target\<profile>` while developing. The installer puts
 `deepfield.exe`, `deepfield-wallpaper.exe` and `deepfield-settings.exe` side by side. The
 System section's start-at-login switch adds a `Deep Field` value under
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` pointing at `deepfield-wallpaper.exe`
@@ -187,9 +189,9 @@ model key or `WIDTHxHEIGHT`; `--smooth`, `--phone-pixel N`, `--zoom`, `--shift` 
 on the Mac); `--live` adds the loop as `<name>.mp4` and `<name> preview.mp4`, the loop three
 times. `cargo test --lib -- --ignored movie` writes a loop and decodes it back to check it.
 `--benchmark` reports GPU time per frame from timestamp queries; keep it under about 2 ms.
-`DEEPFIELD_METAL=..\shaders` translates the Metal shaders at startup
-instead of using the copy built in, and `DEEPFIELD_SHADERS=shaders` reads the bindings from that
-folder, so shader edits show up without a rebuild. `DEEPFIELD_TRACE=1` prints startup progress, and
+`DEEPFIELD_METAL=shaders` translates the Metal shaders at startup instead of using the copy built
+in, and `DEEPFIELD_SHADERS=render-wgpu\wgsl` reads the bindings from that folder (both from the
+repo root), so shader edits show up without a rebuild. `DEEPFIELD_TRACE=1` prints startup progress, and
 `WGPU_BACKEND=vulkan` picks Vulkan instead of Direct3D 12 (at the time of writing NVIDIA's Vulkan
 driver crashed building a pipeline here).
 
@@ -202,16 +204,16 @@ current one first: all of them are ready in about two seconds.
 
 ## How it fits together
 
-Three crates in one Cargo workspace, so the parts with no Windows code can be shared with a Linux
-port:
+Three crates in one Cargo workspace (`Cargo.toml` at the repo root), so the parts with no Windows
+code can be shared with a Linux port:
 
-- `core/` (`deepfield-core`): the scene logic, with no platform or GPU code. The config, presets
+- `core/` at the repo root (`deepfield-core`): the scene logic, with no platform or GPU code. The config, presets
   and schedule, events and sky cover, astronomy, and each scene's per-frame parameters, as the
   buffers the shaders read.
-- `render-wgpu/` (`deepfield-render`): the wgpu renderer, the translated shaders, offscreen
+- `render-wgpu/` at the repo root (`deepfield-render`): the wgpu renderer, the translated shaders, offscreen
   captures, the Earth maps and Live Earth's feeds, and the platform-free halves of the lock
   screen still and the phone export.
-- `src/` (`deepfield`): the Windows shell and the command line: the wallpaper windows, tray,
+- `windows/src/` (`deepfield`, this folder): the Windows shell and the command line: the wallpaper windows, tray,
   login item, location, updater, and the Win32 and WinRT halves of the schedule's calendar, the
   lock screen and the MP4 export. It re-exports the other two crates' modules, so
   `deepfield::config` reads as before; the Customize window (`settings/`) builds on it.
@@ -221,14 +223,15 @@ Run `cargo test --workspace` to test all three.
 - `render-wgpu/src/renderer.rs` follows `Rendering/Renderer.swift`: the one-time ray bake and sky
   pass (compute), the scene's fragment pass, bloom, and a present pass that scales the frame up
   with nearest-neighbor filtering (DWM would smooth a stretched swap chain).
-- The shaders are the Mac's Metal, translated to WGSL by `msl2wgsl/` when `render-wgpu/build.rs`
-  runs, so they're written once for both apps. `shaders/` holds each module's bindings;
-  `shaders/README.md` covers the modules, the translation and the Metal it doesn't take. Bake
+- The shaders are the Mac's Metal, translated to WGSL by `shaders/msl2wgsl/` when
+  `render-wgpu/build.rs` runs, so they're written once for both apps. `render-wgpu/wgsl/` holds
+  each module's bindings; its README covers the modules, the translation and the Metal it doesn't
+  take. Bake
   lookups that Metal packs into 16-bit normalized textures are float textures here, since WebGPU
   can't write those formats from a compute shader.
 - `core/src/config.rs`, `camera.rs`, `planets.rs`, `star_system.rs`, `events.rs`, `palette.rs`
   and `scene_params.rs` are ports of the Swift scene model, with the same numbers and hashing.
-- `src/wallpaper.rs` hosts a child window per monitor behind the icons. Explorer splits off a
+- `windows/src/wallpaper.rs` hosts a child window per monitor behind the icons. Explorer splits off a
   WorkerW window when Progman gets message 0x052C; before Windows 11 24H2 that WorkerW is
   top-level and the wallpaper is parented to it, and from 24H2 on it's a child of Progman and
   the wallpaper goes into Progman just below the icon view.
@@ -236,7 +239,8 @@ Run `cargo test --workspace` to test all three.
 ## Porting a scene
 
 1. Add the scene's fragment entry point to the `frame` module in `MODULES`
-   (`msl2wgsl/src/lib.rs`); its Metal translates on the next build (see `shaders/README.md`).
+   (`shaders/msl2wgsl/src/lib.rs`); its Metal translates on the next build (see
+   `render-wgpu/wgsl/README.md`).
 2. Port its builder in `Scenes/SceneParams.swift` to `core/src/scenes/<scene>.rs` (the dispatch
    in `core/src/scene_params.rs` calls it).
 3. Check its fragment entry in `Renderer::fragment_name` and mark it in `SceneKind::is_ported`.

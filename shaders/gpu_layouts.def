@@ -1,6 +1,6 @@
 # The uniform and storage buffer layouts the CPU hands the shaders, defined once.
 # shaders/generate_layouts.py writes them into the Metal (between the markers in each file named
-# below), Sources/DeepField/Rendering/GPULayouts.swift and windows/core/src/gpu_types.rs; after an
+# below), Sources/DeepField/Rendering/GPULayouts.swift and core/src/gpu_types.rs; after an
 # edit here, run it (CI checks the three are up to date).
 #
 #   struct <Metal name> as <Swift name> / <Rust name> in <file in shaders/metal>

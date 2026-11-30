@@ -9,3 +9,5 @@ Design/Icons/output/
 Design/Brand/output/
 __pycache__/
 !docs/site-assets/loops/*.mp4
+# the Rust workspace (Cargo.toml) and the crates that keep their own
+target/

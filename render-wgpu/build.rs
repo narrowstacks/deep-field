@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 fn main() {
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let metal = root.join("../../shaders");
+    let metal = root.join("../shaders");
     println!("cargo:rerun-if-changed={}", metal.display());
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     match msl2wgsl::translate(&metal) {
