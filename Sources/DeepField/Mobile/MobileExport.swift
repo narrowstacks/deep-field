@@ -4,28 +4,17 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// An iPhone screen, in portrait pixels.
-struct PhoneModel: Hashable, Identifiable {
+struct PhoneModel: Hashable, Identifiable, Decodable {
     let key: String          // for `--device`
     let name: String
     let width: Int, height: Int
     var id: String { key }
 
-    static let presets: [PhoneModel] = [
-        PhoneModel(key: "17-pro-max", name: "iPhone 17 Pro Max, 16 Pro Max", width: 1320, height: 2868),
-        PhoneModel(key: "air", name: "iPhone Air", width: 1260, height: 2736),
-        PhoneModel(key: "17-pro", name: "iPhone 17, 17 Pro, 16 Pro", width: 1206, height: 2622),
-        PhoneModel(key: "16-plus", name: "iPhone 16 Plus, 15 Plus, 15 Pro Max, 14 Pro Max", width: 1290, height: 2796),
-        PhoneModel(key: "16", name: "iPhone 16, 15, 15 Pro, 14 Pro", width: 1179, height: 2556),
-        PhoneModel(key: "16e", name: "iPhone 16e, 14, 13, 13 Pro, 12, 12 Pro", width: 1170, height: 2532),
-        PhoneModel(key: "14-plus", name: "iPhone 14 Plus, 13 Pro Max, 12 Pro Max", width: 1284, height: 2778),
-        PhoneModel(key: "13-mini", name: "iPhone 13 mini, 12 mini", width: 1080, height: 2340),
-        PhoneModel(key: "11", name: "iPhone 11, XR", width: 828, height: 1792),
-        PhoneModel(key: "se", name: "iPhone SE (2nd and 3rd generation)", width: 750, height: 1334),
-    ]
+    static var presets: [PhoneModel] { StillCore.phoneModels }
 }
 
 /// What the Mobile tab (or `--mobile-export`) asks for, on top of the current scene settings.
-struct MobileOptions: Equatable {
+struct MobileOptions: Equatable, Encodable {
     var width = 1320, height = 2868
     var smooth = false
     var pixelSize = 0              // 0 = automatic
@@ -34,26 +23,16 @@ struct MobileOptions: Equatable {
     /// wallpaper's slow drift).
     var motionSpeed = 2.0
 
-    static let sizeRange = 320...4096   // per side; the video encoder's limit is well above this
-    static func clampedSide(_ v: Int) -> Int { min(max(v, sizeRange.lowerBound), sizeRange.upperBound) }
-
-    /// The cell size used when `pixelSize` is automatic. A phone sits about twice as close as
-    /// a desktop display at about twice the density, so the wallpaper's own cell size would look
-    /// about the same; one notch larger keeps the dither readable on the small screen.
-    static func autoPixelSize(desktop: Int) -> Int {
-        min(max(Int((Double(desktop) * 1.34).rounded()), 2), 12)
-    }
-
-    func resolvedPixelSize(desktop: Int) -> Int {
-        pixelSize > 0 ? min(pixelSize, 16) : Self.autoPixelSize(desktop: desktop)
-    }
+    static func clampedSide(_ v: Int) -> Int { StillCore.clampedSide(v) }
+    static func autoPixelSize(desktop: Int) -> Int { StillCore.autoPixelSize(desktop: desktop) }
 }
 
 /// Renders the current scene as an iPhone wallpaper: a portrait still, and a short loop paired
 /// with it as a Live Photo (a HEIC still and a QuickTime movie that share a content identifier).
 enum MobileExport {
-    /// Everything needed to render: the adjusted config, the output size, and the shaded size.
-    struct Plan {
+    /// Everything needed to render, from the core (`core/src/phone.rs`): the adjusted config, the
+    /// output size, and the shaded size.
+    struct Plan: Decodable, Equatable {
         let config: WallpaperConfig
         let width: Int, height: Int
         let factor: Int                 // output pixels per shaded pixel
@@ -62,53 +41,22 @@ enum MobileExport {
         var shadedHeight: Int { (height + factor - 1) / factor }
         let stillTime: Double
         let loop: Loop
+        let baseName: String
     }
 
     /// The Live Photo's motion: `duration` seconds at `fps`, with the still in the middle,
     /// covering `speed` times as much scene time. The last `fade` seconds dissolve into the
     /// frames before the start, so it loops.
-    struct Loop {
+    struct Loop: Decodable, Equatable {
         let duration: Double, fps: Int, fade: Double, speed: Double
         var frames: Int { Int((duration * Double(fps)).rounded()) }
         var stillOffset: Double { duration / 2 }
     }
 
     static func plan(_ base: WallpaperConfig, _ o: MobileOptions) -> Plan {
-        var c = base
-        c.lockScreenStill = false
-        c.phoneFraming = o.framing
-        // only continuous motion: no transient events of any kind
-        c.supernovae = .off; c.comets = .off; c.wormholeEvents = .off; c.cometEvents = .off; c.starFlares = .off
-        let w = MobileOptions.clampedSide(o.width), h = MobileOptions.clampedSide(o.height)
-        let factor: Int
-        if o.smooth {
-            c = LockScreenStill.stillConfig({ var s = c; s.lockScreenSmooth = true; return s }())
-            factor = max(1, Int((Double(w * h) / LockScreenStill.maxShadedPixels).squareRoot().rounded(.up)))
-        } else {
-            factor = o.resolvedPixelSize(desktop: base.pixelSize)
-            c.pixelSize = factor
-        }
-        c.lockScreenSmooth = false
-        return Plan(config: c, width: w, height: h, factor: factor, nearest: !o.smooth,
-                    stillTime: stillTime(c), loop: loop(for: c, speed: o.motionSpeed))
-    }
-
-    /// The lock screen still's moment, except that the binary pair is caught further apart
-    /// across the narrow frame (there the lock screen's moment has one star behind the other).
-    static func stillTime(_ c: WallpaperConfig) -> Double {
-        c.scene == .binary ? 0.62 * c.starOrbitMinutes * 60 : LockScreenStill.representativeTime(c)
-    }
-
-    /// About 3 s. The pulsar's loop is a whole number of turns, so its beams come round exactly.
-    static func loop(for c: WallpaperConfig, speed: Double) -> Loop {
-        let speed = min(max(speed, 0.25), 8)
-        var d = 3.0
-        if c.scene == .pulsar {
-            let p = max(c.pulsarPeriod, 0.2) / speed
-            let turns = max(1, (3 / p).rounded())
-            if turns * p >= 1.5 && turns * p <= 4 { d = turns * p }
-        }
-        return Loop(duration: d, fps: 30, fade: d * 0.3, speed: speed)
+        // the config is Codable with no failing values, so the core always reads it (--check-core)
+        guard let plan = StillCore.plan(base, o) else { fatalError("the core couldn't read the config") }
+        return plan
     }
 
     // MARK: still
@@ -167,13 +115,6 @@ enum MobileExport {
         }
     }
 
-    private static let bayer8: [Int] = [
-        0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26,
-        12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22,
-        3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25,
-        15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
-    ]
-
     private static func pixels(_ image: CGImage) -> [UInt8]? {
         let w = image.width, h = image.height
         var data = [UInt8](repeating: 0, count: w * h * 4)
@@ -190,19 +131,7 @@ enum MobileExport {
     static func dissolve(_ a: CGImage, _ b: CGImage, weight: Double, cells: Bool) -> CGImage? {
         guard var pa = pixels(a), let pb = pixels(b) else { return nil }
         let w = a.width, h = a.height
-        if cells {
-            // a cell switches to b once the weight passes its threshold
-            let level = Int(weight * 64)
-            for y in 0..<h {
-                for x in 0..<w where bayer8[(y & 7) * 8 + (x & 7)] < level {
-                    let o = (y * w + x) * 4
-                    pa[o] = pb[o]; pa[o + 1] = pb[o + 1]; pa[o + 2] = pb[o + 2]
-                }
-            }
-        } else {
-            let k = Float(weight)
-            for i in 0..<pa.count { pa[i] = UInt8((Float(pa[i]) * (1 - k) + Float(pb[i]) * k).rounded()) }
-        }
+        StillCore.dissolve(&pa, pb, width: w, weight: weight, cells: cells)
         let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
         guard let provider = CGDataProvider(data: Data(pa) as CFData) else { return nil }
         return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
@@ -354,10 +283,5 @@ enum MobileExport {
         try writeStill(image, to: still, format: .heic, assetIdentifier: id)
         try writeMovie(plan, to: movie, assetIdentifier: id, progress: progress)
         return LivePhotoFiles(still: still, movie: movie, assetIdentifier: id)
-    }
-
-    /// A file name for the current scene and size, e.g. "Deep Field Black Hole 1320x2868".
-    static func baseName(_ plan: Plan) -> String {
-        "Deep Field \(plan.config.scene.title) \(plan.width)x\(plan.height)"
     }
 }

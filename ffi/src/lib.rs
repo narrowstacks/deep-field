@@ -9,6 +9,7 @@ mod events;
 mod frame;
 mod presets;
 mod schedule;
+mod still;
 
 use deepfield_core::color_presets::color_presets;
 use deepfield_core::config::{SceneKind, WallpaperConfig};

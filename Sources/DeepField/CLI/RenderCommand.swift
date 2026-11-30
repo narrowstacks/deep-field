@@ -89,7 +89,7 @@ enum RenderCommand {
         HistoricalClouds.shared.blocking = true   // a past moment waits for that day's clouds
         let events = !a.has("--no-events")
         let quiet = a.has("--quiet")
-        let time = try a.double("--time") ?? LockScreenStill.representativeTime(config)
+        let time = try a.double("--time") ?? StillCore.representativeTime(config)
 
         if still {
             try renderStill(config, size: size, time: time, events: events, smooth: a.has("--smooth"), to: out, ext: ext)

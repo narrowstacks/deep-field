@@ -26,7 +26,7 @@ enum MobileExportCommand {
 
         let plan = MobileExport.plan(config, o)
         let folder = URL(fileURLWithPath: out, isDirectory: true)
-        let name = MobileExport.baseName(plan)
+        let name = plan.baseName
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             guard let still = MobileExport.renderStill(plan) else { fail("rendering failed") }
