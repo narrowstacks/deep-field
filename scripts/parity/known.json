@@ -1,0 +1,5 @@
+[
+  {"buffer": "bake", "field": "nebulaType", "reason": "the hidden Nebula scene isn't ported: the Windows port has no nebula shader index and passes 0; only that scene's shader reads it"},
+  {"buffer": "bake", "field": "nebulaSeed", "reason": "the hidden Nebula scene isn't ported (see nebulaType)"},
+  {"buffer": "frame", "field": "nebulaType", "reason": "the hidden Nebula scene isn't ported (see bake nebulaType)"}
+]

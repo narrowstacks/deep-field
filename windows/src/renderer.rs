@@ -692,6 +692,8 @@ impl Renderer {
         } else {
             SceneParamsGpu::default()
         };
+        crate::uniform_tap::record("bake", &[p]);
+        crate::uniform_tap::record("bakeScene", &[tde]);
         let tbuf = self.uniform(bytemuck::bytes_of(&tde));
         let views: Vec<wgpu::TextureView> = (0..SLOTS.len())
             .map(|i| textures[i].as_ref().unwrap_or(&self.placeholders[i]).create_view(&Default::default()))
@@ -844,6 +846,21 @@ impl Renderer {
         }
         let night = if matches!(c.scene, SceneKind::AuroraOrbit | SceneKind::LiveEarth) { self.night_maps() } else { None };
 
+        {
+            use crate::uniform_tap::record;
+            record("planets", &planets);
+            record("stars", &stars);
+            record("lights", &lights);
+            if c.scene == SceneKind::LiveEarth {
+                record("skyPlanets", &sky_planets);
+                record("labels", &labels);
+            }
+            record("frame", &[f]);
+            record("events", &[ev]);
+            record("palette", &[palette]);
+            record("galaxy", &[galaxy]);
+            record("scene", &[scene]);
+        }
         let fbuf = self.uniform(bytemuck::bytes_of(&f));
         let pbuf = self.storage(&planets);
         let ebuf = self.uniform(bytemuck::bytes_of(&ev));

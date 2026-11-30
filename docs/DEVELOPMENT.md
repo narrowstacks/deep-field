@@ -207,6 +207,22 @@ portrait still as `<name>.png`; with `--live` it also writes the Live Photo pair
 pairing metadata, checks that PhotoKit loads it as a Live Photo (without touching the library),
 and writes `<name> preview.mp4`, the loop played three times.
 
+### Parity with the Windows port
+
+The Windows port (`windows/`) keeps its own Rust copy of the scene physics, events and config, so
+`scripts/parity/compare.py` checks the two agree. It renders every listed scene at a few times with
+both (`--snapshot X.png --uniforms X.json`; `--uniforms` also writes every buffer the frame bound,
+as floats, recorded by `Dev/UniformTap.swift` and `windows/src/uniform_tap.rs`) and reports each
+field that differs by name, and frames that differ in more than 1% of pixels. Build both first:
+
+```bash
+swift build -c release && (cd windows && cargo build --release)
+scripts/parity/compare.py [--scenes galaxy,pulsar] [--times 10,300] [--out dir]
+```
+
+CI runs it on every pull request. A difference that's meant to be there goes in
+`scripts/parity/known.json` with its reason.
+
 Snapshots are deterministic, so comparing `md5` of a set of them before and after a change shows
 whether the output moved. Scene events keep firing with `--no-events` (that flag only turns off
 the shared sky events), so check `--list-events` when you want a calm frame. Event kind ids for
