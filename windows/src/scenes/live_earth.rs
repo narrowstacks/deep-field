@@ -1,6 +1,6 @@
 //! Live Earth's SceneParams, planets and labels (Scenes/SceneParams.swift, MARK: Live Earth).
-//! The home location is the configured homeLatitude / homeLongitude; the Mac's option to follow
-//! the device's location (homeFromDevice) isn't on Windows yet.
+//! The home location is homeLatitude / homeLongitude, which the wallpaper keeps at this PC's
+//! location when homeFromDevice is on (src/location.rs).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

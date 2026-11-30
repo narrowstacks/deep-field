@@ -508,13 +508,40 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
                 live.push(s.slider_row(slider!("Aurora brightness", earth_aurora_brightness, 0.0, 3.0), w, cx));
                 live.push(s.slider_row(slider!("Aurora speed", earth_aurora_speed, 0.1, 2.0).help("How fast the curtains ripple and drift"), w, cx));
             }
+            // LiveEarthSections.swift's Place: this PC's location, kept up to date by the
+            // wallpaper, or a place set by hand
+            let mut place = vec![toggle!(s, cx, "Use this PC's location", home_from_device)];
+            let location = s.location_state.clone();
+            let running = deepfield::app_state::wallpaper_running();
+            if c.home_from_device {
+                let updating = location.updating && running;
+                let mut coords = format!("{}, {}", lat(c.home_latitude), lon(c.home_longitude));
+                if updating {
+                    coords.push_str("  Updating...");
+                }
+                let update = Button::new("location-update")
+                    .label("Update")
+                    .small()
+                    .disabled(updating || !running)
+                    .tooltip("Ask Windows for this PC's location again")
+                    .on_click(|_, _, _| {
+                        let _ = std::fs::write(deepfield::location::request_path(), "");
+                    });
+                let control = div().flex().items_center().gap(px(12.0))
+                    .child(div().text_color(theme::secondary()).child(coords))
+                    .child(update);
+                place.push(row("Location", None, control));
+            } else {
+                place.push(s.slider_row(slider!("Latitude", home_latitude, -90.0, 90.0, lat), w, cx));
+                place.push(s.slider_row(slider!("Longitude", home_longitude, -180.0, 180.0, lon), w, cx));
+            }
+            let footer = match (&location.problem, c.home_from_device, running) {
+                (_, true, false) => "Deep Field isn't running; it finds this PC's location once it starts.".to_string(),
+                (Some(problem), true, true) => problem.clone(),
+                _ => "This place stays in the middle of Earth's disk, with north up.".to_string(),
+            };
             vec![
-                Group::titled("Place")
-                    .rows(vec![
-                        s.slider_row(slider!("Latitude", home_latitude, -90.0, 90.0, lat), w, cx),
-                        s.slider_row(slider!("Longitude", home_longitude, -180.0, 180.0, lon), w, cx),
-                    ])
-                    .footer("This place stays in the middle of Earth's disk, with north up."),
+                Group::titled("Place").rows(place).footer(footer),
                 Group::titled("Live data").rows(live)
                     .footer("Clouds from geostationary weather satellites; aurora from NOAA's OVATION forecast."),
                 Group::titled("Night side").rows(vec![

@@ -4,9 +4,8 @@ A port of Deep Field to Windows 10 and 11: the same scenes, drawn live behind th
 on every monitor. Rust and wgpu (Direct3D 12), with the Metal shaders translated to WGSL.
 
 This is an early port. All 21 listed scenes run, and their snapshots match the macOS reference
-renders in `docs/media/gallery`. Still to come: Live Earth following the device's location (it
-uses the home latitude and longitude from the settings), and the Live Photo half of the phone
-export, which needs Apple's frameworks.
+renders in `docs/media/gallery`. Still to come: the Live Photo half of the phone export, which
+needs Apple's frameworks.
 
 Aurora from Orbit and Live Earth read the Earth maps in `Resources\Earth`: from an `Earth`
 folder beside the executable, or, for a build in the repo, found by walking up from it. Live
@@ -15,6 +14,13 @@ frozen moment in the past fetches that day's real clouds; all of it is cached in
 `%APPDATA%\DeepField\LiveEarth`. Command-line renders never fetch the live maps (they use the
 bundled copies, or the cached ones with `--live-earth-cache`), but do wait for a past moment's
 clouds.
+
+With Use this PC's location on (`homeFromDevice`), the wallpaper asks Windows' location service
+for the place to keep in view: at launch, when the option is turned on, and on the Customize
+window's Update (`src/location.rs`). It needs Location services, and Let desktop apps access your
+location, on in Settings > Privacy & security > Location; Windows 11 24H2 and later ask the first
+time. Windows finds a PC from the networks around it through a Microsoft service, so a blocked
+connection or DNS filter means no fix. How the last request went is in `location.json`.
 
 ## Install
 
@@ -47,8 +53,12 @@ Starting it again while it runs opens the Customize window. Settings live in
 `%APPDATA%\DeepField\config.json`, with the same keys as the macOS app's saved config, so a
 config exported from a Mac reads here. Edits to the file show up within a second.
 
-The wallpaper pauses while a full-screen app has the focus, and drops to 12 fps with battery
-saver on.
+The wallpaper draws only what someone can see, like the Mac's: each display stops while windows
+cover all of it (checked five times a second by subtracting the opaque windows above the desktop
+from the display, since Windows has no occlusion state for a window behind the icons), and every
+display stops while the displays sleep, the session is locked, or another user has the console
+(`src/visibility.rs`). It drops to 12 fps with battery saver on. `DEEPFIELD_IGNORE_OCCLUSION=1`
+keeps it drawing under windows, and `DEEPFIELD_TRACE=1` prints each stop and start.
 
 ## Customize window
 

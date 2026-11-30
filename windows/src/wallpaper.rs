@@ -133,6 +133,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        // the displays sleeping, the session locking or switching users (crate::visibility)
+        _ if crate::visibility::handle_message(msg, wp, lp) => LRESULT(1),
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
@@ -166,6 +168,10 @@ impl Fade {
 /// One monitor's wallpaper: its window, swap chain, bake and frame target.
 pub struct Screen {
     hwnd: HWND,
+    /// the monitor's rectangle in virtual-screen pixels, for whether windows cover it
+    monitor: RECT,
+    /// Whether some of the monitor shows the desktop. Drawing stops while it's covered.
+    uncovered: bool,
     surface: wgpu::Surface<'static>,
     format: wgpu::TextureFormat,
     size: (u32, u32),
@@ -227,7 +233,7 @@ impl Screen {
                 alpha_mode: wgpu::CompositeAlphaMode::Auto,
                 view_formats: vec![],
             });
-            Some(Screen { hwnd, surface, format, size: (w, h), cells: None, baked: None, fade: None })
+            Some(Screen { hwnd, monitor: rect, uncovered: true, surface, format, size: (w, h), cells: None, baked: None, fade: None })
         }
     }
 
@@ -378,31 +384,25 @@ fn power_saving() -> bool {
     unsafe { GetSystemPowerStatus(&mut s).is_ok() && s.SystemStatusFlag == 1 }
 }
 
-/// Whether the foreground window fills the monitor it's on (a game or video full screen),
-/// so nobody can see the wallpaper and it can stop drawing.
-fn fullscreen_app_covers() -> bool {
-    unsafe {
-        let fg = GetForegroundWindow();
-        if fg.is_invalid() {
-            return false;
+/// How often each screen checks whether windows cover it. Uncovering the desktop shows the
+/// last frame drawn until then, so this is about how long the scene can sit still at a glance.
+const COVER_CHECK: Duration = Duration::from_millis(200);
+
+/// Updates which screens show any desktop (the Mac's occlusion state): a screen under a
+/// maximized or full-screen window, or a stack of them, stops drawing.
+fn update_uncovered(screens: &mut [Screen]) {
+    if crate::visibility::ignore_occlusion() {
+        screens.iter_mut().for_each(|s| s.uncovered = true);
+        return;
+    }
+    let rects: Vec<RECT> = screens.iter().map(|s| s.monitor).collect();
+    for (s, shows) in screens.iter_mut().zip(crate::visibility::uncovered(&rects)) {
+        if s.uncovered != shows && std::env::var_os("DEEPFIELD_TRACE").is_some() {
+            let m = s.monitor;
+            eprintln!("deepfield: {} drawing on the display at {},{} (covered: {})",
+                      if shows { "resume" } else { "stop" }, m.left, m.top, !shows);
         }
-        let mut class = [0u16; 64];
-        let n = GetClassNameW(fg, &mut class) as usize;
-        let name = String::from_utf16_lossy(&class[..n]);
-        if name == "Progman" || name == "WorkerW" || name == "Shell_TrayWnd" {
-            return false;
-        }
-        let mut wr = RECT::default();
-        if GetWindowRect(fg, &mut wr).is_err() {
-            return false;
-        }
-        let m = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if !GetMonitorInfoW(m, &mut info).as_bool() {
-            return false;
-        }
-        let r = info.rcMonitor;
-        wr.left <= r.left && wr.top <= r.top && wr.right >= r.right && wr.bottom >= r.bottom
+        s.uncovered = shows;
     }
 }
 
@@ -432,6 +432,8 @@ pub fn run() -> Result<(), String> {
         };
         RegisterClassW(&class);
     }
+    // display power, session and display-change notifications go to top-level windows only
+    let _system_window = crate::visibility::watch_system();
     let r = Renderer::new()?;
     eprintln!("deepfield: rendering on {} ({:?})", r.adapter_info.name, r.adapter_info.backend);
     let mut store = ConfigStore::load();
@@ -450,6 +452,7 @@ pub fn run() -> Result<(), String> {
         crate::tray::request_customize("welcome");
     }
     let mut lock_screen = crate::lock_screen::LockScreenStill::start(&store.config);
+    let mut location = crate::location::LocationProvider::start();
     let mut schedules = ScheduleStore::load();
     let mut sched_state = ScheduleState::load_from(&ScheduleState::path());
     tray.update_schedule(&schedules.schedule);
@@ -465,6 +468,8 @@ pub fn run() -> Result<(), String> {
     // the display link never ticks faster than its display on the Mac; with Mailbox nothing
     // here holds frames back, so the fastest display's refresh rate caps the frame rate
     let mut fastest_display = display_rates().into_iter().max().unwrap_or(60);
+    let mut last_cover_check = Instant::now() - COVER_CHECK;
+    let mut desktop_was_hidden = false;
 
     'run: loop {
         unsafe {
@@ -601,6 +606,10 @@ pub fn run() -> Result<(), String> {
             if presets.reload_if_changed() {
                 tray.set_presets(&presets, &store.config);
             }
+            // Live Earth's place following this PC's location
+            if location.tick(&mut store.config) {
+                store.save();
+            }
             // the lock screen still follows the look, a few seconds after it settles
             lock_screen.config_changed(&store.config);
             lock_screen.tick(&r, &store.config, primary_size());
@@ -628,17 +637,24 @@ pub fn run() -> Result<(), String> {
             if next < now {
                 next = now + interval; // fell behind (sleep, a slow bake): don't race to catch up
             }
-            if !paused && !fullscreen_app_covers() && store.config.scene.is_ported() {
-                let elapsed = r.elapsed();
-                for s in &mut screens {
-                    s.draw(&r, &store, &events, elapsed, &demo);
+            if last_cover_check.elapsed() >= COVER_CHECK {
+                last_cover_check = Instant::now();
+                update_uncovered(&mut screens);
+                let hidden = crate::visibility::desktop_hidden();
+                if hidden != desktop_was_hidden && std::env::var_os("DEEPFIELD_TRACE").is_some() {
+                    eprintln!("deepfield: {} drawing (displays asleep, locked or switched user: {hidden})",
+                              if hidden { "stop" } else { "resume" });
                 }
-            } else if paused && !fullscreen_app_covers() && store.config.scene.is_ported() {
-                // Paused partway through a transition: end on the new look. Covered by a full
-                // screen app this waits until it shows again, so nothing is drawn unseen.
+                desktop_was_hidden = hidden;
+            }
+            // nothing is drawn that nobody can see: not on a covered screen, and nowhere while
+            // the displays sleep, the session is locked or another user has the console
+            if !crate::visibility::desktop_hidden() && store.config.scene.is_ported() {
                 let elapsed = r.elapsed();
-                for s in &mut screens {
-                    if s.end_fade() {
+                for s in screens.iter_mut().filter(|s| s.uncovered) {
+                    // Paused partway through a transition: end on the new look. A covered screen
+                    // waits until it shows again.
+                    if !paused || s.end_fade() {
                         s.draw(&r, &store, &events, elapsed, &demo);
                     }
                 }

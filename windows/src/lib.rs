@@ -19,6 +19,7 @@ pub mod earth_maps;
 pub mod events;
 pub mod historical_clouds;
 pub mod live_earth_feeds;
+pub mod location;
 pub mod lock_screen;
 pub mod login;
 pub mod gpu_types;
@@ -39,6 +40,7 @@ pub mod transition;
 pub mod tray;
 pub mod tweaks;
 pub mod updater;
+pub mod visibility;
 pub mod wallpaper;
 
 const DEV_USAGE: &str = "\

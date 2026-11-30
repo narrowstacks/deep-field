@@ -95,6 +95,8 @@ pub struct Settings {
     pub phone: crate::phone_tab::PhoneState,
     /// what the wallpaper last did with the lock screen still
     pub lock_state: deepfield::lock_screen::LockState,
+    /// how the wallpaper's last request for this PC's location went
+    pub location_state: deepfield::location::LocationState,
     /// the welcome guide, when the window is showing it instead of Customize
     pub guide: Option<crate::welcome::Guide>,
 
@@ -153,6 +155,7 @@ impl Settings {
             thumbs_due: Some(Instant::now()),
             guide: None,
             lock_state: deepfield::lock_screen::LockState::load(),
+            location_state: deepfield::location::LocationState::load(),
             phone: Default::default(),
             screen: system::screen_size(),
             hwnd: None,
@@ -309,6 +312,12 @@ impl Settings {
             let lock = deepfield::lock_screen::LockState::load();
             if lock != self.lock_state {
                 self.lock_state = lock;
+                changed = true;
+            }
+            // Live Earth's place following this PC's location, from the wallpaper
+            let location = deepfield::location::LocationState::load();
+            if location != self.location_state {
+                self.location_state = location;
                 changed = true;
             }
             // the tray's Save, Import and Export, which need this window's dialogs
