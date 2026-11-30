@@ -11,6 +11,11 @@ enum Core {
         call(configJSON, df_config_normalize)
     }
 
+    /// The same for a config held in memory with some values changed: no old-color migration.
+    static func normalizedLive(_ configJSON: Data) -> Data? {
+        call(configJSON, df_config_normalize_live)
+    }
+
     /// The scene's color presets for a config, as JSON (`ColorPreset`).
     static func colorPresets(_ scene: String, _ configJSON: Data) -> Data? {
         guard let config = String(data: configJSON, encoding: .utf8) else { return nil }

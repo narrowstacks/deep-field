@@ -210,7 +210,7 @@ enum ConfigKeys {
             wanted.append((a, v))
         }
         guard let data = try? JSONSerialization.data(withJSONObject: dict),
-              let decoded = WallpaperConfig.decode(data) else { throw CLIError("those settings don't decode") }
+              let decoded = WallpaperConfig.decodeLive(data) else { throw CLIError("those settings don't decode") }
         let after = object(decoded)
         var warnings: [String] = []
         for (a, v) in wanted {

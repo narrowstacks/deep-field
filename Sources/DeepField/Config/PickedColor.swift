@@ -200,33 +200,4 @@ extension WallpaperConfig {
 
         var color: RGB { light.asPick(level) }
     }
-
-    /// Settings saved before colors were picks hold the tuned shader light for any default or
-    /// preset color. Those become the matching picks, so they keep looking the same; any other
-    /// saved color was picked by hand and now shows as picked.
-    static func migrateTunedColors(_ saved: inout [String: Any]) {
-        func rgb(_ v: Any?) -> SIMD3<Double>? {
-            guard let d = v as? [String: Any], let r = d["r"] as? Double, let g = d["g"] as? Double,
-                  let b = d["b"] as? Double else { return nil }
-            return SIMD3(r, g, b)
-        }
-        func same(_ a: SIMD3<Double>, _ c: RGB) -> Bool {
-            simd_reduce_max(simd_abs(a - SIMD3(Double(c.r), Double(c.g), Double(c.b)))) < 1e-5
-        }
-        func dict(_ c: RGB) -> [String: Any] { ["r": Double(c.r), "g": Double(c.g), "b": Double(c.b)] }
-        for t in Tuned.allCases {
-            if let v = rgb(saved[t.rawValue]), same(v, t.light) { saved[t.rawValue] = dict(t.color) }
-        }
-        guard var palette = saved["palette"] as? [String: Any] else { return }
-        let names: [WritableKeyPath<PaletteConfig, RGB>: String] = [
-            \.receding: "receding", \.approaching: "approaching", \.core: "core", \.ring: "ring",
-            \.galaxyCore: "galaxyCore", \.galaxyArms: "galaxyArms", \.galaxyNebula: "galaxyNebula",
-        ]
-        for (kp, level) in PaletteConfig.picked {
-            guard let name = names[kp], let v = rgb(palette[name]),
-                  let tuned = PaletteConfig.tunedPresets.first(where: { same(v, $0.1[keyPath: kp]) }) else { continue }
-            palette[name] = dict(tuned.1[keyPath: kp].asPick(level))
-        }
-        saved["palette"] = palette
-    }
 }

@@ -51,12 +51,10 @@ final class ConfigStore: ObservableObject {
             if !c.scene.isListed { c.scene = .blackHole }
             config = c
         } else {
-            var c = WallpaperConfig()
-            // carry over settings from the menu-only version
-            if d.integer(forKey: "fps") > 0 { c.fps = d.integer(forKey: "fps") }
-            if d.integer(forKey: "pixelSize") > 0 { c.pixelSize = d.integer(forKey: "pixelSize") }
-            if d.integer(forKey: "levels") > 0 { c.levels = d.integer(forKey: "levels") }
-            config = c.sanitized()
+            // carry over settings from the menu-only version, loaded (and clamped) like any old save
+            let old = ["fps", "pixelSize", "levels"].filter { d.integer(forKey: $0) > 0 }
+            let saved = Dictionary(uniqueKeysWithValues: old.map { ($0, d.integer(forKey: $0)) })
+            config = (try? JSONSerialization.data(withJSONObject: saved)).flatMap(WallpaperConfig.decode) ?? WallpaperConfig()
         }
     }
 

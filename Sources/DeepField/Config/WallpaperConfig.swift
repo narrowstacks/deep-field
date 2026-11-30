@@ -393,90 +393,21 @@ struct WallpaperConfig: Codable, Equatable {
                 phoneFraming: phoneFraming)
     }
 
-    /// Decodes leniently: keys missing from older saved configs fall back to defaults, and so
-    /// does any single key that no longer decodes (say, an enum case this build doesn't know),
-    /// instead of the whole config resetting.
+    /// Loads a save through the core's saved-config loader (`WallpaperConfig::decode`): keys
+    /// missing from older saves fall back to defaults, and so does any single key that no longer
+    /// decodes, old colors and the old shared tilt are carried over, and values the renderer
+    /// would choke on are clamped. Only for saves: its migrations would rewrite a color held in
+    /// memory that happens to equal an old saved one. The core writes only the keys it knows, so a
+    /// key only this model has would fail the decode below and every save would load as defaults;
+    /// `--check-core` (CI) fails on any such key.
     static func decode(_ data: Data) -> WallpaperConfig? {
-        guard var saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let defaultsData = try? JSONEncoder().encode(WallpaperConfig()),
-              let defaults = try? JSONSerialization.jsonObject(with: defaultsData) as? [String: Any] else { return nil }
-        migrateTunedColors(&saved)
-        // from before scenes had their own tilts, when this was every scene's
-        if !(saved["sharedTilt"] is NSNumber) { saved["sharedTilt"] = saved["tilt"] }
-        // merge one level deep too, so palettes saved before new colors were added still load
-        func merging(_ key: String, _ value: Any, into dict: inout [String: Any]) {
-            if let nested = value as? [String: Any], var base = dict[key] as? [String: Any] {
-                base.merge(nested) { _, new in new }
-                dict[key] = base
-            } else {
-                dict[key] = value
-            }
-        }
-        func decoded(_ dict: [String: Any]) -> WallpaperConfig? {
-            guard let d = try? JSONSerialization.data(withJSONObject: dict) else { return nil }
-            return try? JSONDecoder().decode(WallpaperConfig.self, from: d)
-        }
-        func loaded(_ dict: [String: Any]) -> WallpaperConfig? {
-            guard var c = decoded(dict) else { return nil }
-            // a scene this build doesn't know loads as the default one, which has a tilt of its own
-            if let name = saved["scene"] as? String, name != c.scene.rawValue {
-                c.sceneTilt[name] = c.tilt
-                c.tilt = c.sceneTilt[c.scene.rawValue] ?? c.sharedTilt
-            }
-            return c.sanitized()
-        }
-        var merged = defaults
-        for (key, value) in saved { merging(key, value, into: &merged) }
-        if let c = loaded(merged) { return c }
-        // something in there is bad: keep each key only if the config still decodes with it
-        merged = defaults
-        for key in saved.keys.sorted() {
-            var trial = merged
-            merging(key, saved[key]!, into: &trial)
-            if decoded(trial) != nil { merged = trial }
-        }
-        return loaded(merged)
+        Core.normalized(data).flatMap { try? JSONDecoder().decode(WallpaperConfig.self, from: $0) }
     }
 
-    /// Clamps values the renderer would choke on (zero periods, missing stars, a zero pixel
-    /// size). The Customize window can't produce these; a hand-edited or damaged save can.
-    func sanitized() -> WallpaperConfig {
-        let d = WallpaperConfig()
-        var c = self
-        func positive(_ kp: WritableKeyPath<WallpaperConfig, Double>, min lo: Double) {
-            if !(c[keyPath: kp] >= lo) { c[keyPath: kp] = c[keyPath: kp].isNaN ? d[keyPath: kp] : lo }
-        }
-        c.pixelSize = min(max(c.pixelSize, 1), 16)
-        c.levels = min(max(c.levels, 2), 256)
-        c.fps = min(max(c.fps, 1), FrameRate.limit)
-        c.planetCount = min(max(c.planetCount, 0), 6)
-        c.ringedMoonCount = min(max(c.ringedMoonCount, 0), 3)
-        c.protoGaps = min(max(c.protoGaps, 1), 7)
-        for kp in [\WallpaperConfig.starOrbitMinutes, \.planetOrbitMinutes, \.galaxyRotationMinutes,
-                   \.tdeCycleMinutes, \.pulsarPeriod, \.nebulaFlow, \.planetSize, \.galaxySize,
-                   \.ringedRingWidth, \.ringedBands, \.ringedMoonSpeed, \.mergerCycleMinutes, \.bbhCycleMinutes] {
-            positive(kp, min: 0.05)
-        }
-        if c.binaryStars.count < 2 { c.binaryStars += d.binaryStars.dropFirst(c.binaryStars.count) }
-        if c.trinaryStars.count < 3 { c.trinaryStars += d.trinaryStars.dropFirst(c.trinaryStars.count) }
-        if c.galaxyArms < 1 { c.galaxyArms = 1 }
-        func clamp(_ kp: WritableKeyPath<WallpaperConfig, Double>, _ r: ClosedRange<Double>) {
-            let v = c[keyPath: kp]
-            c[keyPath: kp] = v.isNaN ? d[keyPath: kp] : min(max(v, r.lowerBound), r.upperBound)
-        }
-        clamp(\.starZoom, Self.starZoomRange)
-        clamp(\.starCenterX, -1...1)
-        clamp(\.starLimbY, -0.9...1)
-        clamp(\.homeLatitude, Self.latitudeRange)
-        c.homeLongitude = Self.keptLongitude(c.homeLongitude)
-        clamp(\.homeLongitude, -180...180)   // only NaN is left
-        clamp(\.earthDistance, 1.3...20)
-        for (kp, range) in Self.imageRanges { clamp(kp, range) }
-        // the parked image settings become the flat ones on a scene switch, so they need it too
-        c.sceneImage = c.sceneImage.mapValues { $0.sanitized() }
-        c.sharedImage = c.sharedImage?.sanitized()
-        c.normalizeTilts()
-        return c
+    /// The same loader for a config held in memory with some values changed (the command line's
+    /// `set`): lenient and clamped, but colors are kept as given (`WallpaperConfig::decode_live`).
+    static func decodeLive(_ data: Data) -> WallpaperConfig? {
+        Core.normalizedLive(data).flatMap { try? JSONDecoder().decode(WallpaperConfig.self, from: $0) }
     }
 }
 
@@ -488,10 +419,9 @@ extension WallpaperConfig {
     static let bloomRange = 0.0...3.0
     static let bloomRadiusRange = 0.005...0.12
 
-    static let imageRanges: [(WritableKeyPath<WallpaperConfig, Double>, ClosedRange<Double>)] = [
-        (\.brightness, exposureRange), (\.contrast, contrastRange), (\.blackPoint, blackPointRange),
-        (\.highlights, 0...1), (\.vignette, 0...1), (\.bloom, bloomRange),
-        (\.bloomRadius, bloomRadiusRange), (\.bloomThreshold, 0...1),
+    /// The image controls Reset Image puts back, with the saturation.
+    static let imageKeys: [WritableKeyPath<WallpaperConfig, Double>] = [
+        \.brightness, \.contrast, \.blackPoint, \.highlights, \.vignette, \.bloom, \.bloomRadius, \.bloomThreshold,
     ]
 
     static let latitudeRange = -90.0...90.0
@@ -503,7 +433,7 @@ extension WallpaperConfig {
     /// Puts the image controls back to their neutral defaults.
     mutating func resetImage() {
         let d = WallpaperConfig()
-        for (kp, _) in Self.imageRanges { self[keyPath: kp] = d[keyPath: kp] }
+        for kp in Self.imageKeys { self[keyPath: kp] = d[keyPath: kp] }
         saturation = d.saturation
     }
 }

@@ -173,7 +173,7 @@ enum RenderCommand {
     /// The running app's settings (they may not be saved yet), or the saved ones.
     private static func savedConfig() -> WallpaperConfig {
         if let reply = CLIClient.send(["get", "--raw"], cwd: "/"), reply.code == 0,
-           let c = WallpaperConfig.decode(Data(reply.out.utf8)) {
+           let c = WallpaperConfig.decodeLive(Data(reply.out.utf8)) {
             return c
         }
         return ConfigStore.shared.config

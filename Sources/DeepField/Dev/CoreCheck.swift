@@ -118,7 +118,7 @@ enum CoreCheck {
         guard let mine = try? JSONEncoder().encode(config) else { return ["\(name): encode"] }
         guard let theirs = Core.normalized(mine) else { return ["\(name): the core couldn't read it"] }
         var failures: [String] = []
-        if WallpaperConfig.decode(theirs) != config { failures.append("\(name): changed by the core") }
+        if (try? JSONDecoder().decode(WallpaperConfig.self, from: theirs)) != config { failures.append("\(name): changed by the core") }
         guard let a = (try? JSONSerialization.jsonObject(with: mine)) as? [String: Any],
               let b = (try? JSONSerialization.jsonObject(with: theirs)) as? [String: Any] else {
             return failures + ["\(name): not JSON objects"]

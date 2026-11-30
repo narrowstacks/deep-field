@@ -14,13 +14,6 @@ struct ImageSettings: Codable, Equatable {
         pixelSize = c.pixelSize; levels = c.levels; dither = c.dither
     }
 
-    /// Clamped the way the active scene's image settings are.
-    func sanitized() -> ImageSettings {
-        var c = WallpaperConfig()
-        c.image = self
-        return ImageSettings(c.sanitized())
-    }
-
     /// Missing keys fall back to the defaults, so settings saved before a field existed still load.
     init(from decoder: Decoder) throws {
         let k = try decoder.container(keyedBy: CodingKeys.self)

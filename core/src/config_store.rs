@@ -43,8 +43,9 @@ impl ConfigStore {
         &self.path
     }
 
-    /// Leniently, as `WallpaperConfig.decode` loads the Mac's: keys missing from older saves take
-    /// their defaults, and one bad value falls back alone instead of resetting everything.
+    /// Through the saved-config loader, the one the Mac loads its saves with too: keys missing
+    /// from older saves take their defaults, and one bad value falls back alone instead of
+    /// resetting everything.
     fn read(path: &PathBuf) -> Option<WallpaperConfig> {
         let text = std::fs::read_to_string(path).ok()?;
         let c = WallpaperConfig::decode(&text);
