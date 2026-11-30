@@ -1,0 +1,25 @@
+[package]
+name = "deepfield-render"
+version = "0.1.0"
+edition = "2021"
+description = "Deep Field's wgpu renderer: the translated shaders, bakes, frames, Earth maps and Live Earth's feeds"
+license-file = "../../LICENSE"
+
+[dependencies]
+deepfield-core = { path = "../core" }
+# the shaders: translated from the Metal by build.rs, or at run time with DEEPFIELD_METAL
+msl2wgsl = { path = "../msl2wgsl" }
+wgpu.workspace = true
+pollster.workspace = true
+glam.workspace = true
+naga.workspace = true
+bytemuck.workspace = true
+png.workspace = true
+# Live Earth: the bundled JPEG maps, and the live and past cloud and aurora downloads (HTTPS)
+jpeg-decoder.workspace = true
+ureq.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+msl2wgsl = { path = "../msl2wgsl" }

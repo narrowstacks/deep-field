@@ -25,28 +25,18 @@ pub struct UserPreset {
     pub includes_place: bool,
 }
 
-/// A fresh UUID in Swift's uppercase form.
-#[cfg(windows)]
+/// A fresh random (version 4) UUID in Swift's uppercase form.
 pub fn new_id() -> String {
-    let g = windows::core::GUID::new().unwrap_or_else(|_| {
-        // only if COM can't make one: the clock is unique enough for a list kept on one machine
+    let mut b = [0u8; 16];
+    if getrandom::getrandom(&mut b).is_err() {
+        // only if the OS has no randomness to give: the clock is unique enough for a list kept
+        // on one machine
         let n = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        windows::core::GUID::from_u128(n)
-    });
-    format!(
-        "{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}",
-        g.data1, g.data2, g.data3, g.data4[0], g.data4[1], g.data4[2], g.data4[3], g.data4[4], g.data4[5], g.data4[6], g.data4[7]
-    )
-}
-
-/// Off Windows (the dev flags only): the clock and a counter, in the same form.
-#[cfg(not(windows))]
-pub fn new_id() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNT: AtomicU64 = AtomicU64::new(0);
-    let n = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
-        ^ ((COUNT.fetch_add(1, Ordering::Relaxed) as u128) << 64);
-    let h = format!("{n:032X}");
+        b = n.to_be_bytes();
+    }
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02X}")).collect();
     format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
 }
 

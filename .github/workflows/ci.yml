@@ -137,7 +137,7 @@ jobs:
         working-directory: windows
         run: |
           cargo build --release --locked
-          cargo test --release --locked --lib
+          cargo test --release --locked --workspace --lib
 
       - name: Render a frame
         # no GPU on hosted runners: Mesa's lavapipe is a software Vulkan driver

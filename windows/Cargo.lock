@@ -276,20 +276,44 @@ name = "deepfield"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "deepfield-core",
+ "deepfield-render",
  "gif",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "tray-icon",
+ "wgpu",
+ "windows",
+]
+
+[[package]]
+name = "deepfield-core"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "getrandom",
+ "glam",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "deepfield-render"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "deepfield-core",
  "glam",
  "jpeg-decoder",
  "msl2wgsl",
  "naga",
  "png",
  "pollster",
- "raw-window-handle",
  "serde",
  "serde_json",
- "tray-icon",
  "ureq",
  "wgpu",
- "windows",
 ]
 
 [[package]]

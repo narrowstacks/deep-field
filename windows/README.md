@@ -202,16 +202,32 @@ current one first: all of them are ready in about two seconds.
 
 ## How it fits together
 
-- `src/renderer.rs` follows `Rendering/Renderer.swift`: the one-time ray bake and sky pass
-  (compute), the scene's fragment pass, bloom, and a present pass that scales the frame up with
-  nearest-neighbor filtering (DWM would smooth a stretched swap chain).
-- The shaders are the Mac's Metal, translated to WGSL by `msl2wgsl/` when `build.rs` runs, so
-  they're written once for both apps. `shaders/` holds each module's bindings; `shaders/README.md`
-  covers the modules, the translation and the Metal it doesn't take. Bake lookups that Metal
-  packs into 16-bit normalized textures are float textures here, since WebGPU can't write those
-  formats from a compute shader.
-- `src/config.rs`, `camera.rs`, `planets.rs`, `star_system.rs`, `events.rs`, `palette.rs` and
-  `scene_params.rs` are ports of the Swift scene model, with the same numbers and hashing.
+Three crates in one Cargo workspace, so the parts with no Windows code can be shared with a Linux
+port:
+
+- `core/` (`deepfield-core`): the scene logic, with no platform or GPU code. The config, presets
+  and schedule, events and sky cover, astronomy, and each scene's per-frame parameters, as the
+  buffers the shaders read.
+- `render-wgpu/` (`deepfield-render`): the wgpu renderer, the translated shaders, offscreen
+  captures, the Earth maps and Live Earth's feeds, and the platform-free halves of the lock
+  screen still and the phone export.
+- `src/` (`deepfield`): the Windows shell and the command line: the wallpaper windows, tray,
+  login item, location, updater, and the Win32 and WinRT halves of the schedule's calendar, the
+  lock screen and the MP4 export. It re-exports the other two crates' modules, so
+  `deepfield::config` reads as before; the Customize window (`settings/`) builds on it.
+
+Run `cargo test --workspace` to test all three.
+
+- `render-wgpu/src/renderer.rs` follows `Rendering/Renderer.swift`: the one-time ray bake and sky
+  pass (compute), the scene's fragment pass, bloom, and a present pass that scales the frame up
+  with nearest-neighbor filtering (DWM would smooth a stretched swap chain).
+- The shaders are the Mac's Metal, translated to WGSL by `msl2wgsl/` when `render-wgpu/build.rs`
+  runs, so they're written once for both apps. `shaders/` holds each module's bindings;
+  `shaders/README.md` covers the modules, the translation and the Metal it doesn't take. Bake
+  lookups that Metal packs into 16-bit normalized textures are float textures here, since WebGPU
+  can't write those formats from a compute shader.
+- `core/src/config.rs`, `camera.rs`, `planets.rs`, `star_system.rs`, `events.rs`, `palette.rs`
+  and `scene_params.rs` are ports of the Swift scene model, with the same numbers and hashing.
 - `src/wallpaper.rs` hosts a child window per monitor behind the icons. Explorer splits off a
   WorkerW window when Progman gets message 0x052C; before Windows 11 24H2 that WorkerW is
   top-level and the wallpaper is parented to it, and from 24H2 on it's a child of Progman and
@@ -221,8 +237,8 @@ current one first: all of them are ready in about two seconds.
 
 1. Add the scene's fragment entry point to the `frame` module in `MODULES`
    (`msl2wgsl/src/lib.rs`); its Metal translates on the next build (see `shaders/README.md`).
-2. Port its builder in `Scenes/SceneParams.swift` to `src/scenes/<scene>.rs` (the dispatch in
-   `src/scene_params.rs` calls it).
+2. Port its builder in `Scenes/SceneParams.swift` to `core/src/scenes/<scene>.rs` (the dispatch
+   in `core/src/scene_params.rs` calls it).
 3. Check its fragment entry in `Renderer::fragment_name` and mark it in `SceneKind::is_ported`.
 4. Render a snapshot at the gallery's moment and settings (the `SCENES` list in
    `Design/Brand/media.py`; `--size 960x600`, pixel size 3) and compare it with

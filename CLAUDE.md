@@ -26,7 +26,7 @@ dev command line; read it before touching rendering or adding a scene.
   `windows/src`, or add it to `scripts/parity/known.json` with the reason.
 - The buffers the shaders read (`FrameParams`, `SceneParamsGPU` and the rest) are defined once, in
   `shaders/gpu_layouts.def`. Change a layout there and run `shaders/generate_layouts.py`, which
-  writes the Metal structs, `Rendering/GPULayouts.swift` and `windows/src/gpu_types.rs`; never
+  writes the Metal structs, `Rendering/GPULayouts.swift` and `windows/core/src/gpu_types.rs`; never
   edit those by hand (CI checks they match).
 - `--benchmark --defaults --scene <kind>`: keep frame GPU time under about 2 ms.
 - `--check-customization` checks per-scene reset and image settings. A scene's new config keys

@@ -68,7 +68,7 @@ jobs:
         run: |
           cargo build --release --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --release --locked --lib
+          cargo test --release --locked --workspace --lib
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Build the Customize window

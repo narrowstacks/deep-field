@@ -8,8 +8,8 @@ Windows without a port by hand. Don't write scene code here.
 This folder holds only what Windows does differently: where each resource lives.
 
 - `<module>.bindings.wgsl`: the module's textures, buffers and samplers, with their binding
-  numbers (they match the layouts in `src/renderer.rs`). Each is joined with the module's
-  generated code in `src/shader.rs`.
+  numbers (they match the layouts in `render-wgpu/src/renderer.rs`). Each is joined with the module's
+  generated code in `render-wgpu/src/shader.rs`.
 - `present.wgsl`: the nearest-neighbor upscale onto a screen, which the macOS compositor does for
   the Mac.
 
@@ -29,7 +29,7 @@ functions its entry points reach, and nothing else.
 An entry point's resource parameters become the module's globals of the same name, unless
 `renames` in `MODULES` says otherwise (Live Earth's `lightsTex` is `earthLights` here, for
 example). A new entry point goes in `MODULES`; a new resource needs a line in the module's
-bindings file and an entry in its layout in `src/renderer.rs`.
+bindings file and an entry in its layout in `render-wgpu/src/renderer.rs`.
 
 ## Checking
 
