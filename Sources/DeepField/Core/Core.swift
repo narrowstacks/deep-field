@@ -36,3 +36,108 @@ enum Core {
         return Data(bytes: out, count: strlen(out))
     }
 }
+
+/// A config handed to the core for bakes and frames. The renderer asks for one each frame; the
+/// last few made are reused while the config stays the same (a transition draws two each frame).
+final class CoreConfig {
+    let config: WallpaperConfig
+    fileprivate let handle: OpaquePointer
+
+    private init?(_ c: WallpaperConfig) {
+        guard let data = try? JSONEncoder().encode(c), let json = String(data: data, encoding: .utf8),
+              let h = json.withCString({ df_config_new($0) }) else { return nil }
+        config = c
+        handle = h
+    }
+
+    deinit { df_config_free(handle) }
+
+    private static var recent: [CoreConfig] = []
+    private static let lock = NSLock()
+
+    static func `for`(_ c: WallpaperConfig) -> CoreConfig {
+        lock.lock()
+        defer { lock.unlock() }
+        if let i = recent.firstIndex(where: { $0.config == c }) {
+            let hit = recent.remove(at: i)
+            recent.insert(hit, at: 0)
+            return hit
+        }
+        // the config is Codable with no failing values, so the core always reads it (--check-core)
+        guard let made = CoreConfig(c) else { fatalError("the core couldn't read the config") }
+        recent.insert(made, at: 0)
+        if recent.count > 4 { recent.removeLast() }
+        return made
+    }
+}
+
+/// The core's event schedule for one view: the same seed gives the same events as the Swift one.
+final class CoreEvents {
+    let seed: UInt64
+    let enabled: Bool
+    fileprivate let handle: OpaquePointer
+
+    init(seed: UInt64, enabled: Bool) {
+        self.seed = seed
+        self.enabled = enabled
+        handle = df_events_new(seed, enabled)
+    }
+
+    deinit { df_events_free(handle) }
+}
+
+/// A bake's parameters from the core, and the camera it keeps for the frames drawn over it.
+final class CoreBake {
+    fileprivate let handle: OpaquePointer
+    let params: BakeParams
+    let scene: SceneParamsGPU
+    let shells: Bool
+
+    init(_ c: CoreConfig, width: Int, height: Int) {
+        handle = df_bake(c.handle, UInt32(max(width, 1)), UInt32(max(height, 1)))
+        params = Core.value(df_bake_params(handle))
+        scene = Core.value(df_bake_scene(handle))
+        shells = df_bake_shells(handle)
+    }
+
+    deinit { df_bake_free(handle) }
+}
+
+extension Core {
+    /// One buffer item, copied out of the core. The layouts are generated for both languages from
+    /// shaders/gpu_layouts.def, so the fields always agree; Rust rounds each struct up to 16 bytes,
+    /// so the core's copy can end in up to 12 bytes of padding that Swift's leaves off.
+    static func value<T>(_ b: DFBytes) -> T {
+        if b.size != coreStride(T.self) { fatalError("\(T.self): \(b.size) bytes from the core, \(coreStride(T.self)) expected") }
+        return b.data!.loadUnaligned(as: T.self)
+    }
+
+    static func list<T>(_ b: DFBytes) -> [T] {
+        let stride = coreStride(T.self)
+        if b.size % stride != 0 { fatalError("\(T.self): \(b.size) bytes from the core, not a multiple of \(stride)") }
+        guard b.size > 0, let data = b.data else { return [] }
+        return (0..<b.size / stride).map { data.loadUnaligned(fromByteOffset: $0 * stride, as: T.self) }
+    }
+
+    /// The size of one `T` in the core: Swift's, rounded up to 16 bytes.
+    static func coreStride<T>(_: T.Type) -> Int { (MemoryLayout<T>.stride + 15) / 16 * 16 }
+
+    /// The frame's buffers from the core.
+    static func frame(_ c: CoreConfig, elapsed: Double, width: Int, height: Int, bake: CoreBake, events: CoreEvents,
+                      demo: [UInt64: Double], orbitTime: Double?, bloomOn: Bool) -> FrameBuffers {
+        let ids = Array(demo.keys), starts = ids.map { demo[$0]! }
+        let f = df_frame(c.handle, elapsed, UInt32(max(width, 1)), UInt32(max(height, 1)), bake.handle, events.handle,
+                         ids, starts, ids.count, orbitTime ?? -1, bloomOn)!
+        defer { df_frame_free(f) }
+        return FrameBuffers(frame: value(df_frame_buffer(f, DFFrameParams)),
+                            palette: value(df_frame_buffer(f, DFFramePalette)),
+                            events: value(df_frame_buffer(f, DFFrameEvents)),
+                            galaxy: value(df_frame_buffer(f, DFFrameGalaxy)),
+                            scene: value(df_frame_buffer(f, DFFrameScene)),
+                            planets: list(df_frame_buffer(f, DFFramePlanets)),
+                            stars: list(df_frame_buffer(f, DFFrameStars)),
+                            lights: list(df_frame_buffer(f, DFFrameLights)),
+                            skyPlanets: list(df_frame_buffer(f, DFFrameSkyPlanets)),
+                            labels: list(df_frame_buffer(f, DFFrameLabels)))
+    }
+}

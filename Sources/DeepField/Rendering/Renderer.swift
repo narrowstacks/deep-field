@@ -14,6 +14,8 @@ struct Baked {
     /// new tilt waits for its bake the view holds still instead of moving its camera through
     /// the old rays.
     let camera: Camera
+    /// The core's side of the bake: its parameters, and the camera frames reuse.
+    let core: CoreBake
 
     /// The shaded size it was traced at (the direction lookup is allocated for every scene).
     var size: (Int, Int) { (textures[Renderer.Slot.dir.rawValue].width, textures[Renderer.Slot.dir.rawValue].height) }
@@ -189,24 +191,14 @@ final class Renderer {
             bytes += textures[i].allocatedSize
         }
         guard let pipeline = bakePipelines[c.scene], let enc = cb.makeComputeCommandEncoder() else { return nil }
-        let shells = Self.needsShells(c)
+        let core = CoreBake(CoreConfig.for(c), width: w, height: h)
+        let shells = core.shells
         let cam = Camera(c, aspect: Double(w) / Double(h))
-        let look = cam.look
-        var p = BakeParams(width: Float(w), height: Float(h),
-                           camDist: Float(cam.distance), camElev: Float(c.cameraTilt / 180 * .pi),
-                           tanHalfFov: Float(cam.tanHalf), diskIn: SceneGeometry.diskIn,
-                           diskOut: Float(c.scene == .tidalDisruption ? TDEGeometry.diskOuter * 1.2 : c.diskSize),
-                           roll: Float(SceneGeometry.roll),
-                           shellR0: SceneGeometry.shellRadii[0], shellR1: SceneGeometry.shellRadii[1],
-                           throat: Float(c.throat), starDensity: Float(c.starDensity),
-                           lensing: Self.lensing(c.scene), galaxies: c.galaxies ? 1 : 0,
-                           lookX: Float(look.x), lookY: Float(look.y), milkyWay: c.milkyWay ? 1 : 0,
-                           nebulaType: c.nebulaType.shaderIndex, nebulaSeed: Float(c.nebulaSeed),
-                           shells: shells ? 1 : 0, skySeed: Float(c.skySeed % 1_000_000))
+        var p = core.params
         enc.setComputePipelineState(pipeline)
         enc.setTextures(textures, range: 0..<textures.count)
         enc.setBytes(&p, length: MemoryLayout<BakeParams>.stride, index: 0)
-        var tde = c.scene == .tidalDisruption ? SceneParams.tidalDisruptionBake(c) : SceneParamsGPU()
+        var tde = core.scene
         UniformTap.record("bake", p)
         UniformTap.record("bakeScene", tde)
         enc.setBytes(&tde, length: MemoryLayout<SceneParamsGPU>.stride, index: 1)
@@ -224,7 +216,7 @@ final class Renderer {
         skyEnc.setBytes(&p, length: MemoryLayout<BakeParams>.stride, index: 0)
         skyEnc.dispatchThreads(grid, threadsPerThreadgroup: group)
         skyEnc.endEncoding()
-        return Baked(textures: textures, key: c.bakeKey, shells: shells, bytes: bytes, camera: cam)
+        return Baked(textures: textures, key: c.bakeKey, shells: shells, bytes: bytes, camera: cam, core: core)
     }
 
     /// `elapsed` is seconds since launch (Double, so long orbital periods stay precise).
@@ -239,14 +231,12 @@ final class Renderer {
         let bloomAmount = c.bloom + c.scene.extraBloom
         let bloom = bloomAmount > 0 ? bloomResources(for: c.scene, width: target.width, height: target.height) : nil
 
-        let aspect = Double(target.width) / Double(target.height)
-        let cam = baked.camera.aspect == aspect ? baked.camera : Camera(c, aspect: aspect)
-        var planets = PlanetFactory.make(c).map { $0.gpu(elapsed: orbitTime ?? elapsed) }
-        var stars = StarSystem.stars(c, elapsed: orbitTime ?? elapsed)
-        var lights = StarSystem.lights(c, stars: stars)
-        // a lensed scene baked without shells can't show planets (until the rebake catches up)
-        let planetCount = Self.lensing(c.scene) > 0 && !baked.shells ? 0 : planets.count
-        let starCount = stars.count, lightCount = lights.count
+        let built = Core.frame(CoreConfig.for(c), elapsed: elapsed, width: target.width, height: target.height,
+                               bake: baked.core, events: events.core, demo: demo, orbitTime: orbitTime,
+                               bloomOn: bloom != nil)
+        var f = built.frame, palette = built.palette, ev = built.events, galaxy = built.galaxy
+        var sceneParams = built.scene
+        var planets = built.planets, stars = built.stars, lights = built.lights
         UniformTap.record("planets", planets)
         UniformTap.record("stars", stars)
         UniformTap.record("lights", lights)
@@ -254,32 +244,6 @@ final class Renderer {
         if planets.isEmpty { planets = [.empty] }
         if stars.isEmpty { stars = [.empty] }
         if lights.isEmpty { lights = [.empty] }
-
-        let wrap = Double(SceneGeometry.flowPeriod) * 1000   // disk animation is periodic in flowPeriod
-        let pixelAngle = 2 * cam.tanHalf / Double(target.height)
-        var f = FrameParams(time: Float(elapsed.truncatingRemainder(dividingBy: wrap)), levels: Float(c.levels),
-                            diskIn: SceneGeometry.diskIn, diskOut: Float(c.diskSize),
-                            exposure: Float(c.brightness), diskSpeed: Float(1.6 * c.diskSpeed),
-                            flowPeriod: SceneGeometry.flowPeriod, planetCount: Float(planetCount),
-                            shellR0: SceneGeometry.shellRadii[0], shellR1: SceneGeometry.shellRadii[1],
-                            saturation: Float(c.saturation), scene: c.scene.shaderIndex,
-                            dither: c.dither.shaderIndex, twinkle: Float(c.twinkles.rate),
-                            pulsars: c.pulsars ? 1 : 0, skyBrightness: Float(c.nebula),
-                            pixelAngle: Float(pixelAngle), starCount: Float(starCount), lightCount: Float(lightCount),
-                            ringStrength: Float(c.photonRing), nebulaType: c.nebulaType.shaderIndex,
-                            screenScale: Float(cam.screenScale),
-                            twinkleBrightness: Float(c.twinkleBrightness), twinkleSpeed: Float(c.twinkleSpeed),
-                            camPos: SIMD4(cam.pos),
-                            camRight: SIMD4(Float(cam.right.x), Float(cam.right.y), Float(cam.right.z), Float(target.width)),
-                            camUp: SIMD4(Float(cam.up.x), Float(cam.up.y), Float(cam.up.z), Float(target.height)),
-                            image: SIMD4(Float(c.contrast), Float(c.blackPoint), Float(c.highlights), Float(c.vignette)),
-                            bloom: SIMD4(Float(bloomAmount), Float(c.bloomThreshold), bloom == nil ? 0 : 1, Float(c.bloomRadius)))
-        var palette = PaletteGPU(c.palette)
-        var ev = events.gpu(at: elapsed, config: c, camera: cam, heightPixels: target.height, demo: demo)
-
-        var galaxy = c.scene == .galaxy ? GalaxyModel.gpu(c, elapsed: elapsed) : .empty
-        var sceneParams = SceneParams.build(c, elapsed: elapsed, camera: cam, width: target.width,
-                                            height: target.height, events: events, demo: demo)
         // the aurora's table pass goes first, since a command buffer has one open encoder at a time
         let lut = c.scene == .auroraOrbit ? encodeAuroraLUT(cb, frame: &f, scene: &sceneParams) : nil
         let rp = MTLRenderPassDescriptor()
@@ -300,10 +264,8 @@ final class Renderer {
         var labels: [SIMD4<Float>] = []
         if c.scene == .liveEarth {
             bindLiveEarth(enc, c, elapsed: elapsed, &sceneParams)
-            var planets = SceneParams.liveEarthPlanets(c, elapsed: elapsed, sceneParams)
-            labels = SceneParams.liveEarthLabels(c, planets, sceneParams, camera: cam,
-                                                 width: target.width, height: target.height)
-            sceneParams.o.x = Float(planets.count)
+            var planets = built.skyPlanets
+            labels = built.labels
             UniformTap.record("skyPlanets", planets)
             UniformTap.record("labels", labels)
             if planets.isEmpty { planets = [SkyPlanetGPU(dir: .zero, color: .zero, light: .zero, pole: .zero)] }

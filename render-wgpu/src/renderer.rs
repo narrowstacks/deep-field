@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use wgpu::util::DeviceExt;
 
-use crate::camera::{Camera, SceneGeometry};
+use crate::camera::Camera;
 use crate::config::{BakeKey, SceneKind, WallpaperConfig};
 use crate::events::EventSchedule;
 use crate::gpu_types::*;
@@ -197,10 +197,6 @@ fn sampler_entry(binding: u32, vis: wgpu::ShaderStages) -> wgpu::BindGroupLayout
 
 const UNFILTERABLE: wgpu::TextureSampleType = wgpu::TextureSampleType::Float { filterable: false };
 const FILTERABLE: wgpu::TextureSampleType = wgpu::TextureSampleType::Float { filterable: true };
-
-fn v4(x: f64, y: f64, z: f64, w: f64) -> V4 {
-    [x as f32, y as f32, z as f32, w as f32]
-}
 
 impl Renderer {
     /// Picks the high-performance GPU and compiles every pipeline. Shader errors are reported
@@ -660,38 +656,8 @@ impl Renderer {
             bytes += w as u64 * h as u64 * s.format().block_copy_size(None).unwrap_or(4) as u64;
             textures.push(Some(t));
         }
-        let shells = Self::needs_shells(c);
-        let cam = Camera::new(c, w as f64 / h as f64);
-        let p = BakeParams {
-            width: w as f32,
-            height: h as f32,
-            cam_dist: cam.distance as f32,
-            cam_elev: (c.camera_tilt() / 180.0 * std::f64::consts::PI) as f32,
-            tan_half_fov: cam.tan_half as f32,
-            disk_in: SceneGeometry::DISK_IN,
-            disk_out: if c.scene == SceneKind::TidalDisruption { (crate::scene_params::TDE_DISK_OUTER * 1.2) as f32 } else { c.disk_size as f32 },
-            roll: SceneGeometry::ROLL as f32,
-            shell_r0: SceneGeometry::shell_radii()[0],
-            shell_r1: SceneGeometry::shell_radii()[1],
-            throat: c.throat as f32,
-            star_density: c.star_density as f32,
-            lensing: Self::lensing(c.scene),
-            galaxies: c.galaxies as i32 as f32,
-            look_x: cam.look.x as f32,
-            look_y: cam.look.y as f32,
-            milky_way: c.milky_way as i32 as f32,
-            nebula_type: 0.0,
-            nebula_seed: 0.0,
-            shells: shells as i32 as f32,
-            sky_seed: (c.sky_seed % 1_000_000) as f32,
-            pad: [0.0; 3],
-        };
+        let crate::frame::Bake { camera: cam, params: p, scene: tde, shells } = crate::frame::bake(c, w, h);
         let pbuf = self.uniform(bytemuck::bytes_of(&p));
-        let tde = if c.scene == SceneKind::TidalDisruption {
-            crate::scenes::tidal_disruption::bake_params(c)
-        } else {
-            SceneParamsGpu::default()
-        };
         crate::uniform_tap::record("bake", &[p]);
         crate::uniform_tap::record("bakeScene", &[tde]);
         let tbuf = self.uniform(bytemuck::bytes_of(&tde));
@@ -781,67 +747,18 @@ impl Renderer {
         if bloom {
             self.ensure_bloom_targets(tw, th);
         }
-        let aspect = tw as f64 / th as f64;
-        let cam = if baked.camera.aspect == aspect { baked.camera.clone() } else { Camera::new(c, aspect) };
-        let planets = crate::planets::planets_gpu(c, orbit_time.unwrap_or(elapsed));
-        let stars = crate::star_system::stars(c, orbit_time.unwrap_or(elapsed));
-        let lights = crate::star_system::lights(c, &stars);
-        // a lensed scene baked without shells can't show planets (until the rebake catches up)
-        let planet_count = if Self::lensing(c.scene) > 0.0 && !baked.shells { 0 } else { planets.len() };
-
-        let wrap = SceneGeometry::FLOW_PERIOD as f64 * 1000.0; // disk animation is periodic in flowPeriod
-        let pixel_angle = 2.0 * cam.tan_half / th as f64;
-        let mut f = FrameParams {
-            time: (elapsed % wrap) as f32,
-            levels: c.levels as f32,
-            disk_in: SceneGeometry::DISK_IN,
-            disk_out: c.disk_size as f32,
-            exposure: c.brightness as f32,
-            disk_speed: (1.6 * c.disk_speed) as f32,
-            flow_period: SceneGeometry::FLOW_PERIOD,
-            planet_count: planet_count as f32,
-            shell_r0: SceneGeometry::shell_radii()[0],
-            shell_r1: SceneGeometry::shell_radii()[1],
-            saturation: c.saturation as f32,
-            scene: c.scene.shader_index(),
-            dither: c.dither.shader_index(),
-            twinkle: c.twinkles.rate() as f32,
-            pulsars: c.pulsars as i32 as f32,
-            sky_brightness: c.nebula as f32,
-            pixel_angle: pixel_angle as f32,
-            star_count: stars.len() as f32,
-            light_count: lights.len() as f32,
-            ring_strength: c.photon_ring as f32,
-            nebula_type: 0.0,
-            screen_scale: cam.screen_scale as f32,
-            twinkle_brightness: c.twinkle_brightness as f32,
-            twinkle_speed: c.twinkle_speed as f32,
-            cam_pos: v4(cam.pos.x, cam.pos.y, cam.pos.z, 0.0),
-            cam_right: v4(cam.right.x, cam.right.y, cam.right.z, tw as f64),
-            cam_up: v4(cam.up.x, cam.up.y, cam.up.z, th as f64),
-            image: v4(c.contrast, c.black_point, c.highlights, c.vignette),
-            bloom: v4(bloom_amount, c.bloom_threshold, if bloom { 1.0 } else { 0.0 }, c.bloom_radius),
-        };
-        let palette = crate::palette::palette_gpu(c);
-        let ev = events.gpu_with_demo(elapsed, c, &cam, th, demo);
-        let galaxy = if c.scene == SceneKind::Galaxy { crate::scenes::galaxy::galaxy_gpu(c, elapsed) } else { GalaxyGpu::default() };
-        let mut scene = crate::scene_params::build(c, elapsed, &cam, tw, th, events, demo);
+        let crate::frame::Frame { camera: _, frame: mut f, palette, events: ev, galaxy, mut scene, planets, stars, lights,
+                                  sky_planets, labels } =
+            crate::frame::frame(c, elapsed, tw, th, &baked.camera, baked.shells, events, demo, orbit_time, bloom);
         // the Earth maps and live layers the scene has (the flags in its parameters say which)
         let mut maps: Vec<Option<std::rc::Rc<wgpu::Texture>>> = vec![None; 13];
-        let mut sky_planets = Vec::new();
-        let mut labels = Vec::new();
         match c.scene {
             SceneKind::AuroraOrbit => {
                 // the real Earth at night, if its maps are there (S.g.z tells the shader)
                 let night = self.night_maps();
                 scene.g[2] = if night.is_some() { 1.0 } else { 0.0 };
             }
-            SceneKind::LiveEarth => {
-                maps = self.live_earth_maps(c, elapsed, &mut scene);
-                sky_planets = crate::scenes::live_earth::planets(c, elapsed, &scene);
-                labels = crate::scenes::live_earth::labels(c, &sky_planets, &scene, &cam, tw, th);
-                scene.o[0] = sky_planets.len() as f32;
-            }
+            SceneKind::LiveEarth => maps = self.live_earth_maps(c, elapsed, &mut scene),
             _ => {}
         }
         let night = if matches!(c.scene, SceneKind::AuroraOrbit | SceneKind::LiveEarth) { self.night_maps() } else { None };

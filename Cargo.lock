@@ -303,6 +303,7 @@ dependencies = [
 name = "deepfield-ffi"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "deepfield-core",
  "serde_json",
 ]

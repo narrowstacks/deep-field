@@ -20,9 +20,14 @@ values (`Resources/AppIntentsProtocols.json` lists the protocols to gather) and 
 The app links the Rust core (`core/`, shared with the Windows port) through a small C interface,
 `ffi/` (declared in `ffi/include/deepfield_core.h`, wrapped by `Core/Core.swift`).
 `scripts/build-core.sh` builds it as a static library in `target/apple`, which `build.sh` runs
-first; run it yourself before a bare `swift build`. Data crosses as JSON in the saved config's
-format. `--check-core` hands the config to the core and back and names any key the two models
-disagree on (CI runs it).
+first; run it yourself before a bare `swift build`. Configs cross as JSON in the saved config's
+format; bakes and frames come back as the GPU buffers themselves (`core/src/frame.rs`), in the
+layouts both sides generate from `shaders/gpu_layouts.def`, so the Mac and Windows renderers
+bind the same bytes and add only what depends on their own GPU resources. `--check-core` hands
+the config to the core and back and names any key the two models disagree on.
+`--check-frame-core` builds every scene's bake and frame buffers with the core and with the
+Swift scene code (still in `Scenes/` until it's deleted) and names any field that differs. CI
+runs both.
 
 ## Code layout
 
@@ -40,8 +45,9 @@ translator takes). The rest is in `Sources/DeepField`:
   `SceneCustomization` holds per-scene image settings and tilts (`tilt` is always the active
   scene's, `sceneTilt` and `sharedTilt` hold the others'), and which keys each scene's Reset covers),
   scene kinds and options, star types, palettes and presets, and `ConfigStore`.
-- `Scenes/`: CPU-side scene state: camera, planets, star systems, galaxy kinematics, the event
-  schedule, and per-frame parameters for the newer scenes (`SceneParams`, `TidalDisruption`).
+- `Scenes/`: the Swift copy of the CPU-side scene state (camera, planets, star systems, galaxy
+  kinematics, the event schedule, `SceneParams`), which `--check-frame-core` compares with the
+  core's. The renderer's buffers come from the core (`Rendering/FrameBuffers.swift`).
 - `Rendering/`: `Renderer` (pipelines, bake, frame encoding), `WallpaperView`, and the uniform
   layouts: `GPULayouts.swift` is generated from `shaders/gpu_layouts.def` by
   `shaders/generate_layouts.py` (which also writes the Metal structs and the Windows port's
