@@ -33,6 +33,12 @@ impl ConfigStore {
         store
     }
 
+    /// The saved settings, or the defaults, without writing anything (for the command line,
+    /// which shouldn't create the file just by looking).
+    pub fn saved() -> WallpaperConfig {
+        Self::read(&dir().join("config.json")).unwrap_or_default()
+    }
+
     pub fn path(&self) -> &PathBuf {
         &self.path
     }

@@ -8,6 +8,11 @@ fn main() {
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let metal = root.join("../Sources/DeepField/Rendering/Shaders");
     println!("cargo:rerun-if-changed={}", metal.display());
+    // the app's version is the repo's VERSION file, shared with the Mac app
+    let version_file = root.join("../VERSION");
+    println!("cargo:rerun-if-changed={}", version_file.display());
+    let version = std::fs::read_to_string(&version_file).map(|v| v.trim().to_string()).unwrap_or_else(|_| "dev".into());
+    println!("cargo:rustc-env=DEEPFIELD_VERSION={version}");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     match msl2wgsl::translate(&metal) {
         Ok(modules) => {

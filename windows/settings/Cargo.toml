@@ -32,3 +32,9 @@ windows = { version = "0.58", features = [
 [profile.release]
 opt-level = 3
 lto = false
+
+# thin LTO for builds handed out (windows\scripts\package.ps1)
+[profile.dist]
+inherits = "release"
+lto = "thin"
+

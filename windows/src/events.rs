@@ -474,7 +474,7 @@ pub fn real_sky_reason(name: &str, own_scene: Option<SceneKind>, scene: SceneKin
     if own_scene.is_some() || !scene.draws_real_sky() {
         return None;
     }
-    Some(format!("{} draws the real sky, so the {name} event can't appear there; switch scenes first (`deepfield --list-scenes` lists them)", scene.title()))
+    Some(format!("{} draws the real sky, so the {name} event can't appear there; switch scenes first (`deepfield scenes` lists them)", scene.title()))
 }
 
 /// Every `--demo` given, each a comma-separated list of NAME:SECONDS (or ID:SECONDS), as event

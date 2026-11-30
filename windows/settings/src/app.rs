@@ -319,9 +319,15 @@ impl Settings {
                     "save-preset" => self.prompt_save_preset(window, cx),
                     "import-preset" => self.prompt_import_presets(cx),
                     "export-preset" => self.prompt_export_preset(None, window, cx),
-                    "show-schedule" => self.section = Section::Schedule,
                     "welcome" => self.open_guide(false, window, cx),
-                    _ => {}
+                    // the tray's Schedule item, and `deepfield customize --section NAME`
+                    other => {
+                        if let Some(s) = other.strip_prefix("show-").and_then(|name| {
+                            Section::ALL.into_iter().find(|s| s.title().eq_ignore_ascii_case(name))
+                        }) {
+                            self.section = s;
+                        }
+                    }
                 }
                 changed = true;
             }

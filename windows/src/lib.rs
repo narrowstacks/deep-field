@@ -8,8 +8,10 @@ pub mod astronomy;
 pub mod blue_noise;
 pub mod camera;
 pub mod capture;
+pub mod cli;
 pub mod color_presets;
 pub mod config;
+pub mod control;
 pub mod customization;
 pub mod demo;
 pub mod config_store;
@@ -18,6 +20,7 @@ pub mod events;
 pub mod historical_clouds;
 pub mod live_earth_feeds;
 pub mod lock_screen;
+pub mod login;
 pub mod gpu_types;
 pub mod math;
 pub mod mobile_export;
@@ -35,12 +38,12 @@ pub mod star_system;
 pub mod transition;
 pub mod tray;
 pub mod tweaks;
+pub mod updater;
 pub mod wallpaper;
 
-const USAGE: &str = "\
-Deep Field for Windows
+const DEV_USAGE: &str = "\
+Deep Field for Windows: developer flags (`deepfield help` lists the commands)
 
-  deepfield                      start the live wallpaper (tray icon to change scenes or quit)
   deepfield --snapshot OUT.png   render one frame to a PNG
       [--scene KIND] [--size WxH] [--time SECONDS] [--defaults | --config FILE]
       [--preset NAME|FILE]       a saved preset, palette, scene color preset or .deepfield file
@@ -53,13 +56,13 @@ Deep Field for Windows
   deepfield --prefetch-history SECONDS --config FILE
                                  fetch real past clouds for a frozen Live Earth moment and after it
   deepfield --benchmark          time frames of a scene  [--scene KIND] [--size WxH] [--frames N]
-  deepfield --quit               stop a running wallpaper
   deepfield --list-scenes        scene kinds (ported ones marked)
   deepfield --check-shaders      validate the WGSL
 ";
 
-pub fn usage() -> &'static str {
-    USAGE
+/// The developer flags (`deepfield help dev`).
+pub fn dev_usage() -> &'static str {
+    DEV_USAGE
 }
 
 /// Runs `f` on a thread with a 64 MB stack and exits with its code. Shader translation recurses
@@ -76,12 +79,17 @@ pub fn run_with_big_stack(f: fn() -> i32) -> ! {
 
 /// The command line; returns the exit code.
 pub fn run_cli(args: &[String]) -> i32 {
+    cli::run(args)
+}
+
+/// The developer flags (`--snapshot`, `--benchmark` and the rest); returns the exit code.
+pub fn run_dev(args: &[String]) -> i32 {
     match capture::run_cli(args) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("deepfield: {e}");
             if e.starts_with("usage") {
-                eprint!("{USAGE}");
+                eprint!("{DEV_USAGE}");
             }
             1
         }

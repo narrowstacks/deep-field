@@ -16,6 +16,14 @@ frozen moment in the past fetches that day's real clouds; all of it is cached in
 bundled copies, or the cached ones with `--live-earth-cache`), but do wait for a past moment's
 clouds.
 
+## Install
+
+Each release has `DeepField-Setup.exe`, which installs for your account alone (no administrator
+prompt) into `%LOCALAPPDATA%\Programs\Deep Field`, adds a Start menu entry, and can start Deep
+Field when you sign in and put `deepfield` on your PATH. Installed copies update themselves with
+[WinSparkle](https://winsparkle.org): it checks once a day (it asks first), and the tray menu has
+Check for Updates. Uninstall from Settings > Apps; your settings in `%APPDATA%\DeepField` stay.
+
 ## Build and run
 
 You need Rust (stable, MSVC toolchain).
@@ -23,13 +31,14 @@ You need Rust (stable, MSVC toolchain).
 ```powershell
 cd windows
 cargo build --release
-.\target\release\deepfield.exe
+.\target\release\deepfield.exe launch
 ```
 
 That builds two programs: `deepfield.exe`, the command line (a console program), and
 `deepfield-wallpaper.exe`, the wallpaper itself (a windowed program, so starting it at login opens
-no console). `deepfield` with no arguments starts the wallpaper and returns. For a build to hand
-out, use `cargo build --profile dist` (thin LTO; plain release builds skip it to stay quick).
+no console). `deepfield launch` starts the wallpaper and returns once it answers; `deepfield` with
+no arguments lists the commands. For a build to hand out, use `cargo build --profile dist` (thin
+LTO; plain release builds skip it to stay quick).
 
 A tray icon appears in the notification area: take the scene off the desktop and put it back
 (Show on Desktop), pause, pick a scene, preset or pixel size, turn the schedule on or skip ahead,
@@ -62,7 +71,7 @@ copy runs; opening it again brings the window forward. Ctrl+1 to Ctrl+6 pick a s
 Ctrl+[ and Ctrl+] step through the scenes.
 
 The tray menu's Customize item starts `deepfield-settings.exe` from the wallpaper's own folder,
-falling back to `..\..\settings\target\<profile>` while developing. A packaged build should put
+falling back to `..\..\settings\target\<profile>` while developing. The installer puts
 `deepfield.exe`, `deepfield-wallpaper.exe` and `deepfield-settings.exe` side by side. The
 System section's start-at-login switch adds a `Deep Field` value under
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` pointing at `deepfield-wallpaper.exe`
@@ -112,13 +121,36 @@ need Apple's frameworks, so they stay Mac-only.
 
 ## Command line
 
+`deepfield` has the Mac's commands: `status`, `scene`, `scenes`, `get`, `set`, `keys`, `reset`,
+`presets`, `preset`, `events`, `event`, `on`, `off`, `toggle`, `pause`, `resume`, `schedule`,
+`login`, `customize`, `render`, `launch`, `quit`, `install`, `completion`, `version` and `help`.
+`deepfield help COMMAND` explains each.
+
+```
+deepfield scene galaxy galaxyType=barred --fade 4 --style warp
+deepfield set bloom=0.6 palette.core=#ffd27a
+deepfield render video loop.mp4 --duration 8 --loop
+deepfield completion powershell >> $PROFILE
+```
+
+The commands work on the settings files, which the wallpaper and the Customize window watch.
+What only the running wallpaper knows or can do goes to it through a named pipe
+(`src/control.rs`): whether it's paused, its current settings, a change shown with a transition
+(`--fade`), and quitting. A change is sent to it whole, so it shows at once and the wallpaper is
+the one that saves it; when it isn't running, changes are saved for its next launch, as on the
+Mac. `render` writes PNG, JPEG, TIFF and BMP stills (through WIC), H.264 or HEVC MP4 (Media
+Foundation), animated GIFs and PNG sequences; HEIC, QuickTime and ProRes need Apple's frameworks.
+`install` puts the program's folder on your user PATH (`--remove` takes it off), and
+`completion` prints PowerShell, bash, zsh or fish completion.
+
+The developer flags are still there as the first argument (`deepfield help dev` lists them):
+
 ```
 deepfield --snapshot out.png --defaults --scene blackHole --size 1720x720 --time 300
 deepfield --benchmark --defaults --scene gasGiant --size 3840x2160
 deepfield --mobile-export outdir --device 17-pro-max --live --defaults --scene comet
 deepfield --list-scenes
 deepfield --check-shaders
-deepfield --quit
 ```
 
 `--snapshot` takes `--config FILE`, `--preset NAME|FILE`, `--no-events` and `--demo NAME:START` (repeatable, or comma-separated) like the macOS dev
@@ -140,7 +172,7 @@ driver crashed building a pipeline here).
 
 Shaders compile with DXC when `dxcompiler.dll` and `dxil.dll` sit beside the program or in a
 Windows SDK (`C:\Program Files (x86)\Windows Kits\10\bin\<version>\x64`), and with the much
-slower FXC otherwise (Eclipse alone takes about 10 seconds), so a packaged build should ship
+slower FXC otherwise (Eclipse alone takes about 10 seconds), so the installer ships
 both DLLs. Each scene's pipeline still takes about half a second to translate, so the wallpaper
 and the Customize window compile every scene in parallel at startup (`Renderer::warm`), the
 current one first: all of them are ready in about two seconds.
@@ -172,3 +204,26 @@ current one first: all of them are ready in about two seconds.
 4. Render a snapshot at the gallery's moment and settings (the `SCENES` list in
    `Design/Brand/media.py`; `--size 960x600`, pixel size 3) and compare it with
    `docs/media/gallery/<scene>.png`.
+
+## Packaging and releases
+
+`pwsh windows\scripts\package.ps1` builds the three programs with the dist profile and stages
+them in `windows\dist\stage` with the DXC DLLs (from the newest Windows SDK that has both),
+WinSparkle (a pinned version, checked against its SHA-256), the Earth maps, the license and an
+icon made from `Design\Icons\AppIcon.png`. It then builds `windows\dist\DeepField-Setup.exe` with
+[Inno Setup](https://jrsoftware.org/isinfo.php) from `installer\DeepField.iss`. It needs Inno
+Setup 6 or 7 (`winget install JRSoftware.InnoSetup`).
+
+Signing: with `WINDOWS_SIGN_PFX_B64` and `WINDOWS_SIGN_PFX_PASSWORD` (a code signing
+certificate) or the `AZURE_SIGNING_*` and `AZURE_*` variables (Azure Artifact Signing; the top of
+the script lists them) set, the script signs the three programs and the setup with signtool.
+Without them it warns and leaves them unsigned, and SmartScreen warns whoever runs the setup.
+
+The Release workflow builds the installer on a GitHub-hosted Windows runner alongside the Mac
+build, with those secrets when they're set. A job on the Mac runner then signs it for WinSparkle
+with the same EdDSA key and `sign_update` as the Mac's appcast
+(`scripts/release/appcast-windows.sh`), and adds `DeepField-Setup.exe` and
+`appcast-windows.xml` to the release. The app reads
+`releases/latest/download/appcast-windows.xml` and checks the signature with the Mac's public
+key (`src/updater.rs`). WinSparkle asks the wallpaper to quit, then runs the setup silently,
+which starts the new version when it's done. A Windows failure doesn't hold up the Mac release.

@@ -437,7 +437,10 @@ pub fn run() -> Result<(), String> {
     let mut store = ConfigStore::load();
     // every scene ready before it is picked, the current one first
     r.warm(store.config.scene, &[Renderer::scene_format(&store.config)], 6);
-    let mut tray = Tray::new(&store.config);
+    // WinSparkle, in an installed copy; it can ask this loop to quit so its installer can run
+    let main_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+    let updater = crate::updater::Updater::start(main_thread);
+    let mut tray = Tray::new(&store.config, updater.is_some());
     let mut presets = crate::presets::PresetStore::load();
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
     let events = EventSchedule::new(seed);
@@ -453,6 +456,8 @@ pub fn run() -> Result<(), String> {
     // the first switch cuts straight over, since nothing is on screen yet
     run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, &r, false);
     let mut paused = false;
+    // the command line's requests, which wake this loop with a thread message
+    let control = crate::control::Server::start(main_thread);
     let mut next = Instant::now();
     let mut last_config_check = Instant::now();
     let mut demos = crate::demo::DemoWatcher::default();
@@ -531,8 +536,46 @@ pub fn run() -> Result<(), String> {
                 }
                 TrayAction::TogglePause => paused = !paused,
                 TrayAction::EditSettings => crate::tray::open(store.path().as_os_str()),
+                TrayAction::CheckForUpdates => {
+                    if let Some(u) = &updater {
+                        u.check_now();
+                    }
+                }
                 TrayAction::Quit => break 'run,
             }
+            tray.update(&store.config, paused);
+            tray.update_presets(&presets, &store.config);
+        }
+        // the update is downloaded and its installer is waiting for this process to go
+        if crate::updater::Updater::quit_requested() {
+            break 'run;
+        }
+        while let Some((request, reply)) = control.try_next() {
+            use crate::control::Request;
+            let answer = match request {
+                Request::Status => serde_json::json!({ "paused": paused, "onDesktop": on_desktop }),
+                Request::Config => serde_json::json!({ "config": store.config }),
+                Request::Apply { config, fade, style } => {
+                    if fade > 0.0 {
+                        let style = TransitionStyle::from_raw(&style).unwrap_or(TransitionStyle::Dissolve);
+                        start_transition(&mut screens, &r, &store.config, fade, style);
+                    }
+                    store.config = *config;
+                    store.save();
+                    crate::control::ok()
+                }
+                Request::Pause { paused: p } => {
+                    paused = p;
+                    crate::control::ok()
+                }
+                Request::Quit => {
+                    let _ = reply.send(crate::control::ok());
+                    // a moment for the reply to reach the command before the process ends
+                    std::thread::sleep(Duration::from_millis(150));
+                    break 'run;
+                }
+            };
+            let _ = reply.send(answer);
             tray.update(&store.config, paused);
             tray.update_presets(&presets, &store.config);
         }
@@ -608,6 +651,7 @@ pub fn run() -> Result<(), String> {
     }
     drop(screens);
     restore_desktop();
+    drop(updater);
     Ok(())
 }
 

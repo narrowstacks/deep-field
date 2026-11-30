@@ -22,7 +22,50 @@ macro_rules! raw_enum {
             pub fn raw(self) -> &'static str { match self { $($name::$var => $raw),* } }
             pub fn from_raw(s: &str) -> Option<Self> { match s { $($raw => Some($name::$var),)* _ => None } }
         }
+        impl RawEnum for $name {
+            fn raws() -> Vec<&'static str> { vec![$($raw),*] }
+        }
     };
+}
+
+/// The string-backed enums, for listing a setting's choices on the command line.
+pub trait RawEnum {
+    fn raws() -> Vec<&'static str>;
+}
+
+/// Picks `RawEnum::raws` for a field type that has it and None otherwise, by method lookup
+/// order (the by-value impl wins over the one on a reference), since Rust has no reflection.
+pub struct ChoiceProbe<T>(pub std::marker::PhantomData<T>);
+pub trait EnumChoices {
+    fn choices(&self) -> Option<Vec<&'static str>>;
+}
+impl<T: RawEnum> EnumChoices for ChoiceProbe<T> {
+    fn choices(&self) -> Option<Vec<&'static str>> {
+        Some(T::raws())
+    }
+}
+pub trait NoChoices {
+    fn choices(&self) -> Option<Vec<&'static str>> {
+        None
+    }
+}
+impl<T> NoChoices for &ChoiceProbe<T> {}
+
+/// A field's saved key: serde's camelCase of its Rust name.
+pub fn camel_case(snake: &str) -> String {
+    let mut out = String::new();
+    let mut upper = false;
+    for ch in snake.chars() {
+        if ch == '_' {
+            upper = true;
+        } else if upper {
+            out.extend(ch.to_uppercase());
+            upper = false;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 raw_enum!(SceneKind {
@@ -479,6 +522,20 @@ macro_rules! config_struct {
         pub struct WallpaperConfig { $($(#[$m])* pub $field: $ty),* }
         impl Default for WallpaperConfig {
             fn default() -> Self { WallpaperConfig { $($field: $def),* } }
+        }
+        impl WallpaperConfig {
+            /// The allowed values of a choice setting, by its saved key (`ConfigKeys.choices` on
+            /// the Mac, which finds them by reflection).
+            pub fn choices(key: &str) -> Option<Vec<&'static str>> {
+                #[allow(unused_imports)]
+                use $crate::config::{EnumChoices, NoChoices};
+                $(
+                    if camel_case(stringify!($field)) == key {
+                        return (&ChoiceProbe::<$ty>(std::marker::PhantomData)).choices();
+                    }
+                )*
+                None
+            }
         }
     };
 }

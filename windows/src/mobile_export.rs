@@ -277,7 +277,7 @@ pub fn write_movie(r: &Renderer, plan: &Plan, path: &Path, repeats: u32, mut pro
     // 4:2:0 video needs even sizes; an odd last column or row is left out (iPhone 16: 1179)
     let (w, h) = (plan.width & !1, plan.height & !1);
     let fps = plan.loop_.fps;
-    let mut movie = mp4::Writer::new(path, w, h, fps, (w as f64 * h as f64 * fps as f64 * 0.25) as u32)?;
+    let mut movie = mp4::Writer::new(path, w, h, fps, (w as f64 * h as f64 * fps as f64 * 0.25) as u32, mp4::Codec::H264)?;
     let frames = plan.loop_.frames();
     let total = frames * repeats.max(1);
     // repeats reuse the shaded frames (small) instead of rendering them again
@@ -305,15 +305,23 @@ pub fn write_movie(r: &Renderer, plan: &Plan, path: &Path, repeats: u32, mut pro
     movie.finish()
 }
 
-mod mp4 {
-    //! Media Foundation's sink writer: BGRA frames in, H.264 in an MP4 out. The sink writer puts
-    //! in the color conversion the encoder needs, and uses the GPU's encoder when it has one.
+pub mod mp4 {
+    //! Media Foundation's sink writer: BGRA frames in, H.264 or HEVC in an MP4 out. The sink
+    //! writer puts in the color conversion the encoder needs, and uses the GPU's encoder when it
+    //! has one.
 
     use std::path::Path;
 
     use windows::core::HSTRING;
     use windows::Win32::Media::MediaFoundation::*;
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+
+    #[derive(Clone, Copy, PartialEq)]
+    pub enum Codec {
+        H264,
+        /// needs an HEVC encoder: the GPU's, or Windows' HEVC Video Extensions
+        Hevc,
+    }
 
     pub struct Writer {
         sink: IMFSinkWriter,
@@ -328,7 +336,7 @@ mod mp4 {
     }
 
     impl Writer {
-        pub fn new(path: &Path, width: u32, height: u32, fps: u32, bit_rate: u32) -> Result<Writer, String> {
+        pub fn new(path: &Path, width: u32, height: u32, fps: u32, bit_rate: u32, codec: Codec) -> Result<Writer, String> {
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 MFStartup(MF_VERSION, MFSTARTUP_FULL).map_err(err)?;
@@ -343,11 +351,14 @@ mod mp4 {
                 let square = (1u64 << 32) | 1;
                 let out = MFCreateMediaType().map_err(err)?;
                 out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(err)?;
-                out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264).map_err(err)?;
+                let subtype = if codec == Codec::Hevc { MFVideoFormat_HEVC } else { MFVideoFormat_H264 };
+                out.SetGUID(&MF_MT_SUBTYPE, &subtype).map_err(err)?;
                 out.SetUINT32(&MF_MT_AVG_BITRATE, bit_rate).map_err(err)?;
                 out.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32).map_err(err)?;
-                // Main profile: what every phone plays
-                out.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main.0 as u32).map_err(err)?;
+                if codec == Codec::H264 {
+                    // Main profile: what every phone plays
+                    out.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main.0 as u32).map_err(err)?;
+                }
                 out.SetUINT64(&MF_MT_FRAME_SIZE, size).map_err(err)?;
                 out.SetUINT64(&MF_MT_FRAME_RATE, rate).map_err(err)?;
                 out.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, square).map_err(err)?;
@@ -355,7 +366,10 @@ mod mp4 {
                 out.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32).map_err(err)?;
                 out.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32).map_err(err)?;
                 out.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32).map_err(err)?;
-                let stream = sink.AddStream(&out).map_err(err)?;
+                let stream = sink.AddStream(&out).map_err(|e| match codec {
+                    Codec::Hevc => format!("no HEVC encoder ({}); install the HEVC Video Extensions or use h264", e.message()),
+                    Codec::H264 => err(e),
+                })?;
 
                 let input = MFCreateMediaType().map_err(err)?;
                 input.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(err)?;

@@ -1267,6 +1267,7 @@ name = "deepfield"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "gif 0.13.3",
  "glam",
  "jpeg-decoder",
  "msl2wgsl",

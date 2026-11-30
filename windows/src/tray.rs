@@ -23,6 +23,8 @@ pub enum TrayAction {
     ToggleLockScreen,
     TogglePause,
     EditSettings,
+    /// WinSparkle's check, in an installed copy
+    CheckForUpdates,
     Quit,
 }
 
@@ -45,6 +47,7 @@ pub struct Tray {
     guide: MenuId,
     customize: MenuId,
     edit: MenuId,
+    updates: Option<MenuId>,
     quit: MenuId,
 }
 
@@ -69,7 +72,8 @@ fn icon() -> Icon {
 }
 
 impl Tray {
-    pub fn new(c: &WallpaperConfig) -> Tray {
+    /// `updates` adds Check for Updates, for a copy that can update itself.
+    pub fn new(c: &WallpaperConfig, updates: bool) -> Tray {
         let menu = Menu::new();
         let scene_menu = Submenu::new("Scene", true);
         let scenes: Vec<_> = SceneKind::all()
@@ -98,13 +102,17 @@ impl Tray {
         let lock_screen = CheckMenuItem::new("Use Scene on Lock Screen", true, c.lock_screen_still, None);
         let guide = MenuItem::new("Welcome Guide...", true, None);
         let edit = MenuItem::new("Edit Settings File...", true, None);
+        let check_updates = MenuItem::new("Check for Updates...", true, None);
         let quit = MenuItem::new("Quit Deep Field", true, None);
         // the Mac's order, with the scene and pixel size submenus it doesn't have after Customize
         let _ = menu.append_items(&[&wallpaper, &pause, &customize, &PredefinedMenuItem::separator(), &scene_menu,
                                     &presets_menu, &schedule, &size_menu,
                                     &PredefinedMenuItem::separator(), &lock_screen,
-                                    &PredefinedMenuItem::separator(), &guide, &edit,
-                                    &PredefinedMenuItem::separator(), &quit]);
+                                    &PredefinedMenuItem::separator(), &guide, &edit]);
+        if updates {
+            let _ = menu.append(&check_updates);
+        }
+        let _ = menu.append_items(&[&PredefinedMenuItem::separator(), &quit]);
         let icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu.clone()))
             .with_tooltip("Deep Field")
@@ -115,7 +123,7 @@ impl Tray {
             _icon: icon, scenes, sizes, presets_menu, presets: Vec::new(), requests: Vec::new(), menu, schedule, skip,
             skip_shown: false, wallpaper, lock_screen, guide: guide.id().clone(),
             customize: customize.id().clone(), edit: edit.id().clone(),
-            quit: quit.id().clone(), pause,
+            updates: updates.then(|| check_updates.id().clone()), quit: quit.id().clone(), pause,
         };
         tray.set_presets(&crate::presets::PresetStore::load(), c);
         tray
@@ -159,6 +167,9 @@ impl Tray {
         }
         if id == self.edit {
             return Some(TrayAction::EditSettings);
+        }
+        if self.updates.as_ref() == Some(&id) {
+            return Some(TrayAction::CheckForUpdates);
         }
         if id == self.quit {
             return Some(TrayAction::Quit);
@@ -260,28 +271,18 @@ pub fn request_customize(request: &str) {
 /// (windows\settings\target\<profile>, next to windows\target\<profile>). A second launch only
 /// brings the open window forward.
 pub fn open_customize() {
-    let found = std::env::current_exe().ok().and_then(|exe| {
-        let dir = exe.parent()?.to_path_buf();
-        let beside = dir.join("deepfield-settings.exe");
-        if beside.exists() {
-            return Some(beside);
-        }
-        let profile = dir.file_name()?.to_owned();
-        let dev = dir.join("..").join("..").join("settings").join("target").join(profile).join("deepfield-settings.exe");
-        let release = dir.join(r"..\..\settings\target\release\deepfield-settings.exe");
-        [dev, release].into_iter().find(|p| p.exists())
-    });
-    match found {
-        Some(exe) => {
-            if let Err(e) = std::process::Command::new(&exe).spawn() {
-                crate::error_box(&format!("Could not open {}: {e}", exe.display()));
-            }
-        }
-        None => crate::error_box(
-            "The Customize window (deepfield-settings.exe) wasn't found next to Deep Field. Build it with \
-             `cargo build --release` in windows\\settings, or edit the settings file from this menu.",
-        ),
+    if let Err(e) = start_customize() {
+        crate::error_box(&e);
     }
+}
+
+/// `open_customize` for the command line, which reports a failure instead of showing it.
+pub fn start_customize() -> Result<(), String> {
+    let exe = crate::login::sibling_exe("deepfield-settings.exe").ok_or(
+        "The Customize window (deepfield-settings.exe) wasn't found next to Deep Field. Build it with \
+         `cargo build --release` in windows\\settings, or edit the settings file from the tray menu.",
+    )?;
+    crate::login::spawn_detached(&exe, &[]).map_err(|e| format!("Could not open {}: {e}", exe.display()))
 }
 
 /// Opens a file with its default app (the settings JSON in a text editor).

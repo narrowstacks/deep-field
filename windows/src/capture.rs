@@ -123,40 +123,20 @@ fn config(o: &mut Opts) -> Result<WallpaperConfig, String> {
     Ok(c)
 }
 
-/// Presets by name (PresetLookup in the Mac's ConfigKeys.swift): the user's saved presets first,
-/// then the palette presets, then the scene's own color presets; or a `.deepfield` file.
 fn apply_preset(name: &str, c: &mut WallpaperConfig) -> Result<(), String> {
-    use crate::presets::{read_file, PresetStore, FILE_EXTENSION};
-    let lower = name.to_lowercase();
-    if lower.ends_with(&format!(".{FILE_EXTENSION}")) || lower.ends_with(".json") || std::path::Path::new(name).is_file() {
-        *c = read_file(std::path::Path::new(name))?.applied(c);
-        return Ok(());
-    }
-    if let Some(p) = PresetStore::load().named(name) {
-        *c = p.applied(c);
-        return Ok(());
-    }
-    if let Some((_, p)) = crate::palette::PaletteConfig::presets().into_iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
-        c.palette = p;
-        return Ok(());
-    }
-    if let Some(p) = crate::color_presets::color_presets(c.scene).into_iter().find(|p| p.name.eq_ignore_ascii_case(name)) {
-        p.apply(c);
-        return Ok(());
-    }
-    Err(format!("no preset called \u{201C}{name}\u{201D}"))
+    crate::cli::keys::apply_preset(name, c, &std::env::current_dir().unwrap_or_default())
 }
-
 pub fn run_cli(args: &[String]) -> Result<(), String> {
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        print!("{}", crate::usage());
+        print!("{}", crate::dev_usage());
         return Ok(());
     }
     if args.iter().any(|a| a == "--check-shaders") {
         return if crate::shader::check() { Ok(()) } else { Err("shader validation failed".into()) };
     }
     if args.iter().any(|a| a == "--quit") {
-        return if crate::wallpaper::quit_running() { Ok(()) } else { Err("Deep Field isn't running".into()) };
+        // the older spelling of `deepfield quit`
+        return crate::cli::service::run("quit", &[]);
     }
     if args.iter().any(|a| a == "--list-scenes") {
         for s in SceneKind::all() {
