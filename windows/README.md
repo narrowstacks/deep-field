@@ -4,8 +4,8 @@ A port of Deep Field to Windows 10 and 11: the same scenes, drawn live behind th
 on every monitor. Rust and wgpu (Direct3D 12), with the Metal shaders translated to WGSL.
 
 This is an early port. All 21 listed scenes run, and their snapshots match the macOS reference
-renders in `docs/media/gallery`. Still to come: the Live Photo half of the phone export, which
-needs Apple's frameworks.
+renders in `docs/media/gallery`. Mac-only: the Live Photo half of the phone export, which needs
+Apple's frameworks, and Focus filters and Shortcuts actions, which come from App Intents.
 
 Aurora from Orbit and Live Earth read the Earth maps in `Resources\Earth`: from an `Earth`
 folder beside the executable, or, for a build in the repo, found by walking up from it. Live
@@ -244,3 +244,8 @@ with the same EdDSA key and `sign_update` as the Mac's appcast
 `releases/latest/download/appcast-windows.xml` and checks the signature with the Mac's public
 key (`src/updater.rs`). WinSparkle asks the wallpaper to quit, then runs the setup silently,
 which starts the new version when it's done. A Windows failure doesn't hold up the Mac release.
+
+To try all of that before a tag, run the Release workflow by hand (`gh workflow run release.yml
+--ref BRANCH`): it builds the installer and signs its appcast for that branch's `VERSION`, and
+keeps both as the run's artifacts (`windows-installer`, `windows-appcast`) without making a
+release or building the Mac app. CI builds and tests both crates on every pull request.

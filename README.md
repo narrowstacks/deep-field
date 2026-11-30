@@ -27,6 +27,16 @@ preview. Your desktop doesn't change until you choose **Set as Wallpaper** at th
 Deep Field lives in the menu bar, where you'll find **Customize…**, **Launch at Login** and the
 guide again.
 
+### Windows
+
+An early Windows 10 and 11 version is in the same release: download **DeepField-Setup.exe** and
+run it. It installs for your account alone, without an administrator prompt, and updates itself.
+The installer isn't signed yet, so Windows SmartScreen may warn that it's from an unknown
+publisher; choose **More info**, then **Run anyway**. Every scene runs, on every monitor, with
+the Customize window, presets, the schedule and the `deepfield` command line, from the tray icon
+instead of the menu bar. Focus filters, Shortcuts and Live Photos stay Mac-only.
+[`windows/README.md`](windows/README.md) covers what differs and how to build it.
+
 ## Scenes
 
 <table>
@@ -230,7 +240,8 @@ git clone https://github.com/narrowstacks/deep-field.git && cd deep-field
 ```
 
 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) covers the code layout, how the rendering works, the
-command line tools for snapshots and benchmarks, and how releases are made.
+command line tools for snapshots and benchmarks, and how releases are made. The Windows port
+lives in [`windows`](windows/README.md), and draws with the same shaders, translated at build time.
 [`CONTRIBUTING.md`](CONTRIBUTING.md) says what a pull request needs: the checks to run, images for
 visible changes, and a changelog line.
 

@@ -1,11 +1,17 @@
 name: Release
 
 # Push a tag like v0.2.0 (matching VERSION and a CHANGELOG.md section) to build, sign,
-# notarize and publish. Runs on the self-hosted Mac runner, and only on tag pushes, so
-# pull request code never sees the signing secrets.
+# notarize and publish. Runs on the self-hosted Mac runner, and only on tag pushes or by hand,
+# so pull request code never sees the signing secrets.
+#
+# Running it by hand (Actions > Release > Run workflow, or `gh workflow run release.yml --ref
+# BRANCH`) is a dry run of the Windows half: it builds the installer and its signed appcast for
+# the VERSION on that branch and keeps both as workflow artifacts, without making a release or
+# building the Mac app.
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
 
 concurrency:
   group: release-${{ github.ref }}
@@ -16,6 +22,7 @@ permissions:
 
 jobs:
   release:
+    if: github.event_name == 'push'
     runs-on: [self-hosted, macOS, deep-field]
     outputs:
       version: ${{ steps.ver.outputs.version }}
@@ -143,8 +150,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Version
+        if: github.event_name == 'push'
         run: |
-          $v = $env:GITHUB_REF_NAME.Substring(1)
+          $v =$env:GITHUB_REF_NAME.Substring(1)
           if ($v -ne (Get-Content VERSION -Raw).Trim()) { throw "tag $env:GITHUB_REF_NAME does not match VERSION" }
 
       - uses: dtolnay/rust-toolchain@stable
@@ -183,6 +191,10 @@ jobs:
   # job, so a Windows failure never holds up the Mac release.
   windows-publish:
     needs: [release, windows]
+    # a dry run skips the release job, so don't wait on its success then
+    if: >-
+      always() && needs.windows.result == 'success' &&
+      (needs.release.result == 'success' || github.event_name == 'workflow_dispatch')
     runs-on: [self-hosted, macOS, deep-field]
     steps:
       - uses: actions/checkout@v7
@@ -198,13 +210,23 @@ jobs:
 
       - name: Appcast
         env:
+          # empty on a dry run, where the script reads VERSION
           MARKETING_VERSION: ${{ needs.release.outputs.version }}
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
           [[ -x .build/artifacts/sparkle/Sparkle/bin/sign_update ]] || swift package resolve
           scripts/release/appcast-windows.sh
 
+      - name: Keep the dry run's appcast
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-appcast
+          path: build/release-windows/appcast-windows.xml
+          if-no-files-found: error
+
       - name: Add to the GitHub release
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

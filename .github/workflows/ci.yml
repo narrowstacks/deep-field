@@ -71,3 +71,41 @@ jobs:
       - name: Translate the Metal shaders to WGSL and validate them
         working-directory: windows/msl2wgsl
         run: cargo run --release --features check -- --check
+
+  windows:
+    # The Windows port keeps its own Rust copy of the scene model, so a Swift change that isn't
+    # mirrored there, or a broken Customize window crate, fails here instead of at a release tag.
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            windows
+            windows/settings
+
+      - name: Build and test the wallpaper and command line
+        working-directory: windows
+        run: |
+          cargo build --release --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --release --locked --lib
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build the Customize window
+        working-directory: windows/settings
+        run: cargo build --release --locked
+
+      - name: Render a frame
+        # hosted runners have no GPU; Direct3D 12 falls back to WARP, its software rasterizer
+        working-directory: windows
+        run: |
+          .\target\release\deepfield.exe --snapshot "$env:RUNNER_TEMP\frame.png" --scene blackHole --size 640x360 --defaults
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-Item "$env:RUNNER_TEMP\frame.png").Length -eq 0) { throw 'empty frame' }
