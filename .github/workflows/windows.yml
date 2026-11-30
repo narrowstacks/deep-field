@@ -33,32 +33,16 @@ jobs:
     defaults:
       run:
         shell: pwsh
-    env:
-      # both crates build into one target, so the dependencies they share compile once
-      CARGO_TARGET_DIR: ${{ github.workspace }}\windows\target
     steps:
       - uses: actions/checkout@v7
-
-      # Cargo on NTFS under Defender's real-time scanning is several times slower than on Linux;
-      # a ReFS Dev Drive for the target, unscanned, takes most of that back.
-      - name: Stop real-time scanning
-        run: Set-MpPreference -DisableRealtimeMonitoring $true
-
-      - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
-        with:
-          drive-size: 12GB
-          drive-format: ReFS
-          drive-type: Fixed
-          mount-path: ${{ github.workspace }}\windows\target
-          trusted-dev-drive: true
 
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            windows -> target
-            windows/settings -> ../target
+            windows
+            windows/settings
           # only main saves, so pull requests restore its cache instead of each filling the 10 GB
           # limit with their own and evicting it
           save-if: ${{ github.ref == 'refs/heads/main' }}
