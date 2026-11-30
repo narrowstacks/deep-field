@@ -1,7 +1,7 @@
 //! The parts of the macOS settings model the Customize window needs that the library doesn't
-//! carry: option titles, scene blurbs, per-scene reset (Config/SceneCustomization.swift), color
-//! presets (Config/ColorPresets.swift), the black hole merger detections and the eclipse air
-//! presets (Config/Options.swift).
+//! carry: option titles, scene blurbs, per-scene reset (Config/SceneCustomization.swift), the
+//! black hole merger detections and the eclipse air presets (Config/Options.swift). The color
+//! presets are re-exported from the core.
 
 use deepfield::config::*;
 use deepfield::palette::{rgb, Rgb};

@@ -279,7 +279,7 @@ enum PresetLookup {
             return
         }
         if let p = ColorPreset.all(for: c.scene).first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
-            p.apply(to: &c)
+            ColorPreset.apply(p.name, for: c.scene, to: &c)
             return
         }
         throw CLIError("no preset called \u{201C}\(name)\u{201D}; `deepfield presets` lists them")

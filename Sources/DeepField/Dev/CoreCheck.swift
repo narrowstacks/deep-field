@@ -2,6 +2,7 @@ import Foundation
 
 /// `--check-core`: hands configs to the Rust core and back, so the two config models can't drift
 /// apart. Every key the Mac saves must survive the core unchanged, and the core must add none.
+/// Also checks the calls the app makes through the core.
 enum CoreCheck {
     static func run() -> Bool {
         var failures: [String] = []
@@ -30,9 +31,31 @@ enum CoreCheck {
         } else {
             failures.append("probe: the core couldn't read it")
         }
+        failures += colorPresets(varied)
+
         for f in failures { print("FAIL \(f)") }
         print(failures.isEmpty ? "core OK" : "\(failures.count) failures")
         return failures.isEmpty
+    }
+
+    /// Every scene's color presets: a fresh config wears the first, and each one applied reads
+    /// back as the one worn, on a config that wears none of them.
+    private static func colorPresets(_ base: WallpaperConfig) -> [String] {
+        var failures: [String] = []
+        for scene in SceneKind.allCases {
+            let fresh = ColorPreset.all(for: scene)
+            if let first = fresh.first, !first.matches { failures.append("\(scene.rawValue): defaults don't wear \(first.name)") }
+            for preset in fresh {
+                var c = base
+                c.scene = scene
+                guard ColorPreset.apply(preset.name, for: scene, to: &c) else {
+                    failures.append("\(scene.rawValue) \(preset.name): couldn't apply"); continue
+                }
+                let worn = ColorPreset.all(for: scene, in: c).filter(\.matches).map(\.name)
+                if !worn.contains(preset.name) { failures.append("\(scene.rawValue) \(preset.name): applied but reads as \(worn)") }
+            }
+        }
+        return failures
     }
 
     private static func compare(_ name: String, _ config: WallpaperConfig) -> [String] {

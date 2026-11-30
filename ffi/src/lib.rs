@@ -3,7 +3,9 @@
 
 use std::ffi::{c_char, CStr, CString};
 
-use deepfield_core::config::WallpaperConfig;
+use deepfield_core::color_presets::color_presets;
+use deepfield_core::config::{SceneKind, WallpaperConfig};
+use serde_json::json;
 
 /// Borrows a C string as UTF-8; None for NULL or invalid text.
 unsafe fn arg<'a>(s: *const c_char) -> Option<&'a str> {
@@ -31,6 +33,21 @@ pub unsafe extern "C" fn df_config_normalize(config_json: *const c_char) -> *mut
 }
 
 /// # Safety
+/// Both are NULL or NUL-terminated strings that live for the call.
+#[no_mangle]
+pub unsafe extern "C" fn df_color_presets(scene: *const c_char, config_json: *const c_char) -> *mut c_char {
+    out(arg(scene).zip(arg(config_json)).and_then(|(s, c)| presets(s, c)))
+}
+
+/// # Safety
+/// All three are NULL or NUL-terminated strings that live for the call.
+#[no_mangle]
+pub unsafe extern "C" fn df_color_preset_apply(scene: *const c_char, name: *const c_char,
+                                               config_json: *const c_char) -> *mut c_char {
+    out(arg(scene).zip(arg(name)).zip(arg(config_json)).and_then(|((s, n), c)| apply_preset(s, n, c)))
+}
+
+/// # Safety
 /// `s` is NULL or a string this library returned, freed once.
 #[no_mangle]
 pub unsafe extern "C" fn df_string_free(s: *mut c_char) {
@@ -41,6 +58,29 @@ pub unsafe extern "C" fn df_string_free(s: *mut c_char) {
 
 fn normalize(json: &str) -> Option<String> {
     serde_json::to_string(&WallpaperConfig::decode(json)?).ok()
+}
+
+/// A config the app holds in memory, read as is: `WallpaperConfig::decode` is for saved ones, and
+/// its migrations would rewrite a current color that happens to equal an old saved value.
+fn live(json: &str) -> Option<WallpaperConfig> {
+    serde_json::from_str(json).ok()
+}
+
+fn presets(scene: &str, json: &str) -> Option<String> {
+    let scene = SceneKind::from_raw(scene)?;
+    let config = live(json)?;
+    let list: Vec<_> = color_presets(scene)
+        .iter()
+        .map(|p| json!({ "name": p.name, "swatches": p.swatches(), "matches": p.matches(&config) }))
+        .collect();
+    serde_json::to_string(&list).ok()
+}
+
+fn apply_preset(scene: &str, name: &str, json: &str) -> Option<String> {
+    let scene = SceneKind::from_raw(scene)?;
+    let mut config = live(json)?;
+    color_presets(scene).iter().find(|p| p.name == name)?.apply(&mut config);
+    serde_json::to_string(&config).ok()
 }
 
 #[cfg(test)]
@@ -57,6 +97,34 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["scene"], "pulsar");
         assert!(v.as_object().unwrap().len() > 50, "defaults filled in");
+    }
+
+    fn call(f: impl FnOnce() -> *mut c_char) -> Option<String> {
+        let s = f();
+        (!s.is_null()).then(|| {
+            let text = unsafe { CStr::from_ptr(s) }.to_str().unwrap().to_owned();
+            unsafe { df_string_free(s) };
+            text
+        })
+    }
+
+    #[test]
+    fn applying_a_preset_makes_it_the_one_that_matches() {
+        let scene = CString::new("comet").unwrap();
+        let config = CString::new(serde_json::to_string(&WallpaperConfig::default()).unwrap()).unwrap();
+        let list = call(|| unsafe { df_color_presets(scene.as_ptr(), config.as_ptr()) }).unwrap();
+        let list: serde_json::Value = serde_json::from_str(&list).unwrap();
+        assert_eq!(list[0]["matches"], true, "a fresh config wears the default look");
+        assert_eq!(list[1]["matches"], false);
+        let name = CString::new(list[1]["name"].as_str().unwrap()).unwrap();
+        let applied = call(|| unsafe { df_color_preset_apply(scene.as_ptr(), name.as_ptr(), config.as_ptr()) }).unwrap();
+        let applied = CString::new(applied).unwrap();
+        let list = call(|| unsafe { df_color_presets(scene.as_ptr(), applied.as_ptr()) }).unwrap();
+        let list: serde_json::Value = serde_json::from_str(&list).unwrap();
+        assert_eq!((list[0]["matches"].clone(), list[1]["matches"].clone()), (false.into(), true.into()));
+
+        let unknown = CString::new("No such look").unwrap();
+        assert!(call(|| unsafe { df_color_preset_apply(scene.as_ptr(), unknown.as_ptr(), config.as_ptr()) }).is_none());
     }
 
     #[test]

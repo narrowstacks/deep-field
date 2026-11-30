@@ -51,11 +51,11 @@ struct SceneColors: View {
         if usesPalette {
             PalettePresets(store: store)
         } else {
-            let presets = ColorPreset.all(for: scene)
+            let presets = ColorPreset.all(for: scene, in: store.config)
             if !presets.isEmpty {
                 SwatchGrid(items: presets.map { preset in
-                    .init(name: preset.name, swatches: preset.swatches, selected: preset.matches(store.config)) {
-                        preset.apply(to: &store.config)
+                    .init(name: preset.name, swatches: preset.swatches, selected: preset.matches) {
+                        ColorPreset.apply(preset.name, for: scene, to: &store.config)
                     }
                 })
             }

@@ -1,5 +1,5 @@
-//! Each scene's named color looks (Config/ColorPresets.swift), shared by the Customize window's
-//! Colors section and `--preset` on the command line.
+//! Each scene's named color looks, for the Customize window's Colors section and `--preset` on
+//! the command line, in both apps (the Mac's reach them through `ffi/`).
 
 use crate::config::*;
 use crate::palette::{rgb, PaletteConfig, Rgb};
