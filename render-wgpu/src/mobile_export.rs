@@ -81,8 +81,6 @@ pub fn render_loop(r: &Renderer, plan: &Plan, mut body: impl FnMut(u32, Vec<u8>)
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn upscale_keeps_crisp_cells_from_the_top_left() {
         let cells = [0u8, 0, 0, 255, 200, 100, 50, 255];

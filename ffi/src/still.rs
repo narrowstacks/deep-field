@@ -100,3 +100,86 @@ pub unsafe extern "C" fn df_lock_still_plan(config: *const c_char, width: u32, h
     out(serde_json::to_string(&json!({ "config": p.config, "time": p.time, "factor": p.factor, "nearest": p.nearest }))
         .ok())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::{CStr, CString};
+
+    use super::*;
+
+    fn take(s: *mut c_char) -> Option<serde_json::Value> {
+        (!s.is_null()).then(|| {
+            let text = unsafe { CStr::from_ptr(s) }.to_str().unwrap().to_owned();
+            unsafe { crate::df_string_free(s) };
+            serde_json::from_str(&text).unwrap()
+        })
+    }
+
+    fn config(scene: &str) -> CString {
+        let mut c = WallpaperConfig::default();
+        c.set_scene(deepfield_core::config::SceneKind::from_raw(scene).unwrap());
+        CString::new(serde_json::to_string(&c).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn plans_carry_the_keys_swift_decodes() {
+        let models = take(df_phone_models()).unwrap();
+        assert_eq!(models.as_array().unwrap().len(), PHONES.len());
+        assert_eq!(models[0], json!({ "key": "17-pro-max", "name": PHONES[0].name, "width": 1320, "height": 2868 }));
+
+        let c = config("pulsar");
+        let o = CString::new(r#"{"width": 1179, "height": 2556, "smooth": false, "pixelSize": 0,
+                                "framing": {"zoom": 1.2, "shift": 0.1}, "motionSpeed": 2}"#).unwrap();
+        let p = take(unsafe { df_phone_plan(c.as_ptr(), o.as_ptr()) }).unwrap();
+        for key in ["config", "width", "height", "factor", "nearest", "stillTime", "loop", "baseName"] {
+            assert!(p.get(key).is_some(), "plan has no {key}");
+        }
+        for key in ["duration", "fps", "fade", "speed"] {
+            assert!(p["loop"].get(key).is_some(), "loop has no {key}");
+        }
+        assert_eq!(p["baseName"], "Deep Field Pulsar 1179x2556");
+        assert_eq!(p["config"]["phoneFraming"]["zoom"], 1.2);
+        assert_eq!(p["nearest"], true);
+
+        let l = take(unsafe { df_lock_still_plan(c.as_ptr(), 1720, 720) }).unwrap();
+        for key in ["config", "time", "factor", "nearest"] {
+            assert!(l.get(key).is_some(), "lock plan has no {key}");
+        }
+        assert!(take(unsafe { df_lock_still_look(c.as_ptr()) }).unwrap().get("scene").is_some());
+        assert_eq!(unsafe { df_lock_still_time(c.as_ptr()) }, 20.0 * WallpaperConfig::default().pulsar_period);
+    }
+
+    #[test]
+    fn bad_input_is_null_or_nan() {
+        let bad = CString::new("not json").unwrap();
+        let c = config("galaxy");
+        assert!(take(unsafe { df_phone_plan(c.as_ptr(), bad.as_ptr()) }).is_none());
+        assert!(take(unsafe { df_phone_plan(bad.as_ptr(), c.as_ptr()) }).is_none());
+        assert!(take(unsafe { df_lock_still_look(std::ptr::null()) }).is_none());
+        assert!(take(unsafe { df_lock_still_plan(bad.as_ptr(), 10, 10) }).is_none());
+        assert!(unsafe { df_lock_still_time(bad.as_ptr()) }.is_nan());
+    }
+
+    #[test]
+    fn dissolve_guards_and_works_in_place() {
+        let mut a = vec![0u8; 8 * 8 * 4];
+        let b = vec![200u8; 8 * 8 * 4];
+        unsafe {
+            df_phone_dissolve(std::ptr::null_mut(), b.as_ptr(), b.len(), 8, 1.0, true);
+            df_phone_dissolve(a.as_mut_ptr(), std::ptr::null(), a.len(), 8, 1.0, true);
+            df_phone_dissolve(a.as_mut_ptr(), b.as_ptr(), a.len(), 0, 1.0, true);
+        }
+        assert!(a.iter().all(|&v| v == 0), "a guarded call changed the pixels");
+        unsafe { df_phone_dissolve(a.as_mut_ptr(), b.as_ptr(), a.len(), 8, 0.5, false) };
+        assert!(a.iter().all(|&v| v == 100), "a half cross-fade");
+    }
+
+    #[test]
+    fn sides_and_cells() {
+        assert_eq!(df_phone_clamped_side(-5), 320);
+        assert_eq!(df_phone_clamped_side(1179), 1179);
+        assert_eq!(df_phone_clamped_side(9000), 4096);
+        assert_eq!(df_phone_auto_pixel_size(3), 4);
+        assert_eq!(df_phone_auto_pixel_size(0), 2);
+    }
+}

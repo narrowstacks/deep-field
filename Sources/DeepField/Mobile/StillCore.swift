@@ -15,7 +15,13 @@ enum StillCore {
         return try? JSONDecoder().decode(T.self, from: Data(bytes: s, count: strlen(s)))
     }
 
-    static let phoneModels: [PhoneModel] = take(df_phone_models()) ?? []
+    static let phoneModels: [PhoneModel] = {
+        // a fixed list in the core: the Phone section and --device need it
+        guard let models: [PhoneModel] = take(df_phone_models()), !models.isEmpty else {
+            fatalError("the core's phone models didn't decode")
+        }
+        return models
+    }()
 
     /// A phone side clamped to the export's range.
     static func clampedSide(_ v: Int) -> Int { Int(df_phone_clamped_side(Int64(v))) }
@@ -42,13 +48,20 @@ enum StillCore {
     }
 
     /// What the lock screen still depends on: equal looks need no new still.
-    static func lockLook(_ c: WallpaperConfig) -> WallpaperConfig? {
-        json(c).flatMap { j in take(j.withCString { df_lock_still_look($0) }) }
+    static func lockLook(_ c: WallpaperConfig) -> WallpaperConfig {
+        // the config is Codable with no failing values, so the core always reads it (--check-core)
+        guard let look: WallpaperConfig = json(c).flatMap({ j in take(j.withCString { df_lock_still_look($0) }) }) else {
+            fatalError("the core couldn't read the config")
+        }
+        return look
     }
 
     /// The moment the lock screen still shows.
     static func representativeTime(_ c: WallpaperConfig) -> Double {
-        json(c).map { j in j.withCString { df_lock_still_time($0) } } ?? .nan
+        guard let t = json(c).map({ j in j.withCString { df_lock_still_time($0) } }), !t.isNaN else {
+            fatalError("the core couldn't read the config")
+        }
+        return t
     }
 
     /// How to render the lock screen still for a screen of `width` x `height` pixels.

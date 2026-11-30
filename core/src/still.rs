@@ -99,6 +99,17 @@ mod tests {
     }
 
     #[test]
+    fn smooth_factor_keeps_the_shaded_size_under_the_cap() {
+        // (width, height, factor): 1, then 2 once past 6 M pixels, 3 past 24 M
+        for (w, h, f) in [(1, 1, 1), (1320, 2868, 1), (3000, 2000, 1), (3000, 2001, 2), (6016, 3384, 2),
+                          (7680, 4320, 3), (12000, 8000, 4)] {
+            assert_eq!(smooth_factor(w, h), f, "{w}x{h}");
+            let (sw, sh) = (w.div_ceil(f) as f64, h.div_ceil(f) as f64);
+            assert!(sw * sh <= MAX_SHADED_PIXELS * 1.01, "{w}x{h} shades {sw}x{sh}");
+        }
+    }
+
+    #[test]
     fn smooth_stills_stay_under_the_cap() {
         let mut c = WallpaperConfig::default();
         c.lock_screen_smooth = true;

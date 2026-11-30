@@ -55,14 +55,15 @@ final class LockScreenStill: ObservableObject {
 
     private func configChanged() {
         let c = config
+        let look = Self.look(c)
         if c.lockScreenStill != wasEnabled {
             wasEnabled = c.lockScreenStill
-            lastLook = Self.look(c)
+            lastLook = look
             if wasEnabled { refresh(force: true) } else { cancel(); restore() }
             return
         }
-        guard wasEnabled, Self.look(c) != lastLook else { return }
-        lastLook = Self.look(c)
+        guard wasEnabled, look != lastLook else { return }
+        lastLook = look
         scheduleRefresh(after: 3)
     }
 
@@ -91,7 +92,7 @@ final class LockScreenStill: ObservableObject {
     // MARK: rendering
 
     /// What the still depends on (from the core, `core/src/still.rs`): equal looks need no new still.
-    static func look(_ c: WallpaperConfig) -> WallpaperConfig? { StillCore.lockLook(c) }
+    static func look(_ c: WallpaperConfig) -> WallpaperConfig { StillCore.lockLook(c) }
 
     private static let leftAlone = "Not updated: you chose another desktop picture. Use Set now to replace it."
 

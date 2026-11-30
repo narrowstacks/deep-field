@@ -139,8 +139,8 @@ Dwarf irregulars turn almost like a solid body, matching their rising rotation c
 
 The plan (the portrait config, sizes, the still's moment, the loop's timing) and the loop's
 dissolve come from the core (`core/src/phone.rs`, through `Mobile/StillCore.swift`); rendering and
-encoding are the Mac's. A Live Photo export is a 3-second loop with events off and planets and star orbits held still,
-at 2x the wallpaper's speed by default. The pulsar's loop is a whole number of turns; elsewhere
+encoding are the Mac's. A Live Photo export is a 3-second loop with events off and planets and
+star orbits held still, at 2x the wallpaper's speed by default. The pulsar's loop is a whole number of turns; elsewhere
 the last second dissolves, cell by cell along a Bayer threshold, into the frames before the
 start, so it loops without a jump. It's saved as a HEIC still plus a HEVC QuickTime movie that
 share a content identifier (the still's Apple maker note key 17, the movie's

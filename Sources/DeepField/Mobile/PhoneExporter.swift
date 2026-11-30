@@ -30,7 +30,16 @@ final class PhoneExporter: ObservableObject {
     private var previewRender: DispatchWorkItem?
     private var previewGeneration = 0
 
-    private var plan: MobileExport.Plan { MobileExport.plan(ConfigStore.shared.config, options) }
+    private var lastPlan: (config: WallpaperConfig, options: MobileOptions, plan: MobileExport.Plan)?
+
+    /// The core's plan for the current settings, made again only when they change (main thread).
+    private var plan: MobileExport.Plan {
+        let c = ConfigStore.shared.config
+        if let last = lastPlan, last.config == c, last.options == options { return last.plan }
+        let p = MobileExport.plan(c, options)
+        lastPlan = (c, options, p)
+        return p
+    }
 
     // MARK: preview
 

@@ -227,6 +227,19 @@ mod tests {
     }
 
     #[test]
+    fn names_and_moments() {
+        let mut c = WallpaperConfig::default();
+        c.set_scene(SceneKind::Binary);
+        let p = plan(&c, &MobileOptions { width: 1179, height: 2556, ..Default::default() });
+        assert_eq!(base_name(&p), "Deep Field Binary Stars 1179x2556");
+        // the binary pair is caught further apart than on the lock screen
+        assert_eq!(still_time(&c), 0.62 * c.star_orbit_minutes * 60.0);
+        assert_ne!(still_time(&c), still::representative_time(&c));
+        c.set_scene(SceneKind::BlackHole);
+        assert_eq!(still_time(&c), still::representative_time(&c));
+    }
+
+    #[test]
     fn dissolve_switches_whole_cells() {
         let mut a = vec![0u8; 8 * 8 * 4];
         let b = vec![200u8; 8 * 8 * 4];
