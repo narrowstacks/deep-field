@@ -33,6 +33,9 @@ char *df_color_preset_apply(const char *scene, const char *name, const char *con
 
 void df_string_free(char *s);
 
+/// How a scene bends light (a SceneKind raw value): 0 not at all, 1 black hole, 2 wormhole.
+float df_scene_lensing(const char *scene);
+
 /// The sun's height in degrees at a place and moment (seconds since 1970), and the lit fraction
 /// of the Moon; either out pointer may be NULL.
 void df_sky_at(double latitude, double longitude, double unix_time, double *sun_elevation,
@@ -145,6 +148,8 @@ typedef struct {
 /// A config held in memory, as saved-format JSON read as is (no migrations); NULL if it doesn't parse.
 DFConfig *df_config_new(const char *config_json);
 void df_config_free(DFConfig *c);
+/// Whether a bake for this config traces the orbit shells (lensed scenes with planets).
+bool df_config_needs_shells(const DFConfig *c);
 
 /// An event schedule; `enabled` false stops the shared sky events only.
 DFEvents *df_events_new(uint64_t seed, bool enabled);

@@ -37,6 +37,11 @@ enum Core {
     }
 }
 
+extension SceneKind {
+    /// How the scene bends light: 0 not at all, 1 black hole (with a shadow), 2 wormhole.
+    var lensing: Float { rawValue.withCString { df_scene_lensing($0) } }
+}
+
 /// A config handed to the core for bakes and frames. The renderer asks for one each frame; the
 /// last few made are reused while the config stays the same (a transition draws two each frame).
 final class CoreConfig {
@@ -51,6 +56,9 @@ final class CoreConfig {
     }
 
     deinit { df_config_free(handle) }
+
+    /// Whether a bake for this config traces the orbit shells (lensed scenes with planets).
+    var needsShells: Bool { df_config_needs_shells(handle) }
 
     private static var recent: [CoreConfig] = []
     private static let lock = NSLock()

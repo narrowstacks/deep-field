@@ -29,32 +29,6 @@ enum SceneKind: String, Codable, CaseIterable, Identifiable {
         case .quasar: "Quasar"
         }
     }
-    var shaderIndex: Float {
-        switch self {
-        case .blackHole: 0
-        case .wormhole: 1
-        case .binary: 2
-        case .trinary: 3
-        case .galaxy: 4
-        case .tidalDisruption: 5
-        case .pulsar: 6
-        case .nebula: 7
-        case .comet: 8
-        case .stellarSurface: 9
-        case .planetaryNebula: 10
-        case .ringedPlanet: 11
-        case .auroraOrbit: 12
-        case .liveEarth: 21
-        case .gasGiant: 13
-        case .protoplanetaryDisk: 14
-        case .neutronMerger: 15
-        case .blackHoleMerger: 20
-        case .dysonSwarm: 17
-        case .roguePlanet: 18
-        case .eclipse: 19
-        case .quasar: 16
-        }
-    }
     /// Scenes offered in the Customize window. The nebula scene is parked for now (its code is
     /// kept; flip this to bring it back).
     var isListed: Bool { self != .nebula }

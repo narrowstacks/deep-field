@@ -12,6 +12,7 @@ use crate::camera::Camera;
 use crate::config::{BakeKey, SceneKind, WallpaperConfig};
 use crate::events::EventSchedule;
 use crate::gpu_types::*;
+use crate::scene_params::needs_shells;
 use crate::shader;
 
 /// Bake texture slots, matching the shaders' binding numbers.
@@ -61,7 +62,7 @@ pub struct Baked {
 impl Baked {
     /// Whether this bake still serves `c`, or it needs a new one.
     pub fn matches(&self, c: &WallpaperConfig) -> bool {
-        self.key == c.bake_key() && self.shells == Renderer::needs_shells(c)
+        self.key == c.bake_key() && self.shells == needs_shells(c)
     }
 }
 
@@ -589,24 +590,10 @@ impl Renderer {
         });
     }
 
-    /// How a scene bends light: 0 not at all, 1 black hole (with a shadow), 2 wormhole.
-    pub fn lensing(scene: SceneKind) -> f32 {
-        match scene {
-            SceneKind::BlackHole | SceneKind::TidalDisruption => 1.0,
-            SceneKind::Wormhole => 2.0,
-            _ => 0.0,
-        }
-    }
-
-    /// Lensed scenes find their planets through the baked orbit-shell crossings.
-    pub fn needs_shells(c: &WallpaperConfig) -> bool {
-        Self::lensing(c.scene) > 0.0 && c.scene.has_planets() && c.planet_count > 0
-    }
-
     /// Which slots a config's bake allocates (the rest get the placeholder).
     fn allocated(c: &WallpaperConfig) -> [bool; 10] {
-        let lens = Self::lensing(c.scene);
-        let shells = Self::needs_shells(c);
+        let lens = c.scene.lensing();
+        let shells = needs_shells(c);
         let tde = c.scene == SceneKind::TidalDisruption;
         SLOTS.map(|s| match s {
             Slot::HitA | Slot::HitB => lens == 1.0,
@@ -618,7 +605,7 @@ impl Renderer {
     }
 
     fn bake_entry(c: &WallpaperConfig) -> &'static str {
-        match Self::lensing(c.scene) as i32 {
+        match c.scene.lensing() as i32 {
             1 => "bakeBlackHole",
             2 => "bakeWormhole",
             _ => "bakeFlat",

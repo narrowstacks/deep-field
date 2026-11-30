@@ -44,8 +44,8 @@ Copy the shape of an existing one, for example the Gas Giant Storms commit (`git
 "Gas Giant Storms scene"`): a `shaders/metal/<name>.metal` file (listed in `shaders/metal/order.txt`), its `SceneKind` case, renderer entries,
 `SceneParams` builder (`core/src/scenes/<name>.rs`), config fields on both sides, event `Kind` (in
 `core/src/events.rs`, its id in `Scenes/Events.swift`), color presets (`core/src/color_presets.rs`),
-and the Customize UI. `shaderIndex` and event
-ids must be unique; check the existing ones.
+and the Customize UI. `SceneKind::shader_index`
+(`core/src/config.rs`) and event ids must be unique; check the existing ones.
 
 - Use `sq(x)` for squares. Metal's `pow(x, 2.0)` is undefined for negative `x` and once blacked
   out half a scene; keep the base of any other `pow` non-negative.

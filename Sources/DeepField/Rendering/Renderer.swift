@@ -19,7 +19,7 @@ struct Baked {
     var size: (Int, Int) { (textures[Renderer.Slot.dir.rawValue].width, textures[Renderer.Slot.dir.rawValue].height) }
 
     /// Whether this bake still serves `c`, or it needs a new one.
-    func matches(_ c: WallpaperConfig) -> Bool { key == c.bakeKey && shells == Renderer.needsShells(c) }
+    func matches(_ c: WallpaperConfig) -> Bool { key == c.bakeKey && shells == CoreConfig.for(c).needsShells }
 }
 
 final class Renderer {
@@ -128,26 +128,12 @@ final class Renderer {
         return device.makeTexture(descriptor: d)
     }
 
-    /// How a scene bends light: 0 not at all, 1 black hole (with a shadow), 2 wormhole.
-    static func lensing(_ scene: SceneKind) -> Float {
-        switch scene {
-        case .blackHole, .tidalDisruption: 1
-        case .wormhole: 2
-        default: 0
-        }
-    }
-
-    /// Lensed scenes find their planets through the baked orbit-shell crossings.
-    static func needsShells(_ c: WallpaperConfig) -> Bool {
-        lensing(c.scene) > 0 && c.scene.hasPlanets && c.planetCount > 0
-    }
-
     /// Pixel format of each slot for a config; nil = unused (placeholder bound).
     /// Ray hits keep float32 (radii and angles feed fine noise); directions and shell
     /// crossing angles are 16-bit fixed point (well under a pixel), the sky scalars half floats.
     static func formats(for c: WallpaperConfig) -> [MTLPixelFormat?] {
-        let lens = lensing(c.scene)
-        let shells = needsShells(c)
+        let lens = c.scene.lensing
+        let shells = CoreConfig.for(c).needsShells
         let tde = c.scene == .tidalDisruption   // no planets; its stream and star use the shell slots
         return Slot.allCases.map { slot -> MTLPixelFormat? in
             switch slot {
