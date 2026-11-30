@@ -1,0 +1,5 @@
+module CDeepFieldCore {
+    header "deepfield_core.h"
+    link "deepfield_ffi"
+    export *
+}

@@ -2,7 +2,8 @@
 
 ## Build
 
-You need the Swift toolchain from Xcode or the Command Line Tools (`xcode-select --install`).
+You need the Swift toolchain from Xcode or the Command Line Tools (`xcode-select --install`),
+and Rust ([rustup](https://rustup.rs)) for the core the app shares with the Windows port.
 
 ```bash
 git clone https://github.com/narrowstacks/deep-field.git && cd deep-field
@@ -14,7 +15,14 @@ git clone https://github.com/narrowstacks/deep-field.git && cd deep-field
 that makes the Focus filter and Shortcuts actions in `App/FocusFilter.swift` visible to macOS.
 Xcode does this step for Xcode projects; SwiftPM doesn't, so `build.sh` compiles with Swift const
 values (`Resources/AppIntentsProtocols.json` lists the protocols to gather) and runs
-`appintentsmetadataprocessor` itself. A plain `swift build` binary has no Focus filter. `UNIVERSAL=1` adds Intel, and `SIGNING_IDENTITY` signs it for distribution.
+`appintentsmetadataprocessor` itself. A plain `swift build` binary has no Focus filter. `UNIVERSAL=1` adds Intel (`rustup target add x86_64-apple-darwin` first), and `SIGNING_IDENTITY` signs it for distribution.
+
+The app links the Rust core (`core/`, shared with the Windows port) through a small C interface,
+`ffi/` (declared in `ffi/include/deepfield_core.h`, wrapped by `Core/Core.swift`).
+`scripts/build-core.sh` builds it as a static library in `target/apple`, which `build.sh` runs
+first; run it yourself before a bare `swift build`. Data crosses as JSON in the saved config's
+format. `--check-core` hands the config to the core and back and names any key the two models
+disagree on (CI runs it).
 
 ## Code layout
 
@@ -27,6 +35,7 @@ translates the same files to WGSL when it builds (`render-wgpu/wgsl/README.md` l
 translator takes). The rest is in `Sources/DeepField`:
 
 - `App/`: entry point, app delegate and menu bar, the per-screen wallpaper windows, runtime flags.
+- `Core/`: the Swift side of the Rust core's C interface.
 - `Config/`: the settings model (`WallpaperConfig`, whose Codable keys are the saved format;
   `SceneCustomization` holds per-scene image settings and tilts (`tilt` is always the active
   scene's, `sceneTilt` and `sharedTilt` hold the others'), and which keys each scene's Reset covers),
@@ -220,7 +229,7 @@ as floats, recorded by `Dev/UniformTap.swift` and `render-wgpu/src/uniform_tap.r
 field that differs by name, and frames that differ in more than 1% of pixels. Build both first:
 
 ```bash
-swift build -c release && cargo build --release
+scripts/build-core.sh && swift build -c release && cargo build --release
 scripts/parity/compare.py [--scenes galaxy,pulsar] [--times 10,300] [--out dir]
 ```
 

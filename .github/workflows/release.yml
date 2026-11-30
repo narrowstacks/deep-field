@@ -73,6 +73,11 @@ jobs:
           [[ -n "$IDENTITY" ]] || { echo "error: no Developer ID Application identity in the certificate" >&2; exit 1; }
           echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
 
+      # the Rust core the app links (scripts/build-core.sh); installs rustup on the runner if missing
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
       - name: Build and sign
         env:
           MARKETING_VERSION: ${{ steps.ver.outputs.version }}

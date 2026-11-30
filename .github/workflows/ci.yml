@@ -29,6 +29,13 @@ jobs:
           xcodebuild -version
           swift --version
 
+      # the Rust core the app links (scripts/build-core.sh), for both architectures
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+
       - name: Cache SwiftPM
         uses: actions/cache@v6
         with:
@@ -90,8 +97,13 @@ jobs:
 
       - name: Build both
         run: |
+          scripts/build-core.sh
           swift build -c release
           cargo build --release --locked
+
+      - name: The config survives the core
+        # the Mac's config, read and written back by the Rust core it links (Dev/CoreCheck.swift)
+        run: DYLD_FRAMEWORK_PATH=$PWD/.build/out/Products/Release .build/release/DeepField --check-core
 
       - name: Compare every scene
         run: scripts/parity/compare.py --out "$RUNNER_TEMP/parity"

@@ -6,7 +6,10 @@ dev command line; read it before touching rendering or adding a scene.
 
 ## Build and check
 
-- `./build.sh` makes `build/DeepField.app`; `swift build -c release` is the quick compile.
+- `./build.sh` makes `build/DeepField.app`; `swift build -c release` is the quick compile, after
+  `scripts/build-core.sh` has built the Rust core the app links (`ffi/`, needs rustup).
+- Don't set `MACOSX_DEPLOYMENT_TARGET` for cargo here: rustc then writes proc-macro dylibs that
+  dyld on this macOS refuses ("mis-aligned LINKEDIT string pool").
 - Shaders are plain Metal in `shaders/metal`, compiled when the app starts, so a clean build says
   nothing about them. Render a snapshot of every scene you touched to prove the shader compiles
   and looks right:

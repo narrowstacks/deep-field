@@ -14,6 +14,9 @@ VERSION="${MARKETING_VERSION:-$(tr -d '[:space:]' < VERSION)}"
 BUILD="${BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 IDENTITY="${SIGNING_IDENTITY:-}"
 
+# the Rust core the app links (ffi/), for the same architectures as the app
+UNIVERSAL="${UNIVERSAL:-0}" scripts/build-core.sh
+
 # Swift const values feed the App Intents metadata below (Focus filters and Shortcuts actions)
 CONST_FLAGS=(-Xswiftc -emit-const-values -Xswiftc -Xfrontend -Xswiftc -const-gather-protocols-file
              -Xswiftc -Xfrontend -Xswiftc "$PWD/Resources/AppIntentsProtocols.json")
