@@ -6,6 +6,7 @@
 pub mod app_state;
 pub mod astronomy;
 pub mod camera;
+pub mod cloud_history;
 pub mod color_presets;
 pub mod config;
 pub mod config_store;
@@ -14,6 +15,7 @@ pub mod demo;
 pub mod events;
 pub mod frame;
 pub mod gpu_types;
+pub mod live_earth_feeds;
 pub mod math;
 pub mod palette;
 pub mod planets;
