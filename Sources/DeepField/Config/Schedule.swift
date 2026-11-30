@@ -7,13 +7,6 @@ enum ScheduleTarget: Codable, Hashable {
     case preset(UUID)
     case scene(SceneKind)
 
-    func title(in presets: [UserPreset]) -> String {
-        switch self {
-        case let .preset(id): presets.first { $0.id == id }?.name ?? "Deleted preset"
-        case let .scene(kind): kind.title
-        }
-    }
-
     /// The config this target makes from `current`, or nil if its preset is gone.
     func applied(over current: WallpaperConfig,
                  presets: [UserPreset] = PresetStore.shared.presets) -> WallpaperConfig? {

@@ -111,14 +111,35 @@ typedef struct {
     void *ctx;
     int64_t (*local_day)(void *ctx, double t);
     bool (*start)(void *ctx, int64_t day, int64_t minute, double *out);
+    /// `t` as the status line shows it, as UTF-8 in `buf` (no NUL); returns the bytes written.
+    size_t (*describe)(void *ctx, double t, double now, char *buf, size_t len);
 } DFCalendar;
 
 /// The entry due at `date` as JSON {"entry", "key", "next"}, or "null" for none.
 char *df_schedule_slot(const char *schedule_json, double date, DFCalendar cal);
 /// `new` as it runs when it replaces `old` at `now` (a running rotation keeps its entry).
 char *df_schedule_continued(const char *new_json, const char *old_json, double now);
+/// The Schedule section's status line. `presets_json` is an array of presets; `last_slot` and
+/// `last_look` (a config) are the last switch's, or NULL.
+char *df_schedule_status(const char *schedule_json, const char *config_json, const char *presets_json,
+                         const char *last_slot, const char *last_look, bool focus_active, double now,
+                         DFCalendar cal);
 int64_t df_days_from_civil(int64_t year, int64_t month, int64_t day);
 void df_civil_from_days(int64_t days, int64_t *year, int64_t *month, int64_t *day);
+
+// Per-scene settings (ffi/src/customization.rs). Configs are JSON, read as is; scenes are raw
+// names ("blackHole").
+
+/// The config with the scene's own settings back at their defaults.
+char *df_scene_reset(const char *config_json, const char *scene);
+/// 1 if any of the scene's own settings differ from their defaults, 0 if not, -1 if either doesn't parse.
+int32_t df_scene_customized(const char *config_json, const char *scene);
+/// The scene's own saved keys as a JSON array, its colors as "palette.<color>".
+char *df_scene_keys(const char *scene);
+/// The saved settings the active scene's look depends on, as a JSON object.
+char *df_visible_settings(const char *config_json);
+/// What a still of the scene can't show, as JSON {"keys", "palette"}.
+char *df_unused_in_stills(const char *scene);
 
 // Still plans (ffi/src/still.rs): the phone export's and the lock screen still's, as JSON.
 

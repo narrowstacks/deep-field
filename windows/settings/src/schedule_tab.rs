@@ -135,7 +135,7 @@ pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings
                                Rc::new(move |s, i| s.fade_seconds = values[i]), cx);
     rows.push(row("Length", Some("How long each switch takes"), menu));
     let state = ScheduleState::load_from(&ScheduleState::path());
-    let status = schedule::status(&sch, s.config(), &presets, &state, schedule::now(), &SystemCalendar);
+    let status = schedule::status(&sch, s.config(), &presets, &state, false, schedule::now(), &SystemCalendar);
     let head = Group::titled("Schedule").rows(rows).footer(status);
 
     // MARK: the entries

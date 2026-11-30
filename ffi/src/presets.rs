@@ -13,7 +13,11 @@ use crate::{arg, out};
 /// A preset the app holds in memory, read as is: its config through serde, not the saved-config
 /// loader, whose migrations would rewrite a color that happens to equal an old saved value.
 fn live_preset(json: *const c_char) -> Option<UserPreset> {
-    let Value::Object(d) = serde_json::from_str::<Value>(unsafe { arg(json) }?).ok()? else { return None };
+    preset_value(serde_json::from_str(unsafe { arg(json) }?).ok()?)
+}
+
+pub(crate) fn preset_value(v: Value) -> Option<UserPreset> {
+    let Value::Object(d) = v else { return None };
     Some(UserPreset {
         id: d.get("id")?.as_str()?.to_string(),
         name: d.get("name")?.as_str()?.to_string(),
@@ -22,7 +26,7 @@ fn live_preset(json: *const c_char) -> Option<UserPreset> {
     })
 }
 
-fn live_config(json: *const c_char) -> Option<WallpaperConfig> {
+pub(crate) fn live_config(json: *const c_char) -> Option<WallpaperConfig> {
     serde_json::from_str(unsafe { arg(json) }?).ok()
 }
 

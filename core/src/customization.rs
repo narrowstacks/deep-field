@@ -1,12 +1,16 @@
-//! Which saved settings belong to which scene (Config/SceneCustomization.swift): the per-scene
-//! reset, and the settings a look depends on, for telling two looks apart.
+//! Which saved settings belong to which scene, for both apps: the per-scene reset, the settings
+//! a look depends on (for telling two looks apart), and those a scene's still can't show.
+
+use std::collections::BTreeSet;
+use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
 
 use crate::config::*;
 
-/// Saved keys that belong to a scene's own settings (`ownKeys` in SceneCustomization.swift): a
-/// prefix matches keys that continue with a capital letter, so "pulsar" doesn't take the sky's
+/// Saved keys that belong to a scene's own settings: its Scene tab controls, colors and events.
+/// A new scene's config keys go here, or under its prefix, for Reset to cover them. A prefix
+/// matches keys that continue with a capital letter, so "pulsar" doesn't take the sky's
 /// "pulsars". A few belong to two scenes (see `SceneKind::shared_note`) and reset for both; `tilt`
 /// is each scene's own.
 pub fn own_keys(kind: SceneKind) -> (Vec<&'static str>, Vec<&'static str>, Vec<&'static str>) {
@@ -57,7 +61,18 @@ pub fn owns(kind: SceneKind, key: &str) -> bool {
         || prefixes.iter().any(|p| key.strip_prefix(p).and_then(|rest| rest.chars().next()).is_some_and(|c| c.is_uppercase()))
 }
 
+/// The config's saved JSON as a map. Through text first, so 32-bit colors read as the Mac writes
+/// them (0.334, not the 0.33399999141693115 a direct Value would hold).
 fn json(c: &WallpaperConfig) -> Map<String, Value> {
+    match serde_json::to_string(c).ok().and_then(|t| serde_json::from_str(&t).ok()) {
+        Some(Value::Object(m)) => m,
+        _ => Map::new(),
+    }
+}
+
+/// The config as a map without the text step, for reading back into a config, where a widened
+/// 32-bit color narrows to the same value.
+fn value(c: &WallpaperConfig) -> Map<String, Value> {
     match serde_json::to_value(c) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
@@ -67,9 +82,10 @@ fn json(c: &WallpaperConfig) -> Map<String, Value> {
 /// `c` with `kind`'s own settings put back to their defaults; the sky, image, system settings
 /// and the other scenes stay as they are.
 pub fn resetting_scene(c: &WallpaperConfig, kind: SceneKind) -> WallpaperConfig {
-    let mut dict = json(c);
-    let defaults = json(&WallpaperConfig::default());
-    for (k, v) in &defaults {
+    static DEFAULTS: OnceLock<Map<String, Value>> = OnceLock::new();
+    let defaults = DEFAULTS.get_or_init(|| value(&WallpaperConfig::default()));
+    let mut dict = value(c);
+    for (k, v) in defaults {
         // `tilt` is the active scene's; another scene's is parked
         if owns(kind, k) && (k != "tilt" || kind == c.scene) {
             dict.insert(k.clone(), v.clone());
@@ -154,6 +170,45 @@ pub fn visible_settings(c: &WallpaperConfig) -> Value {
     Value::Object(dict)
 }
 
+/// `kind`'s own saved keys, sorted, then its palette colors as `palette.<color>`, for the
+/// command line.
+pub fn scene_keys(kind: SceneKind) -> Vec<String> {
+    let mut keys: Vec<String> = json(&WallpaperConfig::default()).into_iter().map(|(k, _)| k).filter(|k| owns(kind, k)).collect();
+    keys.sort();
+    keys.extend(own_keys(kind).2.iter().map(|c| format!("palette.{c}")));
+    keys
+}
+
+/// Saved keys and palette colors that can't change a still of `kind`. Anything not known to be
+/// unused counts, so a key no scene claims costs extra renders, never a stale still.
+pub fn unused_in_stills(kind: SceneKind) -> (BTreeSet<String>, BTreeSet<String>) {
+    let all: Vec<String> = json(&WallpaperConfig::default()).into_iter().map(|(k, _)| k).collect();
+    let reads = |k: SceneKind| -> BTreeSet<String> {
+        all.iter().filter(|key| owns(k, key)).cloned().chain(also_draws(k).iter().map(|s| s.to_string())).collect()
+    };
+    let claimed: BTreeSet<String> = SceneKind::ALL.iter().flat_map(|&k| reads(k)).collect();
+    let claimed_palette: BTreeSet<&str> = SceneKind::ALL.iter().flat_map(|&k| own_keys(k).2).collect();
+    // Stills have no sky or wormhole events, and the image settings are compared separately, as
+    // the scene's own or the shared ones.
+    let never = ["scene", "fps", "lockScreenStill", "lockScreenSmooth", "homeFromDevice", "supernovae", "comets",
+                 "wormholeEvents", "tdeCycleMinutes", "sceneImage", "sharedImage", "sceneTilt", "sharedTilt"];
+    let image = match serde_json::to_value(ImageSettings::default()) {
+        Ok(Value::Object(m)) => m.into_iter().map(|(k, _)| k).collect(),
+        _ => vec![],
+    };
+    let sky = kind.draws_real_sky();
+    let mut keys: BTreeSet<String> = claimed.difference(&reads(kind)).cloned().collect();
+    keys.extend(never.iter().map(|s| s.to_string()).chain(image));
+    if sky {
+        keys.extend(SKY_KEYS.iter().map(|s| s.to_string()));
+    }
+    let own = own_keys(kind).2;
+    let mut palette: BTreeSet<String> = claimed_palette.iter().filter(|c| !own.contains(c)).map(|s| s.to_string()).collect();
+    if sky {
+        palette.extend(SKY_PALETTE.iter().map(|s| s.to_string()));
+    }
+    (keys, palette)
+}
 
 
 #[cfg(test)]
@@ -174,6 +229,22 @@ mod tests {
     }
 
     #[test]
+    fn a_still_depends_on_its_scenes_own_keys() {
+        for &k in SceneKind::ALL {
+            let (unused, palette) = unused_in_stills(k);
+            for key in scene_keys(k) {
+                match key.strip_prefix("palette.") {
+                    Some(color) => assert!(!palette.contains(color), "{k:?}: {color}"),
+                    // events don't show in a still
+                    None => assert!(!unused.contains(&key) || ["wormholeEvents", "tdeCycleMinutes"].contains(&key.as_str()),
+                                    "{k:?}: {key}"),
+                }
+            }
+        }
+        assert!(scene_keys(SceneKind::GasGiant).contains(&"gasWind".to_string()));
+    }
+
+    #[test]
     fn reset_puts_back_each_scenes_own_tilt() {
         // the slider and the reset agree about which scenes have a tilt
         for &k in SceneKind::ALL {
@@ -191,5 +262,18 @@ mod tests {
         // the active scene's
         let r = resetting_scene(&c, SceneKind::BlackHole);
         assert_eq!((r.tilt, r.scene_tilt.get("comet")), (DEFAULT_TILT, Some(&20.0)));
+    }
+
+    #[test]
+    fn reset_keeps_other_32_bit_colors_exactly() {
+        let mut v = serde_json::to_value(WallpaperConfig::default()).unwrap();
+        v["palette"]["galaxyCore"] = serde_json::json!({ "r": 0.334, "g": 0.1, "b": 0.7000001 });
+        v["palette"]["receding"] = serde_json::json!({ "r": 0.123456789, "g": 0.9, "b": 0.3 });
+        let c: WallpaperConfig = serde_json::from_value(v).unwrap();
+        let r = resetting_scene(&c, SceneKind::BlackHole);
+        assert_eq!(json(&r)["palette"]["galaxyCore"], json(&c)["palette"]["galaxyCore"]);
+        assert_eq!(r.palette.galaxy_core, c.palette.galaxy_core);
+        assert_eq!(r.palette.receding, WallpaperConfig::default().palette.receding);
+        assert!(!is_customized(&r, SceneKind::BlackHole) && is_customized(&r, SceneKind::Galaxy));
     }
 }

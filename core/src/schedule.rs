@@ -518,15 +518,19 @@ pub fn evaluate(s: &WallpaperSchedule, now: f64, config: &WallpaperConfig, prese
     Evaluation { switch, next }
 }
 
-/// The Schedule section's line on what's showing and what comes next (ScheduleStatus.swift).
+/// The Schedule section's line on what's showing and what comes next. `focus_active` is the
+/// Mac's: a Focus filter has put up its own look, and the schedule waits for it to end.
 pub fn status(s: &WallpaperSchedule, config: &WallpaperConfig, presets: &[UserPreset], state: &ScheduleState,
-              now: f64, cal: &dyn LocalCalendar) -> String {
+              focus_active: bool, now: f64, cal: &dyn LocalCalendar) -> String {
     if !s.enabled {
         return "Off. Your wallpaper stays as you set it.".into();
     }
     let Some(slot) = s.slot(now, cal) else {
         return if s.entries.is_empty() { "Nothing to show yet." } else { "Nothing has started yet." }.into();
     };
+    if focus_active {
+        return "A Focus filter is choosing the wallpaper. The schedule resumes when it ends.".into();
+    }
     let mut text = showing(s, &slot, config, presets, state);
     if let Some(next) = slot.next {
         text += &format!(" Next switch {}.", cal.describe(next, now));
@@ -751,16 +755,31 @@ mod tests {
         // the same slot again: nothing, even after a change by hand
         let mut by_hand = sw.config.clone();
         assert!(evaluate(&s, 3700.0, &by_hand, &[], &mut state, true, &cal).switch.is_none());
-        assert!(status(&s, &by_hand, &[], &state, 3700.0, &cal).starts_with("Now: "));
+        assert!(status(&s, &by_hand, &[], &state, false, 3700.0, &cal).starts_with("Now: "));
         by_hand.disk_speed = 2.0;
         by_hand.set_scene(SceneKind::Comet);
-        assert!(status(&s, &by_hand, &[], &state, 3700.0, &cal).starts_with("Changed by hand"));
+        assert!(status(&s, &by_hand, &[], &state, false, 3700.0, &cal).starts_with("Changed by hand"));
         // a deleted preset leaves the look alone
         let mut p = rotating(1, false);
         p.entries[0].target = ScheduleTarget::Preset { id: "gone".into() };
         let mut state = ScheduleState::default();
         assert!(evaluate(&p, 10.0, &c, &[], &mut state, true, &cal).switch.is_none());
-        assert!(status(&p, &c, &[], &state, 10.0, &cal).starts_with("The scheduled preset was deleted"));
+        assert!(status(&p, &c, &[], &state, false, 10.0, &cal).starts_with("The scheduled preset was deleted"));
+    }
+
+    #[test]
+    fn a_focus_filter_holds_the_status_line() {
+        let cal = FixedOffset(0.0);
+        let focus = "A Focus filter is choosing the wallpaper. The schedule resumes when it ends.";
+        let s = rotating(2, false);
+        let c = WallpaperConfig::default();
+        let state = ScheduleState::default();
+        assert_eq!(status(&s, &c, &[], &state, true, 3601.0, &cal), focus);
+        // but a schedule that's off, or has nothing to show, says so first
+        let off = WallpaperSchedule { enabled: false, ..s.clone() };
+        assert!(status(&off, &c, &[], &state, true, 3601.0, &cal).starts_with("Off."));
+        let empty = WallpaperSchedule { entries: vec![], ..s };
+        assert_eq!(status(&empty, &c, &[], &state, true, 3601.0, &cal), "Nothing to show yet.");
     }
 
     impl ScheduleEntry {
