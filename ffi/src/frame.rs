@@ -67,6 +67,13 @@ pub unsafe extern "C" fn df_events_free(e: *mut EventSchedule) {
     free(e)
 }
 
+/// Dev (`--earth-timelapse`, `deepfield render`): Live Earth's clock runs `rate` Earth seconds per
+/// second of the scene's from its moment; 0 is real time. Process-wide, like the Swift setting.
+#[no_mangle]
+pub extern "C" fn df_set_earth_time_lapse(rate: f64) {
+    deepfield_core::scenes::live_earth::set_time_lapse(rate)
+}
+
 /// # Safety
 /// `c` came from `df_config_new` and is live.
 #[no_mangle]

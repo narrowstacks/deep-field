@@ -45,6 +45,28 @@ enum FrameCoreCheck {
                 }
             }
         }
+        // Live Earth's dev time-lapse, which the core has to follow too
+        for lapse in [60.0, 3600] {
+            SceneParams.earthTimeLapse = lapse
+            var c = WallpaperConfig()
+            c.scene = .liveEarth
+            c.earthFreezeTime = true
+            c.earthFrozenTime = 4_102_444_800
+            let core = CoreBake(CoreConfig.for(c), width: 1720, height: 720)
+            let baked = Baked(textures: [], key: c.bakeKey, shells: false, bytes: 0, camera: Camera(c, aspect: 1720.0 / 720),
+                              core: core)
+            let events = EventSchedule(seed: 1)
+            for t in [10.0, 300, 5000] {
+                let a = FrameBuffers.swift(c, elapsed: t, width: 1720, height: 720, baked: baked, events: events,
+                                           demo: [:], orbitTime: nil, bloomOn: false)
+                let b = Core.frame(CoreConfig.for(c), elapsed: t, width: 1720, height: 720, bake: core,
+                                   events: events.core, demo: [:], orbitTime: nil, bloomOn: false)
+                compare("liveEarth time-lapse \(Int(lapse)) t=\(Int(t))", a, b, &failures)
+                frames += 1
+            }
+        }
+        SceneParams.earthTimeLapse = 0
+
         for f in failures.prefix(60) { print("FAIL \(f)") }
         print(failures.isEmpty ? "\(frames) frames identical" : "\(failures.count) differences in \(frames) frames")
         return failures.isEmpty

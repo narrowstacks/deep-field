@@ -55,6 +55,9 @@ void df_config_free(DFConfig *c);
 DFEvents *df_events_new(uint64_t seed, bool enabled);
 void df_events_free(DFEvents *e);
 
+/// Dev: Live Earth's clock runs `rate` Earth seconds per scene second from its moment (0: real time).
+void df_set_earth_time_lapse(double rate);
+
 DFBake *df_bake(const DFConfig *c, uint32_t width, uint32_t height);
 DFBytes df_bake_params(const DFBake *b);   // BakeParams
 DFBytes df_bake_scene(const DFBake *b);    // SceneParamsGPU (the star meets black hole's disk)

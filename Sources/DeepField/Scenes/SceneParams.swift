@@ -1,3 +1,4 @@
+import CDeepFieldCore
 import Foundation
 import simd
 
@@ -233,7 +234,8 @@ enum SceneParams {
     // MARK: Live Earth
 
     /// Dev only (`--earth-timelapse`): Earth seconds per second of the scene's clock, 0 for real time.
-    static var earthTimeLapse = 0.0
+    /// The core renders the frames, so it gets the same rate.
+    static var earthTimeLapse = 0.0 { didSet { df_set_earth_time_lapse(earthTimeLapse) } }
 
     /// The moment Live Earth shows: now, or the time it's frozen at.
     static func liveEarthDate(_ c: WallpaperConfig, elapsed t: Double = 0) -> Date {
