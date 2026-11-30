@@ -1392,6 +1392,22 @@ mod tests {
         let comet = c.scene_image["comet"];
         assert_eq!((comet.dither, comet.vignette), (d.dither, 0.5));
         assert_eq!(c.phone_framing, None);
+
+        // the first of a key repeated inside a nested object too; a Float overflow; an Int field
+        // in a scene's image settings written as a float; an Int too big for Int64
+        let c = WallpaperConfig::decode(
+            r#"{"palette":{"ring":{"r":1,"g":0,"b":0},"ring":{"r":0,"g":1,"b":0}},
+                "gasBelt":{"r":1e300,"g":0,"b":0},"sceneImage":{"comet":{"pixelSize":4.0}},
+                "skySeed":18446744073709551615}"#,
+        )
+        .unwrap();
+        assert_eq!(c.palette.ring, rgb(1.0, 0.0, 0.0));
+        assert_eq!((c.gas_belt, c.sky_seed), (d.gas_belt, d.sky_seed));
+        assert_eq!(c.scene_image["comet"].pixel_size, 4);
+
+        // a saved true counts as a sharedTilt, so the tilt isn't copied into it, and falls back
+        let c = WallpaperConfig::decode(r#"{"sharedTilt":true,"tilt":15}"#).unwrap();
+        assert_eq!((c.tilt, c.shared_tilt), (15.0, DEFAULT_TILT));
     }
 
     #[test]

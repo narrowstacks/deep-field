@@ -45,8 +45,10 @@ translator takes). The rest is in `Sources/DeepField`:
   the core's, `core/src/customization.rs`),
   scene kinds and options, star types, palettes and presets, and `ConfigStore`. Saves load
   through the core's loader (`WallpaperConfig::decode` in `core/src/config.rs`: defaults for
-  missing or unreadable keys, old colors and tilts carried over, values clamped); a config held
-  in memory crosses as plain JSON instead, since those migrations are only for saves.
+  missing or unreadable keys, old colors and tilts carried over, values clamped). A config held in
+  memory crosses as plain JSON, or, when the command line has changed some of its values, through
+  `decode_live`, which leaves out the old-color migration so a color equal to an old saved one
+  stays as set.
 - `Scenes/`: what the app needs of the scenes outside their frames: event kind ids and the
   core's answers about them (`Events.swift`) and Live Earth's clock. The scene physics, astronomy, camera, planets, star systems and
   events are the Rust core's (`core/src/`); the renderer binds its buffers

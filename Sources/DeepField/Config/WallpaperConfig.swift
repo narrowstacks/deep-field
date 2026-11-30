@@ -397,7 +397,9 @@ struct WallpaperConfig: Codable, Equatable {
     /// missing from older saves fall back to defaults, and so does any single key that no longer
     /// decodes, old colors and the old shared tilt are carried over, and values the renderer
     /// would choke on are clamped. Only for saves: its migrations would rewrite a color held in
-    /// memory that happens to equal an old saved one.
+    /// memory that happens to equal an old saved one. The core writes only the keys it knows, so a
+    /// key only this model has would fail the decode below and every save would load as defaults;
+    /// `--check-core` (CI) fails on any such key.
     static func decode(_ data: Data) -> WallpaperConfig? {
         Core.normalized(data).flatMap { try? JSONDecoder().decode(WallpaperConfig.self, from: $0) }
     }
@@ -417,10 +419,9 @@ extension WallpaperConfig {
     static let bloomRange = 0.0...3.0
     static let bloomRadiusRange = 0.005...0.12
 
-    static let imageRanges: [(WritableKeyPath<WallpaperConfig, Double>, ClosedRange<Double>)] = [
-        (\.brightness, exposureRange), (\.contrast, contrastRange), (\.blackPoint, blackPointRange),
-        (\.highlights, 0...1), (\.vignette, 0...1), (\.bloom, bloomRange),
-        (\.bloomRadius, bloomRadiusRange), (\.bloomThreshold, 0...1),
+    /// The image controls Reset Image puts back, with the saturation.
+    static let imageKeys: [WritableKeyPath<WallpaperConfig, Double>] = [
+        \.brightness, \.contrast, \.blackPoint, \.highlights, \.vignette, \.bloom, \.bloomRadius, \.bloomThreshold,
     ]
 
     static let latitudeRange = -90.0...90.0
@@ -432,7 +433,7 @@ extension WallpaperConfig {
     /// Puts the image controls back to their neutral defaults.
     mutating func resetImage() {
         let d = WallpaperConfig()
-        for (kp, _) in Self.imageRanges { self[keyPath: kp] = d[keyPath: kp] }
+        for kp in Self.imageKeys { self[keyPath: kp] = d[keyPath: kp] }
         saturation = d.saturation
     }
 }
