@@ -1,6 +1,7 @@
-//! Live Earth's cloud history for the Mac (deepfield_core::cloud_history): which source a moment
-//! uses, where its frames are, and turning downloaded bytes into the cached maps and flows. The
-//! Mac downloads, caches and uploads them itself, as the Windows renderer does.
+//! Live Earth's data for the Mac: the live feeds (deepfield_core::live_earth_feeds), the cloud
+//! history (deepfield_core::cloud_history: which source a moment uses, where its frames are, and
+//! turning downloaded bytes into the cached maps and flows) and the star map. The Mac downloads,
+//! caches and uploads them itself, as the Windows renderer does.
 
 use std::collections::HashMap;
 use std::ffi::c_char;
@@ -38,6 +39,30 @@ pub unsafe extern "C" fn df_buffer_free(b: DFBuffer) {
     }
 }
 
+/// The live feed at `feed` (0 clouds, 1 aurora) as JSON {"url", "file_name", "fallback_name",
+/// "refresh_seconds"}; NULL for another index.
+#[no_mangle]
+pub extern "C" fn df_live_earth_feed(feed: i32) -> *mut c_char {
+    out(deepfield_core::live_earth_feeds::Feed::from_index(feed).map(|f| {
+        json!({ "url": f.url(), "file_name": f.file_name(), "fallback_name": f.fallback_name(),
+                "refresh_seconds": f.refresh_seconds() })
+        .to_string()
+    }))
+}
+
+/// The star catalog (Resources/Earth/stars.bin) as the RGBA star map, 4096x2048; empty if it's
+/// too short to hold a star.
+///
+/// # Safety
+/// `data` holds `size` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn df_star_map(data: *const u8, size: usize) -> DFBuffer {
+    if data.is_null() {
+        return buffer(None);
+    }
+    buffer(deepfield_core::star_map::star_pixels(std::slice::from_raw_parts(data, size)))
+}
+
 /// NOAA's OVATION aurora JSON as the 360x181 gray grid the shader reads; empty if it isn't one.
 ///
 /// # Safety
@@ -64,6 +89,18 @@ pub extern "C" fn df_clouds_source(date: f64, home_x: f64, home_y: f64, home_z: 
 #[no_mangle]
 pub extern "C" fn df_clouds_gridsat_url(t: f64) -> *mut c_char {
     out(Some(ch::gridsat_url(t)))
+}
+
+/// Where the frame at `t` from `source` (0 GIBS, 1 GridSat) is cached, relative to the history
+/// folder: its map (`map` true) or its flow to the next frame. NULL for another source.
+#[no_mangle]
+pub extern "C" fn df_clouds_file_name(source: i32, t: f64, map: bool) -> *mut c_char {
+    let source = match source {
+        0 => ch::Source::Gibs,
+        1 => ch::Source::Gridsat,
+        _ => return std::ptr::null_mut(),
+    };
+    out(Some(ch::file_name(source, t, map)))
 }
 
 /// GridSat's frame at `t`, downloaded from df_clouds_gridsat_url, as the stored gray map.

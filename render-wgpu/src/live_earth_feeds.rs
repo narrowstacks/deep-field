@@ -14,7 +14,7 @@
 //! frame never waits for the network. Requests carry nothing about the user: a plain GET with a
 //! generic User-Agent.
 
-pub use deepfield_core::live_earth_feeds::aurora_grid;
+pub use deepfield_core::live_earth_feeds::{aurora_grid, Feed, FEEDS};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -22,37 +22,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::earth_maps::{self, Image};
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Feed {
-    Clouds = 0,
-    Aurora = 1,
-}
-
-pub const FEEDS: [Feed; 2] = [Feed::Clouds, Feed::Aurora];
-
-impl Feed {
-    pub fn url(self) -> &'static str {
-        match self {
-            Feed::Clouds => "https://clouds.matteason.co.uk/images/2048x1024/clouds.jpg",
-            Feed::Aurora => "https://services.swpc.noaa.gov/json/ovation_aurora_latest.json",
-        }
-    }
-    /// The image kept on disk (the aurora's JSON is turned into an image first).
-    fn file_name(self) -> &'static str {
-        if self == Feed::Clouds { "clouds.jpg" } else { "aurora.png" }
-    }
-    fn fallback_name(self) -> &'static str {
-        if self == Feed::Clouds { "clouds-fallback.jpg" } else { "aurora-fallback.png" }
-    }
-    /// How often the source changes, so how often it's worth asking.
-    fn refresh_interval(self) -> Duration {
-        Duration::from_secs(if self == Feed::Clouds { 3 * 3600 } else { 20 * 60 })
-    }
-    fn name(self) -> &'static str {
-        if self == Feed::Clouds { "clouds" } else { "aurora" }
-    }
-}
 
 /// What the background downloads share with the render thread.
 #[derive(Default)]
@@ -139,7 +108,7 @@ impl LiveEarthFeeds {
         if let Some(img) = st.ready.take() {
             self.textures.borrow_mut()[i] = Some(Rc::new(earth_maps::upload(device, queue, &img, true)));
         }
-        let stale = st.fetched.and_then(|f| f.elapsed().ok()).map_or(true, |age| age > feed.refresh_interval());
+        let stale = st.fetched.and_then(|f| f.elapsed().ok()).map_or(true, |age| age > Duration::from_secs(feed.refresh_seconds()));
         // after a failure, wait a while before trying again
         let wait = Duration::from_secs(if st.failed { 600 } else { 60 });
         let retry_ok = st.last_attempt.map_or(true, |t| t.elapsed() > wait);

@@ -25,6 +25,7 @@ pub mod scenes;
 pub mod schedule;
 pub mod sky_cover;
 pub mod sky_planets;
+pub mod star_map;
 pub mod star_system;
 pub mod transition;
 pub mod tweaks;

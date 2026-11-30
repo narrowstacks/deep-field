@@ -1,6 +1,42 @@
 //! Live Earth's live feeds, the parts with no network, files or GPU (each app fetches and
 //! caches them itself).
 
+/// Live Earth's two live layers: the latest global cloud map and NOAA's aurora forecast.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Feed {
+    Clouds = 0,
+    Aurora = 1,
+}
+
+pub const FEEDS: [Feed; 2] = [Feed::Clouds, Feed::Aurora];
+
+impl Feed {
+    pub fn from_index(i: i32) -> Option<Feed> {
+        FEEDS.get(usize::try_from(i).ok()?).copied()
+    }
+    pub fn url(self) -> &'static str {
+        match self {
+            Feed::Clouds => "https://clouds.matteason.co.uk/images/2048x1024/clouds.jpg",
+            Feed::Aurora => "https://services.swpc.noaa.gov/json/ovation_aurora_latest.json",
+        }
+    }
+    /// The image kept on disk (the aurora's JSON is turned into an image first).
+    pub fn file_name(self) -> &'static str {
+        if self == Feed::Clouds { "clouds.jpg" } else { "aurora.png" }
+    }
+    /// The copy bundled in Resources/Earth that stands in before the first fetch succeeds.
+    pub fn fallback_name(self) -> &'static str {
+        if self == Feed::Clouds { "clouds-fallback.jpg" } else { "aurora-fallback.png" }
+    }
+    /// How often the source changes, so how often it's worth asking, in seconds.
+    pub fn refresh_seconds(self) -> u64 {
+        if self == Feed::Clouds { 3 * 3600 } else { 20 * 60 }
+    }
+    pub fn name(self) -> &'static str {
+        if self == Feed::Clouds { "clouds" } else { "aurora" }
+    }
+}
+
 /// NOAA's OVATION JSON as a 360x181 grid: column i is longitude i degrees east, row j latitude
 /// 90 - j, value the percent chance of aurora overhead scaled to 0...255 (as in
 /// make_earth_maps.py's aurora_fallback).

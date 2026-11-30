@@ -37,8 +37,9 @@ enum Kind {
 }
 
 fn file_path(kind: Kind, source: Source, t: f64) -> PathBuf {
-    let name = format!("{}{}", t as i64, if kind == Kind::Map { ".png" } else { ".flow" });
-    directory().join(source.raw()).join(name)
+    // the shared name is "source/file"; joined a part at a time so Windows gets its own separator
+    let name = deepfield_core::cloud_history::file_name(source, t, kind == Kind::Map);
+    name.split('/').fold(directory(), |dir, part| dir.join(part))
 }
 
 /// What the background workers share with the render thread.

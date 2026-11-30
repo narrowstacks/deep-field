@@ -1,7 +1,7 @@
+import CDeepFieldCore
 import Foundation
 import ImageIO
 import Metal
-import simd
 
 /// The Earth maps, made by `Design/Earth/make_earth_maps.py`: NASA's Black Marble city lights
 /// and the dim ground under them (Aurora from Orbit and Live Earth), and Live Earth's daytime
@@ -103,32 +103,19 @@ enum EarthMaps {
         return sky
     }
 
-    /// Each catalog star into the texel holding its position (the brighter one where two share a
-    /// texel): rgb its color from the B-V index, a its magnitude as (7 - V) / 9. The shader spreads
-    /// each star over the pixels round it, so stars glide smoothly as the sky turns.
+    /// The star catalog as the core's star map (deepfield_core::star_map): each star in the texel
+    /// holding its position, colored by its B-V index, its magnitude in alpha.
     private static func starMap(_ url: URL, _ device: MTLDevice, _ queue: MTLCommandQueue) -> MTLTexture? {
-        guard let data = try? Data(contentsOf: url), data.count >= 16 else { return nil }
+        guard let data = try? Data(contentsOf: url) else { return nil }
         let w = starMapWidth, h = w / 2
-        var pixels = [UInt8](repeating: 0, count: w * h * 4)
-        data.withUnsafeBytes { raw in
-            let f = raw.bindMemory(to: Float32.self)
-            for i in 0..<(f.count / 4) {
-                let ra = Double(f[4 * i]), dec = Double(f[4 * i + 1]), v = Double(f[4 * i + 2]), bv = Double(f[4 * i + 3])
-                let x = min(Int(ra / (2 * .pi) * Double(w)), w - 1)
-                let y = min(max(Int((0.5 - dec / .pi) * Double(h)), 0), h - 1)
-                let a = UInt8(min(max((7 - v) / 9, 0), 1) * 255)
-                let o = (y * w + x) * 4
-                guard a > pixels[o + 3] else { continue }
-                let c = starColor(bv)
-                pixels[o] = UInt8(c.x * 255); pixels[o + 1] = UInt8(c.y * 255); pixels[o + 2] = UInt8(c.z * 255)
-                pixels[o + 3] = a
-            }
-        }
+        let b = data.withUnsafeBytes { df_star_map($0.bindMemory(to: UInt8.self).baseAddress, data.count) }
+        defer { df_buffer_free(b) }
+        guard let pixels = b.data, b.size == w * h * 4 else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
         d.usage = .shaderRead
         d.storageMode = .private
         guard let tex = device.makeTexture(descriptor: d),
-              let up = device.makeBuffer(bytes: pixels, length: pixels.count, options: .storageModeShared),
+              let up = device.makeBuffer(bytes: pixels, length: b.size, options: .storageModeShared),
               let cb = queue.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() else { return nil }
         blit.copy(from: up, sourceOffset: 0, sourceBytesPerRow: w * 4, sourceBytesPerImage: w * h * 4,
                   sourceSize: MTLSize(width: w, height: h, depth: 1), to: tex, destinationSlice: 0,
@@ -137,21 +124,6 @@ enum EarthMaps {
         cb.commit()
         cb.waitUntilCompleted()
         return tex
-    }
-
-    /// A star's color from its B-V index: the temperature by Ballesteros' formula, then a
-    /// blackbody's color, normalized so the brightest channel is 1 and pushed a little toward
-    /// saturation so the colors read at a pixel's size.
-    private static func starColor(_ bv: Double) -> SIMD3<Double> {
-        let b = min(max(bv, -0.4), 2.0)
-        let t = 4600 * (1 / (0.92 * b + 1.7) + 1 / (0.92 * b + 0.62))
-        // Planck's law at 610, 550 and 465 nm, relative
-        func planck(_ nm: Double) -> Double { 1 / (pow(nm * 1e-9, 5) * (exp(1.4388e-2 / (nm * 1e-9 * t)) - 1)) }
-        var c = SIMD3(planck(610), planck(550), planck(465))
-        c /= c.max()
-        let mean = (c.x + c.y + c.z) / 3
-        c = simd_clamp(mean + (c - mean) * 1.6, SIMD3(repeating: 0.05), SIMD3(repeating: 1))
-        return c / c.max()
     }
 
     /// A file in the Earth maps folder (bundled fallbacks for Live Earth's live layers).
