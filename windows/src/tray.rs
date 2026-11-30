@@ -285,6 +285,44 @@ pub fn start_customize() -> Result<(), String> {
     crate::login::spawn_detached(&exe, &[]).map_err(|e| format!("Could not open {}: {e}", exe.display()))
 }
 
+/// Closes the Customize window, as quitting the Mac app closes its own. It quits when its window
+/// closes; one stuck behind a dialog is ended after a few seconds, which loses nothing since it
+/// saves every change as it's made. The uninstaller relies on this: a running copy would keep
+/// its program and the DXC DLLs its preview loaded from being removed.
+pub fn close_customize() {
+    use windows::core::{HSTRING, PCWSTR, PWSTR};
+    use windows::Win32::Foundation::{CloseHandle, LPARAM, WAIT_TIMEOUT, WPARAM};
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE};
+
+    // the window's title is one of these two (see settings/src/system.rs)
+    for title in ["Customize Deep Field", "Welcome to Deep Field"] {
+        let Ok(hwnd) = (unsafe { FindWindowW(PCWSTR::null(), &HSTRING::from(title)) }) else { continue };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE;
+        let Ok(process) = (unsafe { OpenProcess(access, false, pid) }) else { continue };
+        // only ours, not some other program's window with the same title
+        let mut name = [0u16; 1024];
+        let mut len = name.len() as u32;
+        let ours = unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(name.as_mut_ptr()), &mut len) }
+            .is_ok()
+            && String::from_utf16_lossy(&name[..len as usize]).to_ascii_lowercase().ends_with("\\deepfield-settings.exe");
+        if ours {
+            let _ = unsafe { PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            if unsafe { WaitForSingleObject(process, 3000) } == WAIT_TIMEOUT {
+                let _ = unsafe { TerminateProcess(process, 0) };
+                let _ = unsafe { WaitForSingleObject(process, 2000) };
+            }
+        }
+        let _ = unsafe { CloseHandle(process) };
+        return;
+    }
+}
+
 /// Opens a file with its default app (the settings JSON in a text editor).
 pub fn open(path: &std::ffi::OsStr) {
     let _ = std::process::Command::new("cmd").arg("/C").arg("start").arg("").arg(path).spawn();

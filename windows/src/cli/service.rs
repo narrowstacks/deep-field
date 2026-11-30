@@ -612,6 +612,7 @@ impl Service {
 
     fn quit(&self, args: &[String]) -> Result {
         ParsedArgs::new(args, &[], &[])?;
+        crate::tray::close_customize();
         if !self.running {
             // an older copy without the pipe still has its windows to ask
             if crate::wallpaper::quit_running() {
