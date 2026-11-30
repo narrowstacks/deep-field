@@ -50,7 +50,10 @@ translator takes). The rest is in `Sources/DeepField`:
   missing or unreadable keys, old colors and tilts carried over, values clamped). A config held in
   memory crosses as plain JSON, or, when the command line has changed some of its values, through
   `decode_live`, which leaves out the old-color migration so a color equal to an old saved one
-  stays as set.
+  stays as set. The words the settings show (option titles, scene blurbs and notes, the merger
+  detections, air presets, welcome tweaks and transitions) are the core's catalog,
+  `core/src/catalog.rs`, which `UICatalog.swift` reads once and the Windows Customize window calls
+  directly.
 - `Scenes/`: what the app needs of the scenes outside their frames: event kind ids and the
   core's answers about them (`Events.swift`) and Live Earth's clock. The scene physics, astronomy, camera, planets, star systems and
   events are the Rust core's (`core/src/`); the renderer binds its buffers

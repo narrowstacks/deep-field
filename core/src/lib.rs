@@ -6,6 +6,7 @@
 pub mod app_state;
 pub mod astronomy;
 pub mod camera;
+pub mod catalog;
 pub mod cloud_history;
 pub mod color_presets;
 pub mod config;

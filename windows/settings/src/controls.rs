@@ -18,7 +18,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::Settings;
-use crate::model::frequency_title;
 use crate::theme;
 
 pub type Fmt = fn(f64) -> String;
@@ -434,7 +433,7 @@ impl Settings {
     pub fn frequency_row(&mut self, key: &'static str, title: &'static str, value: Frequency,
                          set: fn(&mut WallpaperConfig, Frequency), help: Option<&'static str>,
                          cx: &mut Context<Self>) -> AnyElement {
-        let items = Frequency::ALL.iter().map(|f| (SharedString::from(frequency_title(*f)), *f == value)).collect();
+        let items = Frequency::ALL.iter().map(|f| (SharedString::from(f.title()), *f == value)).collect();
         let seg = segmented(key, title, items, false, cx.listener(move |this: &mut Settings, i: &usize, _, cx| {
             let f = Frequency::ALL[*i];
             this.edit(cx, |c| set(c, f));
@@ -672,7 +671,7 @@ impl Settings {
     pub fn frequency_demo_row(&mut self, key: &'static str, title: &'static str, value: Frequency,
                               set: fn(&mut WallpaperConfig, Frequency), kind: deepfield::events::Kind, name: &'static str,
                               cx: &mut Context<Self>) -> AnyElement {
-        let items = Frequency::ALL.iter().map(|f| (SharedString::from(frequency_title(*f)), *f == value)).collect();
+        let items = Frequency::ALL.iter().map(|f| (SharedString::from(f.title()), *f == value)).collect();
         let seg = segmented(key, title, items, false, cx.listener(move |this: &mut Settings, i: &usize, _, cx| {
             let f = Frequency::ALL[*i];
             this.edit(cx, |c| set(c, f));

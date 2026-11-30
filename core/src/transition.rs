@@ -1,5 +1,6 @@
-//! How one look gives way to the next when the schedule switches (TransitionStyle in
-//! Config/Schedule.swift, drawn by `transitionFragment`).
+//! How one look gives way to the next when the schedule switches (drawn by `transitionFragment`).
+//! The Mac's TransitionStyle (Config/Schedule.swift) takes its titles, help and shader index from
+//! here through the catalog.
 
 use serde::{Deserialize, Serialize};
 

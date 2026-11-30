@@ -598,7 +598,7 @@ impl Settings {
                 .id(SharedString::from(format!("scene-{}", kind.raw())))
                 .role(Role::ListBoxOption)
                 .aria_label(kind.title())
-                .aria_description(crate::model::blurb(kind))
+                .aria_description(kind.blurb())
                 .aria_selected(is_sel)
                 .aria_position_in_set(i + 1)
                 .aria_size_of_set(count)
@@ -630,7 +630,7 @@ impl Settings {
                         .child(kind.title()),
                 )
                 .group("thumb")
-                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(crate::model::blurb(kind)).build(window, cx))
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(kind.blurb()).build(window, cx))
                 .on_click(cx.listener(move |this: &mut Settings, _: &ClickEvent, _, cx| this.select_scene(kind, cx)))
         });
         let cells: Vec<_> = cells.collect();

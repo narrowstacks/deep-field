@@ -12,24 +12,7 @@ struct SceneTab: View {
     private var scene: SceneKind { store.config.scene }
 
     /// A short note under the scene's own controls, where one helps.
-    private var note: String? {
-        switch scene {
-        case .binary, .trinary, .stellarSurface, .dysonSwarm: "Star colors follow the star type."
-        case .pulsar: "Slowed down from hundreds of turns a second so the beams don't strobe."
-        case .blackHoleMerger:
-            if let d = BlackHoleDetection.all.first(where: { $0.matches(store.config) }) {
-                "\(d.name): \(mass(d.m1)) and \(mass(d.m2)) solar masses made one of \(mass(d.remnant)). \(d.note)"
-            } else {
-                "Real mergers take seconds (stellar) to years (supermassive); every size is paced to the cycle here."
-            }
-        case .galaxy: store.config.darkMatter
-            ? "Outer stars orbit as fast as inner ones, as observed in real galaxies."
-            : "Without dark matter the outer disk lags behind. Real galaxies don't do this."
-        default: nil
-        }
-    }
-
-    private func mass(_ m: Double) -> String { m < 10 ? String(format: "%.1f", m) : String(format: "%.0f", m) }
+    private var note: String? { UICatalog.sceneNote(store.config) }
 
     var body: some View {
         Form {
@@ -201,7 +184,7 @@ struct SceneTab: View {
                         .help("A short jet punching out along the orbit's axis just after the merger")
                 case .blackHoleMerger:
                     Picker("Detection", selection: bbhDetection) {
-                        ForEach(BlackHoleDetection.all, id: \.name) { Text($0.name).tag($0.name) }
+                        ForEach(UICatalog.shared.detections, id: \.name) { Text($0.name).tag($0.name) }
                         // listed only while current: it has nothing to apply, so choosing it would snap back
                         if bbhDetection.wrappedValue == "Custom" { Text("Custom").tag("Custom") }
                     }
@@ -561,7 +544,7 @@ struct SceneTab: View {
                 .help("Off is an airless world with a black sky. With air the sky darkens as the sun goes, and at totality a sunset glow rings the horizon")
             if store.config.eclipseAtmosphere {
                 Picker("Composition", selection: airPreset) {
-                    ForEach(EclipseAirPreset.all, id: \.name) { Text($0.name).tag($0.name) }
+                    ForEach(UICatalog.shared.airPresets, id: \.name) { Text($0.name).tag($0.name) }
                     // listed only while current, as for Detection
                     if airPreset.wrappedValue == "Custom" { Text("Custom").tag("Custom") }
                 }
@@ -579,16 +562,16 @@ struct SceneTab: View {
     /// The black hole merger's detection, by name; editing anything after picking one makes it Custom.
     private var bbhDetection: Binding<String> {
         Binding(
-            get: { BlackHoleDetection.all.first { $0.matches(store.config) }?.name ?? "Custom" },
-            set: { name in BlackHoleDetection.all.first { $0.name == name }?.apply(to: &store.config) }
+            get: { UICatalog.namedChoice("detection", in: store.config) ?? "Custom" },
+            set: { store.config = UICatalog.applyingNamedChoice("detection", $0, to: store.config) }
         )
     }
 
     /// The air composition, by preset name; editing anything after picking one makes it Custom.
     private var airPreset: Binding<String> {
         Binding(
-            get: { EclipseAirPreset.all.first { $0.matches(store.config) }?.name ?? "Custom" },
-            set: { name in EclipseAirPreset.all.first { $0.name == name }?.apply(to: &store.config) }
+            get: { UICatalog.namedChoice("air", in: store.config) ?? "Custom" },
+            set: { store.config = UICatalog.applyingNamedChoice("air", $0, to: store.config) }
         )
     }
 

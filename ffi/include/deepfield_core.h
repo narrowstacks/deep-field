@@ -180,6 +180,25 @@ char *df_visible_settings(const char *config_json);
 /// What a still of the scene can't show, as JSON {"keys", "palette"}.
 char *df_unused_in_stills(const char *scene);
 
+// The settings windows' words and named choices (ffi/src/catalog.rs). Configs are JSON, read as is.
+
+/// Option titles, scene blurbs and notes, detections, air presets, tweaks and transitions, as JSON.
+char *df_ui_catalog(void);
+/// The note under the scene's own controls, as JSON {"note": text or null}.
+char *df_scene_note(const char *config_json);
+/// The choice the config shows in `list` ("detection" or "air"), as JSON {"name": name or null}.
+char *df_named_choice(const char *list, const char *config_json);
+/// The config with `list`'s choice `name` applied; NULL for no such choice.
+char *df_named_choice_apply(const char *list, const char *name, const char *config_json);
+/// The welcome guide's tweaks for the config's scene, as JSON {"tweaks": [{"id", "on"}], "canUndo"}.
+char *df_tweaks(const char *config_json, const char *base_json);
+/// The config with tweak `id` turned on, or off back to `base`'s settings.
+char *df_tweak_toggle(const char *id, const char *config_json, const char *base_json);
+/// The config with every tweak's settings back at `base`'s.
+char *df_tweaks_undo_all(const char *config_json, const char *base_json);
+/// The style a switch draws for `style` (Random picks one of the others), as a raw name.
+char *df_transition_resolved(const char *style);
+
 // Still plans (ffi/src/still.rs): the phone export's and the lock screen still's, as JSON.
 
 /// The phone models, as JSON [{"key", "name", "width", "height"}].

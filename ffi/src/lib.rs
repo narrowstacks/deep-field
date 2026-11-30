@@ -3,6 +3,7 @@
 
 use std::ffi::{c_char, CStr, CString};
 
+mod catalog;
 mod clouds;
 mod customization;
 mod defaults;

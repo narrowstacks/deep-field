@@ -1,5 +1,6 @@
-import Foundation
+import CDeepFieldCore
 import Combine
+import Foundation
 
 /// What a schedule entry switches to: a saved preset (its whole look), or a scene (keeping the
 /// current settings, as picking it in the gallery does).
@@ -23,40 +24,32 @@ enum ScheduleTarget: Codable, Hashable {
 }
 
 /// How one look gives way to the next (see `transitionFragment`).
-enum TransitionStyle: String, Codable, CaseIterable, Identifiable {
+enum TransitionStyle: String, Codable, CaseIterable, Identifiable, CatalogTitled {
     case dissolve, crossfade, pan, driftAway, warp, blackHole, random
     var id: String { rawValue }
 
-    var title: String {
-        switch self {
-        case .dissolve: "Dissolve"
-        case .crossfade: "Crossfade"
-        case .pan: "Pan"
-        case .driftAway: "Drift Away"
-        case .warp: "Warp"
-        case .blackHole: "Black Hole"
-        case .random: "Random"
+    static let catalogKey = "transitionStyle"
+
+    var help: String { transition.help }
+
+    /// Random becomes one of the others, picked by the core when a transition starts.
+    var resolved: TransitionStyle {
+        guard let raw = CoreText.take(rawValue.withCString { df_transition_resolved($0) }, "transition"),
+              let style = TransitionStyle(rawValue: String(decoding: raw, as: UTF8.self)) else {
+            fatalError("the core couldn't resolve the transition \(rawValue)")
         }
+        return style
     }
 
-    var help: String {
-        switch self {
-        case .dissolve: "The new scene grows in from soft, dithered patches"
-        case .crossfade: "One scene fades into the other"
-        case .pan: "The camera slides over to the new scene"
-        case .driftAway: "The old scene's objects float off into the distance as the new one settles in"
-        case .warp: "Fly forward through the old scene into the new one"
-        case .blackHole: "A black hole sweeps across, bending light, with the new scene behind it"
-        case .random: "A different transition each time"
+    /// Which effect `transitionFragment` draws: the place among the styles Random picks from.
+    var shaderIndex: Float { transition.shaderIndex }
+
+    private var transition: UICatalog.Transition {
+        guard let t = UICatalog.shared.transitions.first(where: { $0.id == rawValue }) else {
+            fatalError("the core's catalog has no transition \(rawValue)")
         }
+        return t
     }
-
-    /// The styles Random picks from.
-    static var concrete: [TransitionStyle] { allCases.filter { $0 != .random } }
-
-    var resolved: TransitionStyle { self == .random ? Self.concrete.randomElement()! : self }
-
-    var shaderIndex: Float { Float(Self.concrete.firstIndex(of: resolved) ?? 0) }
 }
 
 struct ScheduleEntry: Codable, Identifiable, Equatable {
@@ -72,10 +65,10 @@ struct ScheduleEntry: Codable, Identifiable, Equatable {
 /// (in order or shuffled); Timed switches to each entry at its time of day on its weekdays, and
 /// holds it until the next one. Each switch takes `fadeSeconds`, in the `transition` style.
 struct WallpaperSchedule: Codable, Equatable {
-    enum Mode: String, Codable, CaseIterable, Identifiable {
+    enum Mode: String, Codable, CaseIterable, Identifiable, CatalogTitled {
         case rotate, timed
         var id: String { rawValue }
-        var title: String { self == .rotate ? "Rotate" : "At Set Times" }
+        static let catalogKey = "scheduleMode"
     }
 
     var enabled = false

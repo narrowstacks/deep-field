@@ -253,7 +253,7 @@ struct WallpaperConfig: Codable, Equatable {
     var mergerHot: RGB
     var mergerCool: RGB
 
-    // Black hole merger (the defaults are GW150914; see BlackHoleDetection)
+    // Black hole merger (the defaults are GW150914; see `Detection` in core/src/catalog.rs)
     var bbhModel: BlackHoleMergerModel
     var bbhMassRatio: Double           // lighter over heavier
     var bbhSpin: Double                // the remnant's spin, 0 to 1

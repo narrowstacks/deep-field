@@ -2,17 +2,10 @@ import Foundation
 
 /// Which of the pulsar's two lighthouse beams shine. "Top" is the one from the magnetic pole on
 /// the same side as the north end of the spin axis.
-enum PulsarBeams: String, Codable, CaseIterable, Identifiable {
+enum PulsarBeams: String, Codable, CaseIterable, Identifiable, CatalogTitled {
     case both, top, bottom, none
     var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .both: "Both poles"
-        case .top: "Top only"
-        case .bottom: "Bottom only"
-        case .none: "None"
-        }
-    }
+    static let catalogKey = "pulsarBeams"
     /// Bit 0: the top beam, bit 1: the bottom one.
     var mask: Int {
         switch self {
@@ -24,13 +17,8 @@ enum PulsarBeams: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum PulsarFieldStyle: String, Codable, CaseIterable, Identifiable {
+enum PulsarFieldStyle: String, Codable, CaseIterable, Identifiable, CatalogTitled {
     case lines, magnetar
     var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .lines: "Field lines"
-        case .magnetar: "Magnetar lobes"
-        }
-    }
+    static let catalogKey = "pulsarFieldStyle"
 }
