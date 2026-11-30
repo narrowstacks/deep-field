@@ -63,11 +63,22 @@ typedef struct {
 
 void df_buffer_free(DFBuffer b);
 
+/// Live feed 0 (clouds) or 1 (aurora) as JSON {"url", "file_name", "fallback_name",
+/// "refresh_seconds"}; NULL for another index.
+char *df_live_earth_feed(int32_t feed);
+
+/// The star catalog (stars.bin) as the RGBA star map, df_star_map_width() wide and half as tall.
+DFBuffer df_star_map(const uint8_t *data, size_t size);
+size_t df_star_map_width(void);
+
 /// NOAA's OVATION aurora JSON as a 360x181 gray grid (longitude east by latitude 90 down to -90).
 DFBuffer df_aurora_grid(const uint8_t *data, size_t size);
 
 /// 0 GIBS, 1 GridSat, -1 none (too recent), for a moment seen from above `home` (a unit vector).
 int32_t df_clouds_source(double date, double home_x, double home_y, double home_z, double distance, double now);
+/// Where a frame from source 0 (GIBS) or 1 (GridSat) is cached, under the history folder: its
+/// map (`map` true) or its flow.
+char *df_clouds_file_name(int32_t source, double t, bool map);
 char *df_clouds_gridsat_url(double t);
 DFBuffer df_clouds_gridsat_map(const uint8_t *data, size_t size, double t);
 /// JSON [[url, subsatellite longitude]] for the GIBS frames at `t`.

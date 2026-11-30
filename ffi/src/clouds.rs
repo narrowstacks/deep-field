@@ -1,6 +1,7 @@
-//! Live Earth's cloud history for the Mac (deepfield_core::cloud_history): which source a moment
-//! uses, where its frames are, and turning downloaded bytes into the cached maps and flows. The
-//! Mac downloads, caches and uploads them itself, as the Windows renderer does.
+//! Live Earth's data for the Mac: the live feeds (deepfield_core::live_earth_feeds), the cloud
+//! history (deepfield_core::cloud_history: which source a moment uses, where its frames are, and
+//! turning downloaded bytes into the cached maps and flows) and the star map. The Mac downloads,
+//! caches and uploads them itself, as the Windows renderer does.
 
 use std::collections::HashMap;
 use std::ffi::c_char;
@@ -38,6 +39,36 @@ pub unsafe extern "C" fn df_buffer_free(b: DFBuffer) {
     }
 }
 
+/// The live feed at `feed` (0 clouds, 1 aurora) as JSON {"url", "file_name", "fallback_name",
+/// "refresh_seconds"}; NULL for another index.
+#[no_mangle]
+pub extern "C" fn df_live_earth_feed(feed: i32) -> *mut c_char {
+    out(deepfield_core::live_earth_feeds::Feed::from_index(feed).map(|f| {
+        json!({ "url": f.url(), "file_name": f.file_name(), "fallback_name": f.fallback_name(),
+                "refresh_seconds": f.refresh_seconds() })
+        .to_string()
+    }))
+}
+
+/// The star map's width; it's half as tall.
+#[no_mangle]
+pub extern "C" fn df_star_map_width() -> usize {
+    deepfield_core::star_map::STAR_MAP_WIDTH
+}
+
+/// The star catalog (Resources/Earth/stars.bin) as the RGBA star map, 4096x2048; empty if it's
+/// too short to hold a star.
+///
+/// # Safety
+/// `data` holds `size` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn df_star_map(data: *const u8, size: usize) -> DFBuffer {
+    if data.is_null() {
+        return buffer(None);
+    }
+    buffer(deepfield_core::star_map::star_pixels(std::slice::from_raw_parts(data, size)))
+}
+
 /// NOAA's OVATION aurora JSON as the 360x181 gray grid the shader reads; empty if it isn't one.
 ///
 /// # Safety
@@ -64,6 +95,18 @@ pub extern "C" fn df_clouds_source(date: f64, home_x: f64, home_y: f64, home_z: 
 #[no_mangle]
 pub extern "C" fn df_clouds_gridsat_url(t: f64) -> *mut c_char {
     out(Some(ch::gridsat_url(t)))
+}
+
+/// Where the frame at `t` from `source` (0 GIBS, 1 GridSat) is cached, relative to the history
+/// folder: its map (`map` true) or its flow to the next frame. NULL for another source.
+#[no_mangle]
+pub extern "C" fn df_clouds_file_name(source: i32, t: f64, map: bool) -> *mut c_char {
+    let source = match source {
+        0 => ch::Source::Gibs,
+        1 => ch::Source::Gridsat,
+        _ => return std::ptr::null_mut(),
+    };
+    out(Some(ch::file_name(source, t, map)))
 }
 
 /// GridSat's frame at `t`, downloaded from df_clouds_gridsat_url, as the stored gray map.
@@ -146,4 +189,41 @@ pub unsafe extern "C" fn df_clouds_flow(a: *const u8, b: *const u8) -> DFBuffer 
     let n = ch::MAP_WIDTH * ch::MAP_HEIGHT;
     let flow = ch::optical_flow(std::slice::from_raw_parts(a, n), std::slice::from_raw_parts(b, n));
     buffer(Some(flow.iter().flat_map(|v| v.to_le_bytes()).collect()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn feeds_as_json() {
+        let read = |i: i32| unsafe {
+            let p = df_live_earth_feed(i);
+            assert!(!p.is_null());
+            let v: serde_json::Value = serde_json::from_str(std::ffi::CStr::from_ptr(p).to_str().unwrap()).unwrap();
+            crate::df_string_free(p);
+            v
+        };
+        let clouds = read(0);
+        assert_eq!(clouds["url"], "https://clouds.matteason.co.uk/images/2048x1024/clouds.jpg");
+        assert_eq!(clouds["file_name"], "clouds.jpg");
+        assert_eq!(clouds["fallback_name"], "clouds-fallback.jpg");
+        assert_eq!(clouds["refresh_seconds"], 10800);
+        let aurora = read(1);
+        assert_eq!(aurora["file_name"], "aurora.png");
+        assert_eq!(aurora["refresh_seconds"], 1200);
+        assert!(df_live_earth_feed(2).is_null());
+        assert!(df_live_earth_feed(-1).is_null());
+    }
+
+    #[test]
+    fn star_map_is_the_advertised_size() {
+        let rec: Vec<u8> = [1.0f32, 0.2, 3.0, 0.6].iter().flat_map(|f| f.to_le_bytes()).collect();
+        let b = unsafe { df_star_map(rec.as_ptr(), rec.len()) };
+        let w = df_star_map_width();
+        assert_eq!(b.size, w * (w / 2) * 4);
+        unsafe { df_buffer_free(b) };
+        let none = unsafe { df_star_map(rec.as_ptr(), 15) };
+        assert!(none.data.is_null() && none.size == 0);
+    }
 }

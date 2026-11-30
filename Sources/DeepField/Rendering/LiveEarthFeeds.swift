@@ -17,20 +17,27 @@ import UniformTypeIdentifiers
 final class LiveEarthFeeds {
     static let shared = LiveEarthFeeds()
 
-    enum Feed: CaseIterable {
+    enum Feed: Int32, CaseIterable {
         case clouds, aurora
 
-        var url: URL {
-            switch self {
-            case .clouds: URL(string: "https://clouds.matteason.co.uk/images/2048x1024/clouds.jpg")!
-            case .aurora: URL(string: "https://services.swpc.noaa.gov/json/ovation_aurora_latest.json")!
-            }
+        /// The feed's source and files, from the core (deepfield_core::live_earth_feeds) so both
+        /// apps fetch and cache the same.
+        private struct Info: Decodable {
+            let url: String, file_name: String, fallback_name: String, refresh_seconds: Double
         }
+
+        private static let info: [Feed: Info] = Dictionary(uniqueKeysWithValues: allCases.map { feed in
+            let p = df_live_earth_feed(feed.rawValue)!
+            defer { df_string_free(p) }
+            return (feed, try! JSONDecoder().decode(Info.self, from: Data(bytes: p, count: strlen(p))))
+        })
+
+        var url: URL { URL(string: Self.info[self]!.url)! }
         /// The image kept on disk (the aurora's JSON is turned into an image first).
-        var fileName: String { self == .clouds ? "clouds.jpg" : "aurora.png" }
-        var fallbackName: String { self == .clouds ? "clouds-fallback.jpg" : "aurora-fallback.png" }
+        var fileName: String { Self.info[self]!.file_name }
+        var fallbackName: String { Self.info[self]!.fallback_name }
         /// How often the source changes, so how often it's worth asking.
-        var refreshInterval: TimeInterval { self == .clouds ? 3 * 3600 : 20 * 60 }
+        var refreshInterval: TimeInterval { Self.info[self]!.refresh_seconds }
     }
 
     struct State {

@@ -38,6 +38,13 @@ impl Source {
     }
 }
 
+/// Where a cached frame's map (`map` true, a gray PNG) or flow (the motion to the next frame)
+/// lives, relative to the history folder: one folder per source, files named by the frame's
+/// Unix second.
+pub fn file_name(source: Source, t: f64, map: bool) -> String {
+    format!("{}/{}{}", source.raw(), t as i64, if map { ".png" } else { ".flow" })
+}
+
 pub const MAP_WIDTH: usize = 2048;
 pub const MAP_HEIGHT: usize = 1024;
 pub const FLOW_WIDTH: usize = 512;
@@ -433,6 +440,12 @@ pub fn blur(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_file_names() {
+        assert_eq!(file_name(Source::Gibs, 1_790_000_400.0, true), "gibs/1790000400.png");
+        assert_eq!(file_name(Source::Gridsat, 1_789_999_200.7, false), "gridsat/1789999200.flow");
+    }
 
     #[test]
     fn colormap_entries() {

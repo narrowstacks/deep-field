@@ -85,8 +85,8 @@ final class HistoricalClouds {
     private enum Kind: String { case map, flow }
 
     private func fileURL(_ kind: Kind, _ source: Source, _ t: Double) -> URL {
-        let name = "\(Int(t))" + (kind == .map ? ".png" : ".flow")
-        return Self.directory.appendingPathComponent(source.rawValue).appendingPathComponent(name)
+        let name = Self.string(df_clouds_file_name(source == .gibs ? 0 : 1, t, kind == .map))!
+        return Self.directory.appendingPathComponent(name)
     }
 
     private func texture(_ kind: Kind, _ source: Source, _ t: Double, _ device: MTLDevice, _ queue: MTLCommandQueue) -> MTLTexture? {

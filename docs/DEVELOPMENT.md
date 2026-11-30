@@ -76,7 +76,8 @@ NOAA's GridSat-B1 every 3 hours since 1980 (via NCEI's OPeNDAP server). Each fra
 a cloud cover map, the motion between consecutive frames is found by block matching, and the
 shader carries both frames along that motion so clouds drift between frames instead of fading.
 The core decides the source and turns the downloaded bytes into maps and flows
-(`core/src/cloud_history.rs`, as the aurora feed's JSON in `core/src/live_earth_feeds.rs`);
+(`core/src/cloud_history.rs`, as the live feeds' sources, files and aurora JSON in
+`core/src/live_earth_feeds.rs`, and the star catalog's map in `core/src/star_map.rs`);
 `Rendering/HistoricalClouds.swift` downloads, caches and uploads them. Everything is cached under `.../LiveEarth/history`. Command-line renders wait for the downloads;
 `--prefetch-history SECONDS --config ...` fetches a whole span first, so parallel renders of a
 time-lapse find it cached.
