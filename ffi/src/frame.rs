@@ -135,6 +135,7 @@ pub unsafe extern "C" fn df_frame(c: *const WallpaperConfig, elapsed: f64, width
 /// Which of a frame's buffers `df_frame_buffer` returns; the lists may be empty.
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[allow(dead_code)] // the C caller picks the variant
 pub enum DFFrameBuffer {
     Frame,
     Palette,
