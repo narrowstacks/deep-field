@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let ringed = """
 // ---------- per-frame: ringed planet ----------
 // A gas giant close up, with its rings, two moons and the sun off to one side. Everything is
 // traced per pixel: the oblate planet, the ring plane and the moons, sorted by distance. The
@@ -229,6 +227,4 @@ fragment float4 ringedFragment(FRAME_INPUTS)
         }
     }
     return finalize(col, p, F);
-}
-"""
 }

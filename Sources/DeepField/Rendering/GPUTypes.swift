@@ -1,7 +1,7 @@
 import simd
 
 // Uniform layouts shared with the shaders. Each struct mirrors the one of the same role in
-// Shaders/ShaderCommon.swift field for field; change both together.
+// shaders/metal/common.metal field for field; change both together.
 
 struct BakeParams {
     var width: Float, height: Float, camDist: Float, camElev: Float

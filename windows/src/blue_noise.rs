@@ -1,5 +1,5 @@
 // The 64x64 void-and-cluster blue-noise threshold tile, ranks 0..255, from
-// Sources/DeepField/Rendering/Shaders/ShaderBlueNoise.swift (Design/Dither/blue_noise.py).
+// shaders/metal/blueNoise.metal (Design/Dither/blue_noise.py).
 pub const BLUE_NOISE_64: [u8; 4096] = [
 104, 223, 81, 157, 97, 199, 77, 11, 214, 120, 89, 29, 239, 115, 98, 249, 146, 53, 109, 128, 168, 223, 18, 55, 215, 162, 237, 21, 221, 194, 71, 207,
 47, 236, 58, 5, 35, 177, 84, 244, 198, 34, 57, 188, 167, 4, 123, 196, 97, 237, 43, 151, 14, 165, 79, 113, 191, 247, 101, 89, 202, 254, 51, 137,

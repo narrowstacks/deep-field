@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let skyPlanets = """
 // ---------- the real planets, for scenes that draw the real sky ----------
 // A scene passes SkyPlanets.gpu(...) as fragment buffer 8 (mirrors SkyPlanetGPU), in its own
 // frame, and calls skyPlanets() where its sky shows. Their names are drawn afterward, over the
@@ -80,6 +78,4 @@ static float3 skyPlanets(float3 col, float3 rd, float pixAng, constant SkyPlanet
         col = mix(col, dcol, cover * disk);
     }
     return col;
-}
-"""
 }

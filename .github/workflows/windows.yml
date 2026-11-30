@@ -9,13 +9,13 @@ on:
     branches: [main]
     paths:
       - 'windows/**'
-      - 'Sources/DeepField/Rendering/Shaders/**'
+      - 'shaders/**'
       - 'VERSION'
       - '.github/workflows/windows.yml'
   pull_request:
     paths:
       - 'windows/**'
-      - 'Sources/DeepField/Rendering/Shaders/**'
+      - 'shaders/**'
       - 'VERSION'
       - '.github/workflows/windows.yml'
   workflow_dispatch:

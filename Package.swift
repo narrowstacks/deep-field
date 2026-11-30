@@ -8,9 +8,16 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
     ],
     targets: [
+        // the Metal shaders, shared with the Windows port (which translates them to WGSL)
+        .target(
+            name: "DeepFieldShaders",
+            path: "shaders",
+            exclude: ["README.md"],
+            resources: [.embedInCode("metal")]
+        ),
         .executableTarget(
             name: "DeepField",
-            dependencies: [.product(name: "Sparkle", package: "Sparkle")],
+            dependencies: ["DeepFieldShaders", .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/DeepField",
             linkerSettings: [
                 // the app bundle carries Sparkle.framework in Contents/Frameworks

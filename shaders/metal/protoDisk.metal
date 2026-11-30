@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let protoDisk = """
 // ---------- per-frame: protoplanetary disk ----------
 // A young star in its disk of gas and dust. Two kinds of dust: small grains float high, spread
 // through a flaring layer whose surface catches the starlight at a grazing angle (scattered
@@ -385,6 +383,4 @@ fragment float4 protoDiskFragment(FRAME_INPUTS)
     float sb = S.e.w;
     col += colStar * sb * (exp(-sq(dStar / core)) * 6.0 + exp(-dStar / (0.03 * R)) * 0.5 + exp(-dStar / (0.12 * R)) * 0.08) * visStar;
     return finalize(col, p, F);
-}
-"""
 }

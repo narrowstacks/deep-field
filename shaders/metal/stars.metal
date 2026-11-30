@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let stars = """
 // ---------- per-frame: star systems ----------
 
 static float3 shadeStar(Star st, float3 N, float3 rd, float time) {
@@ -561,6 +559,4 @@ fragment float4 stellarFragment(FRAME_INPUTS)
         }
     }
     return finalize(col, p, F);
-}
-"""
 }

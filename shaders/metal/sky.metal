@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let sky = """
 // ---------- bake: sky scalars (all scenes) ----------
 
 // Sky as scalars: (star brightness, star tint, nebula A, nebula B) and a star id.
@@ -265,5 +263,3 @@ static float3 skyColor(float4 sky, uint idq, float3 dir, bool far, constant Fram
 
 // The sky color at pixel p, seen along dir (inside a fragment shader with FRAME_INPUTS).
 #define SKY(p, dir, far) skyColor(skyTex.read(p), idTex.read(p).r, dir, far, F, E, Pal)
-"""
-}

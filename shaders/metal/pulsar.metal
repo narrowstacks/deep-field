@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let pulsar = """
 // ---------- per-frame: pulsar ----------
 // S.a = magnetic axis, beam half-width (rad); S.b = spin axis, flash;
 // S.c = beam color x intensity, beams on (bit 0: the pole on the spin axis' north side, bit 1: the other);
@@ -235,6 +233,4 @@ fragment float4 pulsarFragment(FRAME_INPUTS)
         col += (beamCol * (exp(-dmin / 1.1) * 1.8 + exp(-dmin / 2.5) * 0.15) + mix(beamCol, float3(1.0), 0.5) * spikes * 1.2) * fl * starVis;
     }
     return finalize(col, p, F);
-}
-"""
 }

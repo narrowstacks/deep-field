@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let aurora = """
 // ---------- per-frame: aurora from orbit ----------
 // The night side of Earth from a few hundred kilometres up: the curved limb with its thin band of
 // airglow, city lights and clouds sliding by below, storms flashing, and aurora curtains rising
@@ -347,6 +345,4 @@ fragment float4 auroraFragment(FRAME_INPUTS,
         col = x / max(F.exposure, 1e-3);
     }
     return finalize(col, p, F);
-}
-"""
 }

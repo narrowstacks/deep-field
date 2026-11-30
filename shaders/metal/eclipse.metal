@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let eclipse = """
 // ---------- per-frame: eclipse ----------
 // A total solar eclipse seen from the surface of a small moon. Without air the sky stays black and
 // the corona shows whenever the sun's glare allows; with air the sky scatters the remaining
@@ -788,6 +786,4 @@ fragment float4 eclipseFragment(FRAME_INPUTS)
         col += sunCol * sunT * (gl * glareAmp + dg2);
     }
     return finalize(col, p, F);
-}
-"""
 }

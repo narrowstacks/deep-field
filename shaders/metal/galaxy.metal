@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let galaxy = """
 // ---------- per-frame: galaxy ----------
 
 // Mirrors GalaxyModel in Galaxy.swift: flat rotation curve with a dark matter halo,
@@ -270,6 +268,4 @@ fragment float4 galaxyFragment(FRAME_INPUTS)
     if (diskHit && tSat1 > t) behind += satBack; else inFront += satBack;
     col = behind * dusty + emission * (1.0 - 0.8 * dustOpacity) + inFront;
     return finalize(col, p, F);
-}
-"""
 }

@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let liveEarth = """
 // ---------- per-frame: live Earth ----------
 // The whole Earth as it is right now, seen from far above a chosen place that stays in the
 // middle of the disk: real sunlight and seasons, city lights on the night side, the Moon where it
@@ -357,6 +355,4 @@ fragment float4 liveEarthFragment(FRAME_INPUTS,
         col += aur * S.g.y * 18.0;
     }
     return finalize(col, p, F);
-}
-"""
 }

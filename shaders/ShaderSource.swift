@@ -1,6 +1,8 @@
-// Metal source compiled at runtime (`MTLDevice.makeLibrary(source:)`), so the build needs no
-// Metal toolchain. Each Shader*.swift file holds one area as a string; `full` joins them in
-// dependency order (Metal needs declarations before use).
+// The Metal shaders, one area per file in metal/, compiled at runtime by the Mac app
+// (`MTLDevice.makeLibrary(source:)`), so the build needs no Metal toolchain. SwiftPM embeds the
+// files in the code (`embedInCode` in Package.swift); `full` joins them in dependency order (Metal
+// needs declarations before use). The Windows port translates the same files to WGSL
+// (windows/msl2wgsl reads this list for the order), so a new file goes in both places.
 //
 // Two stages:
 //  1. Bake kernels (once per resize or bake-affecting setting) trace one light ray per pixel.
@@ -42,8 +44,37 @@
 // Fragment buffer 8 (beyond FRAME_INPUTS): the real planets (SkyPlanetGPU), for scenes that draw
 // the real sky; Live Earth binds it.
 
-enum ShaderSource {
-    static var full: String {
-        [blueNoise, common, bake, sky, planets, lensed, stars, galaxy, pulsar, comet, nebula, planetary, ringed, aurora, skyPlanets, liveEarth, labels, gasGiant, protoDisk, neutronMerger, blackHoleMerger, dyson, roguePlanet, eclipse, quasar].joined(separator: "\n\n")
+public enum ShaderSource {
+    public static var full: String {
+        [
+            PackageResources.blueNoise_metal,
+            PackageResources.common_metal,
+            PackageResources.bake_metal,
+            PackageResources.sky_metal,
+            PackageResources.planets_metal,
+            PackageResources.lensed_metal,
+            PackageResources.stars_metal,
+            PackageResources.galaxy_metal,
+            PackageResources.pulsar_metal,
+            PackageResources.comet_metal,
+            PackageResources.nebula_metal,
+            PackageResources.planetary_metal,
+            PackageResources.ringed_metal,
+            PackageResources.aurora_metal,
+            PackageResources.skyPlanets_metal,
+            PackageResources.liveEarth_metal,
+            PackageResources.labels_metal,
+            PackageResources.gasGiant_metal,
+            PackageResources.protoDisk_metal,
+            PackageResources.neutronMerger_metal,
+            PackageResources.blackHoleMerger_metal,
+            PackageResources.dyson_metal,
+            PackageResources.roguePlanet_metal,
+            PackageResources.eclipse_metal,
+            PackageResources.quasar_metal,
+        ]
+        // each file ends with a newline, which the join's blank line already gives
+        .map { String(decoding: $0, as: UTF8.self).dropLast() }
+        .joined(separator: "\n\n")
     }
 }

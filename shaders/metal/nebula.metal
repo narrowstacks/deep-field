@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let nebula = """
 // ---------- nebula (hidden scene): volume bake and per-frame ----------
 
 static float fbmN(float3 p, int octaves) {
@@ -209,6 +207,4 @@ fragment float4 nebulaFragment(FRAME_INPUTS)
         col += float3(0.85, 0.92, 1.0) * exp(-dmin / 0.18) * 2.5;
     }
     return finalize(col, p, F);
-}
-"""
 }

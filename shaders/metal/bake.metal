@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let bake = """
 // ---------- bake: shared ----------
 
 static float3 cameraRay(constant BakeParams& P, uint2 gid, thread float3& camPos) {
@@ -346,6 +344,4 @@ kernel void bakeFlat(BAKE_OUTPUTS)
     float3 camPos;
     float3 d = cameraRay(P, gid, camPos);
     dirTex.write(float4(octEncode(d), 0.0, 0.0), gid);
-}
-"""
 }

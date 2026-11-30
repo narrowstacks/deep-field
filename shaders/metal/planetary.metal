@@ -1,5 +1,3 @@
-extension ShaderSource {
-    static let planetary = """
 // ---------- per-frame: planetary nebula ----------
 // A dying star's shed envelope, lit by the hot white dwarf left behind. Every layer is optically
 // thin glowing gas, so each is drawn as its column along the ray: the length of the chord through
@@ -254,6 +252,4 @@ fragment float4 planetaryFragment(FRAME_INPUTS)
     float core = max(pixW * 0.9, R * 0.006);
     col += S.f.rgb * S.f.w * (exp(-(dmin * dmin) / (core * core)) * 5.0 + exp(-dmin / (R * 0.05)) * 0.35 + exp(-dmin / (R * 0.25)) * 0.05);
     return finalize(col, p, F);
-}
-"""
 }

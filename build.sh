@@ -37,7 +37,8 @@ ditto Resources/Earth "$APP/Contents/Resources/Earth"
 
 # App Intents metadata: without it macOS doesn't list the Focus filter or the Shortcuts actions.
 # Xcode runs this step itself; SwiftPM doesn't, so it's run here on the compiler's const values.
-CONSTVALS=$(find .build -name 'DeepField*.swiftconstvalues' -newer Package.swift -path '*Release*' | head -1)
+# the app target's (DeepField-primary...), not the shaders target's (DeepFieldShaders-...)
+CONSTVALS=$(find .build -name 'DeepField-*.swiftconstvalues' -newer Package.swift -path '*Release*' | head -1)
 if [[ -n "$CONSTVALS" ]] && xcrun --find appintentsmetadataprocessor >/dev/null 2>&1; then
   LISTS=$(mktemp -d)
   find "$PWD/Sources/DeepField" -name '*.swift' > "$LISTS/sources"

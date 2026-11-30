@@ -1,6 +1,6 @@
-//! Deep Field's shaders are written once, in Metal, in `Sources/DeepField/Rendering/Shaders`
-//! (Swift strings the Mac app compiles at startup). This crate turns that source into the WGSL
-//! the Windows port runs: it reads the strings, runs the preprocessor, parses and type-checks the
+//! Deep Field's shaders are written once, in Metal, in the repo's `shaders/metal` (which the Mac
+//! app embeds and compiles at startup). This crate turns that source into the WGSL the Windows
+//! port runs: it reads the files, runs the preprocessor, parses and type-checks the
 //! Metal subset the shaders use, and writes each WGSL module with the functions its entry points
 //! reach. Each module is then joined with its hand-written bindings (`windows/shaders`), which
 //! say where every resource lives on Windows.
@@ -81,34 +81,32 @@ pub const MODULES: &[ModuleSpec] = &[
     ModuleSpec { name: "present", entries: &["fullscreenVertex"], externals: &[], renames: &[], kernels: &[] },
 ];
 
-/// Reads the Metal source from the Swift files in `dir`, in the order `ShaderSource.full` joins
-/// them, as (file name, source, first line).
+/// Reads the Metal source from `dir` (the repo's `shaders` folder): the files in `metal/`, in the
+/// order `ShaderSource.full` joins them, as (file name, source, first line).
 pub fn read_sources(dir: &Path) -> Result<Vec<(String, String, usize)>, String> {
-    let mut by_prop: HashMap<String, (String, String, usize)> = HashMap::new();
+    let list = dir.join("ShaderSource.swift");
+    let text = std::fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
+    // `PackageResources.common_metal`, ... in the order the Mac joins them
     let mut order = Vec::new();
-    let mut entries: Vec<_> = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.filter_map(|e| e.ok()).collect();
-    entries.sort_by_key(|e| e.file_name());
-    for e in entries {
-        let name = e.file_name().to_string_lossy().to_string();
-        if !name.ends_with(".swift") {
-            continue;
-        }
-        let text = std::fs::read_to_string(e.path()).map_err(|err| format!("{name}: {err}"))?;
-        if name == "ShaderSource.swift" {
-            // `[blueNoise, common, bake, ...].joined(...)`
-            let start = text.find("static var full").ok_or("ShaderSource.swift: no `full`")?;
-            let open = text[start..].find('[').ok_or("ShaderSource.swift: no list")? + start;
-            let close = text[open..].find(']').ok_or("ShaderSource.swift: no list")? + open;
-            order = text[open + 1..close].split(',').map(|s| s.trim().to_string()).collect();
-            continue;
-        }
-        for (prop, src, line) in lex::swift_strings(&text) {
-            by_prop.insert(prop, (name.clone(), src, line));
-        }
+    let start = text.find("static var full").ok_or("ShaderSource.swift: no `full`")?;
+    let mut rest = &text[start..];
+    while let Some(at) = rest.find("PackageResources.") {
+        rest = &rest[at + "PackageResources.".len()..];
+        let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        let name = name.strip_suffix("_metal").ok_or(format!("ShaderSource.swift: {name} isn't a .metal file"))?;
+        order.push(name.to_string());
+    }
+    if order.is_empty() {
+        return Err("ShaderSource.swift lists no shader files".into());
     }
     order
         .iter()
-        .map(|p| by_prop.remove(p).ok_or(format!("ShaderSource.full lists {p}, which no Shader*.swift file defines")))
+        .map(|n| {
+            let file = format!("{n}.metal");
+            let path = dir.join("metal").join(&file);
+            let src = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok((file, src, 1))
+        })
         .collect()
 }
 
