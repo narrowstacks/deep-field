@@ -13,6 +13,7 @@ use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::Sizable;
+use gpui_kit::accesskit::Toggled;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -158,8 +159,18 @@ impl Group {
     }
 }
 
-/// A group title: small monospaced caps in the secondary color.
-pub fn group_header(title: &str) -> Div {
+/// A group title: small monospaced caps in the secondary color, a heading to a screen reader
+/// (which gets the title as written, not the spaced caps drawn).
+pub fn group_header(title: &str) -> Stateful<Div> {
+    caps_header(title)
+        .id(SharedString::from(format!("heading-{title}")))
+        .role(Role::Heading)
+        .aria_level(2)
+        .aria_label(title.to_string())
+}
+
+/// The group title's look alone, for a header that's a button of its own.
+pub fn caps_header(title: &str) -> Div {
     div()
         .font_family(theme::MONO)
         .text_size(px(10.5))
@@ -173,11 +184,25 @@ fn spaced_caps(title: &str) -> String {
     title.to_uppercase().chars().map(|c| c.to_string()).collect::<Vec<_>>().join("\u{200a}")
 }
 
-pub fn footer_text(text: impl Into<SharedString>) -> Div {
-    div().px(px(10.0)).text_size(px(12.0)).text_color(theme::secondary()).child(text.into())
+/// Text a screen reader can read. GPUI leaves text without an id out of the accessibility tree,
+/// so a note or a status made of a plain string is silent; the text itself serves as the id.
+pub fn readable(text: impl Into<SharedString>) -> Text {
+    let text: SharedString = text.into();
+    Text::new(ElementId::Name(text.clone()), text)
 }
 
-/// A title on the left, a control on the right.
+/// A heading as a screen reader sees it, its look left to the caller.
+pub fn heading(id: &'static str, text: impl Into<SharedString>, level: usize) -> Stateful<Div> {
+    let text: SharedString = text.into();
+    div().id(id).role(Role::Heading).aria_level(level).aria_label(text.clone()).child(text)
+}
+
+pub fn footer_text(text: impl Into<SharedString>) -> Div {
+    div().px(px(10.0)).text_size(px(12.0)).text_color(theme::secondary()).child(readable(text))
+}
+
+/// A title on the left, a control on the right. The title stays out of the accessibility tree,
+/// as on the Mac: each control is named after it, so a screen reader doesn't say it twice.
 pub fn row(title: impl Into<SharedString>, help: Option<&'static str>, control: impl IntoElement) -> AnyElement {
     let title: SharedString = title.into();
     let id = SharedString::from(format!("row-{title}"));
@@ -205,11 +230,28 @@ fn label(id: SharedString, title: SharedString, help: Option<&'static str>) -> A
     }
 }
 
-/// A segmented picker; `on_select` gets the index picked.
-pub fn segmented(id: &'static str, items: Vec<(SharedString, bool)>, small: bool,
+/// A segmented picker; `on_select` gets the index picked. To a screen reader it's a group of
+/// radio buttons named `label`, which is what the Mac's segmented Picker reads as.
+pub fn segmented(id: &'static str, label: impl Into<SharedString>, items: Vec<(SharedString, bool)>, small: bool,
                  on_select: impl Fn(&usize, &mut Window, &mut App) + 'static) -> AnyElement {
+    segments(id, label.into(), items, small, false, on_select)
+}
+
+/// `segmented` read as a row of tabs, for the section picker, which switches what the inspector
+/// shows rather than setting a value.
+pub fn segmented_tabs(id: &'static str, label: impl Into<SharedString>, items: Vec<(SharedString, bool)>,
+                      on_select: impl Fn(&usize, &mut Window, &mut App) + 'static) -> AnyElement {
+    segments(id, label.into(), items, false, true, on_select)
+}
+
+fn segments(id: &'static str, label: SharedString, items: Vec<(SharedString, bool)>, small: bool, tabs: bool,
+            on_select: impl Fn(&usize, &mut Window, &mut App) + 'static) -> AnyElement {
     let on_select = Rc::new(on_select);
+    let count = items.len();
     div()
+        .id(id)
+        .role(if tabs { Role::TabList } else { Role::RadioGroup })
+        .aria_label(label)
         .w_full()
         .flex()
         .p(px(2.0))
@@ -220,8 +262,20 @@ pub fn segmented(id: &'static str, items: Vec<(SharedString, bool)>, small: bool
         .border_color(theme::white(0.06))
         .children(items.into_iter().enumerate().map(move |(i, (title, selected))| {
             let on_select = on_select.clone();
-            div()
+            let item = div()
                 .id(SharedString::from(format!("{id}-{i}")))
+                .aria_label(title.clone())
+                .aria_position_in_set(i + 1)
+                .aria_size_of_set(count);
+            // a tab says it's selected (and its Ctrl+1 to Ctrl+6 key, since only the section picker
+            // is tabs); a radio button says it's checked, which Windows reads as the selected item
+            // of its group
+            let item = if tabs {
+                item.role(Role::Tab).aria_selected(selected).aria_keyshortcuts(format!("Control+{}", i + 1))
+            } else {
+                item.role(Role::RadioButton).aria_toggled(if selected { Toggled::True } else { Toggled::False })
+            };
+            item
                 .flex_1()
                 .min_w(px(0.0))
                 .h(px(if small { 20.0 } else { 24.0 }))
@@ -237,6 +291,13 @@ pub fn segmented(id: &'static str, items: Vec<(SharedString, bool)>, small: bool
                 .on_click(move |_, window, cx| on_select(&i, window, cx))
         }))
         .into_any_element()
+}
+
+/// A popup button's accessible name: the row's title, then the choice it shows, the order
+/// VoiceOver reads the Mac's pop-up buttons in. GPUI's button holds no value of its own, so the
+/// choice goes in the name; Voice Access still finds it by either word.
+pub fn menu_name(title: &str, current: &str) -> String {
+    format!("{title}, {current}")
 }
 
 pub fn to_hsla(c: Rgb) -> Hsla {
@@ -306,7 +367,7 @@ impl Settings {
             .flex()
             .items_center()
             .gap(px(10.0))
-            .child(div().w(px(150.0)).child(Slider::new(&state)))
+            .child(div().w(px(150.0)).child(Slider::new(&state).accessibility_label(s.title)))
             .child(
                 div()
                     .w(px(56.0))
@@ -321,7 +382,9 @@ impl Settings {
 
     pub fn toggle_row(&mut self, key: &'static str, title: impl Into<SharedString>, value: bool,
                       set: fn(&mut WallpaperConfig, bool), help: Option<&'static str>, cx: &mut Context<Self>) -> AnyElement {
+        let title: SharedString = title.into();
         let switch = Switch::new(SharedString::from(format!("switch-{key}")))
+            .accessibility_label(title.clone())
             .checked(value)
             .color(theme::accent())
             .on_click(cx.listener(move |this: &mut Settings, on: &bool, _, cx| {
@@ -336,17 +399,19 @@ impl Settings {
                                                       value: T, options: &'static [T], name: fn(T) -> &'static str,
                                                       set: fn(&mut WallpaperConfig, T), help: Option<&'static str>,
                                                       cx: &mut Context<Self>) -> AnyElement {
+        let title: SharedString = title.into();
         let names: Vec<(String, bool)> = options.iter().map(|o| (name(*o).to_string(), *o == value)).collect();
-        let picker = self.menu_button(key, name(value).to_string(), names, move |c, i| set(c, options[i]), cx);
+        let picker = self.menu_button(key, &title, name(value).to_string(), names, move |c, i| set(c, options[i]), cx);
         row(title, help, picker)
     }
 
     /// A popup menu whose current entry is worked out by the caller (presets with a Custom entry).
-    pub fn menu_button(&mut self, key: &'static str, current: String, options: Vec<(String, bool)>,
+    pub fn menu_button(&mut self, key: &'static str, title: &str, current: String, options: Vec<(String, bool)>,
                        pick: impl Fn(&mut WallpaperConfig, usize) + 'static, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity().downgrade();
         let pick = Rc::new(pick);
         Button::new(SharedString::from(format!("menu-{key}")))
+            .accessibility_label(menu_name(title, &current))
             .label(current)
             .ghost()
             .small()
@@ -370,7 +435,7 @@ impl Settings {
                          set: fn(&mut WallpaperConfig, Frequency), help: Option<&'static str>,
                          cx: &mut Context<Self>) -> AnyElement {
         let items = Frequency::ALL.iter().map(|f| (SharedString::from(frequency_title(*f)), *f == value)).collect();
-        let seg = segmented(key, items, false, cx.listener(move |this: &mut Settings, i: &usize, _, cx| {
+        let seg = segmented(key, title, items, false, cx.listener(move |this: &mut Settings, i: &usize, _, cx| {
             let f = Frequency::ALL[*i];
             this.edit(cx, |c| set(c, f));
         }));
@@ -388,7 +453,7 @@ impl Settings {
     pub fn segmented_row(&mut self, key: &'static str, title: &'static str, items: Vec<(String, bool)>,
                          pick: impl Fn(&mut WallpaperConfig, usize) + 'static, cx: &mut Context<Self>) -> AnyElement {
         let items = items.into_iter().map(|(t, s)| (SharedString::from(t), s)).collect();
-        let seg = segmented(key, items, false, cx.listener(move |this: &mut Settings, i: &usize, _, cx| {
+        let seg = segmented(key, title, items, false, cx.listener(move |this: &mut Settings, i: &usize, _, cx| {
             let i = *i;
             this.edit(cx, |c| pick(c, i));
         }));
@@ -397,33 +462,52 @@ impl Settings {
 
     pub fn stepper_row(&mut self, key: &'static str, label_text: String, value: i64, lo: i64, hi: i64,
                        set: fn(&mut WallpaperConfig, i64), help: Option<&'static str>, cx: &mut Context<Self>) -> AnyElement {
-        let button = |id: String, text: &'static str, enabled: bool, delta: i64, cx: &mut Context<Self>| {
-            div()
-                .id(SharedString::from(id))
+        // "Gaps: 3" is the row's label; the number is the stepper's value
+        let noun = label_text.split(':').next().unwrap_or(&label_text).trim().to_string();
+        // GPUI-base's plain button, which tells a screen reader when it's disabled; it stays out
+        // of Tab order as before, screen readers and Voice Access reaching it by its name
+        let button = |id: String, text: &'static str, name: String, enabled: bool, delta: i64, cx: &mut Context<Self>| {
+            gpui_kit::base::Button::new(SharedString::from(id))
+                .accessibility_label(name)
+                .focusable(false)
+                .disabled(!enabled)
                 .w(px(28.0))
                 .h(px(22.0))
-                .flex()
-                .items_center()
-                .justify_center()
                 .text_size(px(14.0))
                 .rounded(px(5.0))
                 .text_color(if enabled { theme::text() } else { theme::white(0.25) })
                 .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(theme::white(0.08))))
                 .child(text)
                 .on_click(cx.listener(move |this: &mut Settings, _: &ClickEvent, _, cx| {
-                    if enabled {
-                        this.edit(cx, |c| set(c, (value + delta).clamp(lo, hi)));
-                    }
+                    this.edit(cx, |c| set(c, (value + delta).clamp(lo, hi)));
                 }))
         };
+        // a spin button, as the Mac's Stepper reads: assistive technology steps it with its
+        // Increment and Decrement actions as well as through the two buttons
+        let view = cx.entity().downgrade();
+        let step = move |delta: i64| {
+            let view = view.clone();
+            move |_: Option<&gpui_kit::accesskit::ActionData>, _: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |this, cx| this.edit(cx, |c| set(c, (value + delta).clamp(lo, hi))));
+            }
+        };
         let control = div()
+            .id(SharedString::from(format!("{key}-stepper")))
+            .role(Role::SpinButton)
+            .aria_label(noun.clone())
+            .aria_numeric_value(value as f64)
+            .aria_min_numeric_value(lo as f64)
+            .aria_max_numeric_value(hi as f64)
+            .aria_numeric_value_step(1.0)
+            .on_a11y_action(AccessibleAction::Increment, step(1))
+            .on_a11y_action(AccessibleAction::Decrement, step(-1))
             .flex()
             .items_center()
             .rounded(px(5.0))
             .bg(theme::control_bg())
-            .child(button(format!("{key}-minus"), "\u{2212}", value > lo, -1, cx))
+            .child(button(format!("{key}-minus"), "\u{2212}", format!("Decrease {noun}"), value > lo, -1, cx))
             .child(div().w(px(1.0)).h(px(14.0)).bg(theme::white(0.12)))
-            .child(button(format!("{key}-plus"), "+", value < hi, 1, cx));
+            .child(button(format!("{key}-plus"), "+", format!("Increase {noun}"), value < hi, 1, cx));
         row(label_text, help, control)
     }
 
@@ -450,11 +534,17 @@ impl Settings {
                 e
             }
         };
-        row(title, None, ColorPicker::new(&state).small())
+        // GPUI's color picker holds no value for a screen reader, so its name carries the color
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let hex = format!("#{:02X}{:02X}{:02X}", byte(value.r), byte(value.g), byte(value.b));
+        row(title, None, ColorPicker::new(&state).small().accessibility_label(format!("{title}, {hex}")))
     }
 
-    /// Color presets as swatch buttons, three to a row.
+    /// Color presets as swatch buttons, three to a row. To a screen reader they're radio buttons
+    /// named "<name> colors" (ColorsTab.swift's label, the shown name first for Voice Access),
+    /// the one the colors match checked.
     pub fn swatch_grid(&mut self, key: &'static str, items: Vec<Swatch>, cx: &mut Context<Self>) -> AnyElement {
+        let count = items.len();
         let cells: Vec<AnyElement> = items
             .into_iter()
             .enumerate()
@@ -462,6 +552,11 @@ impl Settings {
                 let apply = item.apply.clone();
                 div()
                     .id(SharedString::from(format!("{key}-swatch-{i}")))
+                    .role(Role::RadioButton)
+                    .aria_label(format!("{} colors", item.name))
+                    .aria_toggled(if item.selected { Toggled::True } else { Toggled::False })
+                    .aria_position_in_set(i + 1)
+                    .aria_size_of_set(count)
                     .flex_1()
                     .min_w(px(0.0))
                     .flex()
@@ -493,7 +588,16 @@ impl Settings {
             }
             rows.push(div().flex().gap(px(6.0)).children(row));
         }
-        div().py(px(8.0)).flex().flex_col().gap(px(6.0)).children(rows).into_any_element()
+        div()
+            .id(SharedString::from(format!("{key}-swatches")))
+            .role(Role::RadioGroup)
+            .aria_label("Color presets")
+            .py(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .children(rows)
+            .into_any_element()
     }
 
     /// A row of small buttons after a title (framing presets, shuffles, seeds).
@@ -528,10 +632,11 @@ impl Settings {
     }
 
     /// A small Show Me button.
-    pub fn demo_button(&mut self, id: SharedString, title: &'static str, kind: deepfield::events::Kind,
+    pub fn demo_button(&mut self, id: SharedString, title: &'static str, name: String, kind: deepfield::events::Kind,
                        started: String, cx: &mut Context<Self>) -> Button {
         Button::new(id)
             .label(title)
+            .accessibility_label(name)
             .xsmall()
             .on_click(cx.listener(move |this: &mut Settings, _: &ClickEvent, _, cx| {
                 this.show_me(kind, started.clone());
@@ -548,7 +653,10 @@ impl Settings {
             let first: String = chars.next().into_iter().collect();
             let started = format!("{first}{} started", chars.as_str().to_lowercase());
             let id = SharedString::from(format!("demo-{}", kind.id));
-            grid = grid.child(self.demo_button(id, title, *kind, started, cx).w_full());
+            // the Mac reads "Show Me, Comet Impact"; the shown title leads here, as Voice Access
+            // goes by the words on the button
+            let name = format!("{title}, Show Me");
+            grid = grid.child(self.demo_button(id, title, name, *kind, started, cx).w_full());
         }
         div()
             .py(px(8.0))
@@ -565,11 +673,13 @@ impl Settings {
                               set: fn(&mut WallpaperConfig, Frequency), kind: deepfield::events::Kind, name: &'static str,
                               cx: &mut Context<Self>) -> AnyElement {
         let items = Frequency::ALL.iter().map(|f| (SharedString::from(frequency_title(*f)), *f == value)).collect();
-        let seg = segmented(key, items, false, cx.listener(move |this: &mut Settings, i: &usize, _, cx| {
+        let seg = segmented(key, title, items, false, cx.listener(move |this: &mut Settings, i: &usize, _, cx| {
             let f = Frequency::ALL[*i];
             this.edit(cx, |c| set(c, f));
         }));
-        let button = self.demo_button(SharedString::from(format!("demo-{key}")), "Show Me", kind, format!("{name} started"), cx);
+        // "Show Me, Supernovae", as on the Mac, so each row's Show Me button can be told apart
+        let button = self.demo_button(SharedString::from(format!("demo-{key}")), "Show Me", format!("Show Me, {title}"),
+                                      kind, format!("{name} started"), cx);
         div()
             .py(px(8.0))
             .flex()

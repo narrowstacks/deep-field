@@ -108,10 +108,12 @@ pub fn scene_tab(s: &mut Settings, w: &mut Window, cx: &mut Context<Settings>) -
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_size(px(16.0)).font_weight(FontWeight::SEMIBOLD).child(scene.title()))
+                .child(heading("scene-title", scene.title(), 1).text_size(px(16.0)).font_weight(FontWeight::SEMIBOLD))
                 .child(
                     Button::new("reset-scene")
                         .label("Reset")
+                        // which scene it resets, as SceneTab.swift says it, the shown word first
+                        .accessibility_label(format!("Reset {}", scene.title()))
                         .xsmall()
                         .disabled(!customized)
                         .tooltip(reset_help)
@@ -120,7 +122,7 @@ pub fn scene_tab(s: &mut Settings, w: &mut Window, cx: &mut Context<Settings>) -
                         })),
                 ),
         )
-        .child(div().text_size(px(12.5)).text_color(theme::secondary()).child(blurb(scene)));
+        .child(div().text_size(px(12.5)).text_color(theme::secondary()).child(readable(blurb(scene))));
     let mut first = Group::new(Some(header.into_any_element())).rows(scene_rows(s, &c, w, cx));
     if let Some(note) = scene_note(&c) {
         first = first.footer(note);
@@ -159,11 +161,28 @@ pub fn scene_tab(s: &mut Settings, w: &mut Window, cx: &mut Context<Settings>) -
     groups
 }
 
-/// A group header that folds its group away.
+/// A group header that folds its group away: a button named for the group that says whether
+/// it's expanded (Theme.swift's collapsible header).
 fn collapsible(title: &'static str, collapsed: bool, flag: fn(&mut Settings) -> &mut bool,
                cx: &mut Context<Settings>) -> AnyElement {
+    // Windows opens and closes an expandable button with Expand and Collapse, not a click
+    let view = cx.entity().downgrade();
+    let set = move |fold: bool| {
+        let view = view.clone();
+        move |_: Option<&gpui_kit::accesskit::ActionData>, _: &mut Window, cx: &mut App| {
+            let _ = view.update(cx, |this, cx| {
+                *flag(this) = fold;
+                cx.notify();
+            });
+        }
+    };
     div()
         .id(SharedString::from(format!("fold-{title}")))
+        .role(Role::Button)
+        .aria_label(title)
+        .aria_expanded(!collapsed)
+        .on_a11y_action(AccessibleAction::Expand, set(false))
+        .on_a11y_action(AccessibleAction::Collapse, set(true))
         .flex()
         .items_center()
         .gap(px(4.0))
@@ -175,7 +194,7 @@ fn collapsible(title: &'static str, collapsed: bool, flag: fn(&mut Settings) -> 
                 .text_color(theme::secondary())
                 .child(if collapsed { "\u{25b6}" } else { "\u{25bc}" }),
         )
-        .child(group_header(title))
+        .child(caps_header(title))
         .on_click(cx.listener(move |this: &mut Settings, _: &ClickEvent, _, cx| {
             let f = flag(this);
             *f = !*f;
@@ -339,7 +358,7 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             let current = DETECTIONS.iter().find(|d| d.matches(c)).map(|d| d.name).unwrap_or("Custom");
             let mut options: Vec<(String, bool)> = DETECTIONS.iter().map(|d| (d.name.to_string(), d.name == current)).collect();
             options.push(("Custom".into(), current == "Custom"));
-            let detection = s.menu_button("bbhDetection", current.into(), options, |c, i| {
+            let detection = s.menu_button("bbhDetection", "Detection", current.into(), options, |c, i| {
                 if let Some(d) = DETECTIONS.get(i) {
                     d.apply(c);
                 }
@@ -568,7 +587,7 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
                 let current = AIR_PRESETS.iter().find(|p| p.matches(c)).map(|p| p.name).unwrap_or("Custom");
                 let mut options: Vec<(String, bool)> = AIR_PRESETS.iter().map(|p| (p.name.to_string(), p.name == current)).collect();
                 options.push(("Custom".into(), current == "Custom"));
-                let menu = s.menu_button("eclipseAir", current.into(), options, |c, i| {
+                let menu = s.menu_button("eclipseAir", "Composition", current.into(), options, |c, i| {
                     if let Some(p) = AIR_PRESETS.get(i) {
                         p.apply(c);
                     }
@@ -842,7 +861,7 @@ pub fn sky_tab(s: &mut Settings, w: &mut Window, cx: &mut Context<Settings>) -> 
             "{} draws the real sky, so the shared sky settings and events don't apply to it. Its own Stars and Milky Way are under Scene.",
             c.scene.title()
         );
-        let text = div().text_size(px(12.5)).text_color(theme::secondary()).child(note);
+        let text = div().text_size(px(12.5)).text_color(theme::secondary()).child(readable(note));
         return vec![Group::new(None).row(text.into_any_element()).into_element()];
     }
     let mut seed_buttons: Vec<(&'static str, Rc<dyn Fn(&mut Settings, &mut Context<Settings>)>)> = vec![(
@@ -924,6 +943,7 @@ pub fn image_tab(s: &mut Settings, w: &mut Window, cx: &mut Context<Settings>) -
         .child(
             Button::new("reset-image")
                 .label("Reset")
+                .accessibility_label("Reset tone and glow")
                 .xsmall()
                 .tooltip("Puts tone and glow back to their defaults")
                 .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, _, cx| this.edit(cx, |c| c.reset_image()))),
@@ -989,7 +1009,7 @@ pub fn system_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings>)
     let picked = rates.clone();
     // the row has room for the usual rates' segments and no more
     let fps = if rates.len() > STANDARD_FPS.len() {
-        let menu = s.menu_button("fps", format!("{} fps", c.fps), items, move |c, i| c.fps = picked[i], cx);
+        let menu = s.menu_button("fps", "Frame rate", format!("{} fps", c.fps), items, move |c, i| c.fps = picked[i], cx);
         row("Frame rate", None, menu)
     } else {
         s.segmented_row("fps", "Frame rate", items, move |c, i| c.fps = picked[i], cx)
@@ -1002,6 +1022,7 @@ pub fn system_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings>)
 
     let login = s.login_item;
     let login_switch = gpui_kit::component::switch::Switch::new("login-item")
+        .accessibility_label("Start Deep Field when you sign in")
         .checked(login)
         .color(theme::accent())
         .on_click(cx.listener(|this: &mut Settings, on: &bool, _, cx| {
@@ -1056,7 +1077,7 @@ fn lock_screen_group(s: &mut Settings, c: &WallpaperConfig, cx: &mut Context<Set
     let lock = s.lock_state.clone();
     let mut rows = vec![s.toggle_row("lock-screen", "Use a still of this scene for the lock screen", c.lock_screen_still,
                                      |c, on| c.lock_screen_still = on, None, cx)];
-    let status_text = |text: String| div().flex_1().text_size(px(12.0)).text_color(theme::secondary()).child(text);
+    let status_text = |text: String| div().flex_1().text_size(px(12.0)).text_color(theme::secondary()).child(readable(text));
     if c.lock_screen_still {
         let styles = vec![("Dithered".to_string(), !c.lock_screen_smooth), ("Smooth".to_string(), c.lock_screen_smooth)];
         rows.push(s.segmented_row("lock-style", "Style", styles, |c, i| c.lock_screen_smooth = i == 1, cx));

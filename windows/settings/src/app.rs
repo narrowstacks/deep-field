@@ -13,6 +13,7 @@ use gpui_kit::component::slider::SliderState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::controls::readable;
 use crate::render::{self, Frame, Job, Output};
 use crate::system;
 use crate::theme;
@@ -516,6 +517,9 @@ impl Settings {
         let bx = self.preview_box(window);
         let fitted = self.preview_fitted(window);
         let preview = div()
+            .id("preview")
+            .role(Role::Image)
+            .aria_label(format!("Live preview of {}", self.store.config.scene.title()))
             .w(px(fitted.0))
             .h(px(fitted.1))
             .bg(gpui_kit::black())
@@ -527,15 +531,16 @@ impl Settings {
             .justify_center()
             .when_some(self.preview.clone(), |d, image| d.child(img(image).w(px(fitted.0 - 2.0)).h(px(fitted.1 - 2.0))))
             .when_some(self.preview_error.clone(), |d, e| {
-                d.child(div().p_4().text_color(theme::secondary()).child(format!("The preview couldn't start: {e}")))
+                d.child(div().p_4().text_color(theme::secondary()).child(readable(format!("The preview couldn't start: {e}"))))
             });
 
         let caption_text = match &self.status {
-            Some((m, _)) => div().text_color(theme::text()).child(m.clone()),
-            None => div().text_color(theme::secondary()).child(format!("{} \u{d7} {}", self.screen.0, self.screen.1)),
+            Some((m, _)) => div().text_color(theme::text()).child(readable(m.clone())),
+            None => div().text_color(theme::secondary()).child(readable(format!("{} \u{d7} {}", self.screen.0, self.screen.1))),
         };
         let scale_picker = crate::controls::segmented(
             "preview-scale",
+            "Preview scale",
             vec![("Fit".into(), !self.actual_pixels), ("1:1".into(), self.actual_pixels)],
             true,
             cx.listener(|this: &mut Settings, i: &usize, _, cx| {
@@ -582,11 +587,21 @@ impl Settings {
     pub fn render_gallery(&mut self, columns: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let (w, h) = self.thumb_size();
         let selected = self.store.config.scene;
-        let cells = Self::scenes().into_iter().map(|kind| {
+        let scenes = Self::scenes();
+        let count = scenes.len();
+        // a list of options to a screen reader, each named for its scene (SceneGallery.swift) and
+        // described by the blurb its tooltip shows
+        let cells = scenes.into_iter().enumerate().map(|(i, kind)| {
             let is_sel = kind == selected;
             let image = self.thumbs.get(&kind).cloned();
             div()
                 .id(SharedString::from(format!("scene-{}", kind.raw())))
+                .role(Role::ListBoxOption)
+                .aria_label(kind.title())
+                .aria_description(crate::model::blurb(kind))
+                .aria_selected(is_sel)
+                .aria_position_in_set(i + 1)
+                .aria_size_of_set(count)
                 .w(px(w))
                 .flex()
                 .flex_col()
@@ -625,15 +640,23 @@ impl Settings {
             let row: Vec<_> = it.by_ref().take(columns).collect();
             rows.push(div().flex().gap(px(10.0)).children(row));
         }
-        div().flex().flex_col().gap(px(10.0)).py(px(2.0)).children(rows)
+        div()
+            .id("scene-list")
+            .role(Role::ListBox)
+            .aria_label("Scenes")
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .py(px(2.0))
+            .children(rows)
     }
 
     fn render_inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.section;
-        let picker = crate::controls::segmented(
+        let picker = crate::controls::segmented_tabs(
             "section",
+            "Section",
             Section::ALL.iter().map(|s| (SharedString::from(s.title()), *s == current)).collect(),
-            false,
             cx.listener(|this: &mut Settings, i: &usize, _, cx| {
                 this.section = Section::ALL[*i];
                 cx.notify();
@@ -661,6 +684,8 @@ impl Settings {
             .child(
                 div()
                     .id(SharedString::from(format!("inspector-{:?}", self.section)))
+                    .role(Role::TabPanel)
+                    .aria_label(self.section.title())
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_y_scroll()

@@ -22,7 +22,7 @@ const PLACE_HELP: &str = "The latitude and longitude Live Earth is centered on, 
 
 /// A dialog's body text.
 fn note(text: impl Into<SharedString>) -> Div {
-    div().text_size(px(12.5)).text_color(theme::secondary()).child(text.into())
+    div().text_size(px(12.5)).text_color(theme::secondary()).child(crate::controls::readable(text))
 }
 
 /// How a dialog's action button looks, and which button Enter presses.
@@ -53,7 +53,11 @@ impl Settings {
     /// The menu button: the current preset's name, or "Presets".
     pub fn render_presets_menu(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.presets.current(self.config()).map(|p| p.id.clone());
-        let label = current.as_ref().and_then(|id| self.presets.by_id(id)).map_or("Presets".to_string(), |p| p.name.clone());
+        let preset_name = current.as_ref().and_then(|id| self.presets.by_id(id)).map(|p| p.name.clone());
+        let label = preset_name.clone().unwrap_or_else(|| "Presets".to_string());
+        // named "Presets" whatever it shows, with the current preset after it (PresetsMenu.swift's
+        // label and value)
+        let name = preset_name.map_or_else(|| "Presets".to_string(), |n| crate::controls::menu_name("Presets", &n));
         let list: Rc<Vec<(String, String, bool)>> =
             Rc::new(self.presets.presets.iter().map(|p| (p.id.clone(), p.name.clone(), p.includes_place)).collect());
         let view = cx.entity().downgrade();
@@ -66,6 +70,7 @@ impl Settings {
             }
         };
         Button::new("presets-menu")
+            .accessibility_label(name)
             .label(label)
             .ghost()
             .small()
@@ -180,7 +185,7 @@ impl Settings {
                         .flex_col()
                         .gap(px(10.0))
                         .child(note("Save the current scene and its look under a name. Frame rate and lock screen settings aren't included."))
-                        .child(Input::new(&input))
+                        .child(Input::new(&input).aria_label("Preset name"))
                         .child(Checkbox::new("preset-place").label(PLACE_TITLE).checked(place.get()).tooltip(PLACE_HELP).on_click(
                             move |on, window, _| {
                                 p.set(*on);
@@ -269,7 +274,7 @@ impl Settings {
                         .flex()
                         .flex_col()
                         .gap(px(8.0))
-                        .child(Input::new(&input))
+                        .child(Input::new(&input).aria_label("Preset name"))
                         .children(problem.get().map(|p| note(p).text_color(theme::warning()))),
                 )
                 .footer(footer("Rename", Action::Normal, rename.clone()))

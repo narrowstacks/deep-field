@@ -16,7 +16,7 @@ use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::*;
 
 use crate::app::Settings;
-use crate::controls::{row, segmented, Group};
+use crate::controls::{menu_name, readable, row, segmented, Group};
 
 type Rows = Vec<AnyElement>;
 use crate::system;
@@ -64,10 +64,11 @@ impl Settings {
     }
 
     /// A popup menu that edits the schedule.
-    fn schedule_menu(&mut self, key: SharedString, current: String, options: Vec<(String, bool)>, pick: Pick,
+    fn schedule_menu(&mut self, key: SharedString, title: &str, current: String, options: Vec<(String, bool)>, pick: Pick,
                      cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity().downgrade();
         Button::new(key)
+            .accessibility_label(menu_name(title, &current))
             .label(current)
             .ghost()
             .small()
@@ -91,16 +92,17 @@ pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings
     let presets = s.presets.presets.clone();
 
     // MARK: the schedule itself
-    let enabled = Switch::new("schedule-enabled").checked(sch.enabled).color(theme::accent()).on_click(cx.listener(
-        |this: &mut Settings, on: &bool, _, cx| {
+    const ENABLED: &str = "Change the wallpaper on a schedule";
+    let enabled = Switch::new("schedule-enabled").accessibility_label(ENABLED).checked(sch.enabled).color(theme::accent())
+        .on_click(cx.listener(|this: &mut Settings, on: &bool, _, cx| {
             let on = *on;
             this.edit_schedule(cx, |s| s.enabled = on);
-        },
-    ));
-    let mut rows = vec![row("Change the wallpaper on a schedule", None, enabled)];
+        }));
+    let mut rows = vec![row(ENABLED, None, enabled)];
     let mode = sch.mode;
     rows.push(segmented(
         "schedule-mode",
+        "Schedule type",
         [Mode::Rotate, Mode::Timed].iter().map(|m| (SharedString::from(m.title()), *m == mode)).collect(),
         false,
         cx.listener(|this: &mut Settings, i: &usize, _, cx| {
@@ -111,10 +113,10 @@ pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings
     if mode == Mode::Rotate {
         let values = including(&INTERVALS, sch.interval_minutes);
         let opts = values.iter().map(|v| (interval_title(*v), *v == sch.interval_minutes)).collect();
-        let menu = s.schedule_menu("schedule-every".into(), interval_title(sch.interval_minutes), opts,
+        let menu = s.schedule_menu("schedule-every".into(), "Every", interval_title(sch.interval_minutes), opts,
                                    Rc::new(move |s, i| s.interval_minutes = values[i]), cx);
         rows.push(row("Every", None, menu));
-        let shuffle = Switch::new("schedule-shuffle").checked(sch.shuffle).color(theme::accent()).on_click(cx.listener(
+        let shuffle = Switch::new("schedule-shuffle").accessibility_label("Shuffle").checked(sch.shuffle).color(theme::accent()).on_click(cx.listener(
             |this: &mut Settings, on: &bool, _, cx| {
                 let on = *on;
                 this.edit_schedule(cx, |s| s.shuffle = on);
@@ -124,12 +126,12 @@ pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings
     }
     let styles = TransitionStyle::ALL;
     let opts = styles.iter().map(|t| (t.title().to_string(), *t == sch.transition)).collect();
-    let menu = s.schedule_menu("schedule-transition".into(), sch.transition.title().into(), opts,
+    let menu = s.schedule_menu("schedule-transition".into(), "Transition", sch.transition.title().into(), opts,
                                Rc::new(move |s, i| s.transition = styles[i]), cx);
     rows.push(row("Transition", Some(sch.transition.help()), menu));
     let values = including(&FADES, sch.fade_seconds);
     let opts = values.iter().map(|v| (length_title(*v), *v == sch.fade_seconds)).collect();
-    let menu = s.schedule_menu("schedule-length".into(), length_title(sch.fade_seconds), opts,
+    let menu = s.schedule_menu("schedule-length".into(), "Length", length_title(sch.fade_seconds), opts,
                                Rc::new(move |s, i| s.fade_seconds = values[i]), cx);
     rows.push(row("Length", Some("How long each switch takes"), menu));
     let state = ScheduleState::load_from(&ScheduleState::path());
@@ -144,7 +146,7 @@ pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings
         } else {
             "Add presets or scenes and the times they start."
         };
-        entries.push(div().py(px(8.0)).text_color(theme::secondary()).child(note).into_any_element());
+        entries.push(div().py(px(8.0)).text_color(theme::secondary()).child(readable(note)).into_any_element());
     }
     let names = system::weekday_names();
     let first_day = system::first_weekday();
@@ -245,12 +247,16 @@ fn entry_row(_s: &mut Settings, e: &ScheduleEntry, index: usize, mode: Mode, pre
         })
     };
 
+    // its place in the list, which tells entries apart to a screen reader when two show the same
+    // look (ScheduleTab.swift's EntryRow)
+    let number = index + 1;
     let mut line = div().flex().items_center().gap(px(6.0));
     if mode == Mode::Timed {
         let minute = e.minute;
         let ed = edit.clone();
         line = line.child(
             Button::new(SharedString::from(format!("entry-time-{index}")))
+                .accessibility_label(menu_name(&format!("Entry {number} starts"), &schedule::time_of_day(minute)))
                 .label(schedule::time_of_day(minute))
                 .ghost()
                 .small()
@@ -286,6 +292,7 @@ fn entry_row(_s: &mut Settings, e: &ScheduleEntry, index: usize, mode: Mode, pre
     line = line.child(
         div().flex_1().min_w(px(0.0)).child(
             Button::new(SharedString::from(format!("entry-target-{index}")))
+                .accessibility_label(menu_name(&format!("Entry {number} shows"), &title))
                 .label(title)
                 .ghost()
                 .small()
@@ -306,9 +313,11 @@ fn entry_row(_s: &mut Settings, e: &ScheduleEntry, index: usize, mode: Mode, pre
     line = line.child(
         Button::new(SharedString::from(format!("entry-options-{index}")))
             .label("\u{22ef}")
+            // the ellipsis would be read as "midline horizontal ellipsis"
+            .accessibility_label(format!("Entry {number} options"))
             .ghost()
             .xsmall()
-            .tooltip(format!("Entry {} options", index + 1))
+            .tooltip(format!("Entry {number} options"))
             .dropdown_menu(move |mut menu, _, _| {
                 if mode == Mode::Rotate {
                     let (v, id) = (v1.clone(), id1.clone());
@@ -341,8 +350,12 @@ fn entry_row(_s: &mut Settings, e: &ScheduleEntry, index: usize, mode: Mode, pre
             let only = on && e.weekdays.len() == 1;
             let (short, full) = names[(day - 1) as usize].clone();
             let ed = edit.clone();
+            // a toggle named for the whole day, which is how it's said, then the entry to tell
+            // rows apart (the Mac's "Entry 1, Monday" with Voice Control going by the day first)
             let mut b = Button::new(SharedString::from(format!("entry-{index}-day-{day}")))
                 .label(short)
+                .accessibility_label(format!("{full}, entry {number}"))
+                .toggled(on)
                 .xsmall()
                 .tooltip(full)
                 // the last day left stays on, so the entry always starts somewhere

@@ -13,11 +13,13 @@ use deepfield::config::WallpaperConfig;
 use deepfield::tweaks::{self, Tweak};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::accesskit::Toggled;
 use gpui_kit::component::{Disableable, Icon, IconName, Sizable};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::Settings;
+use crate::controls::readable;
 use crate::system;
 use crate::theme;
 
@@ -135,6 +137,9 @@ impl Settings {
         let fitted = self.preview_fitted(window);
         let title = self.store.config.scene.title();
         let preview = div()
+            .id("guide-preview")
+            .role(Role::Image)
+            .aria_label(format!("Live preview of {title}"))
             .w(px(fitted.0))
             .h(px(fitted.1))
             .bg(gpui_kit::black())
@@ -144,7 +149,7 @@ impl Settings {
             .overflow_hidden()
             .when_some(self.preview.clone(), |d, image| d.child(img(image).w(px(fitted.0 - 2.0)).h(px(fitted.1 - 2.0))))
             .when_some(self.preview_error.clone(), |d, e| {
-                d.child(div().p_4().text_color(theme::secondary()).child(format!("The preview couldn't start: {e}")))
+                d.child(div().p_4().text_color(theme::secondary()).child(readable(format!("The preview couldn't start: {e}"))))
             });
         let stage = div()
             .w(px(PREVIEW_BOX.0 + 2.0 * PAD))
@@ -163,7 +168,7 @@ impl Settings {
                 div()
                     .text_size(px(11.0))
                     .text_color(theme::secondary())
-                    .child(format!("Live preview of {title}, as it will look on your desktop")),
+                    .child(readable(format!("Live preview of {title}, as it will look on your desktop"))),
             );
 
         let body = match step {
@@ -195,22 +200,22 @@ impl Settings {
             .flex()
             .flex_col()
             .gap(px(14.0))
-            .child(div().text_size(px(24.0)).font_weight(FontWeight::SEMIBOLD).child("Welcome to Deep Field"))
-            .child(
+            .child(heading("guide-welcome", "Welcome to Deep Field").text_size(px(24.0)))
+            .child(readable(
                 "Deep Field puts a moving space scene behind your windows: black holes, galaxies, auroras, ringed \
                  planets and more, drawn as dithered pixel art.",
-            )
-            .child(div().text_color(theme::secondary()).child(if on_desktop {
+            ))
+            .child(div().text_color(theme::secondary()).child(readable(if on_desktop {
                 "Take a minute to pick a scene and try a few looks. Changes show on your desktop as you make them."
             } else {
                 "Your desktop stays as it is for now. Take a minute to pick a scene and try a few looks, and set it \
                  as your wallpaper at the end if you like it."
-            }))
+            })))
             .child(
                 div()
                     .pt(px(4.0))
                     .text_color(theme::secondary())
-                    .child("Afterwards, Deep Field lives in the notification area, by the clock."),
+                    .child(readable("Afterwards, Deep Field lives in the notification area, by the clock.")),
             )
             .into_any_element()
     }
@@ -223,8 +228,8 @@ impl Settings {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(heading("Pick a scene"))
-            .child(div().min_h(px(36.0)).text_size(px(12.0)).text_color(theme::secondary()).child(blurb))
+            .child(heading("guide-pick", "Pick a scene"))
+            .child(div().min_h(px(36.0)).text_size(px(12.0)).text_color(theme::secondary()).child(readable(blurb)))
             .child(
                 div()
                     .id("guide-gallery")
@@ -256,12 +261,12 @@ impl Settings {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(heading("Try a few looks"))
+            .child(heading("guide-looks", "Try a few looks"))
             .child(
                 div()
                     .text_size(px(12.0))
                     .text_color(theme::secondary())
-                    .child("Click to turn each one on or off and watch the preview. There are many more settings in Customize."),
+                    .child(readable("Click to turn each one on or off and watch the preview. There are many more settings in Customize.")),
             )
             .child(
                 div()
@@ -282,8 +287,14 @@ impl Settings {
         } else {
             div().size(px(14.0)).rounded_full().border_1().border_color(theme::secondary()).into_any_element()
         };
+        // a check box to a screen reader, named and described as it shows (the Mac marks the
+        // button selected); the symbol and the circle are decoration
         div()
             .id(SharedString::from(format!("tweak-{}", t.id)))
+            .role(Role::CheckBox)
+            .aria_label(t.title)
+            .aria_description(t.detail)
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .flex()
             .items_center()
             .gap(px(12.0))
@@ -335,8 +346,8 @@ impl Settings {
             .flex()
             .flex_col()
             .gap(px(14.0))
-            .child(heading("Ready when you are"))
-            .child(text)
+            .child(heading("guide-ready", "Ready when you are"))
+            .child(readable(text))
             .child(Checkbox::new("guide-login").label("Start Deep Field when you sign in").checked(g.launch_at_login).on_click(
                 cx.listener(|this: &mut Settings, on: &bool, _, cx| {
                     if let Some(g) = &mut this.guide {
@@ -357,7 +368,7 @@ impl Settings {
                 div()
                     .text_size(px(12.0))
                     .text_color(theme::secondary())
-                    .child("The lock screen can't animate, so it shows a still. Your own picture comes back if you turn this off."),
+                    .child(readable("The lock screen can't animate, so it shows a still. Your own picture comes back if you turn this off.")),
             )
             .into_any_element()
     }
@@ -408,13 +419,19 @@ impl Settings {
     }
 }
 
-fn heading(text: &'static str) -> Div {
-    div().text_size(px(20.0)).font_weight(FontWeight::SEMIBOLD).child(text)
+fn heading(id: &'static str, text: &'static str) -> Stateful<Div> {
+    crate::controls::heading(id, text, 1).text_size(px(20.0)).font_weight(FontWeight::SEMIBOLD)
 }
 
-/// One dot per step, the current one drawn long.
-fn step_dots(step: usize) -> Div {
-    div().flex().gap(px(6.0)).children((0..STEPS).map(|s| {
+/// One dot per step, the current one drawn long; read as "Step 2 of 4" (WelcomeView.swift).
+fn step_dots(step: usize) -> Stateful<Div> {
+    div()
+        .id("guide-step")
+        .role(Role::Label)
+        .aria_value(format!("Step {} of {STEPS}", step + 1))
+        .flex()
+        .gap(px(6.0))
+        .children((0..STEPS).map(|s| {
         div()
             .h(px(6.0))
             .w(px(if s == step { 18.0 } else { 6.0 }))

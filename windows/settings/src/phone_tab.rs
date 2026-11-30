@@ -17,7 +17,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::Settings;
-use crate::controls::{row, segmented, Group, ValueSlider};
+use crate::controls::{menu_name, readable, row, segmented, Group, ValueSlider};
 use crate::render::Job;
 use crate::theme;
 
@@ -100,6 +100,9 @@ impl Settings {
         let o = self.phone.options;
         let radius = w * 0.12;
         let mut screen = div()
+            .id("phone-preview")
+            .role(Role::Image)
+            .aria_label(format!("Phone preview of {}", self.config().scene.title()))
             .relative()
             .w(px(w))
             .h(px(h))
@@ -131,7 +134,7 @@ impl Settings {
                     .text_size(px(11.0))
                     .text_color(theme::secondary())
                     .whitespace_nowrap()
-                    .child(caption),
+                    .child(readable(caption)),
             );
         // two thumbnail columns beside the preview, or one where two don't fit
         let thumb_w = self.thumb_size().0;
@@ -164,7 +167,7 @@ impl Settings {
         let mut options: Vec<(String, bool)> =
             PHONES.iter().enumerate().map(|(i, p)| (p.name.to_string(), model == Some(i))).collect();
         options.push(("Custom size".into(), model.is_none()));
-        let menu = self.phone_menu("phone-model", current, options, |this, i, window, cx| {
+        let menu = self.phone_menu("phone-model", "Model", current, options, |this, i, window, cx| {
             if i < PHONES.len() {
                 this.phone.model = Some(i);
                 this.phone.options.width = PHONES[i].width;
@@ -187,15 +190,23 @@ impl Settings {
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .child(div().w(px(72.0)).child(Input::new(&wi).small()))
+                    // each field says what it is (PhoneTab.swift), the row's title being silent
+                    .child(div().w(px(72.0)).child(Input::new(&wi).small().aria_label("Width in pixels")))
                     .child("\u{d7}")
-                    .child(div().w(px(72.0)).child(Input::new(&hi).small())),
+                    .child(div().w(px(72.0)).child(Input::new(&hi).small().aria_label("Height in pixels"))),
             ));
         } else {
             rows.push(row(
                 "Size in pixels",
                 None,
-                div().text_color(theme::secondary()).child(format!("{} \u{d7} {}", o.width, o.height)),
+                // read with the row's title, which says what the numbers are (a label's text is
+                // its value to AccessKit)
+                div()
+                    .id("phone-size")
+                    .role(Role::Label)
+                    .aria_value(format!("Size in pixels, {} by {}", o.width, o.height))
+                    .text_color(theme::secondary())
+                    .child(format!("{} \u{d7} {}", o.width, o.height)),
             ));
         }
         Group::titled("iPhone").rows(rows)
@@ -232,6 +243,7 @@ impl Settings {
         let desktop = self.config().pixel_size;
         let style = segmented(
             "phone-style",
+            "Style",
             vec![("Dithered".into(), !o.smooth), ("Smooth".into(), o.smooth)],
             false,
             cx.listener(|this: &mut Settings, i: &usize, _, cx| {
@@ -245,7 +257,7 @@ impl Settings {
             let current = if o.pixel_size == 0 { auto.clone() } else { format!("{} px", o.pixel_size) };
             let mut options = vec![(auto, o.pixel_size == 0)];
             options.extend(PIXEL_SIZES.iter().map(|n| (format!("{n} px"), o.pixel_size == *n)));
-            let menu = self.phone_menu("phone-pixel", current, options, |this, i, _, _| {
+            let menu = self.phone_menu("phone-pixel", "Pixel size", current, options, |this, i, _, _| {
                 this.phone.options.pixel_size = if i == 0 { 0 } else { PIXEL_SIZES[i - 1] };
             }, cx);
             rows.push(row("Pixel size", None, menu));
@@ -266,12 +278,12 @@ impl Settings {
                 this.phone_edit(cx, |o| o.framing.shift = v);
             }), window, cx));
         }
-        let clock = Switch::new("phone-clock").checked(self.phone.show_clock).color(theme::accent()).on_click(
-            cx.listener(|this: &mut Settings, on: &bool, _, cx| {
+        const CLOCK: &str = "Show the Lock Screen clock";
+        let clock = Switch::new("phone-clock").accessibility_label(CLOCK).checked(self.phone.show_clock).color(theme::accent())
+            .on_click(cx.listener(|this: &mut Settings, on: &bool, _, cx| {
                 this.phone.show_clock = *on;
                 cx.notify();
-            }),
-        );
+            }));
         let reset = o.framing.reset(self.config().scene);
         let reset_button = Button::new("phone-reset-framing")
             .label("Reset Framing")
@@ -280,7 +292,7 @@ impl Settings {
             .on_click(cx.listener(move |this: &mut Settings, _: &ClickEvent, _, cx| {
                 this.phone_edit(cx, |o| o.framing = reset);
             }));
-        rows.push(row("Show the Lock Screen clock", None, div().flex().items_center().gap(px(10.0)).child(clock)));
+        rows.push(row(CLOCK, None, div().flex().items_center().gap(px(10.0)).child(clock)));
         rows.push(div().py(px(8.0)).flex().justify_end().child(reset_button).into_any_element());
         Group::titled("Look").rows(rows).footer("Uses this scene's settings from the other sections. Events are left out.")
     }
@@ -296,6 +308,7 @@ impl Settings {
         let speeds = [1.0, 2.0, 4.0];
         let motion = segmented(
             "phone-motion",
+            "Loop motion",
             speeds.iter().map(|s| (SharedString::from(format!("{s}\u{d7}")), o.motion_speed == *s)).collect(),
             true,
             cx.listener(move |this: &mut Settings, i: &usize, _, cx| {
@@ -320,6 +333,12 @@ impl Settings {
             if let Some(p) = self.phone.progress.filter(|_| busy) {
                 status = status.child(
                     div()
+                        .id("phone-progress")
+                        .role(Role::ProgressIndicator)
+                        .aria_label("Export progress")
+                        .aria_min_numeric_value(0.0)
+                        .aria_max_numeric_value(100.0)
+                        .aria_numeric_value((p * 100.0).round())
                         .w(px(80.0))
                         .h(px(4.0))
                         .rounded_full()
@@ -329,7 +348,7 @@ impl Settings {
             }
             rows.push(
                 status
-                    .child(div().flex_1().text_size(px(12.0)).text_color(theme::secondary()).child(self.phone.status.clone()))
+                    .child(div().flex_1().text_size(px(12.0)).text_color(theme::secondary()).child(readable(self.phone.status.clone())))
                     .into_any_element(),
             );
         }
@@ -377,12 +396,13 @@ impl Settings {
     }
 
     /// A popup menu of choices that change the phone options.
-    fn phone_menu(&mut self, key: &'static str, current: String, options: Vec<(String, bool)>,
+    fn phone_menu(&mut self, key: &'static str, title: &str, current: String, options: Vec<(String, bool)>,
                   pick: impl Fn(&mut Settings, usize, &mut Window, &mut Context<Settings>) + 'static,
                   cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity().downgrade();
         let pick = Rc::new(pick);
         Button::new(SharedString::from(format!("menu-{key}")))
+            .accessibility_label(menu_name(title, &current))
             .label(current)
             .ghost()
             .small()
