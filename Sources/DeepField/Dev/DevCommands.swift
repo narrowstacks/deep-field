@@ -176,7 +176,7 @@ struct Arguments {
            var dict = try? JSONSerialization.jsonObject(with: base) as? [String: Any] {
             dict.merge(patchDict) { _, new in new }
             if let merged = try? JSONSerialization.data(withJSONObject: dict),
-               let c = WallpaperConfig.decode(merged) { config = c }
+               let c = WallpaperConfig.decodeLive(merged) { config = c }
         }
         return config
     }

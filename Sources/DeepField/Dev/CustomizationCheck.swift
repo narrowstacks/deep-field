@@ -72,6 +72,9 @@ enum CustomizationCheck {
         expect(WallpaperConfig.keptLongitude(-360).sign == .plus, "longitude -360 reads -0")
         let placing = try? ConfigKeys.apply([.init(key: "homeLatitude", raw: "95"), .init(key: "homeLongitude", raw: "200")], to: d)
         expect(placing?.config.homeLatitude == 90 && placing?.config.homeLongitude == -160 && placing?.warnings.count == 2, "the command line's place")
+        // a color equal to an old tuned light (the comet dust's) is kept, not migrated as a save's is
+        let dust = try? ConfigKeys.apply([.init(key: "cometDustColor", raw: #"{"r":1.0,"g":0.85,"b":0.6}"#)], to: d)
+        expect(dust?.config.cometDustColor == RGB(1, 0.85, 0.6) && dust?.warnings.isEmpty == true, "the command line rewrote a color")
 
         // presets carry Live Earth's place only when asked, and files never follow the Mac
         var here = d, there = d

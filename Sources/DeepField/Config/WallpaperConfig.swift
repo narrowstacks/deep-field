@@ -401,6 +401,12 @@ struct WallpaperConfig: Codable, Equatable {
     static func decode(_ data: Data) -> WallpaperConfig? {
         Core.normalized(data).flatMap { try? JSONDecoder().decode(WallpaperConfig.self, from: $0) }
     }
+
+    /// The same loader for a config held in memory with some values changed (the command line's
+    /// `set`): lenient and clamped, but colors are kept as given (`WallpaperConfig::decode_live`).
+    static func decodeLive(_ data: Data) -> WallpaperConfig? {
+        Core.normalizedLive(data).flatMap { try? JSONDecoder().decode(WallpaperConfig.self, from: $0) }
+    }
 }
 
 extension WallpaperConfig {

@@ -279,7 +279,7 @@ pub fn apply(list: &[Assignment], config: &WallpaperConfig, listed_only: bool)
         wanted.push((a, v));
     }
     let text = serde_json::to_string(&Value::Object(dict)).map_err(|e| e.to_string())?;
-    let decoded = WallpaperConfig::decode(&text).ok_or("those settings don't decode")?;
+    let decoded = WallpaperConfig::decode_live(&text).ok_or("those settings don't decode")?;
     let after = object(&decoded);
     let mut warnings = Vec::new();
     for (a, v) in wanted {
@@ -413,6 +413,15 @@ mod tests {
         assert!(set(&c, &["sceneImage={}"]).is_err());
         let (_, w) = set(&c, &["bloom=99"]).unwrap();
         assert_eq!(w.len(), 1, "{w:?}");
+    }
+
+    #[test]
+    fn a_color_equal_to_an_old_saved_one_is_kept() {
+        // the comet dust's tuned light, which the saved-config loader would migrate to its pick
+        let c = WallpaperConfig::default();
+        let (n, w) = set(&c, &[r#"cometDustColor={"r":1.0,"g":0.85,"b":0.6}"#]).unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!((n.comet_dust_color.r, n.comet_dust_color.g, n.comet_dust_color.b), (1.0, 0.85, 0.6));
     }
 
     #[test]

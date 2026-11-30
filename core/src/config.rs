@@ -1115,13 +1115,26 @@ impl WallpaperConfig {
     /// The saved-config loader, for saves only (both apps load theirs through it): keys missing
     /// from older configs fall back to defaults (merged one level deep, so older palettes still
     /// load), and so does any single key that no longer decodes, instead of the whole config
-    /// resetting. Then `sanitized`. A config held in memory is read with plain serde instead, as
-    /// the migrations would rewrite a current color that happens to equal an old saved value.
+    /// resetting. Then `sanitized`. A config held in memory goes through `decode_live` or plain
+    /// serde instead, as the color migration would rewrite a current color that happens to equal
+    /// an old saved value.
     pub fn decode(json: &str) -> Option<WallpaperConfig> {
+        Self::load(json, true)
+    }
+
+    /// The same loader without the old-color migration, for a config held in memory with a few
+    /// values changed (the command line's `set`): lenient and clamped, but every color kept as is.
+    pub fn decode_live(json: &str) -> Option<WallpaperConfig> {
+        Self::load(json, false)
+    }
+
+    fn load(json: &str, migrate_colors: bool) -> Option<WallpaperConfig> {
         let FirstWins(saved) = serde_json::from_str(json).ok()?;
         let Value::Object(mut saved) = saved else { return None };
         let Value::Object(defaults) = serde_json::to_value(WallpaperConfig::default()).ok()? else { return None };
-        migrate_tuned_colors(&mut saved);
+        if migrate_colors {
+            migrate_tuned_colors(&mut saved);
+        }
         // from before scenes had their own tilts, when this was every scene's
         // (a saved true counts as there, as an NSNumber does on the Mac, and then falls back alone)
         if !saved.get("sharedTilt").is_some_and(|v| v.is_number() || v.is_boolean()) {
@@ -1513,6 +1526,18 @@ mod tests {
         assert_eq!(c.tilt, 20.0);
         assert_eq!(c.scene_tilt.get("gasGiant"), Some(&3.0));
         assert!(!c.scene_tilt.contains_key("blackHole") && !c.scene_tilt.contains_key("galaxy"));
+    }
+
+    #[test]
+    fn a_live_config_keeps_a_color_equal_to_an_old_saved_one() {
+        // the comet dust's tuned light: a save holding it migrates to the pick, a config in memory
+        // set to it (the command line's `set`) keeps it
+        let json = r#"{"cometDustColor":{"r":1,"g":0.85,"b":0.6},"bloom":99}"#;
+        let tuned = rgb(1.0, 0.85, 0.6);
+        assert_ne!(WallpaperConfig::decode(json).unwrap().comet_dust_color, tuned);
+        let live = WallpaperConfig::decode_live(json).unwrap();
+        assert_eq!(live.comet_dust_color, tuned);
+        assert_eq!(live.bloom, BLOOM_RANGE.1, "still clamped");
     }
 
     #[test]

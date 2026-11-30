@@ -40,6 +40,16 @@ pub unsafe extern "C" fn df_config_normalize(config_json: *const c_char) -> *mut
     out(arg(config_json).and_then(normalize))
 }
 
+/// Like `df_config_normalize` but for a config held in memory with some values changed: lenient
+/// and clamped, without the old-color migration (`WallpaperConfig::decode_live`).
+///
+/// # Safety
+/// `config_json` is NULL or a NUL-terminated string that lives for the call.
+#[no_mangle]
+pub unsafe extern "C" fn df_config_normalize_live(config_json: *const c_char) -> *mut c_char {
+    out(arg(config_json).and_then(WallpaperConfig::decode_live).and_then(|c| serde_json::to_string(&c).ok()))
+}
+
 /// # Safety
 /// Both are NULL or NUL-terminated strings that live for the call.
 #[no_mangle]
