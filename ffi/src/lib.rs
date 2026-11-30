@@ -4,6 +4,7 @@
 use std::ffi::{c_char, CStr, CString};
 
 mod clouds;
+mod customization;
 mod events;
 mod frame;
 mod presets;

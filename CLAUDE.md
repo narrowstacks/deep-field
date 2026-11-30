@@ -33,8 +33,8 @@ dev command line; read it before touching rendering or adding a scene.
   edit those by hand (CI checks they match).
 - `--benchmark --defaults --scene <kind>`: keep frame GPU time under about 2 ms.
 - `--check-customization` checks per-scene reset and image settings. A scene's new config keys
-  need its prefix (or an entry in `ownKeys` in `Config/SceneCustomization.swift`) for Reset to
-  cover them.
+  need its prefix (or an entry in `own_keys` in `core/src/customization.rs`) for Reset to cover
+  them.
 - Focus filters and Shortcuts actions need the App Intents metadata `build.sh` extracts; test them
   with `build/DeepField.app`, not the `.build/release` binary.
 

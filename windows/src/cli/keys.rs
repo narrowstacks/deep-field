@@ -131,13 +131,10 @@ pub fn all_paths(c: &WallpaperConfig) -> Vec<String> {
     out
 }
 
-/// `kind`'s own saved keys, with its palette colors as `palette.<color>` (WallpaperConfig.sceneKeys).
+/// `kind`'s own saved keys, with its palette colors as `palette.<color>`, less those the command
+/// line doesn't set.
 pub fn scene_keys(kind: SceneKind) -> Vec<String> {
-    let mut keys: Vec<String> = object(&WallpaperConfig::default()).keys()
-        .filter(|k| crate::customization::owns(kind, k) && !INTERNAL_KEYS.contains(&k.as_str())).cloned().collect();
-    keys.sort();
-    keys.extend(crate::customization::own_keys(kind).2.into_iter().map(|k| format!("palette.{k}")));
-    keys
+    crate::customization::scene_keys(kind).into_iter().filter(|k| !INTERNAL_KEYS.contains(&k.as_str())).collect()
 }
 
 /// The allowed values of a choice setting.

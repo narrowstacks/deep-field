@@ -41,7 +41,8 @@ translator takes). The rest is in `Sources/DeepField`:
 - `Core/`: the Swift side of the Rust core's C interface.
 - `Config/`: the settings model (`WallpaperConfig`, whose Codable keys are the saved format;
   `SceneCustomization` holds per-scene image settings and tilts (`tilt` is always the active
-  scene's, `sceneTilt` and `sharedTilt` hold the others'), and which keys each scene's Reset covers),
+  scene's, `sceneTilt` and `sharedTilt` hold the others'); which keys each scene's Reset covers is
+  the core's, `core/src/customization.rs`),
   scene kinds and options, star types, palettes and presets, and `ConfigStore`.
 - `Scenes/`: what the app needs of the scenes outside their frames: event kind ids and the
   core's answers about them (`Events.swift`) and Live Earth's clock. The scene physics, astronomy, camera, planets, star systems and
