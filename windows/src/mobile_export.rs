@@ -305,6 +305,35 @@ pub fn write_movie(r: &Renderer, plan: &Plan, path: &Path, repeats: u32, mut pro
     movie.finish()
 }
 
+/// Off Windows there's no MP4 writer yet: the dev flags that make movies say so.
+#[cfg(not(windows))]
+pub mod mp4 {
+    use std::path::Path;
+
+    #[derive(Clone, Copy, PartialEq)]
+    pub enum Codec {
+        H264,
+        Hevc,
+    }
+
+    pub struct Writer;
+
+    impl Writer {
+        pub fn new(_path: &Path, _width: u32, _height: u32, _fps: u32, _bit_rate: u32, _codec: Codec) -> Result<Writer, String> {
+            Err("writing MP4 needs Windows' Media Foundation".into())
+        }
+
+        pub fn write_frame(&mut self, _rgba: &[u8], _stride: u32, _index: u32) -> Result<(), String> {
+            unreachable!()
+        }
+
+        pub fn finish(self) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+}
+
+#[cfg(windows)]
 pub mod mp4 {
     //! Media Foundation's sink writer: BGRA frames in, H.264 or HEVC in an MP4 out. The sink
     //! writer puts in the color conversion the encoder needs, and uses the GPU's encoder when it
@@ -476,7 +505,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod movie_tests {
     use super::*;
     use windows::core::HSTRING;

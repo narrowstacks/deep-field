@@ -87,10 +87,12 @@ impl Watcher {
     }
 }
 
+#[cfg(windows)]
 const WALLPAPER_MUTEX: &str = r"Local\DeepFieldWallpaper";
 
 /// Holds a named mutex for the life of the wallpaper process, false when another copy has it:
 /// two copies would draw over each other behind the icons.
+#[cfg(windows)]
 pub fn claim_wallpaper() -> bool {
     use windows::core::HSTRING;
     use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
@@ -107,6 +109,7 @@ pub fn claim_wallpaper() -> bool {
 }
 
 /// Whether the wallpaper process is running, even with nothing on the desktop.
+#[cfg(windows)]
 pub fn wallpaper_running() -> bool {
     use windows::core::HSTRING;
     use windows::Win32::Foundation::CloseHandle;
