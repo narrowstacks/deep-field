@@ -1,4 +1,4 @@
-//! Star meets black hole (Scenes/TidalDisruption.swift): a star parked beside the hole,
+//! Star meets black hole: a star parked beside the hole,
 //! overflowing toward it, feeding a disk that is already there. The star, stream and jets are
 //! traced in the bake, so the frame builder only carries colors.
 

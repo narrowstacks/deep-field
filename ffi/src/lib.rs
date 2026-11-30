@@ -3,6 +3,7 @@
 
 use std::ffi::{c_char, CStr, CString};
 
+mod events;
 mod frame;
 
 use deepfield_core::color_presets::color_presets;
@@ -18,7 +19,7 @@ pub(crate) unsafe fn arg<'a>(s: *const c_char) -> Option<&'a str> {
 }
 
 /// Hands a string to the caller, who frees it with `df_string_free`.
-fn out(s: Option<String>) -> *mut c_char {
+pub(crate) fn out(s: Option<String>) -> *mut c_char {
     s.and_then(|s| CString::new(s).ok()).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 

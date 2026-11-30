@@ -1,4 +1,4 @@
-//! Neutron star merger (MARK: Neutron star merger in Scenes/SceneParams.swift). The inspiral
+//! Neutron star merger. The inspiral
 //! helpers here are shared with the black hole merger.
 
 use std::f64::consts::PI;

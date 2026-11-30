@@ -1,4 +1,4 @@
-//! Per-scene SceneParams builders (Scenes/SceneParams.swift), one file per scene.
+//! Per-scene SceneParams builders, one file per scene.
 pub mod aurora_orbit;
 pub mod black_hole_merger;
 pub mod comet;

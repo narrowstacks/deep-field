@@ -1,4 +1,4 @@
-//! The protoplanetary disk's SceneParams builder (Scenes/SceneParams.swift, MARK: Protoplanetary disk).
+//! The protoplanetary disk's SceneParams builder.
 
 use std::f64::consts::PI;
 

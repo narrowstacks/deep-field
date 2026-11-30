@@ -1,4 +1,4 @@
-//! The ringed planet's SceneParams (Scenes/SceneParams.swift, MARK: Ringed planet).
+//! The ringed planet's SceneParams.
 
 use std::f64::consts::PI;
 

@@ -1,4 +1,4 @@
-//! Live Earth's SceneParams, planets and labels (Scenes/SceneParams.swift, MARK: Live Earth).
+//! Live Earth's SceneParams, planets and labels.
 //! The home location is homeLatitude / homeLongitude, which the wallpaper keeps at this PC's
 //! location when homeFromDevice is on (src/location.rs).
 

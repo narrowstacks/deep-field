@@ -1,4 +1,4 @@
-//! The quasar scene's SceneParams builder (Scenes/SceneParams.swift, MARK: Quasar).
+//! The quasar scene's SceneParams builder.
 #![allow(unused_variables)]
 
 use std::f64::consts::PI;

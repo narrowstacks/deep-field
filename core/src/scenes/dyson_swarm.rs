@@ -1,4 +1,4 @@
-//! The Dyson swarm's SceneParams builder (Scenes/SceneParams.swift, MARK: Dyson swarm).
+//! The Dyson swarm's SceneParams builder.
 
 use glam::DVec3;
 

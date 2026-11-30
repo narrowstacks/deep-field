@@ -241,8 +241,8 @@ Run `cargo test --workspace` to test all three.
 1. Add the scene's fragment entry point to the `frame` module in `MODULES`
    (`shaders/msl2wgsl/src/lib.rs`); its Metal translates on the next build (see
    `render-wgpu/wgsl/README.md`).
-2. Port its builder in `Scenes/SceneParams.swift` to `core/src/scenes/<scene>.rs` (the dispatch
-   in `core/src/scene_params.rs` calls it).
+2. Its builder is in `core/src/scenes/<scene>.rs`, which the Mac uses too (the dispatch in
+   `core/src/scene_params.rs` calls it).
 3. Check its fragment entry in `Renderer::fragment_name` and mark it in `SceneKind::is_ported`.
 4. Render a snapshot at the gallery's moment and settings (the `SCENES` list in
    `Design/Brand/media.py`; `--size 960x600`, pixel size 3) and compare it with

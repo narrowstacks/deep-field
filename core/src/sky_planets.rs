@@ -1,6 +1,6 @@
 //! The real planets of our solar system as seen from Earth at a date: where they are, how
 //! bright, how big, and which way their sun is, for any scene that draws the real sky (Live Earth
-//! first). After Scenes/SkyPlanets.swift: positions from JPL's approximate Keplerian elements
+//! first). Positions from JPL's approximate Keplerian elements
 //! (Standish, valid 1800 to 2050), about 0.1 degree against JPL Horizons; magnitudes from the
 //! Astronomical Almanac's formulas (Mallama's for Venus). A scene turns the results into its own
 //! frame with `gpu` and draws them with the shader's `skyPlanets` (shaders/sky_planets.wgsl).

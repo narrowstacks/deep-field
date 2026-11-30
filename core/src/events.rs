@@ -1,4 +1,4 @@
-//! Rare sky events among the background stars, and each scene's own events (Scenes/Events.swift).
+//! Rare sky events among the background stars, and each scene's own events.
 //! Time is split into fixed slots per event kind; each slot rolls a seeded random number to
 //! decide whether an event happens in it, when, and where. No state, so any moment can be
 //! evaluated directly (snapshots use seed 1).

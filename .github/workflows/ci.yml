@@ -105,10 +105,6 @@ jobs:
         # the Mac's config, read and written back by the Rust core it links (Dev/CoreCheck.swift)
         run: DYLD_FRAMEWORK_PATH=$PWD/.build/out/Products/Release .build/release/DeepField --check-core
 
-      - name: The core's frames match the Swift scene code
-        # every scene's bake and frame buffers both ways, until the Swift copy is deleted
-        run: DYLD_FRAMEWORK_PATH=$PWD/.build/out/Products/Release .build/release/DeepField --check-frame-core
-
       - name: Compare every scene
         run: scripts/parity/compare.py --out "$RUNNER_TEMP/parity"
 

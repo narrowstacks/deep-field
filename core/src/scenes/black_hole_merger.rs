@@ -1,4 +1,4 @@
-//! Black hole merger (MARK: Black hole merger in Scenes/SceneParams.swift), plus the published
+//! Black hole merger, plus the published
 //! detections the Customize window offers as presets (BlackHoleDetection in Config/Options.swift).
 
 use std::f64::consts::PI;

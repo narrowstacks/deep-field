@@ -99,7 +99,7 @@ struct LiveEarthSections: View {
 
     /// Day or night at the place, and the Moon's phase, for the moment shown.
     static func skyNote(_ c: WallpaperConfig) -> String {
-        let date = SceneParams.liveEarthDate(c)
+        let date = LiveEarthClock.date(c)
         let home = Astronomy.point(latitude: c.homeLatitude, longitude: c.homeLongitude)
         let sunUp = asin(min(max(simd_dot(home, Astronomy.sun(date)), -1), 1)) * 180 / .pi
         let place = sunUp > 0 ? "The sun is \(Int(sunUp.rounded()))° up at the place"

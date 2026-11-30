@@ -1,5 +1,5 @@
 //! Which of the sky a scene's own bodies leave open at one moment, for placing sky events where
-//! they can be seen (Scenes/SkyCover.swift). It reads the same `SceneParamsGpu` the shader draws
+//! they can be seen. It reads the same `SceneParamsGpu` the shader draws
 //! the bodies from, so it follows their settings and motion. Scenes not in `SCENES` leave nearly
 //! all the sky open.
 
@@ -297,8 +297,7 @@ pub fn hidden_reason(k: Kind, c: &WallpaperConfig, aspects: &[f64], t: f64) -> O
 
 #[cfg(test)]
 mod tests {
-    //! SkyCoverCheck.swift: sky events keep to the open sky, and Show Me's answer matches whether
-    //! they're drawn.
+    //! Sky events keep to the open sky, and Show Me's answer matches whether they're drawn.
     use super::*;
     use crate::config::EclipseMotion;
 

@@ -1,4 +1,4 @@
-//! The rogue planet's SceneParams builder (Scenes/SceneParams.swift, MARK: Rogue planet).
+//! The rogue planet's SceneParams builder.
 
 use std::f64::consts::PI;
 

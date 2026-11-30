@@ -1,4 +1,4 @@
-//! The orbiting planets of the black hole and star system scenes (Scenes/Planets.swift).
+//! The orbiting planets of the black hole and star system scenes.
 #![allow(dead_code)]
 
 use std::f64::consts::PI;

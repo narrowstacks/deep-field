@@ -1,4 +1,4 @@
-//! Star positions and lights for the star system scenes (Scenes/StarSystem.swift).
+//! Star positions and lights for the star system scenes.
 #![allow(dead_code)]
 
 use std::f64::consts::PI;

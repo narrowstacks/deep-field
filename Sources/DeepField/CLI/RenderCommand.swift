@@ -103,7 +103,7 @@ enum RenderCommand {
             if let s = try a.double("--loop") { blend = s }
             blend = min(blend, duration / 2)
             // Live Earth's clock follows the scene's, so a time-lapse shows the day going by
-            if config.scene == .liveEarth { SceneParams.earthTimeLapse = 1 }
+            if config.scene == .liveEarth { LiveEarthClock.timeLapse = 1 }
             config.fps = fps
             let movie = MotionPlan(config: config, width: size.width, height: size.height, smooth: a.has("--smooth"),
                                    start: time, duration: duration, fps: fps, speed: speed, blend: blend, events: events)

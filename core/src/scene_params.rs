@@ -1,5 +1,5 @@
-//! Per-frame uniforms worked out on the CPU (Scenes/SceneParams.swift, plus the FrameParams and
-//! BakeParams the macOS Renderer fills in).
+//! Per-frame uniforms worked out on the CPU: each scene's `SceneParamsGpu` (one file per scene in
+//! `scenes/`), and the `FrameParams` and `BakeParams` both renderers bind (see `frame.rs`).
 #![allow(dead_code)]
 
 use std::f64::consts::PI;

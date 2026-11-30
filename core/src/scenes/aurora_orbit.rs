@@ -1,4 +1,4 @@
-//! Aurora from Orbit's SceneParams (Scenes/SceneParams.swift, MARK: Aurora from orbit).
+//! Aurora from Orbit's SceneParams.
 
 use std::f64::consts::PI;
 

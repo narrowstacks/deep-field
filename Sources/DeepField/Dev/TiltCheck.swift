@@ -60,7 +60,8 @@ enum TiltCheck {
             c.scene = kind
             t.scene = kind
             t.tilt = 20
-            expect(t.bakeKey == c.bakeKey && Camera(t, aspect: 1.6).pos == Camera(c, aspect: 1.6).pos, "a tilt moved \(kind)")
+            let bake = { (c: WallpaperConfig) in withUnsafeBytes(of: CoreBake(CoreConfig.for(c), width: 1600, height: 1000).params) { Data($0) } }
+            expect(t.bakeKey == c.bakeKey && bake(t) == bake(c), "a tilt moved \(kind)")
         }
 
         // a tilt is its scene's only, and comes back with it by any order of visits
