@@ -1,7 +1,8 @@
-//! Saved customizations (Config/UserPresets.swift): everything about the look, but not the
-//! machine's own settings. Kept in %APPDATA%\DeepField\presets.json, a list in the Mac's own
-//! format (`{"id", "name", "config", "includesPlace"}`), with import and export as `.deepfield`
-//! files (`{"format": "deep-field-preset", "version": 1, "name", "config", "includesPlace"}`).
+//! Saved customizations: everything about the look, but not the machine's own settings. Both apps
+//! apply them and read and write their files here (the Mac through ffi/src/presets.rs). Windows
+//! keeps them in %APPDATA%\DeepField\presets.json, a list in the Mac's own format (`{"id",
+//! "name", "config", "includesPlace"}`); both import and export `.deepfield` files (`{"format":
+//! "deep-field-preset", "version": 1, "name", "config", "includesPlace"}`).
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -114,8 +115,11 @@ impl UserPreset {
             if include_place { self.config.clone() } else { self.config.with_place_of(&WallpaperConfig::default()) };
         config.home_from_device = false;
         let file = PresetFile { format: "deep-field-preset", version: 1, name: &self.name, config, includes_place: include_place };
-        // through a Value, whose maps are sorted, as the Mac writes with .sortedKeys
-        let value = serde_json::to_value(&file).unwrap_or(Value::Null);
+        // through text first, where 32-bit colors print short (0.334, not the 0.33399999141693115
+        // a Value's 64-bit numbers would show), then a Value, whose maps are sorted, as the Mac
+        // wrote with .sortedKeys
+        let text = serde_json::to_string(&file).unwrap_or_default();
+        let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         serde_json::to_string_pretty(&value).unwrap_or_default()
     }
 }
@@ -269,6 +273,16 @@ impl PresetStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_keep_numbers_short() {
+        let text = UserPreset::new("Short", WallpaperConfig::default()).file_data(false);
+        assert!(text.contains("\"format\": \"deep-field-preset\""));
+        assert!(!text.contains("0.33399999"), "a color written at 64-bit length");
+        let v: Value = serde_json::from_str(&text).unwrap();
+        let back = UserPreset::from_json(v.as_object().unwrap()).unwrap();
+        assert_eq!(back.config, WallpaperConfig::default());
+    }
     use crate::config::SceneKind;
 
     #[test]
