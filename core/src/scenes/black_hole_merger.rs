@@ -14,7 +14,7 @@ use crate::palette::level;
 use crate::scene_params::{bbh_clock, bbh_speed};
 use crate::scenes::neutron_merger::{kepler, merger_mean_anomaly, merger_orbit, merger_periapsis, Inspiral};
 
-/// BlackHoleMergerModel.shaderIndex: what surrounds the pair in the shader (0 empty space,
+/// The model's index in the shader: what surrounds the pair in the shader (0 empty space,
 /// 1 a star cluster, 2 a supermassive pair's gas disk, 3 a quasar's disk).
 pub fn model_shader_index(m: BlackHoleMergerModel) -> f32 {
     match m {

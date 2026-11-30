@@ -124,6 +124,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn lensing_by_scene_name() {
+        let lens = |s: &str| unsafe { df_scene_lensing(CString::new(s).unwrap().as_ptr()) };
+        assert_eq!(lens("blackHole"), 1.0);
+        assert_eq!(lens("tidalDisruption"), 1.0);
+        assert_eq!(lens("wormhole"), 2.0);
+        assert_eq!(lens("galaxy"), 0.0);
+        assert_eq!(lens("noSuchScene"), 0.0);
+        assert_eq!(unsafe { df_scene_lensing(std::ptr::null()) }, 0.0);
+    }
+
+    #[test]
     fn round_trip_through_c_strings() {
         let input = CString::new(r#"{"scene":"pulsar"}"#).unwrap();
         let s = unsafe { df_config_normalize(input.as_ptr()) };

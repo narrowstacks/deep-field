@@ -191,6 +191,22 @@ mod tests {
     use deepfield_core::gpu_types::*;
 
     #[test]
+    fn needs_shells_for_lensed_scenes_with_planets() {
+        let shells = |json: &str| unsafe {
+            let j = std::ffi::CString::new(json).unwrap();
+            let c = df_config_new(j.as_ptr());
+            assert!(!c.is_null());
+            let s = df_config_needs_shells(c);
+            df_config_free(c);
+            s
+        };
+        assert!(shells(r#"{"scene":"blackHole","planetCount":3}"#));
+        assert!(!shells(r#"{"scene":"blackHole","planetCount":0}"#));
+        assert!(!shells(r#"{"scene":"galaxy","planetCount":3}"#));
+        assert!(!shells(r#"{"scene":"tidalDisruption","planetCount":3}"#));
+    }
+
+    #[test]
     fn a_frame_through_the_handles_matches_the_core() {
         let json = std::ffi::CString::new(r#"{"scene":"liveEarth","earthFreezeTime":true}"#).unwrap();
         unsafe {
