@@ -43,6 +43,8 @@ struct Opts {
     /// `--prefetch-history SECONDS`: fetch a span's real past clouds and exit.
     prefetch_history: Option<f64>,
     fetch_live_earth: bool,
+    /// `--uniforms OUT.json`: with --snapshot, also the buffers the frame bound
+    uniforms: Option<String>,
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {
@@ -51,13 +53,14 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         config: None, events: true, demo_specs: vec![], preset: None, transition_from: None, lock_screen: None,
         mobile_export: None, device: None, live: false, smooth: false, phone_pixel: 0, zoom: 1.0, shift: 0.0, speed: 2.0,
         demo: HashMap::new(), frames: 120,
-        live_earth_cache: false, prefetch_history: None, fetch_live_earth: false,
+        live_earth_cache: false, prefetch_history: None, fetch_live_earth: false, uniforms: None,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = |name: &str| it.next().cloned().ok_or(format!("usage: {name} needs a value"));
         match a.as_str() {
             "--snapshot" => o.snapshot = Some(val("--snapshot")?),
+            "--uniforms" => o.uniforms = Some(val("--uniforms")?),
             "--benchmark" => o.benchmark = true,
             "--scene" => {
                 let s = val("--scene")?;
@@ -180,8 +183,14 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
     }
     if let Some(path) = &o.snapshot {
         let transition = o.transition_from.as_deref().map(|s| transition_from(s, &c)).transpose()?;
+        if o.uniforms.is_some() {
+            crate::uniform_tap::start();
+        }
         let img = snapshot(&r, &c, o.size, o.time, o.events, &o.demo, transition.as_ref());
         write_png(path, o.size.0, o.size.1, &img)?;
+        if let Some(u) = &o.uniforms {
+            crate::uniform_tap::write(u)?;
+        }
         return Ok(());
     }
     if o.benchmark {

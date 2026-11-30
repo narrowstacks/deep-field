@@ -20,6 +20,10 @@ dev command line; read it before touching rendering or adding a scene.
   time, so write each shader once, in Metal, within the subset the translator takes (listed in
   `windows/shaders/README.md`). `cargo run --features check -- --check` in `windows/msl2wgsl`
   checks that a shader change translates and validates (CI runs it too).
+- The Windows port keeps a Rust copy of the scene physics, events and config. After changing
+  `SceneParams`, events, `GPUTypes` or config on either side, run `scripts/parity/compare.py`
+  (CI does too): it diffs every buffer both apps hand the GPU, by field name. Mirror the change in
+  `windows/src`, or add it to `scripts/parity/known.json` with the reason.
 - `--benchmark --defaults --scene <kind>`: keep frame GPU time under about 2 ms.
 - `--check-customization` checks per-scene reset and image settings. A scene's new config keys
   need its prefix (or an entry in `ownKeys` in `Config/SceneCustomization.swift`) for Reset to

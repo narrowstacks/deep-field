@@ -207,6 +207,8 @@ final class Renderer {
         enc.setTextures(textures, range: 0..<textures.count)
         enc.setBytes(&p, length: MemoryLayout<BakeParams>.stride, index: 0)
         var tde = c.scene == .tidalDisruption ? SceneParams.tidalDisruptionBake(c) : SceneParamsGPU()
+        UniformTap.record("bake", p)
+        UniformTap.record("bakeScene", tde)
         enc.setBytes(&tde, length: MemoryLayout<SceneParamsGPU>.stride, index: 1)
         let grid = MTLSize(width: w, height: h, depth: 1), group = MTLSize(width: 8, height: 8, depth: 1)
         enc.dispatchThreads(grid, threadsPerThreadgroup: group)
@@ -245,6 +247,9 @@ final class Renderer {
         // a lensed scene baked without shells can't show planets (until the rebake catches up)
         let planetCount = Self.lensing(c.scene) > 0 && !baked.shells ? 0 : planets.count
         let starCount = stars.count, lightCount = lights.count
+        UniformTap.record("planets", planets)
+        UniformTap.record("stars", stars)
+        UniformTap.record("lights", lights)
         // setFragmentBytes needs at least one element
         if planets.isEmpty { planets = [.empty] }
         if stars.isEmpty { stars = [.empty] }
@@ -299,9 +304,16 @@ final class Renderer {
             labels = SceneParams.liveEarthLabels(c, planets, sceneParams, camera: cam,
                                                  width: target.width, height: target.height)
             sceneParams.o.x = Float(planets.count)
+            UniformTap.record("skyPlanets", planets)
+            UniformTap.record("labels", labels)
             if planets.isEmpty { planets = [SkyPlanetGPU(dir: .zero, color: .zero, light: .zero, pole: .zero)] }
             enc.setFragmentBytes(&planets, length: MemoryLayout<SkyPlanetGPU>.stride * planets.count, index: 8)
         }
+        UniformTap.record("frame", f)
+        UniformTap.record("events", ev)
+        UniformTap.record("palette", palette)
+        UniformTap.record("galaxy", galaxy)
+        UniformTap.record("scene", sceneParams)
         enc.setFragmentBytes(&f, length: MemoryLayout<FrameParams>.stride, index: 0)
         enc.setFragmentBytes(&planets, length: MemoryLayout<PlanetGPU>.stride * planets.count, index: 1)
         enc.setFragmentBytes(&ev, length: MemoryLayout<EventsGPU>.stride, index: 2)

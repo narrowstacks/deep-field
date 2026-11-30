@@ -4,6 +4,7 @@ import Foundation
 /// starts normally.
 ///
 ///     --snapshot out.png [--size 3440x1440] [--time 10] [--no-events] [--transition-from scene:0.5:pan]
+///         [--uniforms out.json]   (also the buffers the frame bound, for scripts/parity/compare.py)
 ///     --benchmark [--size 3440x1440] [--time 300] [--frames 120] [--no-events]
 ///     --list-events [minutes]
 ///     --mobile-export outdir [--device 17-pro-max|WIDTHxHEIGHT] [--live] [--smooth]
@@ -110,8 +111,18 @@ enum DevCommands {
                 from.scene = kind
                 transition = (from, progress, style)
             }
+            let uniforms = args.value("--uniforms")
+            if uniforms != nil { UniformTap.shared = UniformTap() }
             Snapshot.render(to: path, config: config, size: size, time: time, eventsEnabled: eventsEnabled,
                             transition: transition)
+            if let uniforms {
+                do {
+                    try UniformTap.shared?.write(to: uniforms)
+                } catch {
+                    FileHandle.standardError.write("Could not write \(uniforms): \(error)\n".data(using: .utf8)!)
+                    exit(1)
+                }
+            }
             exit(0)
         }
         if args.has("--benchmark") {

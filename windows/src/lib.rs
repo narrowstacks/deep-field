@@ -50,6 +50,7 @@ pub mod transition;
 #[cfg(windows)]
 pub mod tray;
 pub mod tweaks;
+pub mod uniform_tap;
 #[cfg(windows)]
 pub mod updater;
 #[cfg(windows)]
@@ -66,6 +67,7 @@ Deep Field for Windows: developer flags (`deepfield help` lists the commands)
       [--transition-from SCENE:PROGRESS[:STYLE]]
                                  a frame partway (0 to 1) through a schedule transition from SCENE
       [--no-events] [--demo NAME:START,...]
+      [--uniforms OUT.json]      also the buffers the frame bound, for scripts/parity/compare.py
       [--live-earth-cache]       Live Earth: the last fetched clouds and aurora, not the bundled ones
       [--earth-timelapse N]      Live Earth: its clock runs N times as fast from its moment
   deepfield --fetch-live-earth   fetch Live Earth's cloud map and aurora forecast into the cache

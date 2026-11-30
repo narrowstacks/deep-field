@@ -61,6 +61,50 @@ jobs:
           V=$(tr -d '[:space:]' < VERSION)
           test -n "$(scripts/release/notes.sh "$V")" || { echo "CHANGELOG.md has no section for $V" >&2; exit 1; }
 
+  parity:
+    # The Mac app and the Windows port each keep their own copy of the scene physics, events and
+    # config; render every scene with both and compare what they hand the GPU, so a change made on
+    # one side only fails here (scripts/parity/compare.py).
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Select the newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [[ -n "$XC" ]]; then sudo xcode-select -s "$XC"; fi
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows
+
+      - name: Cache SwiftPM
+        uses: actions/cache@v6
+        with:
+          path: |
+            .build/artifacts
+            .build/checkouts
+            ~/Library/Caches/org.swift.swiftpm
+          key: spm-parity-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: spm-parity-${{ runner.os }}-
+
+      - name: Build both
+        run: |
+          swift build -c release
+          (cd windows && cargo build --release --locked)
+
+      - name: Compare every scene
+        run: scripts/parity/compare.py --out "$RUNNER_TEMP/parity"
+
+      - name: Keep the renders and dumps
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: parity
+          path: ${{ runner.temp }}/parity
+
   shaders:
     # The Windows port's WGSL is translated from the Metal shaders; check every module still
     # translates and validates, so a Metal change can't break the Windows build unnoticed.
