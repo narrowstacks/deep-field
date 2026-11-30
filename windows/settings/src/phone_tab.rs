@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use deepfield::mobile_export::{self, MobileOptions, Plan, PHONES, PIXEL_SIZES};
+use deepfield::sliders;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -17,7 +18,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::Settings;
-use crate::controls::{menu_name, readable, row, segmented, Group, ValueSlider};
+use crate::controls::{menu_name, readable, row, segmented, Group};
 use crate::render::Job;
 use crate::theme;
 
@@ -262,18 +263,12 @@ impl Settings {
             }, cx);
             rows.push(row("Pixel size", None, menu));
         }
-        let zoom = ValueSlider {
-            key: "phone-zoom", title: "Zoom", lo: 0.6, hi: 1.8, fmt: |v| format!("{v:.2}\u{d7}"), help: None,
-        };
-        rows.push(self.value_slider_row(zoom, o.framing.zoom, Rc::new(|this: &mut Settings, v, cx| {
+        rows.push(self.value_slider_row(sliders::spec("framing.zoom"), o.framing.zoom, Rc::new(|this: &mut Settings, v, cx| {
             this.phone_edit(cx, |o| o.framing.zoom = v);
         }), window, cx));
-        // it moves the camera's aim, which a scene that draws the real sky doesn't use
-        if !self.config().scene.draws_real_sky() {
-            let shift = ValueSlider {
-                key: "phone-shift", title: "Subject height", lo: -0.25, hi: 0.25,
-                fmt: |v| format!("{:+.0}%", v * 100.0), help: None,
-            };
+        // hidden where the real sky is drawn: it moves the camera's aim, which that scene doesn't use
+        let shift = sliders::spec("framing.shift");
+        if shift.is_shown(self.config()) {
             rows.push(self.value_slider_row(shift, o.framing.shift, Rc::new(|this: &mut Settings, v, cx| {
                 this.phone_edit(cx, |o| o.framing.shift = v);
             }), window, cx));

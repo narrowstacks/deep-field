@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use deepfield::config::{Frequency, WallpaperConfig};
 use deepfield::palette::Rgb;
+use deepfield::sliders::SliderSpec;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -20,84 +21,21 @@ use gpui_kit::*;
 use crate::app::Settings;
 use crate::theme;
 
-pub type Fmt = fn(f64) -> String;
-
-pub fn f2(v: f64) -> String {
-    format!("{v:.2}")
-}
-pub fn f1(v: f64) -> String {
-    format!("{v:.1}")
-}
-pub fn f0(v: f64) -> String {
-    format!("{v:.0}")
-}
-pub fn deg(v: f64) -> String {
-    format!("{v:.0}\u{b0}")
-}
-pub fn min1(v: f64) -> String {
-    format!("{v:.1} min")
-}
-pub fn min0(v: f64) -> String {
-    format!("{v:.0} min")
-}
-pub fn sec1(v: f64) -> String {
-    format!("{v:.1} s")
-}
-pub fn x2(v: f64) -> String {
-    format!("{v:.2}x")
-}
-pub fn x1(v: f64) -> String {
-    format!("{v:.1}x")
-}
-pub fn km(v: f64) -> String {
-    format!("{v:.0} km")
-}
-
-/// A slider bound to one number in the config.
-pub struct SliderSpec {
-    pub key: &'static str,
-    pub title: &'static str,
+/// One of the core's sliders (`deepfield::sliders`) bound to its number in the config.
+pub struct BoundSlider {
+    pub spec: &'static SliderSpec,
     pub get: fn(&WallpaperConfig) -> f64,
     pub set: fn(&mut WallpaperConfig, f64),
-    pub lo: f64,
-    pub hi: f64,
-    pub fmt: Fmt,
-    pub help: Option<&'static str>,
 }
 
-impl SliderSpec {
-    pub fn help(mut self, text: &'static str) -> Self {
-        self.help = Some(text);
-        self
-    }
-}
-
-/// A slider's look, for `value_slider_row`.
-pub struct ValueSlider {
-    pub key: &'static str,
-    pub title: &'static str,
-    pub lo: f64,
-    pub hi: f64,
-    pub fmt: Fmt,
-    pub help: Option<&'static str>,
-}
-
-/// `slider!("Disk size", disk_size, 8.0, 18.0, f1)`: a SliderSpec for a config field.
+/// `slider!("diskSize", disk_size)`: the core's slider `diskSize`, bound to `disk_size`.
 #[macro_export]
 macro_rules! slider {
-    ($title:expr, $field:ident, $lo:expr, $hi:expr) => {
-        $crate::slider!($title, $field, $lo, $hi, $crate::controls::f2)
-    };
-    ($title:expr, $field:ident, $lo:expr, $hi:expr, $fmt:expr) => {
-        $crate::controls::SliderSpec {
-            key: stringify!($field),
-            title: $title,
+    ($id:expr, $field:ident) => {
+        $crate::controls::BoundSlider {
+            spec: deepfield::sliders::spec($id),
             get: |c| c.$field,
             set: |c, v| c.$field = v,
-            lo: $lo,
-            hi: $hi,
-            fmt: $fmt,
-            help: None,
         }
     };
 }
@@ -322,22 +260,35 @@ pub struct Swatch {
 }
 
 impl Settings {
-    pub fn slider_row(&mut self, s: SliderSpec, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// A slider the config can't hide.
+    pub fn slider_row(&mut self, s: BoundSlider, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        debug_assert!(s.spec.shows.is_none(), "{} can be hidden; add it with push_slider", s.spec.id);
         let value = (s.get)(self.config());
         let set = s.set;
-        let spec = ValueSlider { key: s.key, title: s.title, lo: s.lo, hi: s.hi, fmt: s.fmt, help: s.help };
-        self.value_slider_row(spec, value, Rc::new(move |this: &mut Settings, v, cx: &mut Context<Settings>| {
+        self.value_slider_row(s.spec, value, Rc::new(move |this: &mut Settings, v, cx: &mut Context<Settings>| {
             this.edit(cx, |c| set(c, v));
         }), window, cx)
     }
 
+    /// Adds a slider to `rows` unless the config hides it.
+    pub fn push_slider(&mut self, rows: &mut Vec<AnyElement>, s: BoundSlider, window: &mut Window, cx: &mut Context<Self>) {
+        if !s.spec.is_shown(self.config()) {
+            return;
+        }
+        let value = (s.get)(self.config());
+        let set = s.set;
+        rows.push(self.value_slider_row(s.spec, value, Rc::new(move |this: &mut Settings, v, cx: &mut Context<Settings>| {
+            this.edit(cx, |c| set(c, v));
+        }), window, cx));
+    }
+
     /// A slider for any number, not only one in the config (the Phone section's framing).
-    pub fn value_slider_row(&mut self, s: ValueSlider, value: f64,
+    pub fn value_slider_row(&mut self, s: &'static SliderSpec, value: f64,
                             on_change: Rc<dyn Fn(&mut Settings, f64, &mut Context<Settings>)>,
                             window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (lo, hi) = (s.lo as f32, s.hi as f32);
-        let step = (hi - lo) / 2000.0;
-        let existing = self.sliders.get(s.key).filter(|e| {
+        let step = s.step.map_or((hi - lo) / 2000.0, |v| v as f32);
+        let existing = self.sliders.get(s.id).filter(|e| {
             let st = e.read(cx);
             st.min_value() == lo && st.max_value() == hi
         });
@@ -358,7 +309,7 @@ impl Settings {
                     };
                     on_change(this, v, cx);
                 }));
-                self.sliders.insert(s.key, e.clone());
+                self.sliders.insert(s.id, e.clone());
                 e
             }
         };
@@ -374,7 +325,7 @@ impl Settings {
                     .justify_end()
                     .text_color(theme::secondary())
                     .whitespace_nowrap()
-                    .child((s.fmt)(value)),
+                    .child(s.text(value)),
             );
         row(s.title, s.help, control)
     }

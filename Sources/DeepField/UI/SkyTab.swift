@@ -19,6 +19,7 @@ struct SkyTab: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .sliderVisibility(for: store.config)
     }
 
     private func showMe(_ kind: EventSchedule.Kind, _ name: String) {
@@ -32,8 +33,8 @@ struct SkyTab: View {
 
     @ViewBuilder private var controls: some View {
         Section {
-            SliderRow(title: "Star density", value: $store.config.starDensity, range: 0.2...3)
-            SliderRow(title: "Nebula brightness", value: $store.config.nebula, range: 0...4)
+            SliderRow("starDensity", value: $store.config.starDensity)
+            SliderRow("nebula", value: $store.config.nebula)
             Toggle("Distant galaxies", isOn: $store.config.galaxies)
             Toggle("Milky Way band", isOn: $store.config.milkyWay)
                 .help("A band of dense stars and dust across the sky")
@@ -62,11 +63,8 @@ struct SkyTab: View {
         }
         Section {
             FrequencyRow(title: "Twinkling stars", value: $store.config.twinkles)
-            if store.config.twinkles != .off {
-                SliderRow(title: "Twinkle brightness", value: $store.config.twinkleBrightness, range: 0.2...3)
-                SliderRow(title: "Twinkle speed", value: $store.config.twinkleSpeed, range: 0.25...3) { String(format: "%.2fx", $0) }
-                    .help("How fast twinkles come and go, and how fast each one flickers")
-            }
+            SliderRow("twinkleBrightness", value: $store.config.twinkleBrightness)
+            SliderRow("twinkleSpeed", value: $store.config.twinkleSpeed)
             Toggle("Blinking stars", isOn: $store.config.pulsars)
                 .help("A few stars blink on a steady beat, like distant pulsars")
             FrequencyRow(title: "Supernovae", value: $store.config.supernovae) {

@@ -9,7 +9,7 @@
 // capture), its module re-exports the shared part first.
 pub use deepfield_core::{
     astronomy, camera, catalog, color_presets, config, config_store, customization, demo, events, frame, gpu_types, math, palette,
-    planets, presets, scene_params, scenes, sky_cover, sky_planets, star_system, transition, tweaks,
+    planets, presets, scene_params, scenes, sky_cover, sky_planets, sliders, star_system, transition, tweaks,
 };
 pub use deepfield_render::{blue_noise, earth_maps, historical_clouds, live_earth_feeds, renderer, shader, uniform_tap};
 

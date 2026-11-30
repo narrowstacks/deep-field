@@ -54,6 +54,9 @@ translator takes). The rest is in `Sources/DeepField`:
   detections, air presets, welcome tweaks and transitions) are the core's catalog,
   `core/src/catalog.rs`, which `UICatalog.swift` reads once and the Windows Customize window calls
   directly.
+  So are the sliders (`core/src/sliders.rs`: title, range, value text, help and when each
+  shows): a new slider is a spec there, placed by id in each app's layout
+  (`SliderRow("id", value:)` on the Mac, `slider!("id", field)` on Windows).
 - `Scenes/`: what the app needs of the scenes outside their frames: event kind ids and the
   core's answers about them (`Events.swift`) and Live Earth's clock. The scene physics, astronomy, camera, planets, star systems and
   events are the Rust core's (`core/src/`); the renderer binds its buffers
