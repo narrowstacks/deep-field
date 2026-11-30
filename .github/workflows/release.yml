@@ -164,12 +164,14 @@ jobs:
             windows/settings
 
       # Inno Setup 7, for the installer's dark style and background image; the runner image may
-      # only have 6, so the current release comes from its makers' site
+      # only have 6, so a pinned release is installed, checked against its SHA-256
       - name: Inno Setup 7
         run: |
           if (-not (Test-Path "$env:ProgramFiles\Inno Setup 7\ISCC.exe")) {
-            $setup = Join-Path $env:RUNNER_TEMP 'is.exe'
-            Invoke-WebRequest 'https://jrsoftware.org/download.php/is.exe' -OutFile $setup
+            $setup = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+            Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $setup
+            $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+            if ($hash -ne '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') { throw "Inno Setup download has the wrong SHA-256 ($hash)" }
             Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/ALLUSERS' -Wait
           }
           if (-not (Test-Path "$env:ProgramFiles\Inno Setup 7\ISCC.exe")) { throw 'Inno Setup 7 did not install' }
