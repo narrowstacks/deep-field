@@ -18,9 +18,11 @@ values (`Resources/AppIntentsProtocols.json` lists the protocols to gather) and 
 
 ## Code layout
 
-The shaders are plain Metal in `shaders/metal`, one file per area, in a SwiftPM target of their
-own (`DeepFieldShaders`) that embeds them in the code. `ShaderSource.full` joins them in order and
-the app compiles them at runtime, so the build needs no Metal toolchain. The Windows port
+The shaders are plain Metal in `shaders/metal`, one file per area. `Rendering/ShaderSource.swift`
+joins them in the order `shaders/metal/order.txt` lists and the app compiles them at runtime, so
+the build needs no Metal toolchain. `build.sh` copies them into the app's `Resources/Shaders`; a
+`swift build` binary finds the repo's copy by walking up from its own path. They're kept out of
+SwiftPM targets, since Xcode's build system would compile them with the Metal toolchain. The Windows port
 translates the same files to WGSL when it builds (`windows/shaders/README.md` lists the Metal the
 translator takes). The rest is in `Sources/DeepField`:
 

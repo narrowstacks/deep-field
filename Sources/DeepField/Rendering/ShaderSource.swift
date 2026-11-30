@@ -1,8 +1,11 @@
-// The Metal shaders, one area per file in metal/, compiled at runtime by the Mac app
-// (`MTLDevice.makeLibrary(source:)`), so the build needs no Metal toolchain. SwiftPM embeds the
-// files in the code (`embedInCode` in Package.swift); `full` joins them in dependency order (Metal
-// needs declarations before use). The Windows port translates the same files to WGSL
-// (windows/msl2wgsl reads this list for the order), so a new file goes in both places.
+// The Metal shaders, plain files in the repo's shaders/metal, compiled at runtime
+// (`MTLDevice.makeLibrary(source:)`), so the build needs no Metal toolchain. build.sh copies them
+// into the app's Resources/Shaders; a `swift build` binary finds the repo's copy by walking up from
+// its own path, like the Earth maps. `full` joins them in the order shaders/metal/order.txt lists
+// (Metal needs declarations before use), the same order the Windows port translates them in.
+//
+// They aren't in a SwiftPM target: Xcode's build system compiles any .metal file in a target with
+// the Metal toolchain, which the app doesn't need and CI's runners don't have.
 //
 // Two stages:
 //  1. Bake kernels (once per resize or bake-affecting setting) trace one light ray per pixel.
@@ -44,37 +47,38 @@
 // Fragment buffer 8 (beyond FRAME_INPUTS): the real planets (SkyPlanetGPU), for scenes that draw
 // the real sky; Live Earth binds it.
 
-public enum ShaderSource {
-    public static var full: String {
-        [
-            PackageResources.blueNoise_metal,
-            PackageResources.common_metal,
-            PackageResources.bake_metal,
-            PackageResources.sky_metal,
-            PackageResources.planets_metal,
-            PackageResources.lensed_metal,
-            PackageResources.stars_metal,
-            PackageResources.galaxy_metal,
-            PackageResources.pulsar_metal,
-            PackageResources.comet_metal,
-            PackageResources.nebula_metal,
-            PackageResources.planetary_metal,
-            PackageResources.ringed_metal,
-            PackageResources.aurora_metal,
-            PackageResources.skyPlanets_metal,
-            PackageResources.liveEarth_metal,
-            PackageResources.labels_metal,
-            PackageResources.gasGiant_metal,
-            PackageResources.protoDisk_metal,
-            PackageResources.neutronMerger_metal,
-            PackageResources.blackHoleMerger_metal,
-            PackageResources.dyson_metal,
-            PackageResources.roguePlanet_metal,
-            PackageResources.eclipse_metal,
-            PackageResources.quasar_metal,
-        ]
-        // each file ends with a newline, which the join's blank line already gives
-        .map { String(decoding: $0, as: UTF8.self).dropLast() }
-        .joined(separator: "\n\n")
+import Foundation
+
+enum ShaderSource {
+    /// The joined Metal source; stops the app if the shader files aren't there.
+    static var full: String {
+        guard let dir = directory(),
+              let order = try? String(contentsOf: dir.appendingPathComponent("order.txt"), encoding: .utf8) else {
+            fatalError("Deep Field's shaders weren't found (Resources/Shaders in the app, shaders/metal in the repo)")
+        }
+        let files = order.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        return files.map { name -> String in
+            guard let text = try? String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8) else {
+                fatalError("shader file \(name) is missing from \(dir.path)")
+            }
+            // each file ends with a newline, which the join's blank line already gives
+            return String(text.dropLast(text.hasSuffix("\n") ? 1 : 0))
+        }.joined(separator: "\n\n")
+    }
+
+    /// The app bundle's Resources/Shaders, or, for a `swift build` binary, the repo's shaders/metal
+    /// found by walking up from the executable.
+    private static func directory() -> URL? {
+        let fm = FileManager.default
+        if let res = Bundle.main.resourceURL?.appendingPathComponent("Shaders"),
+           fm.fileExists(atPath: res.appendingPathComponent("order.txt").path) { return res }
+        var dir = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
+        for _ in 0..<6 {
+            let candidate = dir.appendingPathComponent("shaders/metal")
+            if fm.fileExists(atPath: candidate.appendingPathComponent("order.txt").path) { return candidate }
+            dir.deleteLastPathComponent()
+        }
+        return nil
     }
 }

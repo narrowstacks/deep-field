@@ -34,11 +34,12 @@ SPARKLE=$(find "$PRODUCTS" .build/artifacts -maxdepth 6 -name Sparkle.framework 
 ditto "$SPARKLE" "$APP/Contents/Frameworks/Sparkle.framework"
 # the Earth and sky maps for Aurora from Orbit and Live Earth (Design/Earth/make_earth_maps.py)
 ditto Resources/Earth "$APP/Contents/Resources/Earth"
+# the Metal shaders, compiled when the app starts (Rendering/ShaderSource.swift)
+ditto shaders/metal "$APP/Contents/Resources/Shaders"
 
 # App Intents metadata: without it macOS doesn't list the Focus filter or the Shortcuts actions.
 # Xcode runs this step itself; SwiftPM doesn't, so it's run here on the compiler's const values.
-# the app target's (DeepField-primary...), not the shaders target's (DeepFieldShaders-...)
-CONSTVALS=$(find .build -name 'DeepField-*.swiftconstvalues' -newer Package.swift -path '*Release*' | head -1)
+CONSTVALS=$(find .build -name 'DeepField*.swiftconstvalues' -newer Package.swift -path '*Release*' | head -1)
 if [[ -n "$CONSTVALS" ]] && xcrun --find appintentsmetadataprocessor >/dev/null 2>&1; then
   LISTS=$(mktemp -d)
   find "$PWD/Sources/DeepField" -name '*.swift' > "$LISTS/sources"

@@ -1,5 +1,5 @@
 //! Deep Field's shaders are written once, in Metal, in the repo's `shaders/metal` (which the Mac
-//! app embeds and compiles at startup). This crate turns that source into the WGSL the Windows
+//! app compiles at startup). This crate turns that source into the WGSL the Windows
 //! port runs: it reads the files, runs the preprocessor, parses and type-checks the
 //! Metal subset the shaders use, and writes each WGSL module with the functions its entry points
 //! reach. Each module is then joined with its hand-written bindings (`windows/shaders`), which
@@ -82,30 +82,22 @@ pub const MODULES: &[ModuleSpec] = &[
 ];
 
 /// Reads the Metal source from `dir` (the repo's `shaders` folder): the files in `metal/`, in the
-/// order `ShaderSource.full` joins them, as (file name, source, first line).
+/// order `metal/order.txt` lists them (the order the Mac app joins them in), as (file name,
+/// source, first line).
 pub fn read_sources(dir: &Path) -> Result<Vec<(String, String, usize)>, String> {
-    let list = dir.join("ShaderSource.swift");
-    let text = std::fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
-    // `PackageResources.common_metal`, ... in the order the Mac joins them
-    let mut order = Vec::new();
-    let start = text.find("static var full").ok_or("ShaderSource.swift: no `full`")?;
-    let mut rest = &text[start..];
-    while let Some(at) = rest.find("PackageResources.") {
-        rest = &rest[at + "PackageResources.".len()..];
-        let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-        let name = name.strip_suffix("_metal").ok_or(format!("ShaderSource.swift: {name} isn't a .metal file"))?;
-        order.push(name.to_string());
+    let metal = dir.join("metal");
+    let list = metal.join("order.txt");
+    let order = std::fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
+    let files: Vec<&str> = order.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    if files.is_empty() {
+        return Err(format!("{} lists no shader files", list.display()));
     }
-    if order.is_empty() {
-        return Err("ShaderSource.swift lists no shader files".into());
-    }
-    order
+    files
         .iter()
-        .map(|n| {
-            let file = format!("{n}.metal");
-            let path = dir.join("metal").join(&file);
+        .map(|file| {
+            let path = metal.join(file);
             let src = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            Ok((file, src, 1))
+            Ok((file.to_string(), src, 1))
         })
         .collect()
 }

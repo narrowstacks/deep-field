@@ -1,7 +1,7 @@
 # Shaders
 
-The shaders are written once, in Metal, in the repo's `shaders/metal` (which the Mac app embeds
-and compiles at startup). The Windows port runs WGSL that `build.rs` generates
+The shaders are written once, in Metal, in the repo's `shaders/metal` (which the Mac app compiles
+at startup). The Windows port runs WGSL that `build.rs` generates
 from that source with `msl2wgsl/` on every build, so a shader change made for the Mac reaches
 Windows without a port by hand. Don't write scene code here.
 
