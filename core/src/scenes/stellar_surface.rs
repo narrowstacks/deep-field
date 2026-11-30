@@ -1,4 +1,4 @@
-//! The star close-up's SceneParams builder (SceneParams.stellarSurface in Scenes/SceneParams.swift).
+//! The star close-up's SceneParams builder.
 
 use std::f64::consts::PI;
 

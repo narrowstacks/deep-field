@@ -1,4 +1,4 @@
-//! The planetary nebula's SceneParams (Scenes/SceneParams.swift, MARK: Planetary nebula).
+//! The planetary nebula's SceneParams.
 
 use std::f64::consts::PI;
 

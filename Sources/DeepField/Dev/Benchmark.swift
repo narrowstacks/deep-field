@@ -53,12 +53,11 @@ enum Benchmark {
                 }
             }
             // the scene-state part of encoding on its own, repeated so microseconds don't drown in noise
-            let aspect = Double(w) / Double(h)
             let reps = 20
             let s0 = CACurrentMediaTime()
             for i in 0..<frames {
                 let t = startTime + Double(i) / 24
-                for _ in 0..<reps { sceneState(c, elapsed: t, aspect: aspect, width: w, height: h, events: events) }
+                for _ in 0..<reps { sceneState(c, elapsed: t, width: w, height: h, baked: baked, events: events) }
             }
             let stateMicros = (CACurrentMediaTime() - s0) * 1e6 / Double(frames * reps)
             print(pad(scene.rawValue, 16)
@@ -70,17 +69,12 @@ enum Benchmark {
         }
     }
 
-    /// The CPU scene work `Renderer.encodeFrame` does each frame, without the Metal calls.
-    private static func sceneState(_ c: WallpaperConfig, elapsed: Double, aspect: Double,
-                                   width: Int, height: Int, events: EventSchedule) {
-        let cam = Camera(c, aspect: aspect)
-        let planets = PlanetFactory.make(c).map { $0.gpu(elapsed: elapsed) }
-        let stars = StarSystem.stars(c, elapsed: elapsed)
-        let lights = StarSystem.lights(c, stars: stars)
-        let ev = events.gpu(at: elapsed, config: c, camera: cam, heightPixels: height)
-        let galaxy = c.scene == .galaxy ? GalaxyModel.gpu(c, elapsed: elapsed) : .empty
-        let params = SceneParams.build(c, elapsed: elapsed, camera: cam, width: width, height: height, events: events)
-        sink((planets, stars, lights, ev, galaxy, params))
+    /// The CPU scene work `Renderer.encodeFrame` does each frame, without the Metal calls: the
+    /// core building the frame's buffers.
+    private static func sceneState(_ c: WallpaperConfig, elapsed: Double, width: Int, height: Int, baked: Baked,
+                                   events: EventSchedule) {
+        sink(Core.frame(CoreConfig.for(c), elapsed: elapsed, width: width, height: height, bake: baked.core,
+                        events: events.core, demo: [:], orbitTime: nil, bloomOn: false))
     }
 
     @inline(never) private static func sink<T>(_ x: T) { withExtendedLifetime(x) {} }

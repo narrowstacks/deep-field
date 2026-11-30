@@ -1,4 +1,4 @@
-//! The pulsar's SceneParams builder (SceneParams.pulsar in Scenes/SceneParams.swift).
+//! The pulsar's SceneParams builder.
 
 use std::f64::consts::PI;
 

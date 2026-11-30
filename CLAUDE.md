@@ -23,11 +23,10 @@ dev command line; read it before touching rendering or adding a scene.
   time, so write each shader once, in Metal, within the subset the translator takes (listed in
   `render-wgpu/wgsl/README.md`). `cargo run --features check -- --check` in `shaders/msl2wgsl`
   checks that a shader change translates and validates (CI runs it too).
-- Both apps render from the Rust core's scene physics and events (`core/src`, `core/src/frame.rs`
-  fills every buffer the GPU reads). The Mac still has a Swift copy in `Scenes/` until it's
-  deleted: change the core, mirror it there, and `--check-frame-core` (CI runs it) names any field
-  where the two disagree. The config is still modeled on both sides; after changing it, run
-  `scripts/parity/compare.py` (CI does too), which diffs every buffer both apps hand the GPU.
+- Both apps render from the Rust core's scene physics, camera and events (`core/src/`;
+  `core/src/frame.rs` fills every buffer the GPU reads), so write them once, in Rust. The config
+  is still modeled on both sides (Swift's `WallpaperConfig` and `core/src/config.rs`); after
+  changing it, run `--check-core` and `scripts/parity/compare.py` (CI runs both).
 - The buffers the shaders read (`FrameParams`, `SceneParamsGPU` and the rest) are defined once, in
   `shaders/gpu_layouts.def`. Change a layout there and run `shaders/generate_layouts.py`, which
   writes the Metal structs, `Rendering/GPULayouts.swift` and `core/src/gpu_types.rs`; never
@@ -43,9 +42,9 @@ dev command line; read it before touching rendering or adding a scene.
 
 Copy the shape of an existing one, for example the Gas Giant Storms commit (`git log --grep
 "Gas Giant Storms scene"`): a `shaders/metal/<name>.metal` file (listed in `shaders/metal/order.txt`), its `SceneKind` case, renderer entries,
-`SceneParams` builder (`core/src/scenes/`, and the Swift copy for now), config fields, event `Kind`,
-color presets (`core/src/color_presets.rs`, which
-both apps use), and the Customize UI. `shaderIndex` and event
+`SceneParams` builder (`core/src/scenes/<name>.rs`), config fields on both sides, event `Kind` (in
+`core/src/events.rs`, its id in `Scenes/Events.swift`), color presets (`core/src/color_presets.rs`),
+and the Customize UI. `shaderIndex` and event
 ids must be unique; check the existing ones.
 
 - Use `sq(x)` for squares. Metal's `pow(x, 2.0)` is undefined for negative `x` and once blacked

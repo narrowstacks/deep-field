@@ -315,3 +315,29 @@ struct BlackHoleDetection {
         c.bbhEccentric = eccentric
     }
 }
+
+/// Portrait framing for phone wallpapers: each scene is recomposed for a tall frame, with the
+/// subject below the lock screen clock. `zoom` and `shift` adjust the scene's defaults.
+struct PhoneFraming: Codable, Equatable {
+    var zoom = 1.0      // > 1 moves in closer
+    var shift = 0.0     // moves the subject up (+) or down (-), as a fraction of the screen height
+
+    /// What Reset Framing sets in `scene`. The shift is hidden where the real sky is drawn, so it's
+    /// kept there for the scenes that use it.
+    func reset(in scene: SceneKind) -> PhoneFraming {
+        PhoneFraming(shift: scene.drawsRealSky ? shift : 0)
+    }
+}
+
+/// Disk colors for the tidal disruption scene.
+enum TDEDiskColors: String, Codable, CaseIterable, Identifiable {
+    case palette, fiery, blueWhite
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .palette: "Custom"
+        case .fiery: "Fiery"
+        case .blueWhite: "Blue-white"
+        }
+    }
+}

@@ -24,10 +24,8 @@ first; run it yourself before a bare `swift build`. Configs cross as JSON in the
 format; bakes and frames come back as the GPU buffers themselves (`core/src/frame.rs`), in the
 layouts both sides generate from `shaders/gpu_layouts.def`, so the Mac and Windows renderers
 bind the same bytes and add only what depends on their own GPU resources. `--check-core` hands
-the config to the core and back and names any key the two models disagree on.
-`--check-frame-core` builds every scene's bake and frame buffers with the core and with the
-Swift scene code (still in `Scenes/` until it's deleted) and names any field that differs. CI
-runs both.
+the config to the core and back, names any key the two models disagree on, and checks the
+color presets and event calls through it (CI runs it).
 
 ## Code layout
 
@@ -45,9 +43,11 @@ translator takes). The rest is in `Sources/DeepField`:
   `SceneCustomization` holds per-scene image settings and tilts (`tilt` is always the active
   scene's, `sceneTilt` and `sharedTilt` hold the others'), and which keys each scene's Reset covers),
   scene kinds and options, star types, palettes and presets, and `ConfigStore`.
-- `Scenes/`: the Swift copy of the CPU-side scene state (camera, planets, star systems, galaxy
-  kinematics, the event schedule, `SceneParams`), which `--check-frame-core` compares with the
-  core's. The renderer's buffers come from the core (`Rendering/FrameBuffers.swift`).
+- `Scenes/`: what the app needs of the scenes outside their frames: event kind ids and the
+  core's answers about them (`Events.swift`), Live Earth's clock, and the sun and Moon for the
+  Customize window (`Astronomy.swift`). The scene physics, camera, planets, star systems and
+  events are the Rust core's (`core/src/`); the renderer binds its buffers
+  (`Rendering/FrameBuffers.swift`).
 - `Rendering/`: `Renderer` (pipelines, bake, frame encoding), `WallpaperView`, and the uniform
   layouts: `GPULayouts.swift` is generated from `shaders/gpu_layouts.def` by
   `shaders/generate_layouts.py` (which also writes the Metal structs and the Windows port's
@@ -81,10 +81,9 @@ Everything is cached under `.../LiveEarth/history`. Command-line renders wait fo
 `--prefetch-history SECONDS --config ...` fetches a whole span first, so parallel renders of a
 time-lapse find it cached.
 
-The real planets are reusable by any scene that draws the real sky: `Scenes/SkyPlanets.swift`
+The real planets are reusable by any scene that draws the real sky: `core/src/sky_planets.rs`
 works out where they are, how bright and how big (JPL's approximate elements, about 0.1 degree
-against Horizons), `SkyPlanets.gpu` turns them into the scene's frame as `SkyPlanetGPU` for
-fragment buffer 8, and the shader's `skyPlanets()` draws them. Their names go on afterward in
+against Horizons) and turns them into the scene's frame as `SkyPlanetGPU` for fragment buffer 8, and the shader's `skyPlanets()` draws them. Their names go on afterward in
 `Renderer.encodeLabels`, a pass over the finished frame, so the text isn't dithered.
 
 An older nebula scene (pillars, dark clouds) is in the code but hidden from the scene list; see
@@ -245,7 +244,7 @@ CI runs it on every pull request. A difference that's meant to be there goes in
 Snapshots are deterministic, so comparing `md5` of a set of them before and after a change shows
 whether the output moved. Scene events keep firing with `--no-events` (that flag only turns off
 the shared sky events), so check `--list-events` when you want a calm frame. Event kind ids for
-`--demo` are listed in `Scenes/Events.swift`.
+`--demo` are listed in `core/src/events.rs` (and `--list-events` prints them).
 
 `--benchmark` renders every listed scene (or just `--scene`, hidden ones included) offscreen at
 3440x1440 and the configured pixel size. Per scene it prints the GPU time of a bake (ray trace

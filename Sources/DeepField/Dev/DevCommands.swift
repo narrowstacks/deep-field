@@ -58,19 +58,18 @@ enum DevCommands {
         if args.has("--check-customization") {
             exit(CustomizationCheck.run() ? 0 : 1)
         }
-        if args.has("--check-frame-core") { exit(FrameCoreCheck.run() ? 0 : 1) }
         if args.has("--check-core") {
             exit(CoreCheck.run() ? 0 : 1)
         }
         if args.has("--fetch-live-earth") {
             exit(LiveEarthFeeds.shared.fetchNow(Renderer.shared.device, Renderer.shared.queue) ? 0 : 1)
         }
-        if let n = args.value("--earth-timelapse").flatMap(Double.init) { SceneParams.earthTimeLapse = n }
+        if let n = args.value("--earth-timelapse").flatMap(Double.init) { LiveEarthClock.timeLapse = n }
         if let span = args.value("--prefetch-history").flatMap(Double.init) {
             HistoricalClouds.shared.blocking = true
             // fetch a span's real clouds (from the config's frozen moment) before rendering it in parallel
             let c = args.config()
-            let start = SceneParams.liveEarthDate(c)
+            let start = LiveEarthClock.date(c)
             let home = Astronomy.point(latitude: c.homeLatitude, longitude: c.homeLongitude)
             guard let source = HistoricalClouds.source(for: start, home: home, distance: c.earthDistance) else {
                 print("no past clouds for that moment"); exit(1)
@@ -88,7 +87,10 @@ enum DevCommands {
         let config = args.config()
         let eventsEnabled = !args.has("--no-events")
         if args.has("--list-events") {
-            EventSchedule(seed: 1).list(minutes: args.value("--list-events").flatMap(Double.init) ?? 60, config: config)
+            let minutes = args.value("--list-events").flatMap(Double.init) ?? 60
+            for e in EventSchedule(seed: 1).list(minutes: minutes, config: config) {
+                print(e.id, e.name, e.starts)   // the id is what --demo takes
+            }
             exit(0)
         }
         if let i = args.args.firstIndex(of: "--check-live"), i + 2 < args.args.count {
@@ -177,51 +179,5 @@ struct Arguments {
                let c = WallpaperConfig.decode(merged) { config = c }
         }
         return config
-    }
-}
-
-extension EventSchedule {
-    /// Prints when each event kind (the sky's and each scene's own) fires in the
-    /// first `minutes`, at the configured frequencies.
-    func list(minutes: Double, config c: WallpaperConfig) {
-        let w = c.wormholeEvents.rate, cm = c.cometEvents.rate, st = c.starFlares.rate
-        for (name, k, rate) in [("supernova", Self.supernova, c.supernovae.rate), ("comet", Self.comet, c.comets.rate),
-                                ("farSupernova", Self.farSupernova, w), ("throatFlare", Self.throatFlare, w),
-                                ("infall", Self.infall, w), ("emergence", Self.emergence, w),
-                                ("cometOutburst", Self.cometOutburst, cm), ("tailDisconnect", Self.tailDisconnect, cm),
-                                ("stellarFlare", Self.stellarFlare, st), ("coronalEjection", Self.coronalEjection, st),
-                                ("prominenceEruption", Self.prominenceEruption, st), ("surge", Self.surge, st),
-                                ("shellEjection", Self.shellEjection, c.planetaryEvents.rate),
-                                ("whiteStorm", Self.whiteStorm, c.ringedEvents.rate),
-                                ("substorm", Self.substorm, c.auroraEvents.rate),
-                                ("cometImpact", Self.cometImpact, c.gasEvents.rate),
-                                ("accretionOutburst", Self.accretionOutburst, c.protoEvents.rate),
-                                ("swarmWave", Self.swarmWave, c.dysonEvents.rate),
-                                ("starGlint", Self.starGlint, c.rogueEvents.rate),
-                                ("eclipseEruption", Self.eclipseEruption, c.eclipseEvents.rate),
-                                ("quasarFlare", Self.quasarFlare, c.quasarEvents.rate)] {
-            var t = 0.0
-            var starts: [Int] = []
-            while t < minutes * 60 {
-                if let (age, _) = active(k, rate: rate, at: t), age < 1 { starts.append(Int(t)) }
-                t += 1
-            }
-            print(k.id, name, starts)   // the id is what --demo takes
-        }
-        // the neutron star merger starts each of its scene's cycles rather than being scheduled
-        var mergers: [Int] = []
-        var t = 0.0
-        while t < minutes * 60 {
-            if SceneParams.mergerClock(c, t, demo: [:]).u < 1 { mergers.append(Int(t)) }
-            t += 1
-        }
-        print(Self.neutronMerger.id, "neutronMerger", mergers)
-        var bbh: [Int] = []
-        t = 0
-        while t < minutes * 60 {
-            if SceneParams.bbhClock(c, t, demo: [:]).u < 1 { bbh.append(Int(t)) }
-            t += 1
-        }
-        print(Self.blackHoleMerger.id, "blackHoleMerger", bbh)
     }
 }

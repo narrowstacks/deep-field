@@ -1,5 +1,5 @@
-//! The galaxy scene's uniforms (Scenes/Galaxy.swift). Swift's SceneParams.build has no galaxy
-//! case, so `build` returns the zeroed default; the shader reads `G` instead.
+//! The galaxy scene's uniforms. Its `SceneParamsGpu` is the zeroed default; the shader reads `G`
+//! (`galaxy_gpu`) instead.
 #![allow(unused_variables)]
 
 use std::f64::consts::PI;
@@ -30,7 +30,7 @@ pub fn omega(r: f64, dark_matter: bool, scale: f64) -> f64 {
     scale * velocity(r, dark_matter) / r.max(0.01)
 }
 
-/// GalaxyModel.gpu (Scenes/Galaxy.swift): the galaxy scene's uniforms.
+/// The galaxy scene's uniforms (`G`).
 pub fn galaxy_gpu(c: &WallpaperConfig, elapsed: f64) -> GalaxyGpu {
     let t = elapsed;
     let tau = 2.0 * PI;

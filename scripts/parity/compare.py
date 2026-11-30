@@ -36,7 +36,7 @@ REL_TOL = 1e-4
 PATCHES = {"liveEarth": {"earthFreezeTime": True, "earthFrozenTime": 4102444800}}   # 2100-01-01
 
 # Events are rare at any given time, so each kind is also forced (--demo ID:START) and caught 12 s
-# in, inside even the shortest (24 s). Ids from Scenes/Events.swift: the shared sky's supernova and
+# in, inside even the shortest (24 s). Ids from core/src/events.rs: the shared sky's supernova and
 # comet on two sky scenes, then each scene's own.
 EVENT_START = 300
 EVENT_CASES = [("blackHole", 1), ("blackHole", 2), ("galaxy", 1), ("galaxy", 2),

@@ -1,4 +1,4 @@
-//! Fixed scene geometry and the camera basis (Scenes/Camera.swift in the macOS app).
+//! Fixed scene geometry and the camera basis.
 #![allow(dead_code)]
 
 use glam::{DVec2, DVec3};

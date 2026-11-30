@@ -1,4 +1,4 @@
-//! The eclipse scene's SceneParams builder (MARK: Eclipse in Scenes/SceneParams.swift), with the
+//! The eclipse scene's SceneParams builder, with the
 //! option data it needs that config.rs doesn't carry (EclipseWorld/EclipseSkyBody's shader
 //! values, EclipseAirPreset from Config/Options.swift).
 #![allow(dead_code)]

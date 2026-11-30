@@ -1,4 +1,4 @@
-//! The comet's SceneParams builder (SceneParams.comet in Scenes/SceneParams.swift).
+//! The comet's SceneParams builder.
 
 use std::f64::consts::PI;
 

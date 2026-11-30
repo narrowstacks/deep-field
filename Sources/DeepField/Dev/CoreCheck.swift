@@ -32,10 +32,35 @@ enum CoreCheck {
             failures.append("probe: the core couldn't read it")
         }
         failures += colorPresets(varied)
+        failures += events()
 
         for f in failures { print("FAIL \(f)") }
         print(failures.isEmpty ? "core OK" : "\(failures.count) failures")
         return failures.isEmpty
+    }
+
+    /// The event calls: the kinds by name, Show Me's answer either side of an eclipse's totality
+    /// (as core/src/sky_cover.rs tests it), and the start list.
+    private static func events() -> [String] {
+        var failures: [String] = []
+        let named = EventSchedule.named
+        if named.count != 23 || named.first?.name != "supernova" || named.first?.scene != nil
+            || named.first(where: { $0.name == "cometImpact" })?.scene != .gasGiant {
+            failures.append("event kinds: \(named.map(\.name))")
+        }
+        var c = WallpaperConfig()
+        c.scene = .eclipse
+        for (k, t, hidden) in [(EventSchedule.supernova, 354.0, false), (EventSchedule.supernova, 240, true),
+                               (EventSchedule.comet, 356, false), (EventSchedule.comet, 200, true)] {
+            if (EventSchedule.hiddenReason(k, config: c, aspects: [2.4], at: t) != nil) != hidden {
+                failures.append("eclipse, event \(k.id) at \(t): Show Me has it \(hidden ? "showing" : "hidden")")
+            }
+        }
+        let list = EventSchedule(seed: 1).list(minutes: 60, config: WallpaperConfig())
+        if list.count != 23 || !list.contains(where: { $0.name == "supernova" && !$0.starts.isEmpty }) {
+            failures.append("event list: \(list.map(\.name))")
+        }
+        return failures
     }
 
     /// Every scene's color presets: a fresh config wears the first, and each one applied reads

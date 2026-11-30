@@ -10,11 +10,9 @@ struct Baked {
     let shells: Bool
     /// GPU memory held by this bake's own textures.
     let bytes: Int
-    /// The camera the rays were traced from. Frames drawn from this bake use it too, so while a
-    /// new tilt waits for its bake the view holds still instead of moving its camera through
-    /// the old rays.
-    let camera: Camera
-    /// The core's side of the bake: its parameters, and the camera frames reuse.
+    /// The core's side of the bake: its parameters, and the camera the rays were traced from.
+    /// Frames drawn from this bake use that camera too, so while a new tilt waits for its bake
+    /// the view holds still instead of moving its camera through the old rays.
     let core: CoreBake
 
     /// The shaded size it was traced at (the direction lookup is allocated for every scene).
@@ -193,7 +191,6 @@ final class Renderer {
         guard let pipeline = bakePipelines[c.scene], let enc = cb.makeComputeCommandEncoder() else { return nil }
         let core = CoreBake(CoreConfig.for(c), width: w, height: h)
         let shells = core.shells
-        let cam = Camera(c, aspect: Double(w) / Double(h))
         var p = core.params
         enc.setComputePipelineState(pipeline)
         enc.setTextures(textures, range: 0..<textures.count)
@@ -216,7 +213,7 @@ final class Renderer {
         skyEnc.setBytes(&p, length: MemoryLayout<BakeParams>.stride, index: 0)
         skyEnc.dispatchThreads(grid, threadsPerThreadgroup: group)
         skyEnc.endEncoding()
-        return Baked(textures: textures, key: c.bakeKey, shells: shells, bytes: bytes, camera: cam, core: core)
+        return Baked(textures: textures, key: c.bakeKey, shells: shells, bytes: bytes, core: core)
     }
 
     /// `elapsed` is seconds since launch (Double, so long orbital periods stay precise).
@@ -366,7 +363,7 @@ final class Renderer {
         // clouds, moving between frames; anything else keeps the live map.
         var moment: HistoricalClouds.Moment?
         if c.earthClouds && c.earthFreezeTime {
-            let date = SceneParams.liveEarthDate(c, elapsed: elapsed)
+            let date = LiveEarthClock.date(c, elapsed: elapsed)
             let home = Astronomy.point(latitude: c.homeLatitude, longitude: c.homeLongitude)
             if let source = HistoricalClouds.source(for: date, home: home, distance: c.earthDistance) {
                 moment = HistoricalClouds.shared.moment(date, source: source, device: device, queue: queue)

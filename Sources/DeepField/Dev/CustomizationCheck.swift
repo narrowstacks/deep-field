@@ -212,7 +212,7 @@ enum CustomizationCheck {
             expect(drawn(fps, hz: hz) == n, "\(fps) fps on \(hz) Hz ticks drew \(drawn(fps, hz: hz))")
         }
 
-        failures += SkyCoverCheck.failures()
+        // (events keeping to the open sky is a core test: core/src/sky_cover.rs)
 
         // a pixel size the picker doesn't list is added to it
         expect(WallpaperConfig.pixelSizes.including(5) == [1, 2, 3, 4, 5, 6, 8], "a 5 px pixel size isn't listed")

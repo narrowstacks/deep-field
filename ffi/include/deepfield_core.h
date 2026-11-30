@@ -33,6 +33,17 @@ char *df_color_preset_apply(const char *scene, const char *name, const char *con
 
 void df_string_free(char *s);
 
+/// Every event kind by name, as JSON [{"name", "id", "scene": SceneKind raw value or null}].
+char *df_event_kinds(void);
+
+/// Why event kind `id` started at `t` couldn't be seen on a screen of any of `aspects` (the
+/// config's sky is covered or too bright), or NULL if it could.
+char *df_event_hidden_reason(uint64_t id, const char *config_json, const double *aspects,
+                             size_t aspect_count, double t);
+
+/// When each event kind starts in the first `minutes`, as JSON [[id, name, [seconds]]] (`--list-events`).
+char *df_events_list(uint64_t seed, double minutes, const char *config_json);
+
 // Bakes and frames (ffi/src/frame.rs): every buffer the CPU hands the GPU, as bytes in the
 // layouts shaders/gpu_layouts.def generates for both languages. Handles are freed by their
 // df_*_free; bytes stay valid until their handle is freed.
