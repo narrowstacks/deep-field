@@ -19,6 +19,14 @@ const char *df_core_version(void);
 /// falls back alone) and writes it back out: what the core makes of the Mac's config.
 char *df_config_normalize(const char *config_json);
 
+/// The scene's color presets (`scene` is a SceneKind raw value), its default look first, as a
+/// JSON array of {"name", "swatches": [RGB], "matches": whether the config wears it}. Empty for a
+/// scene that uses the shared palette presets.
+char *df_color_presets(const char *scene, const char *config_json);
+
+/// The config with the scene's preset called `name` applied; NULL when there's no such preset.
+char *df_color_preset_apply(const char *scene, const char *name, const char *config_json);
+
 void df_string_free(char *s);
 
 #ifdef __cplusplus

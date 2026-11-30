@@ -42,7 +42,8 @@ dev command line; read it before touching rendering or adding a scene.
 
 Copy the shape of an existing one, for example the Gas Giant Storms commit (`git log --grep
 "Gas Giant Storms scene"`): a `shaders/metal/<name>.metal` file (listed in `shaders/metal/order.txt`), its `SceneKind` case, renderer entries,
-`SceneParams` builder, config fields, event `Kind`, and the Customize UI. `shaderIndex` and event
+`SceneParams` builder, config fields, event `Kind`, color presets (`core/src/color_presets.rs`, which
+both apps use), and the Customize UI. `shaderIndex` and event
 ids must be unique; check the existing ones.
 
 - Use `sq(x)` for squares. Metal's `pow(x, 2.0)` is undefined for negative `x` and once blacked
