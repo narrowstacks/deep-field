@@ -8,9 +8,17 @@ pub mod astronomy;
 pub mod blue_noise;
 pub mod camera;
 pub mod capture;
+#[cfg(windows)]
 pub mod cli;
+/// Off Windows: only the config keys, which the dev flags' `--preset` reads files with.
+#[cfg(not(windows))]
+pub mod cli {
+    #[path = "keys.rs"]
+    pub mod keys;
+}
 pub mod color_presets;
 pub mod config;
+#[cfg(windows)]
 pub mod control;
 pub mod customization;
 pub mod demo;
@@ -19,8 +27,10 @@ pub mod earth_maps;
 pub mod events;
 pub mod historical_clouds;
 pub mod live_earth_feeds;
+#[cfg(windows)]
 pub mod location;
 pub mod lock_screen;
+#[cfg(windows)]
 pub mod login;
 pub mod gpu_types;
 pub mod math;
@@ -37,10 +47,14 @@ pub mod sky_cover;
 pub mod sky_planets;
 pub mod star_system;
 pub mod transition;
+#[cfg(windows)]
 pub mod tray;
 pub mod tweaks;
+#[cfg(windows)]
 pub mod updater;
+#[cfg(windows)]
 pub mod visibility;
+#[cfg(windows)]
 pub mod wallpaper;
 
 const DEV_USAGE: &str = "\
@@ -80,8 +94,19 @@ pub fn run_with_big_stack(f: fn() -> i32) -> ! {
 }
 
 /// The command line; returns the exit code.
+#[cfg(windows)]
 pub fn run_cli(args: &[String]) -> i32 {
     cli::run(args)
+}
+
+/// Off Windows only the developer flags build (the commands drive the Windows wallpaper).
+#[cfg(not(windows))]
+pub fn run_cli(args: &[String]) -> i32 {
+    if args.is_empty() || args.iter().any(|a| a == "help" || a == "--help") {
+        eprint!("{DEV_USAGE}");
+        return 0;
+    }
+    run_dev(args)
 }
 
 /// The developer flags (`--snapshot`, `--benchmark` and the rest); returns the exit code.
@@ -99,6 +124,7 @@ pub fn run_dev(args: &[String]) -> i32 {
 }
 
 /// The live wallpaper; errors show in a message box, since it has no console.
+#[cfg(windows)]
 pub fn run_wallpaper() -> i32 {
     if let Err(e) = wallpaper::run() {
         error_box(&e);
@@ -107,6 +133,13 @@ pub fn run_wallpaper() -> i32 {
     0
 }
 
+#[cfg(not(windows))]
+pub fn run_wallpaper() -> i32 {
+    eprintln!("deepfield-wallpaper: the live wallpaper runs on Windows only");
+    1
+}
+
+#[cfg(windows)]
 pub fn error_box(msg: &str) {
     use windows::core::HSTRING;
     use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};

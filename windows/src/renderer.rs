@@ -213,7 +213,10 @@ impl Renderer {
         }
         trace("validated");
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::util::backend_bits_from_env().unwrap_or(wgpu::Backends::DX12),
+            // Direct3D 12 on Windows; elsewhere (dev renders on a Mac, Linux CI) the platform's own
+            // API: Metal, or Vulkan with lavapipe standing in for a GPU
+            backends: wgpu::util::backend_bits_from_env()
+                .unwrap_or(if cfg!(windows) { wgpu::Backends::DX12 } else { wgpu::Backends::PRIMARY }),
             dx12_shader_compiler: dx12_compiler(),
             ..Default::default()
         });

@@ -134,6 +134,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
     if args.iter().any(|a| a == "--check-shaders") {
         return if crate::shader::check() { Ok(()) } else { Err("shader validation failed".into()) };
     }
+    #[cfg(windows)]
     if args.iter().any(|a| a == "--quit") {
         // the older spelling of `deepfield quit`
         return crate::cli::service::run("quit", &[]);

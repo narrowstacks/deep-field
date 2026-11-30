@@ -414,10 +414,12 @@ impl LocalCalendar for FixedOffset {
 pub struct SystemCalendar;
 
 /// A moment (Swift reference seconds) as a time of day in the user's own format, "9:41 PM".
+#[cfg(windows)]
 pub fn local_time_string(t: f64) -> String {
     win::local(t).map(|st| win::time(&st)).unwrap_or_default()
 }
 
+#[cfg(windows)]
 mod win {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
@@ -469,6 +471,7 @@ mod win {
     }
 }
 
+#[cfg(windows)]
 impl LocalCalendar for SystemCalendar {
     fn local_day(&self, t: f64) -> i64 {
         match win::local(t) {
@@ -499,12 +502,42 @@ impl LocalCalendar for SystemCalendar {
 
 
 /// `minute` after midnight in the user's own time format ("9:05 AM", "09:05").
+#[cfg(windows)]
 pub fn time_of_day(minute: i64) -> String {
     let st = windows::Win32::Foundation::SYSTEMTIME {
         wYear: 2001, wMonth: 1, wDay: 1, wHour: (minute / 60) as u16, wMinute: (minute % 60) as u16, ..Default::default()
     };
     let t = win::time(&st);
     if t.is_empty() { format!("{}:{:02}", minute / 60, minute % 60) } else { t }
+}
+
+// Off Windows (the dev flags only, for now) the system calendar is UTC with 24-hour times; a
+// Linux shell would want the real zone and locale here.
+
+#[cfg(not(windows))]
+pub fn local_time_string(t: f64) -> String {
+    let m = (t + REFERENCE_UNIX).rem_euclid(86_400.0) as i64 / 60;
+    time_of_day(m)
+}
+
+#[cfg(not(windows))]
+impl LocalCalendar for SystemCalendar {
+    fn local_day(&self, t: f64) -> i64 {
+        FixedOffset(0.0).local_day(t)
+    }
+
+    fn start(&self, day: i64, minute: i64) -> Option<f64> {
+        FixedOffset(0.0).start(day, minute)
+    }
+
+    fn describe(&self, t: f64, now: f64) -> String {
+        FixedOffset(0.0).describe(t, now)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn time_of_day(minute: i64) -> String {
+    format!("{}:{:02}", minute / 60, minute % 60)
 }
 
 // MARK: the last switch

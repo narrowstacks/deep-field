@@ -11,6 +11,9 @@
 //! The wallpaper does the work, since it has the renderer and runs all the time. The Customize
 //! window shows its status from `lock-screen.json` and asks for Set Now with a request file.
 
+// Off Windows only the still itself is built (--snapshot --lock-screen); setting it is Windows'.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
+
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -120,6 +123,7 @@ fn hash(bytes: &[u8]) -> u64 {
 
 // MARK: WinRT
 
+#[cfg(windows)]
 mod winrt {
     use windows::core::HSTRING;
     use windows::Storage::StorageFile;
@@ -170,6 +174,7 @@ fn image_extension(bytes: &[u8]) -> &'static str {
 
 /// The worker's jobs, done in order. It alone writes lock-screen.json, so a still set just
 /// before the setting is turned off is on record for the restore that follows it.
+#[cfg(windows)]
 enum Job {
     /// a still is being rendered, for the Customize window's status
     Busy,
@@ -178,6 +183,7 @@ enum Job {
     Restore,
 }
 
+#[cfg(windows)]
 pub struct LockScreenStill {
     was_enabled: bool,
     last_look: WallpaperConfig,
@@ -185,6 +191,7 @@ pub struct LockScreenStill {
     jobs: Sender<Job>,
 }
 
+#[cfg(windows)]
 impl LockScreenStill {
     pub fn start(c: &WallpaperConfig) -> LockScreenStill {
         let (jobs, job_rx) = mpsc::channel::<Job>();
@@ -261,6 +268,7 @@ pub fn render_still(r: &Renderer, c: &WallpaperConfig, size: (u32, u32)) -> Vec<
     crate::capture::upscaled(&cells, w, h, factor, tw, th, !cfg.lock_screen_smooth)
 }
 
+#[cfg(windows)]
 fn worker(jobs: Receiver<Job>) {
     winrt::init();
     for job in jobs {
@@ -285,6 +293,7 @@ fn worker(jobs: Receiver<Job>) {
 }
 
 /// Saves the still and sets it, first keeping a copy of the picture it replaces.
+#[cfg(windows)]
 fn set_still(rgba: &[u8], width: u32, height: u32, force: bool) -> LockState {
     let mut state = LockState::load();
     state.busy = false;
@@ -331,6 +340,7 @@ fn set_still(rgba: &[u8], width: u32, height: u32, force: bool) -> LockState {
 
 /// Puts back the picture the still replaced, if the still is still showing. If the user has
 /// since chosen another, there's nothing to put back.
+#[cfg(windows)]
 fn restore_original() -> LockState {
     let mut state = LockState::load();
     state.busy = false;
@@ -366,6 +376,7 @@ fn restore_original() -> LockState {
 
 /// Deletes stills the lock screen doesn't use any more (Windows keeps its own copy, but the
 /// current one stays for reference).
+#[cfg(windows)]
 fn clean_up(state: &LockState) {
     let Ok(files) = std::fs::read_dir(folder()) else { return };
     for f in files.flatten() {
@@ -399,7 +410,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod system_tests {
     /// Reads (never sets) this machine's lock screen picture through WinRT. Ignored by default
     /// since it depends on the machine: `cargo test --lib -- --ignored lock_screen`.
