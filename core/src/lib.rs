@@ -12,6 +12,7 @@ pub mod config_store;
 pub mod customization;
 pub mod demo;
 pub mod events;
+pub mod frame;
 pub mod gpu_types;
 pub mod math;
 pub mod palette;

@@ -8,6 +8,10 @@
 #ifndef DEEPFIELD_CORE_H
 #define DEEPFIELD_CORE_H
 
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -28,6 +32,56 @@ char *df_color_presets(const char *scene, const char *config_json);
 char *df_color_preset_apply(const char *scene, const char *name, const char *config_json);
 
 void df_string_free(char *s);
+
+// Bakes and frames (ffi/src/frame.rs): every buffer the CPU hands the GPU, as bytes in the
+// layouts shaders/gpu_layouts.def generates for both languages. Handles are freed by their
+// df_*_free; bytes stay valid until their handle is freed.
+
+typedef struct DFConfig DFConfig;
+typedef struct DFEvents DFEvents;
+typedef struct DFBake DFBake;
+typedef struct DFFrame DFFrame;
+
+typedef struct {
+    const void *data;
+    size_t size;
+} DFBytes;
+
+/// A config held in memory, as saved-format JSON read as is (no migrations); NULL if it doesn't parse.
+DFConfig *df_config_new(const char *config_json);
+void df_config_free(DFConfig *c);
+
+/// An event schedule; `enabled` false stops the shared sky events only.
+DFEvents *df_events_new(uint64_t seed, bool enabled);
+void df_events_free(DFEvents *e);
+
+DFBake *df_bake(const DFConfig *c, uint32_t width, uint32_t height);
+DFBytes df_bake_params(const DFBake *b);   // BakeParams
+DFBytes df_bake_scene(const DFBake *b);    // SceneParamsGPU (the star meets black hole's disk)
+bool df_bake_shells(const DFBake *b);      // whether the bake traced the orbit shells
+void df_bake_free(DFBake *b);
+
+/// The frame at `elapsed` seconds over `bake`. The demo arrays (`demo_count` each, or NULL) are
+/// the events started by hand: kind id and start. A negative `orbit_time` means none.
+DFFrame *df_frame(const DFConfig *c, double elapsed, uint32_t width, uint32_t height,
+                  const DFBake *bake, const DFEvents *events, const uint64_t *demo_ids,
+                  const double *demo_starts, size_t demo_count, double orbit_time, bool bloom_on);
+
+typedef enum {
+    DFFrameParams,
+    DFFramePalette,
+    DFFrameEvents,
+    DFFrameGalaxy,
+    DFFrameScene,
+    DFFramePlanets,     // lists: any number of items, possibly none
+    DFFrameStars,
+    DFFrameLights,
+    DFFrameSkyPlanets,
+    DFFrameLabels,
+} DFFrameBuffer;
+
+DFBytes df_frame_buffer(const DFFrame *f, DFFrameBuffer which);
+void df_frame_free(DFFrame *f);
 
 #ifdef __cplusplus
 }

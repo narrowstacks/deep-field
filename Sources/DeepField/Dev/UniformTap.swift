@@ -34,7 +34,7 @@ final class UniformTap {
     /// One name per float: "time", "camPos.x". SIMD fields take x, y, z, w; Swift pads a struct
     /// only at its end here, since every field is a Float or a 16-byte-aligned SIMD4 that follows
     /// a multiple of four Floats.
-    private static func fieldNames<T>(of value: T?, type: T.Type) -> [String] {
+    static func fieldNames<T>(of value: T?, type: T.Type) -> [String] {
         guard let value else { return [] }
         if value is SIMD4<Float> { return ["x", "y", "z", "w"] }
         var out: [String] = []

@@ -10,6 +10,9 @@ struct EventSchedule {
     /// Where the current sky events appear. Finding a spot can take a dozen geodesic traces
     /// around a black hole, but it's fixed for an event's lifetime, so it's worked out once.
     private let placements = SkyPlacements()
+    private let coreBox = CoreEventsBox()
+    /// The core's schedule with the same seed, for the renderer's frames.
+    var core: CoreEvents { coreBox.events(seed: seed, enabled: enabled) }
 
     init(seed: UInt64, enabled: Bool = true) {
         self.seed = seed
@@ -292,5 +295,20 @@ extension EventSchedule {
     static func realSkyReason(_ e: (name: String, kind: Kind, scene: SceneKind?), in scene: SceneKind) -> String? {
         guard e.scene == nil, scene.drawsRealSky else { return nil }
         return "\(scene.title) draws the real sky, so the \(e.name) event can't appear there; switch scenes first (`deepfield scenes` lists them)"
+    }
+}
+
+/// Holds the core's schedule for an `EventSchedule`, made again if its seed or switch changes.
+private final class CoreEventsBox {
+    private var made: CoreEvents?
+    private let lock = NSLock()
+
+    func events(seed: UInt64, enabled: Bool) -> CoreEvents {
+        lock.lock()
+        defer { lock.unlock() }
+        if let made, made.seed == seed, made.enabled == enabled { return made }
+        let e = CoreEvents(seed: seed, enabled: enabled)
+        made = e
+        return e
     }
 }

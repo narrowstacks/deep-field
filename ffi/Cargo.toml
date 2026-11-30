@@ -11,3 +11,4 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 deepfield-core = { path = "../core" }
 serde_json.workspace = true
+bytemuck.workspace = true

@@ -3,12 +3,14 @@
 
 use std::ffi::{c_char, CStr, CString};
 
+mod frame;
+
 use deepfield_core::color_presets::color_presets;
 use deepfield_core::config::{SceneKind, WallpaperConfig};
 use serde_json::json;
 
 /// Borrows a C string as UTF-8; None for NULL or invalid text.
-unsafe fn arg<'a>(s: *const c_char) -> Option<&'a str> {
+pub(crate) unsafe fn arg<'a>(s: *const c_char) -> Option<&'a str> {
     if s.is_null() {
         return None;
     }

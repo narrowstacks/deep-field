@@ -39,10 +39,22 @@ pub fn build(c: &WallpaperConfig, elapsed: f64, cam: &Camera, width: u32, height
         SceneKind::Galaxy => galaxy::build(c, t, cam, w, h, events, demo),
         SceneKind::AuroraOrbit => aurora_orbit::build(c, t, cam, w, h, events, demo),
         SceneKind::LiveEarth => live_earth::build(c, t, cam, w, h),
-        // not ported: hidden in the macOS app too
-        SceneKind::Nebula => SceneParamsGpu::default(),
+        SceneKind::Nebula => nebula(c),
         // no CPU-side scene state in Swift either
         SceneKind::BlackHole | SceneKind::Wormhole | SceneKind::Binary | SceneKind::Trinary => SceneParamsGpu::default(),
+    }
+}
+
+// MARK: Nebula (hidden)
+
+fn nebula(c: &WallpaperConfig) -> SceneParamsGpu {
+    let rgb0 = |c: crate::palette::Rgb| [c.r, c.g, c.b, 0.0];
+    SceneParamsGpu {
+        a: [(60.0 / c.nebula_flow.max(0.05)) as f32, 1.0, 0.0, 0.0],
+        b: rgb0(c.nebula_ha),
+        c: rgb0(c.nebula_oiii),
+        d: rgb0(c.nebula_sii),
+        ..Default::default()
     }
 }
 

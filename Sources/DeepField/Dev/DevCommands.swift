@@ -58,6 +58,7 @@ enum DevCommands {
         if args.has("--check-customization") {
             exit(CustomizationCheck.run() ? 0 : 1)
         }
+        if args.has("--check-frame-core") { exit(FrameCoreCheck.run() ? 0 : 1) }
         if args.has("--check-core") {
             exit(CoreCheck.run() ? 0 : 1)
         }
