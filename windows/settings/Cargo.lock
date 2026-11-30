@@ -1269,6 +1269,7 @@ dependencies = [
  "bytemuck",
  "deepfield-core",
  "deepfield-render",
+ "embed-resource",
  "gif 0.13.3",
  "raw-window-handle",
  "serde",
@@ -1312,6 +1313,7 @@ name = "deepfield-settings"
 version = "0.1.0"
 dependencies = [
  "deepfield",
+ "embed-resource",
  "gpui-kit",
  "image",
  "serde_json",

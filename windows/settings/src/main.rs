@@ -15,7 +15,6 @@ mod tabs;
 mod theme;
 mod welcome;
 
-use std::sync::Arc;
 
 use gpui_kit::*;
 
@@ -45,7 +44,6 @@ fn main() {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size, cx))),
             titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
             window_min_size: Some(gpui_kit::size(px(theme::MIN_W), px(theme::MIN_H))),
-            icon: Some(Arc::new(theme::icon())),
             app_id: Some("DeepField.Settings".into()),
             ..Default::default()
         };

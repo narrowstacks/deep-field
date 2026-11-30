@@ -51,24 +51,12 @@ pub struct Tray {
     quit: MenuId,
 }
 
-/// A small black hole: a dark shadow inside a warm ring, brighter on its approaching side.
+/// The app icon embedded as resource 1 (`assets/icon.rs`), at the system's small-icon size for
+/// the display's scale.
 fn icon() -> Icon {
-    const N: u32 = 32;
-    let mut rgba = Vec::with_capacity((N * N * 4) as usize);
-    for y in 0..N {
-        for x in 0..N {
-            let dx = (x as f32 + 0.5 - N as f32 / 2.0) / (N as f32 / 2.0);
-            let dy = (y as f32 + 0.5 - N as f32 / 2.0) / (N as f32 / 2.0);
-            let r = (dx * dx + dy * dy).sqrt();
-            let ring = (-((r - 0.62) / 0.16).powi(2)).exp();
-            let disk = (-(dy / 0.12).powi(2)).exp() * (r < 1.0) as i32 as f32 * (r > 0.45) as i32 as f32;
-            let side = 0.7 + 0.3 * (-dx);
-            let v = (ring + 0.8 * disk) * side;
-            let a = if r < 0.42 { 1.0 } else { v.min(1.0) };
-            rgba.extend_from_slice(&[(255.0 * v.min(1.0)) as u8, (170.0 * v.min(1.0)) as u8, (70.0 * v.min(1.0)) as u8, (255.0 * a) as u8]);
-        }
-    }
-    Icon::from_rgba(rgba, N, N).expect("tray icon")
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+    let n = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as u32;
+    Icon::from_resource(1, Some((n, n))).expect("tray icon")
 }
 
 impl Tray {
