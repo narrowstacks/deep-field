@@ -12,19 +12,15 @@ struct UserPreset: Codable, Identifiable, Equatable {
     /// Whether applying it also moves Live Earth to its place.
     var includesPlace = false
 
-    /// `config` with the machine's own settings taken from `current`.
+    /// `config` with the machine's own settings (frame rate, lock screen) taken from `current`,
+    /// and Live Earth's place too unless the preset includes it (worked out by the core).
     func applied(over current: WallpaperConfig) -> WallpaperConfig {
-        var c = includesPlace ? config : config.withPlace(of: current)
-        c.fps = current.fps
-        c.lockScreenStill = current.lockScreenStill
-        c.lockScreenSmooth = current.lockScreenSmooth
-        c.phoneFraming = nil
-        return c.sanitized()
+        PresetCore.applied(self, over: current) ?? current
     }
 
     /// Whether `current` is this preset's look, so the menus show it as the current one.
     func matches(_ current: WallpaperConfig) -> Bool {
-        applied(over: current).withOwnImageCurrent == current.withOwnImageCurrent
+        PresetCore.matches(self, current)
     }
 }
 
@@ -118,35 +114,18 @@ final class PresetStore: ObservableObject {
 
     // MARK: files
 
-    /// The file's layout. Written with JSONEncoder, which keeps numbers short (0.334, not
-    /// JSONSerialization's 0.33400000000000002), so the file is pleasant to read and edit.
-    private struct PresetFile: Encodable {
-        let format = "deep-field-preset"
-        let version = 1
-        let name: String
-        let config: WallpaperConfig
-        let includesPlace: Bool
-    }
-
-    /// Without `includePlace` the file holds the default place. With it, the place is a fixed one:
-    /// following the Mac would mean someone else's Mac.
+    /// The file, written by the core so both apps' files are the same format: sorted keys, short
+    /// numbers. Without `includePlace` it holds the default place. With it, the place is a fixed
+    /// one: following the Mac would mean someone else's Mac.
     static func fileData(for preset: UserPreset, includePlace: Bool = false) -> Data? {
-        var config = includePlace ? preset.config : preset.config.withPlace(of: WallpaperConfig())
-        config.homeFromDevice = false
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return try? encoder.encode(PresetFile(name: preset.name, config: config, includesPlace: includePlace))
+        PresetCore.fileData(preset, includePlace: includePlace)
     }
 
+    /// A preset from a saved list entry or a file's JSON, read leniently (the core's loader), so
+    /// one saved by an older or newer version still loads. A file never makes someone else's Mac
+    /// use its location.
     static func preset(from dict: [String: Any]) -> UserPreset? {
-        guard let configObject = dict["config"],
-              let data = try? JSONSerialization.data(withJSONObject: configObject),
-              var config = WallpaperConfig.decode(data) else { return nil }
-        // a file never makes someone else's Mac use its location
-        if dict["format"] != nil { config.homeFromDevice = false }
-        let name = (dict["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Imported"
-        let id = (dict["id"] as? String).flatMap(UUID.init(uuidString:)) ?? UUID()
-        return UserPreset(id: id, name: name, config: config, includesPlace: dict["includesPlace"] as? Bool ?? false)
+        PresetCore.preset(from: dict)
     }
 
     /// Reads a `.deepfield` file and adds it (a name already in use gets a number).

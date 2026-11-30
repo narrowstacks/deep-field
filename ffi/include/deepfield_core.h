@@ -79,6 +79,17 @@ DFBuffer df_clouds_gibs_map(const DFColormap *cmap, double t, size_t count, cons
                             const uint8_t *const *frames);
 DFBuffer df_clouds_flow(const uint8_t *a, const uint8_t *b);
 
+// User presets (ffi/src/presets.rs), as JSON {"id", "name", "config", "includesPlace"}.
+
+/// The config `preset` makes over `current` (which keeps its frame rate, lock screen and place).
+char *df_preset_apply(const char *preset_json, const char *current_json);
+/// 1 if `current` is the preset's look, 0 if not, -1 if either doesn't parse.
+int32_t df_preset_matches(const char *preset_json, const char *current_json);
+/// A `.deepfield` file for the preset; without `include_place` it holds the default place.
+char *df_preset_file(const char *preset_json, bool include_place);
+/// A preset from a saved list entry or a `.deepfield` file's JSON, read leniently; NULL if it isn't one.
+char *df_preset_read(const char *json);
+
 // The schedule (ffi/src/schedule.rs): passed as the Mac's own JSON, with its local calendar.
 // Times are Swift reference seconds (from 2001); days count from 1970-01-01.
 

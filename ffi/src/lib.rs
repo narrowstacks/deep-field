@@ -6,6 +6,7 @@ use std::ffi::{c_char, CStr, CString};
 mod clouds;
 mod events;
 mod frame;
+mod presets;
 mod schedule;
 
 use deepfield_core::color_presets::color_presets;
