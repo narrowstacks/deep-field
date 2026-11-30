@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-/// Each module's bindings file in windows/shaders (src/shader.rs joins the same ones).
+/// Each module's bindings file in windows/shaders (render-wgpu/src/shader.rs joins the same ones).
 const BINDINGS: &[(&str, &str)] = &[
     ("bake", "bake.bindings.wgsl"),
     ("frame", "frame.bindings.wgsl"),

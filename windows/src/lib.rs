@@ -3,10 +3,17 @@
 //! `deepfield-wallpaper` (a windowed program: the live wallpaper and its tray icon), the way the
 //! macOS app pairs DeepField.app with its `deepfield` command.
 
+// The scene logic (deepfield-core) and the renderer (deepfield-render) are crates of their own;
+// their modules are re-exported here, so `deepfield::config` and `crate::config` read as before.
+// Where this crate adds Windows' side to one (app_state, schedule, lock_screen, mobile_export,
+// capture), its module re-exports the shared part first.
+pub use deepfield_core::{
+    astronomy, camera, color_presets, config, config_store, customization, demo, events, gpu_types, math, palette,
+    planets, presets, scene_params, scenes, sky_cover, sky_planets, star_system, transition, tweaks,
+};
+pub use deepfield_render::{blue_noise, earth_maps, historical_clouds, live_earth_feeds, renderer, shader, uniform_tap};
+
 pub mod app_state;
-pub mod astronomy;
-pub mod blue_noise;
-pub mod camera;
 pub mod capture;
 #[cfg(windows)]
 pub mod cli;
@@ -16,41 +23,17 @@ pub mod cli {
     #[path = "keys.rs"]
     pub mod keys;
 }
-pub mod color_presets;
-pub mod config;
 #[cfg(windows)]
 pub mod control;
-pub mod customization;
-pub mod demo;
-pub mod config_store;
-pub mod earth_maps;
-pub mod events;
-pub mod historical_clouds;
-pub mod live_earth_feeds;
 #[cfg(windows)]
 pub mod location;
 pub mod lock_screen;
 #[cfg(windows)]
 pub mod login;
-pub mod gpu_types;
-pub mod math;
 pub mod mobile_export;
-pub mod palette;
-pub mod presets;
-pub mod planets;
-pub mod renderer;
-pub mod scene_params;
 pub mod schedule;
-pub mod scenes;
-pub mod shader;
-pub mod sky_cover;
-pub mod sky_planets;
-pub mod star_system;
-pub mod transition;
 #[cfg(windows)]
 pub mod tray;
-pub mod tweaks;
-pub mod uniform_tap;
 #[cfg(windows)]
 pub mod updater;
 #[cfg(windows)]

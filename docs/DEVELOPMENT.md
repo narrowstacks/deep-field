@@ -216,7 +216,7 @@ and writes `<name> preview.mp4`, the loop played three times.
 The Windows port (`windows/`) keeps its own Rust copy of the scene physics, events and config, so
 `scripts/parity/compare.py` checks the two agree. It renders every listed scene at a few times with
 both (`--snapshot X.png --uniforms X.json`; `--uniforms` also writes every buffer the frame bound,
-as floats, recorded by `Dev/UniformTap.swift` and `windows/src/uniform_tap.rs`) and reports each
+as floats, recorded by `Dev/UniformTap.swift` and `windows/render-wgpu/src/uniform_tap.rs`) and reports each
 field that differs by name, and frames that differ in more than 1% of pixels. Build both first:
 
 ```bash

@@ -2,7 +2,7 @@
 """Compares what the Mac app and the Windows port hand the GPU, scene by scene.
 
 Both write `--snapshot X.png --uniforms X.json` for the same scene, size and time: the frame, and
-every buffer the frame bound as plain floats (Dev/UniformTap.swift, windows/src/uniform_tap.rs).
+every buffer the frame bound as plain floats (Dev/UniformTap.swift, windows/render-wgpu/src/uniform_tap.rs).
 This runs both over every listed scene at a few times and reports where the buffers or the pixels
 differ, so a change to the scene physics, events or config made on one side only shows up.
 

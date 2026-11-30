@@ -6,7 +6,7 @@
 
 macro_rules! wgsl {
     ($name:literal) => {
-        ($name, include_str!(concat!("../shaders/", $name)))
+        ($name, include_str!(concat!("../../shaders/", $name)))
     };
 }
 

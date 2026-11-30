@@ -20,19 +20,12 @@ name = "deepfield-wallpaper"
 path = "src/wallpaper_main.rs"
 
 [dependencies]
-# the shaders: translated from the Metal by build.rs, or at run time with DEEPFIELD_METAL
-msl2wgsl = { path = "msl2wgsl" }
-wgpu = "23"
-pollster = "0.4"
-glam = { version = "0.29", features = ["serde"] }
-naga = { version = "23", features = ["wgsl-in"] }
-bytemuck = { version = "1", features = ["derive"] }
-png = "0.17"
-# Live Earth: the bundled JPEG maps, and the live and past cloud and aurora downloads (HTTPS)
-jpeg-decoder = { version = "0.3", default-features = false }
-ureq = "2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+deepfield-core = { path = "core" }
+deepfield-render = { path = "render-wgpu" }
+wgpu.workspace = true
+bytemuck.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 # `deepfield render` to an animated GIF
 gif = "0.13"
 raw-window-handle = "0.6"
@@ -73,8 +66,25 @@ windows = { version = "0.58", features = [
 ] }
 
 
-[build-dependencies]
-msl2wgsl = { path = "msl2wgsl" }
+# The scene logic (core) and the wgpu renderer (render-wgpu) are crates of their own, with no
+# Windows code, for the Linux port to share; this crate is the Windows shell and the command line.
+# The Customize window (settings) and the shader translator (msl2wgsl) keep their own lockfiles.
+[workspace]
+members = ["core", "render-wgpu"]
+exclude = ["settings", "msl2wgsl"]
+
+[workspace.dependencies]
+wgpu = "23"
+pollster = "0.4"
+glam = { version = "0.29", features = ["serde"] }
+naga = { version = "23", features = ["wgsl-in"] }
+bytemuck = { version = "1", features = ["derive"] }
+png = "0.17"
+jpeg-decoder = { version = "0.3", default-features = false }
+ureq = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+getrandom = "0.2"
 
 [profile.release]
 opt-level = 3
