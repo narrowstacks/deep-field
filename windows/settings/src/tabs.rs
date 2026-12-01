@@ -82,7 +82,7 @@ macro_rules! freq {
 
 fn star_picker(s: &mut Settings, key: &'static str, title: &'static str, value: StarType,
                set: fn(&mut WallpaperConfig, StarType), cx: &mut Context<Settings>) -> AnyElement {
-    s.picker_row(key, title, value, StarType::ALL, star_title, set, None, cx)
+    s.picker_row(key, title, value, StarType::ALL, StarType::title, set, None, cx)
 }
 
 // MARK: Scene
@@ -122,7 +122,7 @@ pub fn scene_tab(s: &mut Settings, w: &mut Window, cx: &mut Context<Settings>) -
                         })),
                 ),
         )
-        .child(div().text_size(px(12.5)).text_color(theme::secondary()).child(readable(blurb(scene))));
+        .child(div().text_size(px(12.5)).text_color(theme::secondary()).child(readable(scene.blurb())));
     let mut first = Group::new(Some(header.into_any_element())).rows(scene_rows(s, &c, w, cx));
     if let Some(note) = scene_note(&c) {
         first = first.footer(note);
@@ -207,111 +207,89 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
     use SceneKind::*;
     match c.scene {
         BlackHole => vec![
-            s.slider_row(slider!("Disk size", disk_size, 8.0, 18.0, f1), w, cx),
-            s.slider_row(slider!("Disk speed", disk_speed, 0.1, 3.0), w, cx),
-            s.slider_row(slider!("Photon ring", photon_ring, 0.0, 2.0), w, cx),
+            s.slider_row(slider!("diskSize", disk_size), w, cx),
+            s.slider_row(slider!("diskSpeed", disk_speed), w, cx),
+            s.slider_row(slider!("photonRing", photon_ring), w, cx),
         ],
         Wormhole => vec![
-            s.slider_row(slider!("Throat size", throat, 1.5, 5.5, f1), w, cx),
-            s.slider_row(slider!("Rim glow", photon_ring, 0.0, 2.0), w, cx),
+            s.slider_row(slider!("throat", throat), w, cx),
+            s.slider_row(slider!("wormhole.photonRing", photon_ring), w, cx),
         ],
         Binary => vec![
             star_picker(s, "binaryA", "Star A", c.binary_stars[0], |c, v| c.binary_stars[0] = v, cx),
             star_picker(s, "binaryB", "Star B", c.binary_stars[1], |c, v| c.binary_stars[1] = v, cx),
-            s.slider_row(slider!("Separation", star_separation, 3.0, 10.0, f1), w, cx),
-            s.slider_row(slider!("Orbit period", star_orbit_minutes, 0.5, 20.0, min1), w, cx),
+            s.slider_row(slider!("starSeparation", star_separation), w, cx),
+            s.slider_row(slider!("starOrbitMinutes", star_orbit_minutes), w, cx),
         ],
         Trinary => vec![
             star_picker(s, "trinaryA", "Inner star A", c.trinary_stars[0], |c, v| c.trinary_stars[0] = v, cx),
             star_picker(s, "trinaryB", "Inner star B", c.trinary_stars[1], |c, v| c.trinary_stars[1] = v, cx),
             star_picker(s, "trinaryC", "Outer star", c.trinary_stars[2], |c, v| c.trinary_stars[2] = v, cx),
-            s.slider_row(slider!("Separation", star_separation, 3.0, 10.0, f1), w, cx),
-            s.slider_row(slider!("Inner orbit period", star_orbit_minutes, 0.5, 20.0, min1), w, cx),
+            s.slider_row(slider!("starSeparation", star_separation), w, cx),
+            s.slider_row(slider!("trinary.starOrbitMinutes", star_orbit_minutes), w, cx),
         ],
         TidalDisruption => vec![
             star_picker(s, "tdeStar", "Star", c.tde_star, |c, v| c.tde_star = v, cx),
-            s.slider_row(slider!("Star size", tde_star_size, 0.5, 1.6), w, cx),
-            s.slider_row(slider!("Star distance", tde_star_distance, 16.0, 28.0, f0), w, cx),
-            s.slider_row(slider!("Stream brightness", tde_stream_brightness, 0.0, 2.0)
-                .help("Gas peeled off the star, spiraling into the disk"), w, cx),
-            s.slider_row(slider!("Disk speed", disk_speed, 0.1, 3.0), w, cx),
+            s.slider_row(slider!("tdeStarSize", tde_star_size), w, cx),
+            s.slider_row(slider!("tdeStarDistance", tde_star_distance), w, cx),
+            s.slider_row(slider!("tdeStreamBrightness", tde_stream_brightness), w, cx),
+            s.slider_row(slider!("diskSpeed", disk_speed), w, cx),
             toggle!(s, cx, "Jets", tde_jets),
         ],
         Pulsar => {
             let mut r = vec![
-                s.slider_row(slider!("Rotation period", pulsar_period, 0.5, 12.0, sec1)
-                    .help("Real pulsars spin up to hundreds of times a second. This one is slowed down so the beams don't strobe."), w, cx),
-                s.slider_row(slider!("Magnetic angle", pulsar_inclination, 0.0, 90.0, deg), w, cx),
-                s.slider_row(slider!("Spin axis tilt", pulsar_axis_tilt, -60.0, 60.0, deg), w, cx),
-                pick!(s, cx, "Beams", pulsar_beams, PulsarBeams, pulsar_beams_title),
+                s.slider_row(slider!("pulsarPeriod", pulsar_period), w, cx),
+                s.slider_row(slider!("pulsarInclination", pulsar_inclination), w, cx),
+                s.slider_row(slider!("pulsarAxisTilt", pulsar_axis_tilt), w, cx),
+                pick!(s, cx, "Beams", pulsar_beams, PulsarBeams, PulsarBeams::title),
             ];
-            if c.pulsar_beams != PulsarBeams::NoBeams {
-                r.push(s.slider_row(slider!("Beam width", pulsar_beam_width, 2.0, 20.0, deg), w, cx));
-                r.push(s.slider_row(slider!("Beam brightness", pulsar_beam_intensity, 0.2, 3.0), w, cx));
-                r.push(s.slider_row(slider!("Beam trail", pulsar_beam_trail, 0.0, 3.0), w, cx));
-            }
+            s.push_slider(&mut r, slider!("pulsarBeamWidth", pulsar_beam_width), w, cx);
+            s.push_slider(&mut r, slider!("pulsarBeamIntensity", pulsar_beam_intensity), w, cx);
+            s.push_slider(&mut r, slider!("pulsarBeamTrail", pulsar_beam_trail), w, cx);
             r.push(toggle!(s, cx, "Magnetic field", pulsar_field_lines));
             if c.pulsar_field_lines {
-                r.push(pick!(s, cx, "Field style", pulsar_field_style, PulsarFieldStyle, pulsar_field_title));
-                r.push(s.slider_row(slider!("Field brightness", pulsar_field_intensity, 0.2, 3.0), w, cx));
+                r.push(pick!(s, cx, "Field style", pulsar_field_style, PulsarFieldStyle, PulsarFieldStyle::title));
             }
+            s.push_slider(&mut r, slider!("pulsarFieldIntensity", pulsar_field_intensity), w, cx);
             r.push(toggle!(s, cx, "Dust ring", pulsar_ring));
-            if c.pulsar_ring {
-                r.push(s.slider_row(slider!("Ring brightness", pulsar_ring_intensity, 0.2, 3.0), w, cx));
-            }
+            s.push_slider(&mut r, slider!("pulsarRingIntensity", pulsar_ring_intensity), w, cx);
             r.push(toggle!(s, cx, "Wind nebula", pulsar_nebula, "The torus and jets around the pulsar"));
-            if c.pulsar_nebula {
-                r.push(s.slider_row(slider!("Nebula brightness", pulsar_nebula_intensity, 0.2, 3.0), w, cx));
-            }
+            s.push_slider(&mut r, slider!("pulsarNebulaIntensity", pulsar_nebula_intensity), w, cx);
             r
         }
-        Nebula => vec![s.slider_row(slider!("Flow speed", nebula_flow, 0.1, 4.0), w, cx)],
+        Nebula => vec![s.slider_row(slider!("nebulaFlow", nebula_flow), w, cx)],
         PlanetaryNebula => vec![
-            s.slider_row(slider!("Size", planetary_size, 0.6, 1.5), w, cx),
-            s.slider_row(slider!("Elongation", planetary_elongation, 1.0, 2.2, f1)
-                .help("How much longer the barrel of gas is than it is wide"), w, cx),
-            s.slider_row(slider!("Viewing angle", planetary_view, 0.0, 85.0, deg)
-                .help("0\u{b0} looks straight down the barrel and shows a round ring"), w, cx),
-            s.slider_row(slider!("Knots", planetary_knots, 0.0, 1.5)
-                .help("Dense droplets of gas around the inner rim, lit on the side facing the star"), w, cx),
+            s.slider_row(slider!("planetarySize", planetary_size), w, cx),
+            s.slider_row(slider!("planetaryElongation", planetary_elongation), w, cx),
+            s.slider_row(slider!("planetaryView", planetary_view), w, cx),
+            s.slider_row(slider!("planetaryKnots", planetary_knots), w, cx),
             toggle!(s, cx, "Halo", planetary_halo, "Faint older shells from earlier puffs, drifting outward"),
         ],
         RingedPlanet => vec![
-            s.slider_row(slider!("Size", ringed_size, 0.7, 1.3), w, cx),
-            s.slider_row(slider!("Bands", ringed_bands, 0.5, 2.0).help("Lower for a few broad belts, higher for many fine ones"), w, cx),
-            s.slider_row(slider!("Turbulence", ringed_turbulence, 0.0, 2.5).help("How much the bands swirl and streak where they meet"), w, cx),
-            s.slider_row(slider!("Wind", ringed_wind, 0.0, 3.0).help("How fast the bands drift and shear past each other"), w, cx),
+            s.slider_row(slider!("ringedSize", ringed_size), w, cx),
+            s.slider_row(slider!("ringedBands", ringed_bands), w, cx),
+            s.slider_row(slider!("ringedTurbulence", ringed_turbulence), w, cx),
+            s.slider_row(slider!("ringedWind", ringed_wind), w, cx),
         ],
         AuroraOrbit => vec![
-            s.slider_row(slider!("Brightness", aurora_brightness, 0.0, 2.5), w, cx),
-            s.slider_row(slider!("Speed", aurora_activity, 0.05, 4.0).help("How fast the curtains ripple, fold and drift"), w, cx),
-            s.slider_row(slider!("Distance", aurora_distance, 22.0, 60.0, deg)
-                .help("How far ahead the magnetic pole lies. Nearer brings the curtains in below you; farther puts them along the horizon"), w, cx),
-            s.slider_row(slider!("Oval size", aurora_oval_size, 10.0, 30.0, deg), w, cx),
+            s.slider_row(slider!("auroraBrightness", aurora_brightness), w, cx),
+            s.slider_row(slider!("auroraActivity", aurora_activity), w, cx),
+            s.slider_row(slider!("auroraDistance", aurora_distance), w, cx),
+            s.slider_row(slider!("auroraOvalSize", aurora_oval_size), w, cx),
         ],
         LiveEarth => {
-            fn earth_km(v: f64) -> String {
-                let km = (v - 1.0) * 6371.0;
-                if km >= 10_000.0 { format!("{:.0}k km", km / 1000.0) } else { format!("{km:.0} km") }
-            }
-            fn planet_size(v: f64) -> String {
-                if v < 1.5 { "true".into() } else { format!("{v:.0}x") }
-            }
             let mut r = vec![
-                s.slider_row(slider!("Distance", earth_distance, 1.4, 12.0, earth_km)
-                    .help("Height above the chosen place. Geostationary satellites orbit at about 35,800 km"), w, cx),
-                s.slider_row(slider!("Horizontal position", earth_center_x, -1.0, 1.0), w, cx),
-                s.slider_row(slider!("Vertical position", earth_center_y, -1.0, 1.0), w, cx),
-                s.slider_row(slider!("Atmosphere", earth_atmosphere, 0.0, 2.0), w, cx),
-                s.slider_row(slider!("Moon size", earth_moon_size, 1.0, 6.0, x1)
-                    .help("1x is its true size. The Moon only shows when it's behind Earth from here"), w, cx),
-                s.slider_row(slider!("Stars", earth_stars, 0.0, 3.0).help("The real stars, where they are in the sky at the moment shown"), w, cx),
-                s.slider_row(slider!("Milky Way", earth_milky_way, 0.0, 3.0), w, cx),
+                s.slider_row(slider!("earthDistance", earth_distance), w, cx),
+                s.slider_row(slider!("earthCenterX", earth_center_x), w, cx),
+                s.slider_row(slider!("earthCenterY", earth_center_y), w, cx),
+                s.slider_row(slider!("earthAtmosphere", earth_atmosphere), w, cx),
+                s.slider_row(slider!("earthMoonSize", earth_moon_size), w, cx),
+                s.slider_row(slider!("earthStars", earth_stars), w, cx),
+                s.slider_row(slider!("earthMilkyWay", earth_milky_way), w, cx),
                 toggle!(s, cx, "Planets", earth_planets, "Mercury to Neptune where they really are, at their real brightness"),
             ];
+            s.push_slider(&mut r, slider!("earthPlanetSize", earth_planet_size), w, cx);
             if c.earth_planets {
-                r.push(s.slider_row(slider!("Planet size", earth_planet_size, 1.0, 300.0, planet_size)
-                    .help("At true size they're points of light, as you'd see them. Larger shows their disks, phases, bands and Saturn's rings"), w, cx));
                 r.push(toggle!(s, cx, "Label planets", earth_planet_labels));
             }
             r.push(toggle!(s, cx, "Hide the sun at night", earth_hide_sun_at_night,
@@ -320,139 +298,120 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             r
         }
         GasGiant => vec![
-            s.slider_row(slider!("Wind", gas_wind, 0.0, 4.0).help("How fast the bands flow and the storms spin"), w, cx),
-            s.slider_row(slider!("Turbulence", gas_turbulence, 0.0, 2.5), w, cx),
-            s.slider_row(slider!("Storm size", gas_storm_size, 0.5, 2.0), w, cx),
-            s.slider_row(slider!("Distance", gas_distance, 1.2, 3.0).help("How close you are, in planet radii from its center"), w, cx),
-            s.slider_row(slider!("Sun angle", gas_sun, 0.0, 140.0, deg), w, cx),
-            s.slider_row(slider!("Axis tilt", gas_tilt, -40.0, 40.0, deg), w, cx),
+            s.slider_row(slider!("gasWind", gas_wind), w, cx),
+            s.slider_row(slider!("gasTurbulence", gas_turbulence), w, cx),
+            s.slider_row(slider!("gasStormSize", gas_storm_size), w, cx),
+            s.slider_row(slider!("gasDistance", gas_distance), w, cx),
+            s.slider_row(slider!("gasSun", gas_sun), w, cx),
+            s.slider_row(slider!("gasTilt", gas_tilt), w, cx),
             toggle!(s, cx, "Moon", gas_moon),
             freq!(s, cx, "Lightning", gas_lightning),
         ],
         ProtoplanetaryDisk => vec![
-            pick!(s, cx, "Look", proto_look, ProtoDiskLook, proto_look_title,
+            pick!(s, cx, "Look", proto_look, ProtoDiskLook, ProtoDiskLook::title,
                 "Scattered light shows the disk's surface lit by the star; the ALMA glow shows the dust's own warmth at millimeter wavelengths, rings and gaps seen right through"),
-            s.slider_row(slider!("Viewing angle", proto_view, 0.0, 88.0, deg)
-                .help("0\u{b0} looks straight down on the disk; near 90\u{b0} it's edge-on, a dark dust lane between two lit surfaces"), w, cx),
-            s.slider_row(slider!("Slant", proto_slant, -60.0, 60.0, deg), w, cx),
-            s.slider_row(slider!("Size", proto_size, 0.6, 1.4), w, cx),
+            s.slider_row(slider!("protoView", proto_view), w, cx),
+            s.slider_row(slider!("protoSlant", proto_slant), w, cx),
+            s.slider_row(slider!("protoSize", proto_size), w, cx),
             s.stepper_row("protoGaps", format!("Gaps: {}", c.proto_gaps), c.proto_gaps, 1, 7, |c, v| c.proto_gaps = v,
                 Some("Each gap is cleared by a forming planet orbiting inside it"), cx),
-            s.slider_row(slider!("Gap width", proto_gap_width, 0.4, 2.0), w, cx),
-            s.slider_row(slider!("Flaring", proto_flaring, 0.0, 2.0)
-                .help("How fast the disk thickens outward. More flaring catches more starlight on its surface"), w, cx),
-            s.slider_row(slider!("Orbit speed", proto_orbit_speed, 0.0, 4.0), w, cx),
+            s.slider_row(slider!("protoGapWidth", proto_gap_width), w, cx),
+            s.slider_row(slider!("protoFlaring", proto_flaring), w, cx),
+            s.slider_row(slider!("protoOrbitSpeed", proto_orbit_speed), w, cx),
             toggle!(s, cx, "Jets", proto_jets, "Thin jets from the star's poles, with knots of shocked gas moving outward"),
         ],
         NeutronMerger => vec![
-            s.slider_row(slider!("Cycle length", merger_cycle_minutes, 2.0, 15.0, min1)
-                .help("From one merger to the next: the kilonova fades around the new remnant, a companion falls in and is captured, and their orbit speeds up until they merge"), w, cx),
-            s.slider_row(slider!("Star brightness", merger_brightness, 0.3, 2.5), w, cx),
-            s.slider_row(slider!("Glow", merger_glow, 0.4, 2.5).help("How far each star's halo spreads"), w, cx),
-            s.slider_row(slider!("Wave ripple", merger_waves, 0.0, 3.0)
-                .help("How strongly the gravitational waves bend the starlight behind them"), w, cx),
-            s.slider_row(slider!("Viewing angle", merger_view, 0.0, 85.0, deg).help("0\u{b0} looks straight down onto the orbit"), w, cx),
+            s.slider_row(slider!("mergerCycleMinutes", merger_cycle_minutes), w, cx),
+            s.slider_row(slider!("mergerBrightness", merger_brightness), w, cx),
+            s.slider_row(slider!("mergerGlow", merger_glow), w, cx),
+            s.slider_row(slider!("mergerWaves", merger_waves), w, cx),
+            s.slider_row(slider!("mergerView", merger_view), w, cx),
             toggle!(s, cx, "Jet", merger_jet, "A short jet punching out along the orbit's axis just after the merger"),
         ],
         BlackHoleMerger => {
-            let current = DETECTIONS.iter().find(|d| d.matches(c)).map(|d| d.name).unwrap_or("Custom");
-            let mut options: Vec<(String, bool)> = DETECTIONS.iter().map(|d| (d.name.to_string(), d.name == current)).collect();
+            let current = Detection::ALL.iter().find(|d| d.matches(c)).map(|d| d.name).unwrap_or("Custom");
+            let mut options: Vec<(String, bool)> = Detection::ALL.iter().map(|d| (d.name.to_string(), d.name == current)).collect();
             options.push(("Custom".into(), current == "Custom"));
             let detection = s.menu_button("bbhDetection", "Detection", current.into(), options, |c, i| {
-                if let Some(d) = DETECTIONS.get(i) {
+                if let Some(d) = Detection::ALL.get(i) {
                     d.apply(c);
                 }
             }, cx);
             vec![
                 row("Detection", Some("Load the masses, spins and viewing angle of a merger LIGO, Virgo and KAGRA heard"), detection),
-                pick!(s, cx, "Black holes", bbh_model, BlackHoleMergerModel, bbh_model_title,
+                pick!(s, cx, "Black holes", bbh_model, BlackHoleMergerModel, BlackHoleMergerModel::title,
                     "Stellar pairs merge in empty space, or in a quasar's gas disk where the kicked remnant sets off a flare. Intermediate ones sit in a dense star cluster. Supermassive ones, brought together by colliding galaxies, clear a hole in their gas disk and feed on streams from its edge"),
-                s.slider_row(slider!("Mass ratio", bbh_mass_ratio, 0.05, 1.0)
-                    .help("The lighter hole's mass over the heavier one's. Unequal pairs are tighter, wind through more orbits and add a third arm to the waves"), w, cx),
-                s.slider_row(slider!("Remnant spin", bbh_spin, 0.0, 0.98)
-                    .help("Faster spin flattens one side of the shadow and makes the ringdown higher and longer"), w, cx),
-                s.slider_row(slider!("Precession", bbh_precession, 0.0, 1.0)
-                    .help("Spins tilted off the orbit's axis make the orbit wobble, faster as it tightens. They also make the recoil kick much stronger"), w, cx),
-                s.slider_row(slider!("Recoil kick", bbh_kick, 0.0, 2.0)
-                    .help("Waves beamed unevenly push the remnant away. Unequal masses and tilted spins kick hardest"), w, cx),
+                s.slider_row(slider!("bbhMassRatio", bbh_mass_ratio), w, cx),
+                s.slider_row(slider!("bbhSpin", bbh_spin), w, cx),
+                s.slider_row(slider!("bbhPrecession", bbh_precession), w, cx),
+                s.slider_row(slider!("bbhKick", bbh_kick), w, cx),
                 toggle!(s, cx, "Eccentric orbit", bbh_eccentric,
                     "The pair stays eccentric to the end: the companion dives in, whirls round and swings back out, sending a burst of waves at each close pass"),
                 toggle!(s, cx, "Hierarchical chain", bbh_chain,
                     "Each remnant becomes the heavy partner of the next merger, three times over, so it grows and each new companion is relatively smaller"),
-                s.slider_row(slider!("Speed", bbh_speed, 0.25, 3.0, x2).help("How fast everything in this scene moves, the merger cycle included"), w, cx),
-                s.slider_row(slider!("Cycle length", bbh_cycle_minutes, 2.0, 15.0, min1)
-                    .help("From one merger to the next: the remnant settles, a companion falls in and is captured, and their orbit speeds up until they merge, timed at Speed 1"), w, cx),
-                s.slider_row(slider!("Ringdown slow motion", bbh_ringdown, 1.0, 6.0, x1)
-                    .help("Slows the last second of the chirp and the ringdown so the joined shadow's spin and wobble can be seen. 1 is true to the rest of the scene"), w, cx),
-                s.slider_row(slider!("Lensing", bbh_lensing, 0.0, 2.0).help("How strongly each hole bends the light behind it into arcs and rings"), w, cx),
+                s.slider_row(slider!("bbhSpeed", bbh_speed), w, cx),
+                s.slider_row(slider!("bbhCycleMinutes", bbh_cycle_minutes), w, cx),
+                s.slider_row(slider!("bbhRingdown", bbh_ringdown), w, cx),
+                s.slider_row(slider!("bbhLensing", bbh_lensing), w, cx),
                 toggle!(s, cx, "Background galaxy", bbh_galaxy,
                     "A distant galaxy almost straight behind the pair, bent into a ring that breaks into arcs as they move"),
                 toggle!(s, cx, "Strain trace", bbh_trace,
                     "The waves as a detector records them, drawn along the bottom: a rising chirp, the merger, the ringdown"),
-                s.slider_row(slider!("Wave ripple", bbh_waves, 0.0, 3.0)
-                    .help("How strongly the gravitational waves bend the starlight behind them"), w, cx),
-                s.slider_row(slider!("Viewing angle", bbh_view, 0.0, 85.0, deg).help("0\u{b0} looks straight down onto the orbit"), w, cx),
+                s.slider_row(slider!("bbhWaves", bbh_waves), w, cx),
+                s.slider_row(slider!("bbhView", bbh_view), w, cx),
             ]
         }
         DysonSwarm => vec![
             star_picker(s, "dysonStar", "Star", c.dyson_star, |c, v| c.dyson_star = v, cx),
-            s.slider_row(slider!("Density", dyson_density, 0.0, 1.0)
-                .help("From a few sparse bands of panels to a swarm that nearly closes over the star"), w, cx),
+            s.slider_row(slider!("dysonDensity", dyson_density), w, cx),
             s.stepper_row("dysonRings", format!("Rings: {}", c.dyson_rings), c.dyson_rings, 3, 20, |c, v| c.dyson_rings = v, None, cx),
-            s.slider_row(slider!("Orbit speed", dyson_orbit_speed, 0.0, 4.0), w, cx),
-            s.slider_row(slider!("Panel glints", dyson_glint, 0.0, 2.5)
-                .help("How brightly panels flash as their mirrors swing through the line between the star and you"), w, cx),
+            s.slider_row(slider!("dysonOrbitSpeed", dyson_orbit_speed), w, cx),
+            s.slider_row(slider!("dysonGlint", dyson_glint), w, cx),
         ],
         RoguePlanet => vec![
-            s.slider_row(slider!("Size", rogue_size, 0.5, 1.8), w, cx),
-            s.slider_row(slider!("Position X", rogue_center_x, -0.8, 0.8), w, cx),
-            s.slider_row(slider!("Position Y", rogue_center_y, -0.8, 0.8), w, cx),
-            s.slider_row(slider!("Spin", rogue_spin, 0.0, 3.0).help("How fast the planet turns"), w, cx),
-            s.slider_row(slider!("Aurora", rogue_aurora, 0.0, 2.5)
-                .help("The glow round both magnetic poles, powered by the planet's own magnetic field"), w, cx),
-            s.slider_row(slider!("Rift glow", rogue_rift, 0.0, 2.5).help("Heat from inside the planet glowing through cracks in its ice"), w, cx),
-            s.slider_row(slider!("Milky Way", rogue_milky_way, 0.0, 2.0), w, cx),
+            s.slider_row(slider!("rogueSize", rogue_size), w, cx),
+            s.slider_row(slider!("rogueCenterX", rogue_center_x), w, cx),
+            s.slider_row(slider!("rogueCenterY", rogue_center_y), w, cx),
+            s.slider_row(slider!("rogueSpin", rogue_spin), w, cx),
+            s.slider_row(slider!("rogueAurora", rogue_aurora), w, cx),
+            s.slider_row(slider!("rogueRift", rogue_rift), w, cx),
+            s.slider_row(slider!("rogueMilkyWay", rogue_milky_way), w, cx),
             toggle!(s, cx, "Moon", rogue_moon),
         ],
         Eclipse => {
-            let mut r = vec![pick!(s, cx, "Motion", eclipse_motion, EclipseMotion, eclipse_motion_title,
+            let mut r = vec![pick!(s, cx, "Motion", eclipse_motion, EclipseMotion, EclipseMotion::title,
                 "Hold at totality parks the moon over the sun, so the corona, prominences and eruptions are always out")];
-            if c.eclipse_motion == EclipseMotion::Cycle {
-                r.push(s.slider_row(slider!("Cycle length", eclipse_cycle_minutes, 1.0, 10.0, min1)
-                    .help("How long one eclipse takes, from full sun through totality and back to full sun"), w, cx));
-            }
-            r.push(s.slider_row(slider!("Corona size", eclipse_corona_size, 0.5, 2.0), w, cx));
-            r.push(s.slider_row(slider!("Corona brightness", eclipse_corona_brightness, 0.3, 2.5), w, cx));
-            r.push(s.slider_row(slider!("Prominences", eclipse_prominences, 0.0, 2.5)
-                .help("How many pink loops and sheets of cool gas stand round the edge of the sun, and how often small jets shoot up"), w, cx));
+            s.push_slider(&mut r, slider!("eclipseCycleMinutes", eclipse_cycle_minutes), w, cx);
+            r.push(s.slider_row(slider!("eclipseCoronaSize", eclipse_corona_size), w, cx));
+            r.push(s.slider_row(slider!("eclipseCoronaBrightness", eclipse_corona_brightness), w, cx));
+            r.push(s.slider_row(slider!("eclipseProminences", eclipse_prominences), w, cx));
             r
         }
         Comet => vec![
-            s.slider_row(slider!("Tail length", comet_tail_length, 0.3, 2.0), w, cx),
-            s.slider_row(slider!("Activity", comet_activity, 0.2, 2.5), w, cx),
+            s.slider_row(slider!("cometTailLength", comet_tail_length), w, cx),
+            s.slider_row(slider!("cometActivity", comet_activity), w, cx),
         ],
         StellarSurface => vec![
             star_picker(s, "closeStar", "Star", c.close_star, |c, v| c.close_star = v, cx),
-            s.slider_row(slider!("Sunspots", star_spots, 0.0, 1.5), w, cx),
-            s.slider_row(slider!("Rotation", star_rotation, 0.0, 4.0), w, cx),
+            s.slider_row(slider!("starSpots", star_spots), w, cx),
+            s.slider_row(slider!("starRotation", star_rotation), w, cx),
         ],
         Quasar => vec![
-            s.slider_row(slider!("Jet length", quasar_jet_length, 0.5, 1.3), w, cx),
-            s.slider_row(slider!("Jet brightness", quasar_jet_brightness, 0.2, 2.5), w, cx),
-            s.slider_row(slider!("Jet direction", quasar_jet_angle, -60.0, 60.0, deg).help("Which way the jets point across the screen"), w, cx),
-            s.slider_row(slider!("Knot speed", quasar_knot_speed, 0.0, 3.0).help("How fast the bright knots travel out along the jets"), w, cx),
-            s.slider_row(slider!("Galaxy", quasar_galaxy, 0.0, 2.0)
-                .help("The host galaxy's brightness. All the way down hides it, leaving the nucleus and jets"), w, cx),
+            s.slider_row(slider!("quasarJetLength", quasar_jet_length), w, cx),
+            s.slider_row(slider!("quasarJetBrightness", quasar_jet_brightness), w, cx),
+            s.slider_row(slider!("quasarJetAngle", quasar_jet_angle), w, cx),
+            s.slider_row(slider!("quasarKnotSpeed", quasar_knot_speed), w, cx),
+            s.slider_row(slider!("quasarGalaxy", quasar_galaxy), w, cx),
         ],
         Galaxy => {
-            let mut r = vec![pick!(s, cx, "Type", galaxy_type, GalaxyType, galaxy_type_title)];
+            let mut r = vec![pick!(s, cx, "Type", galaxy_type, GalaxyType, GalaxyType::title)];
             if matches!(c.galaxy_type, GalaxyType::Spiral | GalaxyType::Barred) {
                 r.push(s.stepper_row("galaxyArms", format!("Spiral arms: {}", c.galaxy_arms), c.galaxy_arms, 1, 4,
                     |c, v| c.galaxy_arms = v, None, cx));
-                r.push(s.slider_row(slider!("Arm pitch", galaxy_pitch, 6.0, 35.0, deg), w, cx));
             }
-            r.push(s.slider_row(slider!("Size", galaxy_size, 0.6, 1.5), w, cx));
-            r.push(s.slider_row(slider!("Edge orbit period", galaxy_rotation_minutes, 1.0, 30.0, min0), w, cx));
+            s.push_slider(&mut r, slider!("galaxyPitch", galaxy_pitch), w, cx);
+            r.push(s.slider_row(slider!("galaxySize", galaxy_size), w, cx));
+            r.push(s.slider_row(slider!("galaxyRotationMinutes", galaxy_rotation_minutes), w, cx));
             r.push(if c.dark_matter {
                 toggle!(s, cx, "Dark matter halo", dark_matter,
                     "A flat rotation curve: stars at the edge orbit as fast as those near the middle, as observed in real galaxies. The unseen halo supplies the extra gravity.")
@@ -471,62 +430,45 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
     use SceneKind::*;
     match c.scene {
         RingedPlanet => {
-            let mut rings = vec![pick!(s, cx, "Style", ringed_ring_style, RingStyle, ring_style_title)];
-            if c.ringed_ring_style != RingStyle::NoRings {
-                rings.push(s.slider_row(slider!("Width", ringed_ring_width, 0.6, 1.6), w, cx));
-                rings.push(s.slider_row(slider!("Density", ringed_ring_density, 0.3, 1.6)
-                    .help("Lower for thin, see-through rings, higher for solid ones"), w, cx));
-                if c.ringed_ring_style != RingStyle::Narrow {
-                    rings.push(toggle!(s, cx, "Spokes", ringed_spokes,
-                        "Faint wisps of dust over the dense ring, turning with the planet's magnetic field"));
-                }
+            let mut rings = vec![pick!(s, cx, "Style", ringed_ring_style, RingStyle, RingStyle::title)];
+            s.push_slider(&mut rings, slider!("ringedRingWidth", ringed_ring_width), w, cx);
+            s.push_slider(&mut rings, slider!("ringedRingDensity", ringed_ring_density), w, cx);
+            if c.ringed_ring_style != RingStyle::NoRings && c.ringed_ring_style != RingStyle::Narrow {
+                rings.push(toggle!(s, cx, "Spokes", ringed_spokes,
+                    "Faint wisps of dust over the dense ring, turning with the planet's magnetic field"));
             }
-            rings.push(s.slider_row(slider!("Opening", ringed_tilt, 2.0, 40.0, deg).help("How far the ring plane is tipped toward you"), w, cx));
-            rings.push(s.slider_row(slider!("Slant", ringed_roll, -40.0, 40.0, deg), w, cx));
+            rings.push(s.slider_row(slider!("ringedTilt", ringed_tilt), w, cx));
+            rings.push(s.slider_row(slider!("ringedRoll", ringed_roll), w, cx));
             let lighting = vec![
-                s.slider_row(slider!("Sun angle", ringed_sun, 0.0, 160.0, deg)
-                    .help("0\u{b0} lights the planet from behind you; past 90\u{b0} it turns into a crescent and the rings glow, backlit"), w, cx),
-                s.slider_row(slider!("Sun height", ringed_sun_height, -25.0, 40.0, deg)
-                    .help("The sun above the ring plane. Below it, you see the rings' unlit side, glowing where they're thin, and their shadow falls across the planet"), w, cx),
+                s.slider_row(slider!("ringedSun", ringed_sun), w, cx),
+                s.slider_row(slider!("ringedSunHeight", ringed_sun_height), w, cx),
             ];
             let mut moons = vec![s.stepper_row("ringedMoons", format!("Moons: {}", c.ringed_moon_count), c.ringed_moon_count, 0, 3,
                 |c, v| c.ringed_moon_count = v, None, cx)];
-            if c.ringed_moon_count > 0 {
-                moons.push(s.slider_row(slider!("Moon size", ringed_moon_size, 0.5, 2.0), w, cx));
-                moons.push(s.slider_row(slider!("Orbit speed", ringed_moon_speed, 0.2, 4.0), w, cx));
-            }
+            s.push_slider(&mut moons, slider!("ringedMoonSize", ringed_moon_size), w, cx);
+            s.push_slider(&mut moons, slider!("ringedMoonSpeed", ringed_moon_speed), w, cx);
             vec![Group::titled("Rings").rows(rings), Group::titled("Lighting").rows(lighting), Group::titled("Moons").rows(moons)]
         }
         AuroraOrbit => vec![
             Group::titled("Earth").rows(vec![
-                s.slider_row(slider!("City lights", aurora_city_lights, 0.0, 2.5), w, cx),
-                s.slider_row(slider!("Clouds", aurora_clouds, 0.0, 1.5), w, cx),
-                s.slider_row(slider!("Moonlight", aurora_moonlight, 0.0, 1.5).help("Faint light on the clouds and seas"), w, cx),
+                s.slider_row(slider!("auroraCityLights", aurora_city_lights), w, cx),
+                s.slider_row(slider!("auroraClouds", aurora_clouds), w, cx),
+                s.slider_row(slider!("auroraMoonlight", aurora_moonlight), w, cx),
                 freq!(s, cx, "Lightning", aurora_lightning),
             ]),
             Group::titled("View").rows(vec![
-                s.slider_row(slider!("Altitude", aurora_altitude, 250.0, 1500.0, km), w, cx),
-                s.slider_row(slider!("Horizon", aurora_horizon, -0.6, 0.8).help("Where the edge of Earth sits on screen"), w, cx),
-                s.slider_row(slider!("Ground drift", aurora_drift, 0.0, 4.0).help("The ground sliding by below as you orbit"), w, cx),
-                s.slider_row(slider!("Sunrise", aurora_sunrise, 0.0, 1.5).help("Dawn glow along one end of the horizon"), w, cx),
+                s.slider_row(slider!("auroraAltitude", aurora_altitude), w, cx),
+                s.slider_row(slider!("auroraHorizon", aurora_horizon), w, cx),
+                s.slider_row(slider!("auroraDrift", aurora_drift), w, cx),
+                s.slider_row(slider!("auroraSunrise", aurora_sunrise), w, cx),
             ]),
         ],
         LiveEarth => {
-            fn lat(v: f64) -> String {
-                format!("{:.1}\u{b0} {}", v.abs(), if v >= 0.0 { "N" } else { "S" })
-            }
-            fn lon(v: f64) -> String {
-                format!("{:.1}\u{b0} {}", v.abs(), if v >= 0.0 { "E" } else { "W" })
-            }
             let mut live = vec![toggle!(s, cx, "Live clouds", earth_clouds)];
-            if c.earth_clouds {
-                live.push(s.slider_row(slider!("Cloud cover", earth_cloud_amount, 0.0, 1.5), w, cx));
-            }
+            s.push_slider(&mut live, slider!("earthCloudAmount", earth_cloud_amount), w, cx);
             live.push(toggle!(s, cx, "Aurora forecast", earth_aurora));
-            if c.earth_aurora {
-                live.push(s.slider_row(slider!("Aurora brightness", earth_aurora_brightness, 0.0, 3.0), w, cx));
-                live.push(s.slider_row(slider!("Aurora speed", earth_aurora_speed, 0.1, 2.0).help("How fast the curtains ripple and drift"), w, cx));
-            }
+            s.push_slider(&mut live, slider!("earthAuroraBrightness", earth_aurora_brightness), w, cx);
+            s.push_slider(&mut live, slider!("earthAuroraSpeed", earth_aurora_speed), w, cx);
             // LiveEarthSections.swift's Place: this PC's location, kept up to date by the
             // wallpaper, or a place set by hand
             let mut place = vec![toggle!(s, cx, "Use this PC's location", home_from_device)];
@@ -534,7 +476,8 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
             let running = deepfield::app_state::wallpaper_running();
             if c.home_from_device {
                 let updating = location.updating && running;
-                let mut coords = format!("{}, {}", lat(c.home_latitude), lon(c.home_longitude));
+                let mut coords = format!("{}, {}", deepfield::sliders::Format::Latitude.text(c.home_latitude),
+                    deepfield::sliders::Format::Longitude.text(c.home_longitude));
                 if updating {
                     coords.push_str("  Updating...");
                 }
@@ -552,8 +495,8 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
                     .child(update);
                 place.push(row("Location", None, control));
             } else {
-                place.push(s.slider_row(slider!("Latitude", home_latitude, -90.0, 90.0, lat), w, cx));
-                place.push(s.slider_row(slider!("Longitude", home_longitude, -180.0, 180.0, lon), w, cx));
+                place.push(s.slider_row(slider!("homeLatitude", home_latitude), w, cx));
+                place.push(s.slider_row(slider!("homeLongitude", home_longitude), w, cx));
             }
             let footer = match (&location.problem, c.home_from_device, running) {
                 (_, true, false) => "Deep Field isn't running; it finds this PC's location once it starts.".to_string(),
@@ -565,41 +508,37 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
                 Group::titled("Live data").rows(live)
                     .footer("Clouds from geostationary weather satellites; aurora from NOAA's OVATION forecast."),
                 Group::titled("Night side").rows(vec![
-                    s.slider_row(slider!("City lights", earth_city_lights, 0.0, 2.5), w, cx),
-                    s.slider_row(slider!("Moonlight", earth_moonlight, 0.0, 3.0)
-                        .help("How brightly the Moon lights the night side; it follows the Moon's phase"), w, cx),
+                    s.slider_row(slider!("earthCityLights", earth_city_lights), w, cx),
+                    s.slider_row(slider!("earthMoonlight", earth_moonlight), w, cx),
                 ]),
             ]
         }
         Eclipse => {
             let mut ground = vec![toggle!(s, cx, "Landscape", eclipse_landscape)];
             if c.eclipse_landscape {
-                ground.push(pick!(s, cx, "Surface", eclipse_world, EclipseWorld, eclipse_world_title));
+                ground.push(pick!(s, cx, "Surface", eclipse_world, EclipseWorld, EclipseWorld::title));
             }
-            let mut sky = vec![pick!(s, cx, "Body", eclipse_sky_body, EclipseSkyBody, eclipse_body_title)];
-            if c.eclipse_sky_body != EclipseSkyBody::NoBody {
-                sky.push(s.slider_row(slider!("Size", eclipse_planet_size, 0.4, 1.8), w, cx));
-                sky.push(s.slider_row(slider!("Horizontal position", eclipse_planet_x, -1.0, 1.0), w, cx));
-                sky.push(s.slider_row(slider!("Height", eclipse_planet_y, -0.6, 0.9), w, cx));
-            }
+            let mut sky = vec![pick!(s, cx, "Body", eclipse_sky_body, EclipseSkyBody, EclipseSkyBody::title)];
+            s.push_slider(&mut sky, slider!("eclipsePlanetSize", eclipse_planet_size), w, cx);
+            s.push_slider(&mut sky, slider!("eclipsePlanetX", eclipse_planet_x), w, cx);
+            s.push_slider(&mut sky, slider!("eclipsePlanetY", eclipse_planet_y), w, cx);
             let mut air = vec![toggle!(s, cx, "Atmosphere", eclipse_atmosphere,
                 "Off is an airless world with a black sky. With air the sky darkens as the sun goes, and at totality a sunset glow rings the horizon")];
             if c.eclipse_atmosphere {
-                let current = AIR_PRESETS.iter().find(|p| p.matches(c)).map(|p| p.name).unwrap_or("Custom");
-                let mut options: Vec<(String, bool)> = AIR_PRESETS.iter().map(|p| (p.name.to_string(), p.name == current)).collect();
+                let current = EclipseAirPreset::ALL.iter().find(|p| p.matches(c)).map(|p| p.name).unwrap_or("Custom");
+                let mut options: Vec<(String, bool)> = EclipseAirPreset::ALL.iter().map(|p| (p.name.to_string(), p.name == current)).collect();
                 options.push(("Custom".into(), current == "Custom"));
                 let menu = s.menu_button("eclipseAir", "Composition", current.into(), options, |c, i| {
-                    if let Some(p) = AIR_PRESETS.get(i) {
+                    if let Some(p) = EclipseAirPreset::ALL.get(i) {
                         p.apply(c);
                     }
                 }, cx);
                 air.push(row("Composition", None, menu));
                 air.push(color!(s, w, cx, "Sky color", eclipse_air_color));
-                air.push(s.slider_row(slider!("Density", eclipse_air_density, 0.1, 3.0), w, cx));
-                air.push(s.slider_row(slider!("Haze", eclipse_air_haze, 0.0, 2.0)
-                    .help("Dust or smog: it whitens and dims the sky and spreads a glow round the sun"), w, cx));
-                air.push(s.slider_row(slider!("Clouds", eclipse_clouds, 0.0, 1.0), w, cx));
             }
+            s.push_slider(&mut air, slider!("eclipseAirDensity", eclipse_air_density), w, cx);
+            s.push_slider(&mut air, slider!("eclipseAirHaze", eclipse_air_haze), w, cx);
+            s.push_slider(&mut air, slider!("eclipseClouds", eclipse_clouds), w, cx);
             vec![Group::titled("Ground").rows(ground), Group::titled("In the sky").rows(sky), Group::titled("Air").rows(air)]
         }
         StellarSurface => {
@@ -613,9 +552,9 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
                 })
             }
             vec![Group::titled("Framing").rows(vec![
-                s.slider_row(slider!("Zoom", star_zoom, STAR_ZOOM_RANGE.0, STAR_ZOOM_RANGE.1), w, cx),
-                s.slider_row(slider!("Horizontal position", star_center_x, -1.0, 1.0), w, cx),
-                s.slider_row(slider!("Top of the star", star_limb_y, -0.9, 1.0), w, cx),
+                s.slider_row(slider!("starZoom", star_zoom), w, cx),
+                s.slider_row(slider!("starCenterX", star_center_x), w, cx),
+                s.slider_row(slider!("starLimbY", star_limb_y), w, cx),
                 s.buttons_row("Framing", vec![
                     ("Whole Star", frame(0.45, 0.0, 0.8)),
                     ("Limb", frame(1.0, -0.15, 0.12)),
@@ -669,7 +608,7 @@ fn color_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             r.push(color!(s, w, cx, "Photon ring", palette.ring));
         }
         TidalDisruption => {
-            r.push(pick!(s, cx, "Disk colors", tde_disk_colors, TdeDiskColors, tde_colors_title));
+            r.push(pick!(s, cx, "Disk colors", tde_disk_colors, TdeDiskColors, TdeDiskColors::title));
             if c.tde_disk_colors == TdeDiskColors::Palette {
                 r.extend(disk(s, w, cx));
             }
@@ -833,8 +772,8 @@ fn events_group(s: &mut Settings, c: &WallpaperConfig, cx: &mut Context<Settings
 fn planet_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Context<Settings>) -> Rows {
     vec![
         s.stepper_row("planetCount", format!("Planets: {}", c.planet_count), c.planet_count, 0, 6, |c, v| c.planet_count = v, None, cx),
-        s.slider_row(slider!("Size", planet_size, 0.4, 2.0), w, cx),
-        s.slider_row(slider!("Outer orbit period", planet_orbit_minutes, 2.0, 120.0, min0), w, cx),
+        s.slider_row(slider!("planetSize", planet_size), w, cx),
+        s.slider_row(slider!("planetOrbitMinutes", planet_orbit_minutes), w, cx),
         s.buttons_row("Arrangement", vec![(
             "Shuffle",
             Rc::new(|s: &mut Settings, cx: &mut Context<Settings>| s.edit(cx, |c| c.planet_seed += 1)),
@@ -845,11 +784,10 @@ fn planet_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut C
 
 fn camera_row(s: &mut Settings, scene: SceneKind, w: &mut Window, cx: &mut Context<Settings>) -> AnyElement {
     match scene {
-        SceneKind::Galaxy => s.slider_row(slider!("Viewing angle", galaxy_view, 5.0, 85.0, deg), w, cx),
-        SceneKind::Quasar => s.slider_row(slider!("Viewing angle", quasar_view, 20.0, 90.0, deg)
-            .help("The angle between the jets and our line of sight. Smaller angles boost the approaching jet and hide the receding one; near 90\u{b0} the dust ring hides the core"), w, cx),
-        SceneKind::TidalDisruption => s.slider_row(slider!("Viewing angle", tde_view, 4.0, 35.0, deg), w, cx),
-        _ => s.slider_row(slider!("Tilt", tilt, 1.0, 25.0, deg), w, cx),
+        SceneKind::Galaxy => s.slider_row(slider!("galaxyView", galaxy_view), w, cx),
+        SceneKind::Quasar => s.slider_row(slider!("quasarView", quasar_view), w, cx),
+        SceneKind::TidalDisruption => s.slider_row(slider!("tdeView", tde_view), w, cx),
+        _ => s.slider_row(slider!("tilt", tilt), w, cx),
     }
 }
 
@@ -877,8 +815,8 @@ pub fn sky_tab(s: &mut Settings, w: &mut Window, cx: &mut Context<Settings>) -> 
     }
     let seed_label = if c.sky_seed == 0 { "Star field: original".to_string() } else { format!("Star field: {}", c.sky_seed) };
     let background = Group::titled("Background").rows(vec![
-        s.slider_row(slider!("Star density", star_density, 0.2, 3.0), w, cx),
-        s.slider_row(slider!("Nebula brightness", nebula, 0.0, 4.0), w, cx),
+        s.slider_row(slider!("starDensity", star_density), w, cx),
+        s.slider_row(slider!("nebula", nebula), w, cx),
         toggle!(s, cx, "Distant galaxies", galaxies),
         toggle!(s, cx, "Milky Way band", milky_way, "A band of dense stars and dust across the sky"),
         s.buttons_row(seed_label, seed_buttons, cx),
@@ -891,11 +829,8 @@ pub fn sky_tab(s: &mut Settings, w: &mut Window, cx: &mut Context<Settings>) -> 
         color!(s, w, cx, "Cool stars", palette.star_cool),
     ]);
     let mut events = vec![freq!(s, cx, "Twinkling stars", twinkles)];
-    if c.twinkles != Frequency::Off {
-        events.push(s.slider_row(slider!("Twinkle brightness", twinkle_brightness, 0.2, 3.0), w, cx));
-        events.push(s.slider_row(slider!("Twinkle speed", twinkle_speed, 0.25, 3.0, x2)
-            .help("How fast twinkles come and go, and how fast each one flickers"), w, cx));
-    }
+    s.push_slider(&mut events, slider!("twinkleBrightness", twinkle_brightness), w, cx);
+    s.push_slider(&mut events, slider!("twinkleSpeed", twinkle_speed), w, cx);
     events.push(toggle!(s, cx, "Blinking stars", pulsars, "A few stars blink on a steady beat, like distant pulsars"));
     events.push(s.frequency_demo_row("supernovae", "Supernovae", c.supernovae, |c, v| c.supernovae = v,
                                      deepfield::events::SUPERNOVA, "Supernova", cx));
@@ -951,26 +886,18 @@ pub fn image_tab(s: &mut Settings, w: &mut Window, cx: &mut Context<Settings>) -
         );
     let tone = Group::new(Some(tone_header.into_any_element()))
         .rows(vec![
-            s.slider_row(slider!("Saturation", saturation, 0.0, 2.5), w, cx),
-            s.slider_row(slider!("Exposure", brightness, EXPOSURE_RANGE.0, EXPOSURE_RANGE.1), w, cx),
-            s.slider_row(slider!("Contrast", contrast, CONTRAST_RANGE.0, CONTRAST_RANGE.1), w, cx),
-            s.slider_row(slider!("Black point", black_point, BLACK_POINT_RANGE.0, BLACK_POINT_RANGE.1), w, cx),
-            s.slider_row(slider!("Highlight rolloff", highlights, 0.0, 1.0), w, cx),
-            s.slider_row(slider!("Vignette", vignette, 0.0, 1.0), w, cx),
+            s.slider_row(slider!("saturation", saturation), w, cx),
+            s.slider_row(slider!("brightness", brightness), w, cx),
+            s.slider_row(slider!("contrast", contrast), w, cx),
+            s.slider_row(slider!("blackPoint", black_point), w, cx),
+            s.slider_row(slider!("highlights", highlights), w, cx),
+            s.slider_row(slider!("vignette", vignette), w, cx),
         ])
         .footer("Applied before the dither, so the result stays pixel-dithered.");
 
-    fn bloom_fmt(v: f64) -> String {
-        if v == 0.0 { "Off".into() } else { format!("{v:.2}") }
-    }
-    fn pct(v: f64) -> String {
-        format!("{:.1}%", v * 100.0)
-    }
-    let mut glow = vec![s.slider_row(slider!("Bloom", bloom, BLOOM_RANGE.0, BLOOM_RANGE.1, bloom_fmt), w, cx)];
-    if c.bloom > 0.0 {
-        glow.push(s.slider_row(slider!("Bloom radius", bloom_radius, BLOOM_RADIUS_RANGE.0, BLOOM_RADIUS_RANGE.1, pct), w, cx));
-        glow.push(s.slider_row(slider!("Bloom threshold", bloom_threshold, 0.0, 1.0), w, cx));
-    }
+    let mut glow = vec![s.slider_row(slider!("bloom", bloom), w, cx)];
+    s.push_slider(&mut glow, slider!("bloomRadius", bloom_radius), w, cx);
+    s.push_slider(&mut glow, slider!("bloomThreshold", bloom_threshold), w, cx);
     let glow = Group::titled("Glow").rows(glow).footer("Adds a glow around bright light. Off uses no extra power.");
 
     const SIZES: [i64; 6] = PIXEL_SIZES;

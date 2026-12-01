@@ -97,6 +97,7 @@ struct PhoneTab: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .sliderVisibility(for: store.config)
     }
 
     private var deviceSection: some View {
@@ -141,13 +142,9 @@ struct PhoneTab: View {
                     ForEach([2, 3, 4, 5, 6, 8], id: \.self) { Text("\($0) px").tag($0) }
                 }
             }
-            SliderRow(title: "Zoom", value: $phone.options.framing.zoom, range: 0.6...1.8) { String(format: "%.2f×", $0) }
-            // it moves the camera's aim, which a scene that draws the real sky doesn't use
-            if !store.config.scene.drawsRealSky {
-                SliderRow(title: "Subject height", value: $phone.options.framing.shift, range: -0.25...0.25) {
-                    String(format: "%+.0f%%", $0 * 100)
-                }
-            }
+            SliderRow("framing.zoom", value: $phone.options.framing.zoom)
+            // hidden where the real sky is drawn: it moves the camera's aim, which that scene doesn't use
+            SliderRow("framing.shift", value: $phone.options.framing.shift)
             HStack {
                 Toggle("Show the Lock Screen clock", isOn: $showClock)
                 Spacer()

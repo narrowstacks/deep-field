@@ -1,26 +1,80 @@
 import AppKit
 import SwiftUI
 
+/// One of the core's sliders (`core/src/sliders.rs`), by id: its title, range, value text, help
+/// and whether it shows come from there; where it sits is the layout's. One the config can hide
+/// needs `.sliderVisibility(for:)` on its form.
 struct SliderRow: View {
-    let title: String
+    private let spec: UICatalog.Slider
     @Binding var value: Double
-    let range: ClosedRange<Double>
-    var format: (Double) -> String = { String(format: "%.2f", $0) }
+    @Environment(\.hiddenSliders) private var hidden
+
+    init(_ id: String, value: Binding<Double>) {
+        spec = UICatalog.shared.slider(id)
+        _value = value
+    }
 
     var body: some View {
+        if !spec.conditional || hidden.shows(spec.id) {
+            if let help = spec.help { row.help(help) } else { row }
+        }
+    }
+
+    private var row: some View {
+        let text = UICatalog.sliderText(spec.id, value)
         // The slider speaks for the whole row, so VoiceOver doesn't repeat the title and value. It's
         // the real one, since that is what takes keyboard focus.
-        LabeledContent {
+        return LabeledContent {
             HStack {
-                Slider(value: $value, in: range)
-                    .accessibilityLabel(title)
-                    .accessibilityValue(format(value))
-                Text(format(value)).monospacedDigit().frame(width: 56, alignment: .trailing).foregroundStyle(.secondary)
+                slider
+                    .accessibilityLabel(spec.title)
+                    .accessibilityValue(text)
+                Text(text).monospacedDigit().frame(width: 56, alignment: .trailing).foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
         } label: {
-            Text(title).accessibilityHidden(true)
+            Text(spec.title).accessibilityHidden(true)
         }
+    }
+
+    @ViewBuilder private var slider: some View {
+        if let step = spec.step {
+            Slider(value: $value, in: spec.lo...spec.hi, step: step)
+        } else {
+            Slider(value: $value, in: spec.lo...spec.hi)
+        }
+    }
+}
+
+/// The sliders a config hides, worked out once per form by the core.
+struct HiddenSliders {
+    private let ids: Set<String>?
+
+    init(_ c: WallpaperConfig) { ids = UICatalog.hiddenSliders(c) }
+    private init() { ids = nil }
+    static let unknown = HiddenSliders()
+
+    func shows(_ id: String) -> Bool {
+        guard let ids else { fatalError("slider \(id) can be hidden, but its form has no .sliderVisibility(for:)") }
+        return !ids.contains(id)
+    }
+}
+
+private struct HiddenSlidersKey: EnvironmentKey {
+    static let defaultValue = HiddenSliders.unknown
+}
+
+extension EnvironmentValues {
+    var hiddenSliders: HiddenSliders {
+        get { self[HiddenSlidersKey.self] }
+        set { self[HiddenSlidersKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Shows and hides the sliders inside as the config asks.
+    func sliderVisibility(for c: WallpaperConfig) -> some View {
+        environment(\.hiddenSliders, HiddenSliders(c))
     }
 }
 
@@ -107,6 +161,14 @@ struct StarPicker: View {
         }
         image.isTemplate = false
         return image
+    }
+}
+
+extension RGB {
+    var nsColor: NSColor { NSColor(srgbRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: 1) }
+    init(_ color: NSColor) {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        self.init(Float(c.redComponent), Float(c.greenComponent), Float(c.blueComponent))
     }
 }
 

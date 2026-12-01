@@ -6,6 +6,7 @@
 pub mod app_state;
 pub mod astronomy;
 pub mod camera;
+pub mod catalog;
 pub mod cloud_history;
 pub mod color_presets;
 pub mod config;
@@ -28,6 +29,7 @@ pub mod scenes;
 pub mod schedule;
 pub mod sky_cover;
 pub mod sky_planets;
+pub mod sliders;
 pub mod star_map;
 pub mod star_system;
 pub mod still;

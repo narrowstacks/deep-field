@@ -221,7 +221,7 @@ impl Settings {
     }
 
     fn guide_scene(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let blurb = crate::model::blurb(self.store.config.scene);
+        let blurb = self.store.config.scene.blurb();
         div()
             .flex_1()
             .min_h(px(0.0))

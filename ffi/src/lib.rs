@@ -3,9 +3,11 @@
 
 use std::ffi::{c_char, CStr, CString};
 
+mod catalog;
 mod cli;
 mod clouds;
 mod customization;
+mod defaults;
 mod events;
 mod frame;
 mod keys;

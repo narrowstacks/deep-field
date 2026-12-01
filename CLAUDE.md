@@ -25,8 +25,9 @@ dev command line; read it before touching rendering or adding a scene.
   checks that a shader change translates and validates (CI runs it too).
 - Both apps render from the Rust core's scene physics, camera and events (`core/src/`;
   `core/src/frame.rs` fills every buffer the GPU reads), so write them once, in Rust. The config
-  is still modeled on both sides (Swift's `WallpaperConfig` and `core/src/config.rs`); after
-  changing it, run `--check-core` and `scripts/parity/compare.py` (CI runs both).
+  is still modeled on both sides (Swift's `WallpaperConfig` and `core/src/config.rs`), but its
+  defaults live only in the core, which Swift's `WallpaperConfig()` reads; after changing it,
+  run `--check-core` and `scripts/parity/compare.py` (CI runs both).
 - The buffers the shaders read (`FrameParams`, `SceneParamsGPU` and the rest) are defined once, in
   `shaders/gpu_layouts.def`. Change a layout there and run `shaders/generate_layouts.py`, which
   writes the Metal structs, `Rendering/GPULayouts.swift` and `core/src/gpu_types.rs`; never
@@ -49,7 +50,7 @@ and the Customize UI. `SceneKind::shader_index`
 
 - Use `sq(x)` for squares. Metal's `pow(x, 2.0)` is undefined for negative `x` and once blacked
   out half a scene; keep the base of any other `pow` non-negative.
-- Picked colors go through `Tuned` and `PickedColor` so a pick shows as picked.
+- Picked colors go through `Tuned` and `level` in `core/src/palette.rs` so a pick shows as picked.
 - A scene can add or subtract glow with `SceneKind.extraBloom`.
 - Add the scene to `SCENES` in `Design/Brand/media.py` (a moment that shows it well) and a gallery
   cell to the README; the media script stops if a listed scene is missing.

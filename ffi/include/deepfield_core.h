@@ -25,6 +25,13 @@ char *df_config_normalize(const char *config_json);
 /// The same for a config held in memory with some values changed: lenient and clamped, but old
 /// saved colors aren't migrated, so a current color equal to one stays as it is.
 char *df_config_normalize_live(const char *config_json);
+/// The default config, as saved JSON.
+char *df_config_default(void);
+
+/// The shared palette presets, as picks: a JSON array of {"name", "palette"}, the default first.
+char *df_palette_presets(void);
+/// Each star type's swatch color (its blackbody color), as a JSON object by StarType raw value.
+char *df_star_colors(void);
 
 /// The scene's color presets (`scene` is a SceneKind raw value), its default look first, as a
 /// JSON array of {"name", "swatches": [RGB], "matches": whether the config wears it}. Empty for a
@@ -188,6 +195,31 @@ char *df_scene_keys(const char *scene);
 char *df_visible_settings(const char *config_json);
 /// What a still of the scene can't show, as JSON {"keys", "palette"}.
 char *df_unused_in_stills(const char *scene);
+
+// The settings windows' words and named choices (ffi/src/catalog.rs). Configs are JSON, read as is.
+
+/// Option titles, scene blurbs and notes, detections, air presets, tweaks, transitions and sliders, as JSON.
+char *df_ui_catalog(void);
+/// The note under the scene's own controls, as JSON {"note": text or null}.
+char *df_scene_note(const char *config_json);
+/// The choice the config shows in `list` ("detection" or "air"), as JSON {"name": name or null}.
+char *df_named_choice(const char *list, const char *config_json);
+/// The config with `list`'s choice `name` applied; NULL for no such choice.
+char *df_named_choice_apply(const char *list, const char *name, const char *config_json);
+/// The welcome guide's tweaks for the config's scene, as JSON {"tweaks": [{"id", "on"}], "canUndo"}.
+char *df_tweaks(const char *config_json, const char *base_json);
+/// The config with tweak `id` turned on, or off back to `base`'s settings.
+char *df_tweak_toggle(const char *id, const char *config_json, const char *base_json);
+/// The config with tweak `id` on, whether or not it was.
+char *df_tweak_apply(const char *id, const char *config_json);
+/// The config with every tweak's settings back at `base`'s.
+char *df_tweaks_undo_all(const char *config_json, const char *base_json);
+/// How slider `id`'s value reads beside it ("4.0 min").
+char *df_slider_text(const char *id, double value);
+/// The ids of the sliders the config hides, as a JSON array.
+char *df_sliders_hidden(const char *config_json);
+/// The style a switch draws for `style` (Random picks one of the others), as a raw name.
+char *df_transition_resolved(const char *style);
 
 // Still plans (ffi/src/still.rs): the phone export's and the lock screen still's, as JSON.
 
