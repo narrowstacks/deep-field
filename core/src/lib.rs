@@ -31,6 +31,7 @@ pub mod presets;
 pub mod scene_params;
 pub mod scenes;
 pub mod schedule;
+pub mod settings;
 pub mod sky_cover;
 pub mod sky_planets;
 pub mod sliders;
