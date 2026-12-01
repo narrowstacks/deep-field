@@ -114,7 +114,7 @@ enum TiltCheck {
 
         // upgrade: one shared tilt becomes every scene's, whichever scene is active
         for active in all {
-            for tilt in [WallpaperConfig.defaultTilt, 20, 1.0 / 3, 40] {
+            for tilt in [WallpaperConfig.defaultTilt, 20, 10.0 / 3, 40] {
                 guard let c = load(oldSave(active, tilt: tilt)) else { expect(false, "an old save didn't load"); continue }
                 for kind in all {
                     var old = d      // what the older version drew

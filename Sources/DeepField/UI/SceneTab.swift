@@ -134,7 +134,7 @@ struct SceneTab: View {
                     SliderRow("protoView", value: $store.config.protoView)
                     SliderRow("protoSlant", value: $store.config.protoSlant)
                     SliderRow("protoSize", value: $store.config.protoSize)
-                    Stepper("Gaps: \(store.config.protoGaps)", value: $store.config.protoGaps, in: 1...7)
+                    Stepper("Gaps: \(store.config.protoGaps)", value: $store.config.protoGaps, in: UICatalog.shared.stepper("protoGaps"))
                         .help("Each gap is cleared by a forming planet orbiting inside it")
                     SliderRow("protoGapWidth", value: $store.config.protoGapWidth)
                     SliderRow("protoFlaring", value: $store.config.protoFlaring)
@@ -181,7 +181,7 @@ struct SceneTab: View {
                 case .dysonSwarm:
                     StarPicker(title: "Star", star: $store.config.dysonStar)
                     SliderRow("dysonDensity", value: $store.config.dysonDensity)
-                    Stepper("Rings: \(store.config.dysonRings)", value: $store.config.dysonRings, in: 3...20)
+                    Stepper("Rings: \(store.config.dysonRings)", value: $store.config.dysonRings, in: UICatalog.shared.stepper("dysonRings"))
                     SliderRow("dysonOrbitSpeed", value: $store.config.dysonOrbitSpeed)
                     SliderRow("dysonGlint", value: $store.config.dysonGlint)
                 case .roguePlanet:
@@ -220,7 +220,7 @@ struct SceneTab: View {
                         ForEach(GalaxyType.allCases) { Text($0.title).tag($0) }
                     }
                     if store.config.galaxyType == .spiral || store.config.galaxyType == .barred {
-                        Stepper("Spiral arms: \(store.config.galaxyArms)", value: $store.config.galaxyArms, in: 1...4)
+                        Stepper("Spiral arms: \(store.config.galaxyArms)", value: $store.config.galaxyArms, in: UICatalog.shared.stepper("galaxyArms"))
                     }
                     SliderRow("galaxyPitch", value: $store.config.galaxyPitch)
                     SliderRow("galaxySize", value: $store.config.galaxySize)
@@ -537,7 +537,7 @@ struct SceneTab: View {
             GroupHeader(title: "Lighting")
         }
         Section {
-            Stepper("Moons: \(store.config.ringedMoonCount)", value: $store.config.ringedMoonCount, in: 0...3)
+            Stepper("Moons: \(store.config.ringedMoonCount)", value: $store.config.ringedMoonCount, in: UICatalog.shared.stepper("ringedMoonCount"))
             SliderRow("ringedMoonSize", value: $store.config.ringedMoonSize)
             SliderRow("ringedMoonSpeed", value: $store.config.ringedMoonSpeed)
         } header: {

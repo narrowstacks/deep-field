@@ -412,8 +412,10 @@ impl Settings {
         div().py(px(8.0)).flex().flex_col().gap(px(6.0)).child(title).child(seg).into_any_element()
     }
 
-    pub fn stepper_row(&mut self, key: &'static str, label_text: String, value: i64, lo: i64, hi: i64,
+    /// A stepper for the whole-number setting `key`, over the core's range for it.
+    pub fn stepper_row(&mut self, key: &'static str, label_text: String, value: i64,
                        set: fn(&mut WallpaperConfig, i64), help: Option<&'static str>, cx: &mut Context<Self>) -> AnyElement {
+        let deepfield::sliders::StepperSpec { lo, hi, .. } = *deepfield::sliders::stepper(key);
         // "Gaps: 3" is the row's label; the number is the stepper's value
         let noun = label_text.split(':').next().unwrap_or(&label_text).trim().to_string();
         // GPUI-base's plain button, which tells a screen reader when it's disabled; it stays out

@@ -292,6 +292,122 @@ pub fn spec(id: &str) -> &'static SliderSpec {
     SLIDERS.iter().find(|s| s.id == id).unwrap_or_else(|| panic!("no slider {id}"))
 }
 
+/// A whole-number setting's stepper: the saved key, the range the settings windows step
+/// through, and the most the command line may set (`max`, at or above `hi`).
+#[derive(Clone, Copy, Debug)]
+pub struct StepperSpec {
+    pub key: &'static str,
+    pub lo: i64,
+    pub hi: i64,
+    pub max: i64,
+}
+
+/// Every stepper. The planets, moons, gaps and rings stop at the stepper's end because the
+/// scenes have that many slots; spiral arms are a cosine's frequency, so more of them still draw.
+pub static STEPPERS: &[StepperSpec] = &[
+    StepperSpec { key: "protoGaps", lo: 1, hi: 7, max: 7 },
+    StepperSpec { key: "dysonRings", lo: 3, hi: 20, max: 20 },
+    StepperSpec { key: "galaxyArms", lo: 1, hi: 4, max: 7 },
+    StepperSpec { key: "ringedMoonCount", lo: 0, hi: 3, max: 3 },
+    StepperSpec { key: "planetCount", lo: 0, hi: 6, max: 6 },
+];
+
+/// The stepper for the setting `key`. Panics for an unknown one: every key is written in code.
+pub fn stepper(key: &str) -> &'static StepperSpec {
+    STEPPERS.iter().find(|s| s.key == key).unwrap_or_else(|| panic!("no stepper {key}"))
+}
+
+/// How far a number setting may go: `ui` is its sliders' range, `allowed` what the saved
+/// settings and the command line keep (anything past it is clamped there).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Range {
+    pub ui: (f64, f64),
+    pub allowed: (f64, f64),
+}
+
+/// Past a slider, a value may go one slider's span further, so scripts can push a look beyond
+/// the window. A slider that starts at 0 stops there (amounts and brightnesses go negative
+/// nowhere useful), and one that starts above 0 may go down to half its start, since a size or
+/// period of 0 divides by zero. `LIMITS` overrides this where the math needs tighter ends.
+fn with_margin((lo, hi): (f64, f64)) -> (f64, f64) {
+    let span = hi - lo;
+    let low = if lo > 0.0 { (lo - span).max(lo / 2.0) } else if lo == 0.0 { 0.0 } else { lo - span };
+    (low, hi + span)
+}
+
+/// Settings whose allowed range isn't the margin rule's, with the reason.
+pub static LIMITS: &[(&str, f64, f64, &str)] = &[
+    // the image settings, the star close-up's framing and Live Earth's distance kept the ranges
+    // they had before the margin: the tone curve and the framing math were tuned for them
+    ("brightness", EXPOSURE_RANGE.0, EXPOSURE_RANGE.1, "tone curve"),
+    ("contrast", CONTRAST_RANGE.0, CONTRAST_RANGE.1, "tone curve"),
+    ("blackPoint", BLACK_POINT_RANGE.0, BLACK_POINT_RANGE.1, "tone curve"),
+    ("highlights", 0.0, 1.0, "a fraction"),
+    ("vignette", 0.0, 1.0, "a fraction"),
+    ("bloom", BLOOM_RANGE.0, BLOOM_RANGE.1, "tone curve"),
+    ("bloomRadius", BLOOM_RADIUS_RANGE.0, BLOOM_RADIUS_RANGE.1, "a wider blur costs GPU time"),
+    ("bloomThreshold", 0.0, 1.0, "a fraction"),
+    ("starZoom", STAR_ZOOM_RANGE.0, STAR_ZOOM_RANGE.1, "framing"),
+    ("starCenterX", -1.0, 1.0, "framing"),
+    ("starLimbY", -0.9, 1.0, "framing"),
+    ("earthDistance", 1.3, 20.0, "the camera stays outside the atmosphere"),
+    ("homeLatitude", -90.0, 90.0, "a latitude"),
+    ("homeLongitude", -180.0, 180.0, "a longitude, wrapped before this"),
+    // fractions and physical limits
+    ("dysonDensity", 0.0, 1.0, "a fraction"),
+    ("eclipseClouds", 0.0, 1.0, "a fraction"),
+    ("bbhPrecession", 0.0, 1.0, "a fraction"),
+    ("bbhMassRatio", 0.05, 1.0, "the lighter hole over the heavier"),
+    ("bbhSpin", 0.0, 0.98, "a Kerr hole's spin is below 1"),
+    ("gasDistance", 1.2, 4.8, "closer puts the camera inside the planet"),
+    // the ranges the scenes already hold these to
+    ("mergerCycleMinutes", 2.0, 28.0, "the merger clock's shortest cycle"),
+    ("bbhCycleMinutes", 2.0, 28.0, "the merger clock's shortest cycle"),
+    ("bbhSpeed", 0.125, 4.0, "the scene's own speed limit"),
+    ("bbhRingdown", 1.0, 8.0, "the scene's own slow-motion limit"),
+    ("tdeStarDistance", 15.0, 35.0, "where the stream geometry holds"),
+    ("tdeStarSize", 0.3, 2.5, "where the stream geometry holds"),
+    // angles: past 90 degrees these only repeat a smaller angle mirrored, and some divide by the
+    // cosine (the receding quasar jet's beaming has no ceiling past 90)
+    ("quasarView", 20.0, 90.0, "the jets mirror past 90"),
+    ("planetaryView", 0.0, 90.0, "mirrors past edge-on"),
+    ("protoView", 0.0, 90.0, "mirrors past edge-on"),
+    ("mergerView", 0.0, 90.0, "mirrors past edge-on"),
+    ("bbhView", 0.0, 90.0, "mirrors past edge-on"),
+    ("pulsarInclination", 0.0, 90.0, "mirrors past 90"),
+    ("pulsarAxisTilt", -90.0, 90.0, "mirrors past 90"),
+    ("gasTilt", -90.0, 90.0, "mirrors past 90"),
+    ("gasSun", 0.0, 180.0, "wraps round past 180"),
+    ("ringedSun", 0.0, 180.0, "wraps round past 180"),
+    ("ringedSunHeight", -90.0, 90.0, "past the pole"),
+    ("auroraDistance", 11.0, 90.0, "past 90 the pole is below the horizon"),
+    // the camera's own elevation: phone framing divides by its cosine, so it stays well short of 90
+    ("galaxyView", 2.5, 85.0, "phone framing divides by the cosine"),
+];
+
+/// Every number setting with a slider (or a limit), by saved key.
+fn ranges() -> &'static std::collections::HashMap<&'static str, Range> {
+    static R: std::sync::OnceLock<std::collections::HashMap<&'static str, Range>> = std::sync::OnceLock::new();
+    R.get_or_init(|| {
+        let mut out: std::collections::HashMap<&'static str, Range> = std::collections::HashMap::new();
+        // the phone framing's sliders move MobileOptions, not the config
+        for s in SLIDERS.iter().filter(|s| !s.key.contains('.')) {
+            let ui = out.get(s.key).map_or((s.lo, s.hi), |r| (r.ui.0.min(s.lo), r.ui.1.max(s.hi)));
+            out.insert(s.key, Range { ui, allowed: with_margin(ui) });
+        }
+        for &(key, lo, hi, _) in LIMITS {
+            let r = out.get_mut(key).unwrap_or_else(|| panic!("a limit for {key}, which has no slider"));
+            r.allowed = (lo, hi);
+        }
+        out
+    })
+}
+
+/// The range of the number setting `key`, if it has a slider.
+pub fn range(key: &str) -> Option<Range> {
+    ranges().get(key).copied()
+}
+
 /// The sliders the config hides.
 pub fn hidden(c: &WallpaperConfig) -> Vec<&'static str> {
     SLIDERS.iter().filter(|s| !s.is_shown(c)).map(|s| s.id).collect()
@@ -308,6 +424,11 @@ pub fn json() -> Value {
             })
             .collect(),
     )
+}
+
+/// Every stepper for the Mac's catalog.
+pub fn steppers_json() -> Value {
+    Value::Array(STEPPERS.iter().map(|s| json!({ "key": s.key, "lo": s.lo, "hi": s.hi })).collect())
 }
 
 #[cfg(test)]
@@ -386,6 +507,156 @@ mod tests {
         for s in SLIDERS {
             assert!(named.contains(s.id), "no app shows the slider {}", s.id);
         }
+        // steppers take their range from here in both apps, not from a literal
+        let (mut mac, mut windows) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+        for (path, text) in sources("Sources/DeepField/UI", "swift") {
+            for line in text.lines().filter(|l| l.contains("Stepper(\"")) {
+                let key = ids(line, ".stepper(\"");
+                assert!(key.len() == 1, "{path}: a Stepper without UICatalog.shared.stepper: {line}");
+                mac.insert(key[0].clone());
+            }
+        }
+        for (_, text) in sources("windows/settings/src", "rs") {
+            windows.extend(ids(&text, "stepper_row(\""));
+        }
+        for s in STEPPERS {
+            assert!(mac.contains(s.key) && windows.contains(s.key), "the stepper {} isn't in both apps", s.key);
+        }
+        for key in mac.iter().chain(&windows) {
+            assert!(STEPPERS.iter().any(|s| s.key == key), "{key} isn't a stepper");
+        }
+    }
+
+    #[test]
+    fn every_number_setting_is_clamped_or_listed() {
+        let mut c = WallpaperConfig::default();
+        for (name, _) in c.fields_of::<f64>() {
+            let key = camel_case(name);
+            let unclamped = UNCLAMPED.iter().any(|(k, _)| *k == key);
+            assert!(number_limits(&key).is_some() != unclamped, "{key}: give it a slider or list it in UNCLAMPED");
+        }
+        for (name, _) in c.fields_of::<i64>() {
+            let key = camel_case(name);
+            let stepped = STEPPERS.iter().any(|s| s.key == key);
+            // picked from a list, or seeds, which take any number
+            let other = ["pixelSize", "levels", "fps", "nebulaSeed", "skySeed", "planetSeed"].contains(&key.as_str());
+            assert!(stepped != other, "{key}: give it a stepper or list it here");
+        }
+        for (key, r) in ranges() {
+            assert!(r.allowed.0 <= r.ui.0 && r.ui.1 <= r.allowed.1, "{key}: {r:?} cuts into the slider");
+        }
+        for s in STEPPERS {
+            assert!(s.lo < s.hi && s.hi <= s.max, "{}", s.key);
+        }
+    }
+
+    #[test]
+    fn values_clamp_to_the_margin_and_nan_to_the_default() {
+        let mut c = WallpaperConfig::default();
+        c.disk_size = 1e300;
+        c.rogue_size = 0.0;
+        c.planet_orbit_minutes = -5.0;
+        c.bbh_spin = 2.0;
+        c.gas_center_x = f64::NAN;
+        c.star_density = f64::NAN;
+        c.dyson_rings = 99;
+        c.galaxy_arms = 99;
+        c.scene_tilt.insert("comet".into(), 400.0);
+        let s = c.sanitized();
+        assert_eq!(s.disk_size, 28.0);
+        assert_eq!(s.rogue_size, 0.25);
+        assert_eq!(s.planet_orbit_minutes, 1.0);
+        assert_eq!(s.bbh_spin, 0.98);
+        assert_eq!(s.gas_center_x, WallpaperConfig::default().gas_center_x);
+        assert_eq!(s.star_density, 1.0);
+        assert_eq!((s.dyson_rings, s.galaxy_arms), (20, 7));
+        assert_eq!(s.scene_tilt["comet"], 49.0);
+    }
+
+    /// Every buffer the GPU reads stays finite with each setting across what it may hold (both
+    /// ends, points between and 90 for an angle that reaches it) and each stepper at its ends, in
+    /// the scenes that use it, on a desktop and framed for a phone, at the start, after five
+    /// minutes and after four months. In the first five minutes nothing is huge either, which
+    /// catches a division that only nearly blows up.
+    #[test]
+    fn buffers_are_sane_across_every_range() {
+        use crate::events::{DemoMap, EventSchedule};
+        fn floats<T: bytemuck::Pod>(v: &[T]) -> Vec<f32> {
+            bytemuck::cast_slice::<T, f32>(v).to_vec()
+        }
+        let events = EventSchedule::new(1);
+        let demo = DemoMap::new();
+        let owners = |key: &str| -> Vec<SceneKind> {
+            match SceneKind::ALL.iter().copied().filter(|k| crate::customization::owns(*k, key)).collect::<Vec<_>>() {
+                v if v.is_empty() => vec![SceneKind::BlackHole, SceneKind::LiveEarth],
+                v => v,
+            }
+        };
+        // (key, value, scene) for every number and stepper
+        let mut cases: Vec<(String, f64, SceneKind)> = Vec::new();
+        let mut keys: Vec<&&str> = ranges().keys().collect();
+        keys.sort();
+        for key in keys {
+            let (lo, hi) = number_limits(key).unwrap();
+            let mut values: Vec<f64> = (0..=4).map(|i| lo + (hi - lo) * i as f64 / 4.0).collect();
+            if lo < 90.0 && 90.0 < hi {
+                values.push(90.0);
+            }
+            for scene in owners(key) {
+                cases.extend(values.iter().map(|&v| (key.to_string(), v, scene)));
+            }
+        }
+        for s in STEPPERS {
+            for scene in owners(s.key) {
+                cases.extend([s.lo, s.max].map(|v| (s.key.to_string(), v as f64, scene)));
+            }
+        }
+        let mut failures = Vec::new();
+        for (key, v, scene) in cases {
+            for phone in [false, true] {
+                let mut c = WallpaperConfig::default();
+                c.set_scene(scene);
+                if scene == SceneKind::Galaxy {
+                    c.galaxy_type = GalaxyType::Spiral;
+                }
+                for (name, x) in c.fields_of::<f64>() {
+                    if camel_case(name) == key {
+                        *x = v;
+                    }
+                }
+                for (name, x) in c.fields_of::<i64>() {
+                    if camel_case(name) == key {
+                        *x = v as i64;
+                    }
+                }
+                let (w, h) = if phone { (390, 844) } else { (640, 360) };
+                if phone {
+                    c.phone_framing = Some(PhoneFraming { zoom: 1.8, shift: 0.25 });
+                }
+                let c = c.sanitized();
+                let bake = crate::frame::bake(&c, w, h);
+                let mut all = [floats(&[bake.params]), floats(&[bake.scene])].concat();
+                let mut early = all.clone();
+                for t in [0.0, 300.0, 1e7] {
+                    let f = crate::frame::frame(&c, t, w, h, &bake.camera, bake.shells, &events, &demo, None, true);
+                    let these = [floats(&[f.frame]), floats(&[f.palette]), floats(&[f.events]), floats(&[f.galaxy]),
+                                 floats(&[f.scene]), floats(&f.planets), floats(&f.stars), floats(&f.lights),
+                                 floats(&f.sky_planets), floats(&f.labels)].concat();
+                    if t < 1e6 {
+                        early.extend(&these);
+                    }
+                    all.extend(these);
+                    // the receding jet never outshines the approaching one
+                    if scene == SceneKind::Quasar && f.scene.e[1] > 1.0 {
+                        failures.push(format!("{key}={v} in {scene:?}: receding jet beamed {}", f.scene.e[1]));
+                    }
+                }
+                if !all.iter().all(|x| x.is_finite()) || !early.iter().all(|x| x.abs() < 1e6) {
+                    failures.push(format!("{key}={v} in {scene:?}{}", if phone { " on a phone" } else { "" }));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 
     #[test]

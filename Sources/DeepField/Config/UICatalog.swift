@@ -42,6 +42,13 @@ struct UICatalog: Decodable {
         let conditional: Bool
     }
 
+    /// A whole-number setting's stepper range (`core/src/sliders.rs`), by its saved key.
+    struct Stepper: Decodable {
+        let key: String
+        let lo: Int
+        let hi: Int
+    }
+
     /// Each option enum's titles by raw value, under the enum's `catalogKey`.
     let options: [String: [String: String]]
     let scenes: [String: Scene]
@@ -50,9 +57,10 @@ struct UICatalog: Decodable {
     let tweaks: [Tweak]
     let transitions: [Transition]
     let sliders: [Slider]
+    let steppers: [Stepper]
 
     private enum CodingKeys: String, CodingKey {
-        case options, scenes, detections, airPresets, tweaks, transitions, sliders
+        case options, scenes, detections, airPresets, tweaks, transitions, sliders, steppers
     }
 
     private var slidersByID: [String: Slider] = [:]
@@ -67,11 +75,18 @@ struct UICatalog: Decodable {
         transitions = try c.decode([Transition].self, forKey: .transitions)
         sliders = try c.decode([Slider].self, forKey: .sliders)
         slidersByID = Dictionary(uniqueKeysWithValues: sliders.map { ($0.id, $0) })
+        steppers = try c.decode([Stepper].self, forKey: .steppers)
     }
 
     func slider(_ id: String) -> Slider {
         guard let s = slidersByID[id] else { fatalError("the core has no slider \(id)") }
         return s
+    }
+
+    /// The range the stepper for setting `key` steps through.
+    func stepper(_ key: String) -> ClosedRange<Int> {
+        guard let s = steppers.first(where: { $0.key == key }) else { fatalError("the core has no stepper \(key)") }
+        return s.lo...s.hi
     }
 
     static let shared: UICatalog = {
