@@ -46,6 +46,7 @@ enum CoreCheck {
         failures += events()
         failures += liveEarthFeeds()
         failures += catalog()
+        failures += customizeSections()
 
         // a panic in the core comes back as the call's failure value, logged, in the library the
         // app links (an abort here would mean unwinding is off in its build)
@@ -57,6 +58,17 @@ enum CoreCheck {
         for f in failures { print("FAIL \(f)") }
         print(failures.isEmpty ? "core OK" : "\(failures.count) failures")
         return failures.isEmpty
+    }
+
+    /// The sections `deepfield customize --section` takes, which the core lists in its error for
+    /// an unknown one, against the window's own. Run as in the app, where the check comes before
+    /// anything opens.
+    private static func customizeSections() -> [String] {
+        let o = CLIService.run(["customize", "--section", "?"], cwd: "/", inApp: true)
+        let core = o.err.components(separatedBy: "(choose from ").last?.components(separatedBy: ")").first?
+            .components(separatedBy: ", ") ?? []
+        let mine = CustomizeSection.allCases.map { "\($0)" }
+        return core == mine ? [] : ["customize sections: the core's \(core), the window's \(mine) (\(o.err))"]
     }
 
     /// The event calls: the kinds by name, Show Me's answer either side of an eclipse's totality
