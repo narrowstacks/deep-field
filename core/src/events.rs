@@ -12,7 +12,7 @@ use glam::{DVec2, DVec3};
 
 use crate::camera::{Camera, SceneGeometry};
 use crate::config::{SceneKind, WallpaperConfig};
-use crate::gpu_types::EventsGpu;
+use crate::gpu_types::{EventsGpu, SceneParamsGpu};
 use crate::math::{mix, normalize, smoothstep, v4w, Rng};
 use crate::sky_cover::{self, OpenSky};
 
@@ -93,23 +93,50 @@ pub const NAMED: [(&str, Kind, Option<SceneKind>); 23] = [
     ("quasarFlare", QUASAR_FLARE, Some(SceneKind::Quasar)),
 ];
 
-/// Per-view cache behind `placed`: one entry per event kind, keyed by the event's generator
-/// state (which identifies the instance) and everything the placement depends on.
+/// The view a placement is for: the camera, and the settings `sky_direction` reads in this scene.
+/// Monitors of different aspects (or framings) are different views and keep their own entries.
 #[derive(Clone, Copy, PartialEq)]
-struct PlacementKey {
-    rng: u64,
+struct View {
+    cam: Camera,
     scene: SceneKind,
-    tilt: f64,
     throat: f64,
     disk_size: f64,
-    aspect: f64,
 }
 
+impl View {
+    fn new(cam: &Camera, c: &WallpaperConfig) -> View {
+        let throat = if c.scene == SceneKind::Wormhole { c.throat } else { 0.0 };
+        let disk_size = if c.scene == SceneKind::BlackHole { c.disk_size } else { 0.0 };
+        View { cam: *cam, scene: c.scene, throat, disk_size }
+    }
+}
+
+/// One event's place in one view. `rng` is the generator state the event started with, which
+/// identifies the instance; `covers` is the scene state the open sky was worked out from (empty
+/// where nothing covers the sky), which stands in for every setting that moves the scene's bodies.
 struct Placement {
-    key: PlacementKey,
+    kind: u64,
+    view: View,
+    rng: u64,
+    covers: Vec<SceneParamsGpu>,
     dirs: Option<Vec<DVec3>>,
     after: Rng,
+    /// The config generation `covers` was last found current for.
+    generation: u64,
+    used: u64,
 }
+
+impl Placement {
+    fn same_covers(&self, sky: Option<&OpenSky>) -> bool {
+        let now: Vec<&SceneParamsGpu> = sky.map(|s| s.params().collect()).unwrap_or_default();
+        now.len() == self.covers.len()
+            && now.iter().zip(&self.covers).all(|(a, b)| bytemuck::bytes_of(*a) == bytemuck::bytes_of(b))
+    }
+}
+
+/// Two sky event kinds on a few monitors fit with room to spare; past that the least recently
+/// used entry goes, so views that come and go (resizes, previews) can't grow the cache.
+const MAX_PLACEMENTS: usize = 16;
 
 pub struct EventSchedule {
     pub seed: u64,
@@ -125,9 +152,16 @@ pub struct EventSchedule {
 
 #[derive(Default)]
 struct Placements {
-    /// The config the entries are for, in scenes where its other settings move what covers the sky.
+    /// The last config seen in a scene whose bodies cover the sky, and a count of its changes.
+    /// Comparing it is much cheaper than rebuilding the covers on every frame.
     config: Option<WallpaperConfig>,
-    entries: HashMap<u64, Placement>,
+    generation: u64,
+    entries: Vec<Placement>,
+    /// Counts lookups, to find the least recently used entry.
+    clock: u64,
+    /// How many placements were worked out rather than found, for the tests.
+    #[cfg(test)]
+    misses: usize,
 }
 
 impl Clone for EventSchedule {
@@ -156,10 +190,16 @@ impl EventSchedule {
     /// If an event of this kind is running at time t: its age in seconds and a generator for its
     /// parameters. A demo start overrides the schedule for that kind.
     pub fn active(&self, k: Kind, rate: f64, t: f64, demo: &DemoMap) -> Option<(f64, Rng)> {
+        self.occurrence(k, rate, t, demo).map(|(start, rng)| (t - start, rng))
+    }
+
+    /// `active`, with the event's start rather than its age. `t - age` can be off from the start
+    /// by a rounding step that changes from frame to frame; placement needs the same start each time.
+    fn occurrence(&self, k: Kind, rate: f64, t: f64, demo: &DemoMap) -> Option<(f64, Rng)> {
         if let Some(&s) = demo.get(&k.id) {
             if t >= s && t - s < k.duration {
                 // Swift's UInt64(s * 1000) truncates toward zero; `&*` binds tighter than `^`
-                return Some((t - s, Rng::new(self.seed ^ ((s * 1000.0) as u64).wrapping_mul(0x9FB2_1C65_1E98_DF25))));
+                return Some((s, Rng::new(self.seed ^ ((s * 1000.0) as u64).wrapping_mul(0x9FB2_1C65_1E98_DF25))));
             }
         }
         if !(rate > 0.0) {
@@ -180,7 +220,7 @@ impl EventSchedule {
         if !(age >= 0.0 && age < k.duration) {
             return None;
         }
-        Some((age, rng))
+        Some((start, rng))
     }
 
     /// The sky direction that actually appears at a screen position, after the scene bends the
@@ -253,10 +293,7 @@ impl EventSchedule {
     #[allow(clippy::too_many_arguments)]
     fn placed(&self, k: Kind, count: usize, rng: &mut Rng, cam: &Camera, c: &WallpaperConfig,
               u_range: f64, v_range: f64, start: f64) -> Option<Vec<DVec3>> {
-        let key = PlacementKey {
-            rng: rng.state, scene: c.scene, tilt: c.camera_tilt(), throat: c.throat,
-            disk_size: c.disk_size, aspect: cam.aspect,
-        };
+        let view = View::new(cam, c);
         let covered = sky_cover::covers(c.scene);
         // A panic while placing (caught at the C boundary) poisons the lock; it would then fail
         // every later frame of this view, so start the cache over instead.
@@ -266,26 +303,64 @@ impl EventSchedule {
             *cache = Placements::default();
             cache
         });
-        let same_config = cache.config.as_ref() == Some(c);
-        if let Some(hit) = cache.entries.get(&k.id) {
-            if hit.key == key && (!covered || same_config) {
-                *rng = hit.after;
-                return hit.dirs.clone();
+        if covered && cache.config.as_ref() != Some(c) {
+            cache.config = Some(c.clone());
+            cache.generation += 1;
+        }
+        let generation = cache.generation;
+        cache.clock += 1;
+        let now = cache.clock;
+        let slot = cache.entries.iter().position(|e| e.kind == k.id && e.view == view);
+        // Building the covers costs up to a tenth of a millisecond (the eclipse), so they're only
+        // rebuilt to check an entry after the config changed.
+        let mut sky = None;
+        if let Some(i) = slot {
+            let hit = &mut cache.entries[i];
+            if hit.rng == rng.state {
+                let current = !covered || hit.generation == generation || {
+                    let built = OpenSky::new(c, cam, start, k.duration);
+                    let same = hit.same_covers(built.as_ref());
+                    sky = Some(built);
+                    same
+                };
+                if current {
+                    hit.generation = generation;
+                    hit.used = now;
+                    *rng = hit.after;
+                    return hit.dirs.clone();
+                }
             }
         }
-        if covered && !same_config {
-            cache.entries.clear();
-            cache.config = Some(c.clone());
+        let sky = sky.unwrap_or_else(|| OpenSky::new(c, cam, start, k.duration));
+        #[cfg(test)]
+        {
+            cache.misses += 1;
         }
+        let rng_before = rng.state;
         let random = |rng: &mut Rng| -> Vec<DVec3> {
             (0..count).map(|_| Self::random_sky(rng, cam, c, u_range, v_range)).collect()
         };
         let first = random(rng);
-        let dirs = match OpenSky::new(c, cam, start, k.duration) {
+        let dirs = match &sky {
             Some(sky) => sky.place(first, rng, random),
             None => Some(first),
         };
-        cache.entries.insert(k.id, Placement { key, dirs: dirs.clone(), after: *rng });
+        let entry = Placement {
+            kind: k.id, view, rng: rng_before,
+            covers: sky.iter().flat_map(|s| s.params().copied()).collect(),
+            dirs: dirs.clone(), after: *rng, generation, used: now,
+        };
+        match slot {
+            Some(i) => cache.entries[i] = entry,
+            None => {
+                if cache.entries.len() >= MAX_PLACEMENTS {
+                    if let Some(i) = (0..cache.entries.len()).min_by_key(|&i| cache.entries[i].used) {
+                        cache.entries.swap_remove(i);
+                    }
+                }
+                cache.entries.push(entry);
+            }
+        }
         dirs
     }
 
@@ -303,9 +378,9 @@ impl EventSchedule {
         let pa = 2.0 * cam.tan_half / height_pixels as f64;
 
         let placed = |k: Kind, rate: f64, count: usize, u_range: f64, v_range: f64| {
-            let (age, mut rng) = self.active(k, rate, t, demo)?;
-            let dirs = self.placed(k, count, &mut rng, cam, c, u_range, v_range, t - age)?;
-            Some((age, rng, dirs))
+            let (start, mut rng) = self.occurrence(k, rate, t, demo)?;
+            let dirs = self.placed(k, count, &mut rng, cam, c, u_range, v_range, start)?;
+            Some((t - start, rng, dirs))
         };
 
         if let Some((age, _, dirs)) = placed(SUPERNOVA, c.supernovae.rate(), 1, 0.85, 0.8) {
@@ -566,6 +641,96 @@ mod tests {
         let after = s.gpu_with_demo(130.0, &c, &cam, 720, &demo);
         assert!(!s.placements.is_poisoned());
         assert_eq!(bytemuck::bytes_of(&before), bytemuck::bytes_of(&after));
+    }
+
+    fn misses(s: &EventSchedule) -> usize {
+        s.placements.lock().unwrap().misses
+    }
+
+    fn supernova_and_comet(start: f64) -> DemoMap {
+        [(SUPERNOVA.id, start), (COMET.id, start)].into_iter().collect()
+    }
+
+    /// The frame's events from `s` (which may answer from its cache) and from a fresh schedule.
+    fn cached_and_fresh(s: &EventSchedule, t: f64, c: &WallpaperConfig, cam: &Camera, h: u32, demo: &DemoMap)
+        -> (EventsGpu, EventsGpu) {
+        (s.gpu_with_demo(t, c, cam, h, demo), EventSchedule::new(s.seed).gpu_with_demo(t, c, cam, h, demo))
+    }
+
+    #[test]
+    fn two_views_keep_their_own_placements() {
+        // a plain scene, one whose lensing is traced, and two whose bodies cover the sky
+        for scene in [SceneKind::Binary, SceneKind::BlackHole, SceneKind::RingedPlanet, SceneKind::Eclipse] {
+            let mut c = WallpaperConfig::default();
+            c.set_scene(scene);
+            let views = [(Camera::new(&c, 1720.0 / 720.0), 720), (Camera::new(&c, 1080.0 / 1920.0), 1920)];
+            let demo = supernova_and_comet(100.0);
+            let s = EventSchedule::new(3);
+            let mut first = [None, None];
+            for i in 0..100 {
+                let (cam, h) = &views[i % 2];
+                let (cached, fresh) = cached_and_fresh(&s, 110.0 + i as f64 / 24.0, &c, cam, *h, &demo);
+                assert_eq!(bytemuck::bytes_of(&cached), bytemuck::bytes_of(&fresh), "{scene:?}, frame {i}");
+                // a supernova stays where it appeared
+                let dir = &cached.sn_dir[..3];
+                assert_eq!(*first[i % 2].get_or_insert(dir.to_vec()), dir, "{scene:?}, frame {i}");
+            }
+            // each kind placed once per view, not once per frame
+            assert_eq!(misses(&s), 4, "{scene:?}");
+        }
+    }
+
+    #[test]
+    fn placements_follow_the_settings_they_depend_on() {
+        let demo = supernova_and_comet(100.0);
+        let check = |scene: SceneKind, edit: &dyn Fn(&mut WallpaperConfig), placed_again: bool| {
+            let mut c = WallpaperConfig::default();
+            c.set_scene(scene);
+            let s = EventSchedule::new(5);
+            let cam = Camera::new(&c, 1720.0 / 720.0);
+            s.gpu_with_demo(110.0, &c, &cam, 720, &demo);
+            assert_eq!(misses(&s), 2);
+            edit(&mut c);
+            let cam = Camera::new(&c, 1720.0 / 720.0);
+            for t in [111.0, 112.0] {
+                let (cached, fresh) = cached_and_fresh(&s, t, &c, &cam, 720, &demo);
+                assert_eq!(bytemuck::bytes_of(&cached), bytemuck::bytes_of(&fresh), "{scene:?}");
+            }
+            assert_eq!(misses(&s), if placed_again { 4 } else { 2 }, "{scene:?}");
+        };
+        // what the light bends around, what frames the view, what covers the sky
+        check(SceneKind::BlackHole, &|c| c.disk_size *= 1.3, true);
+        check(SceneKind::Wormhole, &|c| c.throat *= 1.2, true);
+        check(SceneKind::BlackHole, &|c| c.phone_framing = Some(crate::config::PhoneFraming { zoom: 1.5, shift: 0.1 }), true);
+        check(SceneKind::RingedPlanet, &|c| c.ringed_size *= 1.4, true);
+        check(SceneKind::GasGiant, &|c| c.gas_distance *= 0.8, true);
+        // settings that move nothing in the sky
+        check(SceneKind::BlackHole, &|c| c.saturation = 0.7, false);
+        check(SceneKind::BlackHole, &|c| c.throat *= 1.2, false);
+        check(SceneKind::RingedPlanet, &|c| c.saturation = 0.7, false);
+        check(SceneKind::Eclipse, &|c| c.brightness = 0.9, false);
+    }
+
+    #[test]
+    fn placement_cache_is_bounded() {
+        let mut c = WallpaperConfig::default();
+        c.set_scene(SceneKind::GasGiant);
+        let demo = supernova_and_comet(100.0);
+        let s = EventSchedule::new(1);
+        for i in 0..40 {
+            let cam = Camera::new(&c, 1.0 + i as f64 * 0.05);
+            s.gpu_with_demo(110.0, &c, &cam, 720, &demo);
+        }
+        assert_eq!(misses(&s), 80);
+        assert_eq!(s.placements.lock().unwrap().entries.len(), MAX_PLACEMENTS);
+        // the latest views are kept
+        s.gpu_with_demo(111.0, &c, &Camera::new(&c, 1.0 + 39.0 * 0.05), 720, &demo);
+        assert_eq!(misses(&s), 80);
+        // a later event of the same kind takes its predecessor's entry
+        let cam = Camera::new(&c, 1.0 + 39.0 * 0.05);
+        s.gpu_with_demo(1010.0, &c, &cam, 720, &supernova_and_comet(1000.0));
+        assert_eq!(misses(&s), 82);
+        assert_eq!(s.placements.lock().unwrap().entries.len(), MAX_PLACEMENTS);
     }
 
     #[test]

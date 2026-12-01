@@ -182,6 +182,11 @@ impl OpenSky {
         if covers.is_empty() { None } else { Some(OpenSky { camera: *cam, covers }) }
     }
 
+    /// The scene state each cover reads, so a placement made with them can tell when they change.
+    pub fn params(&self) -> impl Iterator<Item = &SceneParamsGpu> + '_ {
+        self.covers.iter().map(|c| &c.p)
+    }
+
     /// Open through the first half, while a supernova is bright.
     pub fn open(&self, d: DVec3) -> bool {
         self.covers.iter().take(3).all(|c| c.open(d))
