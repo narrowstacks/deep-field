@@ -14,7 +14,43 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # One Rust version for every job here, so a new stable release can't break CI on its own.
+  # Bump it in a PR of its own. windows.yml and release.yml still track stable: move them to the
+  # same version (and add a rust-toolchain.toml) together.
+  RUST_TOOLCHAIN: "1.95.0"
+
 jobs:
+  changes:
+    # Decides which jobs a change needs. Skipped jobs count as passed for required checks, so
+    # nothing here can block a merge. Unknown paths run everything.
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.f.outputs.rust }}
+      shaders: ${{ steps.f.outputs.shaders }}
+      parity: ${{ steps.f.outputs.parity }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - id: f
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # a new branch or a force push has no usable base: run everything
+          files=$(git diff --name-only "$BASE" "$GITHUB_SHA" 2>/dev/null || echo ci.yml)
+          echo "$files"
+          any() { grep -Eq "$1" <<<"$files" && echo true || echo false; }
+          {
+            # the Rust workspace; shaders/ is read by render-wgpu/build.rs
+            echo "rust=$(any '^(core|render-wgpu|windows|ffi|shaders)/|^Cargo\.(toml|lock)$|^\.github/workflows/ci\.yml$')"
+            # the translator and the generated layouts (generate_layouts.py writes into the Swift and the core)
+            echo "shaders=$(any '^(shaders|render-wgpu)/|^Sources/DeepField/Rendering/GPULayouts\.swift$|^core/src/gpu_types\.rs$|^\.github/workflows/ci\.yml$')"
+            # the parity job needs both apps: anything but docs and the website
+            echo "parity=$(grep -Evq '^(docs/|README\.md$|CHANGELOG\.md$|Design/|\.github/(ISSUE_TEMPLATE|workflows/(cla|release|windows)\.yml))' <<<"$files" && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
+
   build:
     runs-on: macos-26
     steps:
@@ -30,8 +66,9 @@ jobs:
           swift --version
 
       # the Rust core the app links (scripts/build-core.sh), for both architectures
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: aarch64-apple-darwin, x86_64-apple-darwin
 
       - uses: Swatinem/rust-cache@v2
@@ -69,6 +106,8 @@ jobs:
           test -n "$(scripts/release/notes.sh "$V")" || { echo "CHANGELOG.md has no section for $V" >&2; exit 1; }
 
   parity:
+    needs: changes
+    if: needs.changes.outputs.parity == 'true'
     # The Mac app and the Windows port each keep their own copy of the scene physics, events and
     # config; render every scene with both and compare what they hand the GPU, so a change made on
     # one side only fails here (scripts/parity/compare.py).
@@ -81,7 +120,9 @@ jobs:
           XC=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1 || true)
           if [[ -n "$XC" ]]; then sudo xcode-select -s "$XC"; fi
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
       - uses: Swatinem/rust-cache@v2
 
@@ -105,6 +146,10 @@ jobs:
         # the Mac's config, read and written back by the Rust core it links (Dev/CoreCheck.swift)
         run: DYLD_FRAMEWORK_PATH=$PWD/.build/out/Products/Release .build/release/DeepField --check-core
 
+      - name: Core and ffi tests on macOS
+        # the platform that links the core; --release reuses the core built above
+        run: cargo test --release --locked -p deepfield-core -p deepfield-ffi --lib
+
       - name: Compare every scene
         run: scripts/parity/compare.py --out "$RUNNER_TEMP/parity"
 
@@ -116,6 +161,8 @@ jobs:
           path: ${{ runner.temp }}/parity
 
   shaders:
+    needs: changes
+    if: needs.changes.outputs.shaders == 'true'
     # The Windows port's WGSL is translated from the Metal shaders; check every module still
     # translates and validates, so a Metal change can't break the Windows build unnoticed.
     runs-on: ubuntu-latest
@@ -137,15 +184,26 @@ jobs:
         run: cargo test --release --locked
 
   rust-linux:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     # The Rust scene logic and wgpu renderer build off Windows too (the wallpaper, tray and Win32
     # calls are left out), the first step towards sharing them with Linux and the Mac.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
 
       - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy
+        # Correctness and suspicious lints only for now: the core still has about 50 style
+        # warnings (clamp-like patterns, field assignment after Default) that N1 clears, after
+        # which this becomes `-D warnings`.
+        run: cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious
 
       - name: Build and test
         run: |
