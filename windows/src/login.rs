@@ -28,14 +28,14 @@ pub fn sibling_exe(name: &str) -> Option<PathBuf> {
     let target = dir.parent()?;
     // the folder holding `target`: windows\settings for the Customize window, else the repo root
     let base = target.parent()?;
-    let candidates = if base.file_name().is_some_and(|n| n == "settings") {
+    // the same profile only: a debug build must not pick up a release one
+    let candidate = if base.file_name().is_some_and(|n| n == "settings") {
         let repo = base.parent()?.parent()?;
-        vec![repo.join("target").join(&profile).join(name)]
+        repo.join("target").join(&profile).join(name)
     } else {
-        let settings = base.join("windows").join("settings").join("target");
-        vec![settings.join(&profile).join(name), settings.join("release").join(name)]
+        base.join("windows").join("settings").join("target").join(&profile).join(name)
     };
-    candidates.into_iter().find(|p| p.exists())
+    candidate.exists().then_some(candidate)
 }
 
 pub fn wallpaper_exe() -> Option<PathBuf> {

@@ -313,9 +313,30 @@ pub fn open_customize() {
 pub fn start_customize() -> Result<(), String> {
     let exe = crate::login::sibling_exe("deepfield-settings.exe").ok_or(
         "The Customize window (deepfield-settings.exe) wasn't found next to Deep Field. Build it with \
-         `cargo build --release` in windows\\settings, or edit the settings file from the tray menu.",
+         windows\\scripts\\dev.ps1, or edit the settings file from the tray menu.",
     )?;
+    warn_if_stale_dev_build(&exe);
     crate::login::spawn_detached(&exe, &[]).map_err(|e| format!("Could not open {}: {e}", exe.display()))
+}
+
+/// The two workspaces build separately, so a dev wallpaper can find a Customize window built
+/// weeks ago, with no sign of it. From the dev folder (not beside this program, as installed),
+/// a settings exe older than this one gets a log line; it still starts.
+fn warn_if_stale_dev_build(settings_exe: &std::path::Path) {
+    let Ok(me) = std::env::current_exe() else { return };
+    if settings_exe.parent() == me.parent() {
+        return;
+    }
+    let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    if let (Some(theirs), Some(ours)) = (modified(settings_exe), modified(&me)) {
+        if theirs < ours {
+            log_warn!(
+                "{} is older than {}; run windows\\scripts\\dev.ps1 to rebuild both",
+                settings_exe.display(),
+                me.display()
+            );
+        }
+    }
 }
 
 /// Closes the Customize window, as quitting the Mac app closes its own. It quits when its window
