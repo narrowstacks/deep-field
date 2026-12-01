@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 
 use crate::config::{SceneKind, WallpaperConfig};
 use crate::presets::UserPreset;
+use crate::settings::{self, Kind};
 
 /// Through text rather than `to_value`, which widens the colors' f32 channels to long f64s
 /// (0.824 to 0.8240000009536743); written out they stay as short as the Mac writes them.
@@ -32,6 +33,31 @@ pub fn value_at<'a>(path: &[&str], dict: &'a Map<String, Value>) -> Option<&'a V
         current = current.as_object()?.get(*p)?;
     }
     Some(current)
+}
+
+/// A config's values by key path, from the settings table where the path is one of its settings,
+/// else from the whole config's JSON, written out once on first need. Either way the value is
+/// the one `object` holds.
+struct Lookup<'a> {
+    config: &'a WallpaperConfig,
+    dict: Option<Map<String, Value>>,
+}
+
+impl<'a> Lookup<'a> {
+    fn new(config: &'a WallpaperConfig) -> Self {
+        Lookup { config, dict: None }
+    }
+
+    fn dict(&mut self) -> &Map<String, Value> {
+        self.dict.get_or_insert_with(|| object(self.config))
+    }
+
+    fn value(&mut self, path: &[&str]) -> Option<Value> {
+        match settings::find_path(path) {
+            Some(s) => s.saved(self.config),
+            None => value_at(path, self.dict()).cloned(),
+        }
+    }
 }
 
 fn set_at(value: Value, path: &[&str], dict: &mut Map<String, Value>) {
@@ -312,26 +338,19 @@ pub const INTERNAL_KEYS: [&str; 6] = ["sceneImage", "sharedImage", "sceneTilt", 
 pub const IMAGE_KEYS: [&str; 12] = ["saturation", "brightness", "contrast", "blackPoint", "highlights", "vignette", "bloom",
                                     "bloomRadius", "bloomThreshold", "pixelSize", "levels", "dither"];
 
-/// Every settable key path: top-level keys, plus `palette.<color>` and the like for nested objects.
-pub fn all_paths(c: &WallpaperConfig) -> Vec<String> {
-    let mut out = Vec::new();
-    for (key, value) in object(c) {
-        if INTERNAL_KEYS.contains(&key.as_str()) {
-            continue;
-        }
-        match &value {
-            Value::Object(nested) if !is_color(&value) => out.extend(nested.keys().map(|k| format!("{key}.{k}"))),
-            _ => out.push(key),
-        }
-    }
+/// Every settable key path: top-level keys, plus `palette.<color>` for the palette's colors. The
+/// same for every config, since only internal keys are ever left out of the saved JSON.
+pub fn all_paths(_c: &WallpaperConfig) -> Vec<String> {
+    let mut out: Vec<String> =
+        settings::all().iter().filter(|s| !s.internal && !s.has_parts).map(|s| s.key.clone()).collect();
     out.sort();
     out
 }
 
 /// `kind`'s own saved keys, with its palette colors as `palette.<color>`.
 pub fn scene_keys(kind: SceneKind) -> Vec<String> {
-    let mut keys: Vec<String> = object(&WallpaperConfig::default()).keys()
-        .filter(|k| crate::customization::owns(kind, k) && !INTERNAL_KEYS.contains(&k.as_str())).cloned().collect();
+    let mut keys: Vec<String> = settings::all().iter()
+        .filter(|s| !s.is_part() && s.owned_by(kind) && !s.internal).map(|s| s.key.clone()).collect();
     keys.sort();
     keys.extend(crate::customization::own_keys(kind).2.into_iter().map(|k| format!("palette.{k}")));
     keys
@@ -376,10 +395,10 @@ pub struct Row {
 
 /// The `keys` listing's rows: each key's value for display and its kind.
 pub fn rows(c: &WallpaperConfig, keys: &[String]) -> Vec<Row> {
-    let dict = object(c);
+    let mut look = Lookup::new(c);
     keys.iter().filter_map(|key| {
-        let v = value_at(&split(key), &dict)?;
-        Some(Row { key: key.clone(), value: display(v), kind: kind(key, v) })
+        let v = look.value(&split(key))?;
+        Some(Row { key: key.clone(), value: display(&v), kind: kind(key, &v) })
     }).collect()
 }
 
@@ -439,13 +458,12 @@ pub fn settings(c: &WallpaperConfig, internal: bool) -> Map<String, Value> {
 /// The values of `keys`, for `deepfield get`, in the order given. An empty key is the whole
 /// config, as the Mac has always printed it.
 pub fn get(c: &WallpaperConfig, keys: &[String]) -> Result<Vec<(String, Value)>, String> {
-    let dict = object(c);
-    let paths = all_paths(c);
+    let mut look = Lookup::new(c);
     keys.iter().map(|key| {
         let path = split(key);
-        let v = if path.is_empty() { Some(Value::Object(dict.clone())) } else { value_at(&path, &dict).cloned() };
+        let v = if path.is_empty() { Some(Value::Object(look.dict().clone())) } else { look.value(&path) };
         v.map(|v| (key.clone(), v)).ok_or_else(|| {
-            format!("unknown setting \u{201C}{key}\u{201D}{}", did_you_mean(&suggestions(key, &paths)))
+            format!("unknown setting \u{201C}{key}\u{201D}{}", did_you_mean(&suggestions(key, &all_paths(c))))
         })
     }).collect()
 }
@@ -531,6 +549,15 @@ fn same(a: &Value, b: Option<&Value>) -> bool {
 /// settings' migrations, which would rewrite a color equal to an old tuned one. A value it rejects is an error, one it clamps or wraps is a warning.
 pub fn apply(list: &[Assignment], config: &WallpaperConfig, listed_only: bool)
              -> Result<(WallpaperConfig, Vec<String>), String> {
+    apply_by(list, config, listed_only, true)
+}
+
+/// The assignments, each with the value it asked for.
+type Wanted<'a> = Vec<(&'a Assignment, Value)>;
+
+/// `apply`, with `typed` false always taking the JSON way, for comparing the two.
+fn apply_by(list: &[Assignment], config: &WallpaperConfig, listed_only: bool, typed: bool)
+            -> Result<(WallpaperConfig, Vec<String>), String> {
     let mut base = config.clone();
     let mut rest = Vec::new();
     for a in list {
@@ -543,35 +570,20 @@ pub fn apply(list: &[Assignment], config: &WallpaperConfig, listed_only: bool)
     if rest.is_empty() {
         return Ok((base, vec![]));
     }
-    let paths = all_paths(&base);
-    let mut dict = object(&base);
-    let mut wanted = Vec::new();
-    for a in rest {
-        let path = split(&a.key);
-        let current = match value_at(&path, &dict) {
-            Some(v) if !INTERNAL_KEYS.contains(&path[0]) => v.clone(),
-            _ => {
-                return Err(format!("unknown setting \u{201C}{}\u{201D}{}\n`deepfield keys --all` lists them", a.key,
-                                   did_you_mean(&suggestions(&a.key, &paths))));
-            }
-        };
-        let v = parse(&a.raw, &current, &a.key)?;
-        set_at(v.clone(), &path, &mut dict);
-        wanted.push((a, v));
-    }
-    let text = serde_json::to_string(&Value::Object(dict)).map_err(|e| e.to_string())?;
-    let decoded = WallpaperConfig::decode_live(&text).ok_or("those settings don't decode")?;
-    let after = object(&decoded);
+    let by_field = if typed { set_by_field(&rest, &base)? } else { None };
+    let (decoded, wanted) = match by_field {
+        Some(done) => done,
+        None => set_through_json(&rest, &base)?,
+    };
+    let mut after = Lookup::new(&decoded);
     let mut warnings = Vec::new();
     for (a, v) in wanted {
         let path = split(&a.key);
-        let got = value_at(&path, &after);
+        let got = after.value(&path);
+        let got = got.as_ref();
         // the Customize window's range, and what the saved settings keep past it
         let limits = match path[..] {
-            [key] => crate::sliders::range(key).map(|r| (r.ui, r.allowed)).or_else(|| {
-                crate::sliders::STEPPERS.iter().find(|s| s.key == key)
-                    .map(|s| ((s.lo as f64, s.hi as f64), (s.lo as f64, s.max as f64)))
-            }),
+            [key] => crate::sliders::limits(key).map(|r| (r.ui, r.allowed)),
             _ => None,
         };
         let tilt_ignored = a.key == "tilt" && !decoded.scene.has_tilt();
@@ -604,6 +616,56 @@ pub fn apply(list: &[Assignment], config: &WallpaperConfig, listed_only: bool)
     Ok((decoded, warnings))
 }
 
+/// The assignments merged into the saved format and read back with the lenient loader, which
+/// falls back to the default for a value that doesn't read.
+fn set_through_json<'a>(rest: &[&'a Assignment], base: &WallpaperConfig) -> Result<(WallpaperConfig, Wanted<'a>), String> {
+    let paths = all_paths(base);
+    let mut dict = object(base);
+    let mut wanted = Vec::new();
+    for a in rest {
+        let path = split(&a.key);
+        let current = match value_at(&path, &dict) {
+            Some(v) if !INTERNAL_KEYS.contains(&path[0]) => v.clone(),
+            _ => {
+                return Err(format!("unknown setting \u{201C}{}\u{201D}{}\n`deepfield keys --all` lists them", a.key,
+                                   did_you_mean(&suggestions(&a.key, &paths))));
+            }
+        };
+        let v = parse(&a.raw, &current, &a.key)?;
+        set_at(v.clone(), &path, &mut dict);
+        wanted.push((*a, v));
+    }
+    let text = serde_json::to_string(&Value::Object(dict)).map_err(|e| e.to_string())?;
+    let decoded = WallpaperConfig::decode_live(&text).ok_or("those settings don't decode")?;
+    Ok((decoded, wanted))
+}
+
+/// The assignments set field by field through the settings table, without the JSON. That gives
+/// the loader's result when every one names a number, whole number, switch, choice or color that
+/// reads as the loader reads it, and `base` comes back from its JSON unchanged: then the loader
+/// only sanitizes. None for anything else, which goes through the JSON; an error is the one the
+/// JSON way would give first.
+fn set_by_field<'a>(rest: &[&'a Assignment], base: &WallpaperConfig)
+                    -> Result<Option<(WallpaperConfig, Wanted<'a>)>, String> {
+    if !settings::exact_in_json(base) {
+        return Ok(None);
+    }
+    let mut c = base.clone();
+    let mut wanted = Vec::new();
+    for a in rest {
+        let Some(s) = settings::find_path(&split(&a.key)).filter(|s| !s.internal && s.kind != Kind::Json) else {
+            return Ok(None);
+        };
+        let Some(current) = s.saved(&c) else { return Ok(None) };
+        let v = parse(&a.raw, &current, &a.key)?;
+        if !s.read(&mut c, &v) {
+            return Ok(None);
+        }
+        wanted.push((*a, v));
+    }
+    Ok(Some((c.sanitized(), wanted)))
+}
+
 /// `config` with saved-format values applied by key (`render --config`).
 pub fn apply_values(values: &Map<String, Value>, config: &WallpaperConfig, listed_only: bool)
                     -> Result<(WallpaperConfig, Vec<String>), String> {
@@ -613,9 +675,9 @@ pub fn apply_values(values: &Map<String, Value>, config: &WallpaperConfig, liste
 
 /// `config` with `keys` put back to their defaults.
 pub fn reset(keys: &[String], config: &WallpaperConfig) -> Result<WallpaperConfig, String> {
-    let defaults = object(&WallpaperConfig::default());
+    let mut defaults = Lookup::new(settings::defaults());
     let list = keys.iter().map(|key| {
-        value_at(&split(key), &defaults).map(|v| assignment_of(key, v)).ok_or(format!("unknown setting \u{201C}{key}\u{201D}"))
+        defaults.value(&split(key)).map(|v| assignment_of(key, &v)).ok_or(format!("unknown setting \u{201C}{key}\u{201D}"))
     }).collect::<Result<Vec<Assignment>, String>>()?;
     Ok(apply(&list, config, true)?.0)
 }
@@ -806,6 +868,96 @@ mod tests {
         }
         for key in IMAGE_KEYS {
             assert!(paths.contains(&key.to_string()), "{key}");
+        }
+    }
+
+    /// Setting through the settings table gives what the JSON way does, config, warnings and
+    /// errors alike, for assignments of every kind, good and bad, on many configs.
+    #[test]
+    fn set_by_field_matches_the_json_way() {
+        use crate::settings::testing::{config, Seeded};
+        let mut r = Seeded(11);
+        let keys: Vec<String> = crate::settings::all().iter().map(|s| s.key.clone())
+            .chain(["bloomz", ".bloom", "bloom.", "palette.nope", "sceneTilt.comet", "scene", "tilt", "", "palette.core.r"]
+                .map(String::from)).collect();
+        let raws = ["0.6", "4", "4.5", "-3", "1e300", "0x10", "99", "abc", "true", "off", "yes", "#ffd27a", "abc", "#12",
+                    r#"{"r":1,"g":0,"b":0.5}"#, r#"{"r":1e-300,"g":0,"b":0}"#, r#"{"r":1,"g":0}"#, "plaid", "blueNoise",
+                    "yellow", r#"["yellow","redDwarf"]"#, "{}", "null", "comet", "\"barred\"", "9.3e18"];
+        let (mut fast, mut errors, mut warned) = (0, 0, 0);
+        for i in 0..3000 {
+            let c = config(&mut r);
+            let list: Vec<Assignment> = (0..1 + r.below(3)).map(|_| {
+                let key = r.pick(&keys).clone();
+                let s = crate::settings::find(&key);
+                // mostly a value the setting could take
+                let raw = match (r.below(3), s) {
+                    (0, _) | (_, None) => r.pick(&raws).to_string(),
+                    (_, Some(s)) => match (&s.choices, s.kind) {
+                        (Some(choices), _) => r.pick(choices).to_string(),
+                        (_, Kind::Number) => describe((r.unit() - 0.2) * 50.0),
+                        (_, Kind::Whole) => format!("{}", r.below(30) as i64 - 5),
+                        (_, Kind::Bool) => r.pick(&["on", "false"]).to_string(),
+                        (_, Kind::Color) => format!("#{:06x}", r.next() & 0xffffff),
+                        _ => r.pick(&raws).to_string(),
+                    },
+                };
+                Assignment { key, raw }
+            }).collect();
+            let want = apply_by(&list, &c, i % 2 == 0, false);
+            assert_eq!(apply_by(&list, &c, i % 2 == 0, true), want, "{list:?}");
+            let base = if list.iter().any(|a| a.key == "scene") { None } else { Some(&c) };
+            fast += usize::from(base.is_some_and(|b| {
+                let rest: Vec<&Assignment> = list.iter().collect();
+                matches!(set_by_field(&rest, b), Ok(Some(_)))
+            }));
+            match want {
+                Err(_) => errors += 1,
+                Ok((_, w)) => warned += usize::from(!w.is_empty()),
+            }
+        }
+        // each way and each outcome comes up often
+        assert!(fast > 900 && errors > 300 && warned > 300, "{fast} set by field, {errors} errors, {warned} warned");
+    }
+
+    /// The listings read through the settings table give what reading the config's JSON gives.
+    #[test]
+    fn listings_match_the_saved_json() {
+        use crate::settings::testing::{config, Seeded};
+        let mut r = Seeded(3);
+        for _ in 0..100 {
+            let c = config(&mut r);
+            let dict = object(&c);
+            let mut paths = Vec::new();
+            for (key, value) in &dict {
+                match value {
+                    _ if INTERNAL_KEYS.contains(&key.as_str()) => {}
+                    Value::Object(nested) if !is_color(value) => paths.extend(nested.keys().map(|k| format!("{key}.{k}"))),
+                    _ => paths.push(key.clone()),
+                }
+            }
+            paths.sort();
+            assert_eq!(all_paths(&c), paths);
+            let keys: Vec<String> = paths.iter().cloned().chain(["", ".bloom", "palette", "sceneTilt", "sharedImage",
+                "phoneFraming", "sceneImage.blackHole.bloom", "palette.nope", "nosuch"].map(String::from)).collect();
+            let want: Vec<(String, String, String)> = keys.iter().filter_map(|k| {
+                let v = value_at(&split(k), &dict)?;
+                Some((k.clone(), display(v), kind(k, v)))
+            }).collect();
+            let got: Vec<(String, String, String)> = rows(&c, &keys).into_iter().map(|r| (r.key, r.value, r.kind)).collect();
+            assert_eq!(got, want);
+            for k in &keys {
+                let path = split(k);
+                let want = if path.is_empty() { Some(Value::Object(dict.clone())) } else { value_at(&path, &dict).cloned() };
+                assert_eq!(get(&c, &[k.clone()]).ok().map(|v| v[0].1.clone()), want, "{k}");
+            }
+        }
+        let defaults = object(&WallpaperConfig::default());
+        for &k in SceneKind::ALL {
+            let mut want: Vec<String> = defaults.keys()
+                .filter(|key| crate::customization::owns(k, key) && !INTERNAL_KEYS.contains(&key.as_str())).cloned().collect();
+            want.sort();
+            want.extend(crate::customization::own_keys(k).2.into_iter().map(|c| format!("palette.{c}")));
+            assert_eq!(scene_keys(k), want);
         }
     }
 

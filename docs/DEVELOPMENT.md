@@ -55,7 +55,10 @@ translator takes). The rest is in `Sources/DeepField`:
   missing or unreadable keys, old colors and tilts carried over, values clamped). A config held in
   memory crosses as plain JSON, or, when the command line has changed some of its values, through
   `decode_live`, which leaves out the old-color migration so a color equal to an old saved one
-  stays as set. The words the settings show (option titles, scene blurbs and notes, the merger
+  stays as set. Settings by key (the command line's `get`, `set` and `keys`, the per-scene reset)
+  go through the settings table, `core/src/settings.rs`, which `config_struct!` builds from the
+  config's field list: each key's kind, typed get and set, range, bake and owning scenes, without
+  writing the whole config out as JSON. The words the settings show (option titles, scene blurbs and notes, the merger
   detections, air presets, welcome tweaks and transitions) are the core's catalog,
   `core/src/catalog.rs`, which `UICatalog.swift` reads once and the Windows Customize window calls
   directly.
