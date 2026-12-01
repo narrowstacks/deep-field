@@ -18,6 +18,7 @@ pub struct Sequence<'a> {
     baked: crate::renderer::Baked,
     target: wgpu::Texture,
     events: crate::events::EventSchedule,
+    res: crate::renderer::FrameResources,
 }
 
 impl<'a> Sequence<'a> {
@@ -31,13 +32,14 @@ impl<'a> Sequence<'a> {
             baked: r.bake(w, h, &plan.config, None),
             target: r.make_target(w, h, wgpu::TextureUsages::COPY_SRC),
             events,
+            res: r.frame_resources(),
         }
     }
 
     /// The frame at `time`, with planets and star orbits held at `orbit_time`, as RGBA rows.
-    pub fn frame(&self, time: f64, orbit_time: f64) -> Vec<u8> {
+    pub fn frame(&mut self, time: f64, orbit_time: f64) -> Vec<u8> {
         let mut enc = self.r.device.create_command_encoder(&Default::default());
-        self.r.encode_frame_orbit(&mut enc, &self.target, &self.baked, time, 0.0, &self.config, &self.events,
+        self.r.encode_frame_orbit(&mut self.res, &mut enc, &self.target, &self.baked, time, 0.0, &self.config, &self.events,
                                   &Default::default(), Some(orbit_time));
         self.r.queue.submit([enc.finish()]);
         self.r.read_rgba(&self.target)
@@ -61,7 +63,7 @@ pub fn upscale(cells: &[u8], plan: &Plan) -> Vec<u8> {
 pub fn render_loop(r: &Renderer, plan: &Plan, mut body: impl FnMut(u32, Vec<u8>) -> Result<(), String>)
                    -> Result<(), String> {
     let l = plan.loop_;
-    let seq = Sequence::new(r, plan);
+    let mut seq = Sequence::new(r, plan);
     let k = l.speed;
     let (start, orbit) = (plan.still_time - l.still_offset() * k, plan.still_time);
     let fade_start = l.duration - l.fade;
