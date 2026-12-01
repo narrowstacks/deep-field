@@ -5,8 +5,8 @@ struct WallpaperConfig: Codable, Equatable {
     /// core/src/config.rs), with the colors tuned in shader light already turned into picks.
     init() { self = Self.defaults }
 
-    /// Read once. The default has no scene image settings, so decoding it never asks for
-    /// `WallpaperConfig()` (as `ImageSettings`' decode does) while this is being made.
+    /// Read once. Nothing its decode reaches calls `WallpaperConfig()`: `ImageSettings` falls back
+    /// to its own defaults, read from the same JSON.
     private static let defaults: WallpaperConfig = {
         guard let c = try? JSONDecoder().decode(WallpaperConfig.self, from: Core.defaultConfig()) else {
             fatalError("the core's default config doesn't decode")   // --check-core guards the keys

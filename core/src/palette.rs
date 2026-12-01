@@ -416,7 +416,7 @@ impl PaletteConfig {
     }
 }
 
-/// `PaletteGPU.init`: picks become shader light, tints go through as is (w = 1).
+/// The palette the shaders read: picks become shader light, tints go through as is (w = 1).
 pub fn palette_gpu(c: &WallpaperConfig) -> PaletteGpu {
     let p = &c.palette;
     PaletteGpu {

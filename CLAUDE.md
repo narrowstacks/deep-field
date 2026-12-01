@@ -26,7 +26,8 @@ dev command line; read it before touching rendering or adding a scene.
 - Both apps render from the Rust core's scene physics, camera and events (`core/src/`;
   `core/src/frame.rs` fills every buffer the GPU reads), so write them once, in Rust. The config
   is still modeled on both sides (Swift's `WallpaperConfig` and `core/src/config.rs`), but its
-  defaults live only in the core, which Swift's `WallpaperConfig()` reads; after changing it, run `--check-core` and `scripts/parity/compare.py` (CI runs both).
+  defaults live only in the core, which Swift's `WallpaperConfig()` reads; after changing it,
+  run `--check-core` and `scripts/parity/compare.py` (CI runs both).
 - The buffers the shaders read (`FrameParams`, `SceneParamsGPU` and the rest) are defined once, in
   `shaders/gpu_layouts.def`. Change a layout there and run `shaders/generate_layouts.py`, which
   writes the Metal structs, `Rendering/GPULayouts.swift` and `core/src/gpu_types.rs`; never

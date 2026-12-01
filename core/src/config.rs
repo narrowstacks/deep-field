@@ -1,6 +1,7 @@
-//! The saved settings and their option types (Config/WallpaperConfig.swift, Options.swift,
-//! SceneKind.swift, StarType.swift, PulsarOptions.swift in the macOS app). The JSON keys and enum
-//! raw values match the Swift Codable output, so a config saved by one app reads in the other.
+//! The saved settings, their defaults and their option types. The macOS app models the same
+//! fields (Config/WallpaperConfig.swift, Options.swift, SceneKind.swift, StarType.swift,
+//! PulsarOptions.swift) but takes every default from here. The JSON keys and enum raw values
+//! match the Swift Codable output, so a config saved by one app reads in the other.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;

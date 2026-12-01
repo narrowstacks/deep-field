@@ -55,6 +55,17 @@ mod tests {
     }
 
     #[test]
+    fn default_config_has_no_image_settings_of_its_own() {
+        // keeps the Mac's one-time decode of the default from decoding any scene image settings
+        let d = WallpaperConfig::default();
+        assert!(d.scene_image.is_empty());
+        assert!(d.shared_image.is_none());
+        let v = take(df_config_default());
+        assert_eq!(v["sceneImage"], json!({}));
+        assert!(v.get("sharedImage").map_or(true, Value::is_null));
+    }
+
+    #[test]
     fn palette_presets_start_with_the_default() {
         let v = take(df_palette_presets());
         let list = v.as_array().unwrap();

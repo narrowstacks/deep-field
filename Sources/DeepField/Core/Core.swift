@@ -19,10 +19,13 @@ enum Core {
     /// The default config, as saved JSON.
     static func defaultConfig() -> Data { take(df_config_default()) ?? Data() }
 
+    /// The palette presets as the core lists them, JSON.
+    static func paletteJSON() -> Data { take(df_palette_presets()) ?? Data() }
+
     /// The shared palette presets as picks, the default first.
     static let palettePresets: [(String, PaletteConfig)] = {
         struct Named: Decodable { let name: String; let palette: PaletteConfig }
-        let list = (try? JSONDecoder().decode([Named].self, from: take(df_palette_presets()) ?? Data())) ?? []
+        let list = (try? JSONDecoder().decode([Named].self, from: paletteJSON())) ?? []
         return list.map { ($0.name, $0.palette) }
     }()
 
