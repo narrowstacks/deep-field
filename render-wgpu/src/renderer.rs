@@ -466,7 +466,7 @@ impl Renderer {
             transition_pipeline,
             mirrored,
             earth: EarthState::default(),
-            frames: Arc::new(FrameCompiler { device: device.clone(), module: frame_module, layout: pipeline_layout(&frame_layout), state: Mutex::new(HashMap::new()), done: Condvar::new(), cancelled: Default::default() }),
+            frames: Arc::new(FrameCompiler { device: device.clone(), module: frame_module, layout: pipeline_layout(&frame_layout), pipelines: Compiled::default(), cancelled: Default::default() }),
             present_pipeline_layout: pipeline_layout(&present_layout),
             device,
             queue,
@@ -530,6 +530,18 @@ impl Renderer {
         }
     }
 
+    /// How many errors the GPU has reported, so a caller can tell whether its work added any.
+    pub fn error_count(&self) -> u32 {
+        self.health.error_count()
+    }
+
+    /// Fails, before any texture is made, when a frame of `w` x `h` (the shaded size: the output
+    /// over the pixel size) is past this GPU's texture limit. The command line allows 16384 a
+    /// side, and older GPUs stop at 8192, where making the textures would be a validation error.
+    pub fn check_size(&self, w: u32, h: u32) -> Result<(), String> {
+        size_fits(w, h, self.device.limits().max_texture_dimension_2d, &self.adapter_info.name)
+    }
+
     fn render_pipeline(device: &wgpu::Device, module: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout,
                        fragment: &str, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -581,8 +593,10 @@ impl Renderer {
         }
     }
 
-    fn frame_pipeline(&self, scene: SceneKind, format: wgpu::TextureFormat) -> Arc<wgpu::RenderPipeline> {
-        self.frames.get((Self::fragment_name(scene), format))
+    /// The scene's pipeline, or None when making it panicked (here or on a warm-up thread). That
+    /// is recorded as a GPU error, so `check` fails a one-off render.
+    fn frame_pipeline(&self, scene: SceneKind, format: wgpu::TextureFormat) -> Option<Arc<wgpu::RenderPipeline>> {
+        self.frames.get((Self::fragment_name(scene), format)).map_err(|e| self.health.error(e)).ok()
     }
 
     /// The format a config's scene pass draws to: linear float light when bloom follows.
@@ -619,7 +633,8 @@ impl Renderer {
                         }
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(k) = keys.get(i) else { break };
-                        frames.get(*k);
+                        // one pipeline that panics (its waiters get the error) doesn't stop the rest
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frames.get(*k)));
                     });
                 }
             });
@@ -881,9 +896,12 @@ impl Renderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &group, &[]);
-            pass.draw(0..3, 0..1);
+            // without its pipeline the scene pass only clears, so the frame is black
+            if let Some(pipeline) = pipeline {
+                pass.set_pipeline(&pipeline);
+                pass.set_bind_group(0, &group, &[]);
+                pass.draw(0..3, 0..1);
+            }
         }
         if let Some(b) = bloom_targets {
             self.encode_bloom(enc, b, target, &mut f, &fbuf);
@@ -1238,9 +1256,7 @@ struct FrameCompiler {
     device: Arc<wgpu::Device>,
     module: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
-    /// None while a thread is compiling it
-    state: Mutex<HashMap<FrameKey, Option<Arc<wgpu::RenderPipeline>>>>,
-    done: Condvar,
+    pipelines: Compiled<FrameKey, wgpu::RenderPipeline>,
     /// set when the renderer is dropped, so its warm-up threads stop compiling for a device
     /// nothing will draw with
     cancelled: std::sync::atomic::AtomicBool,
@@ -1253,22 +1269,73 @@ impl Drop for Renderer {
 }
 
 impl FrameCompiler {
-    fn get(&self, key: FrameKey) -> Arc<wgpu::RenderPipeline> {
-        let mut state = self.state.lock().unwrap();
+    fn get(&self, key: FrameKey) -> Result<Arc<wgpu::RenderPipeline>, String> {
+        self.pipelines.get(key, || Renderer::render_pipeline(&self.device, &self.module, &self.layout, key.0, key.1))
+    }
+}
+
+/// One key's state in `Compiled`.
+enum Compile<P> {
+    /// a thread is making it; the others wait
+    Running,
+    Done(Arc<P>),
+    /// Making it panicked. Kept, so a pipeline that can't be made isn't tried again every frame
+    /// for half a second each; a new renderer starts over.
+    Failed(String),
+}
+
+/// Things made once per key by whichever thread asks first, while the others asking for the same
+/// key wait for it rather than make it twice.
+struct Compiled<K, P> {
+    state: Mutex<HashMap<K, Compile<P>>>,
+    done: Condvar,
+}
+
+impl<K, P> Default for Compiled<K, P> {
+    fn default() -> Self {
+        Compiled { state: Mutex::new(HashMap::new()), done: Condvar::new() }
+    }
+}
+
+impl<K: std::hash::Hash + Eq + Copy + std::fmt::Debug, P> Compiled<K, P> {
+    /// `key`'s value, made with `compile` if no thread has. A panic in `compile` unwinds to this
+    /// caller, and every thread waiting for the key, then or later, gets an error.
+    fn get(&self, key: K, compile: impl FnOnce() -> P) -> Result<Arc<P>, String> {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         loop {
             match state.get(&key) {
-                Some(Some(p)) => return p.clone(),
+                Some(Compile::Done(p)) => return Ok(p.clone()),
+                Some(Compile::Failed(e)) => return Err(e.clone()),
                 // another thread is on it: wait rather than compile it twice
-                Some(None) => state = self.done.wait(state).unwrap(),
+                Some(Compile::Running) => state = self.done.wait(state).unwrap_or_else(|p| p.into_inner()),
                 None => break,
             }
         }
-        state.insert(key, None);
+        state.insert(key, Compile::Running);
         drop(state);
-        let p = Arc::new(Renderer::render_pipeline(&self.device, &self.module, &self.layout, key.0, key.1));
-        self.state.lock().unwrap().insert(key, Some(p.clone()));
-        self.done.notify_all();
-        p
+        let mut pending = Pending { compiled: self, key, done: None };
+        let p = Arc::new(compile());
+        pending.done = Some(p.clone());
+        Ok(p)
+    }
+}
+
+/// A compile in progress. Dropped when it finishes or unwinds, it records the outcome and wakes
+/// the waiters, so a panic can't leave the key marked as running with threads waiting on it.
+struct Pending<'a, K: std::hash::Hash + Eq + Copy + std::fmt::Debug, P> {
+    compiled: &'a Compiled<K, P>,
+    key: K,
+    done: Option<Arc<P>>,
+}
+
+impl<K: std::hash::Hash + Eq + Copy + std::fmt::Debug, P> Drop for Pending<'_, K, P> {
+    fn drop(&mut self) {
+        let outcome = match self.done.take() {
+            Some(p) => Compile::Done(p),
+            None => Compile::Failed(format!("making the {:?} pipeline failed", self.key)),
+        };
+        self.compiled.state.lock().unwrap_or_else(|p| p.into_inner()).insert(self.key, outcome);
+        self.compiled.done.notify_all();
     }
 }
 
@@ -1296,5 +1363,84 @@ fn dx12_compiler() -> wgpu::Dx12Compiler {
 fn trace(what: &str) {
     if std::env::var_os("DEEPFIELD_TRACE").is_some() {
         eprintln!("deepfield: {what}");
+    }
+}
+
+/// `Renderer::check_size` against a limit of `max` pixels a side on the GPU named `gpu`.
+fn size_fits(w: u32, h: u32, max: u32, gpu: &str) -> Result<(), String> {
+    if w == 0 || h == 0 {
+        return Err(format!("can't render {w}x{h}: each side needs at least one pixel"));
+    }
+    if w > max || h > max {
+        return Err(format!("{w}x{h} shaded pixels is past what {gpu} can render ({max} a side); \
+                            use a smaller size or a larger pixel size"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::Duration;
+
+    #[test]
+    fn sizes_past_the_gpu_limit_are_refused() {
+        assert!(size_fits(8192, 4096, 8192, "GPU").is_ok());
+        assert!(size_fits(1, 1, 8192, "GPU").is_ok());
+        let e = size_fits(8193, 100, 8192, "Old GPU").unwrap_err();
+        assert!(e.contains("8193x100") && e.contains("Old GPU") && e.contains("8192"), "{e}");
+        assert!(size_fits(100, 16384, 8192, "GPU").is_err());
+        assert!(size_fits(16384, 16384, 16384, "GPU").is_ok());
+        assert!(size_fits(0, 100, 8192, "GPU").is_err());
+        assert!(size_fits(100, 0, 8192, "GPU").is_err());
+    }
+
+    #[test]
+    fn a_compile_runs_once_for_every_thread_asking() {
+        let c: Compiled<u32, u32> = Compiled::default();
+        let runs = AtomicU32::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    let p = c.get(7, || {
+                        runs.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(50));
+                        49
+                    });
+                    assert_eq!(*p.unwrap(), 49);
+                });
+            }
+        });
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_panicking_compile_wakes_its_waiters_with_an_error() {
+        let c: Compiled<u32, u32> = Compiled::default();
+        let started = std::sync::Barrier::new(2);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|s| {
+            let compiler = s.spawn(|| {
+                c.get(1, || {
+                    started.wait();
+                    // long enough for the waiter to block on the key
+                    std::thread::sleep(Duration::from_millis(100));
+                    panic!("bad entry point");
+                })
+            });
+            started.wait();
+            let waiter = s.spawn(|| tx.send(c.get(1, || unreachable!("the key is being compiled"))).unwrap());
+            // without the guard the waiter never returns
+            let got = rx.recv_timeout(Duration::from_secs(10)).expect("the waiter was never woken");
+            let e = got.unwrap_err();
+            assert!(e.contains('1'), "{e}");
+            assert!(compiler.join().is_err(), "the panic reaches the compiling thread");
+            waiter.join().unwrap();
+        });
+        // later callers get the error at once instead of compiling it again
+        assert!(c.get(1, || unreachable!("a failed key isn't compiled again")).is_err());
+        // and other keys still compile
+        assert_eq!(*c.get(2, || 4).unwrap(), 4);
     }
 }
