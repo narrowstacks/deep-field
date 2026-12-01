@@ -218,4 +218,30 @@ mod tests {
         let e = call(|| unsafe { df_cli_number(fps.as_ptr(), half.as_ptr(), true) }).unwrap();
         assert_eq!(e["error"], "--fps takes a whole number, got \u{201C}1.5\u{201D}");
     }
+
+    #[test]
+    fn render_plans_and_service_effects() {
+        let text = |a: &str| CString::new(a).unwrap();
+        let config = serde_json::to_value(WallpaperConfig::default()).unwrap();
+        let ctx = text(&json!({ "cwd": "/tmp", "home": "/Users/me", "display": [800, 600], "presets": [], "base": config }).to_string());
+        let argv = text(r#"["video","~/a.mp4","--loop","--demo","supernova:5","bloom=99"]"#);
+        let r = call(|| unsafe { df_cli_render_plan(argv.as_ptr(), ctx.as_ptr()) }).unwrap();
+        assert_eq!(r["notes"].as_array().unwrap().len(), 1);
+        let p = &r["plan"];
+        assert_eq!((p["out"].as_str(), p["output"].as_str(), p["width"].as_u64()), (Some("/Users/me/a.mp4"), Some("video"), Some(800)));
+        assert_eq!(p["motion"]["blend"], 1.0);
+        assert_eq!(p["demo"].as_object().unwrap().len(), 1);
+        let bad = text(r#"["a.txt"]"#);
+        assert!(call(|| unsafe { df_cli_render_plan(bad.as_ptr(), ctx.as_ptr()) }).unwrap()["error"].as_str().unwrap().starts_with("can't tell"));
+
+        let ctx = text(&json!({ "running": false, "config": config, "presets": [], "cwd": "/tmp", "home": "/tmp" }).to_string());
+        let (set, args) = (text("set"), text(r#"["bloom=0.5","--fade","1","--style","pan"]"#));
+        let r = call(|| unsafe { df_cli_service(set.as_ptr(), args.as_ptr(), ctx.as_ptr()) }).unwrap();
+        assert_eq!((r["code"].as_i64(), r["commit"]["fade"].as_f64(), r["commit"]["style"].as_str()), (Some(0), Some(1.0), Some("pan")));
+        assert_eq!(r["commit"]["config"]["bloom"], 0.5);
+        let (preset, save) = (text("preset"), text(r#"["save","Mine"]"#));
+        let r = call(|| unsafe { df_cli_service(preset.as_ptr(), save.as_ptr(), ctx.as_ptr()) }).unwrap();
+        assert_eq!(r["presets"][0]["name"], "Mine");
+        assert!(r.get("commit").is_none());
+    }
 }

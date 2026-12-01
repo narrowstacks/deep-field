@@ -113,7 +113,7 @@ Look:
   --scene NAME          a scene other than the current one
   --preset NAME|FILE    a saved preset, palette, scene color preset or .deepfield file
   --defaults            start from the default settings instead of yours
-  {config}
+  --config JSON|FILE    settings as a JSON object, or a file holding one
   --smooth              full color at full resolution, without the pixel look
   --no-events           no supernovae or comets in the sky (scene events still happen)
   --demo NAME:SECONDS   start an event at that scene time (repeatable, comma-separated)
@@ -150,11 +150,6 @@ for an animated GIF, and a folder (ending in \\ or /) for numbered PNG frames."
             "--codec h264|hevc|prores   default h264 for .mp4, hevc for .mov"
         } else {
             "--codec h264|hevc     default h264 (hevc needs Windows' HEVC Video Extensions)"
-        },
-        config = if mac {
-            "--config JSON         settings as a JSON object"
-        } else {
-            "--config JSON|FILE    settings as a JSON object, or a file holding one"
         },
         still = if mac { "heic" } else { "jpg" },
         sep = if mac { "/" } else { "\\" },

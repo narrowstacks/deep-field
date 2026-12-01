@@ -44,11 +44,8 @@ final class PresetStore: ObservableObject {
         presets = list.compactMap(Self.preset(from:))
     }
 
-    /// Off for dev captures, so they can change presets without touching the saved ones.
-    var persists = true
-
     private func save() {
-        guard persists, let data = try? JSONEncoder().encode(presets) else { return }
+        guard let data = try? JSONEncoder().encode(presets) else { return }
         UserDefaults.standard.set(data, forKey: key)
     }
 
