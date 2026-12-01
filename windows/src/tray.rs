@@ -1,40 +1,14 @@
 //! The notification-area icon and its menu, the Windows stand-in for the macOS menu bar item.
+//! The menu's items, titles, check marks and actions are `deepfield_desktop::tray_menu`'s; this
+//! draws them with tray-icon.
 
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
+use deepfield_desktop::tray_menu::{self as model, Item};
+pub use deepfield_desktop::tray_menu::{customize_request_path, TrayAction};
+
 use crate::config::{SceneKind, WallpaperConfig};
-
-pub enum TrayAction {
-    /// Show on Desktop: the scene behind the icons, or the desktop picture back
-    ToggleWallpaper,
-    Customize,
-    Scene(SceneKind),
-    /// a saved preset, by id
-    Preset(String),
-    /// asks the Customize window to save, import or export (see `customize_request`)
-    Request(&'static str),
-    /// turns the schedule on or off (or, with nothing in it yet, opens it in Customize)
-    ToggleSchedule,
-    /// the schedule's next entry now
-    SkipSchedule,
-    PixelSize(i64),
-    /// Use Scene on Lock Screen
-    ToggleLockScreen,
-    TogglePause,
-    EditSettings,
-    /// Troubleshooting: the log folder in Explorer
-    ShowLogs,
-    /// Troubleshooting's Verbose Logging
-    ToggleVerbose,
-    /// Troubleshooting: version, system, GPU, settings and the recent log on the clipboard
-    CopyDiagnostics,
-    /// WinSparkle's check, in an installed copy
-    CheckForUpdates,
-    Quit,
-}
-
-use crate::config::PIXEL_SIZES;
 
 pub struct Tray {
     _icon: TrayIcon,
@@ -74,39 +48,36 @@ impl Tray {
     pub fn new(c: &WallpaperConfig, updates: bool) -> Result<Tray, String> {
         let menu = Menu::new();
         let scene_menu = Submenu::new("Scene", true);
-        let scenes: Vec<_> = SceneKind::all()
-            .iter()
-            .copied()
-            .filter(|s| s.is_ported())
-            .map(|s| (s, CheckMenuItem::new(s.title(), true, s == c.scene, None)))
+        let scenes: Vec<_> = model::scenes()
+            .into_iter()
+            .map(|s| (s, CheckMenuItem::new(s.title(), true, model::scene_checked(s, c), None)))
             .collect();
         for (_, item) in &scenes {
             let _ = scene_menu.append(item);
         }
         let size_menu = Submenu::new("Pixel Size", true);
-        let sizes: Vec<_> = PIXEL_SIZES
-            .iter()
-            .map(|&n| (n, CheckMenuItem::new(format!("{n} px"), true, n == c.pixel_size as i64, None)))
+        let sizes: Vec<_> = model::pixel_sizes()
+            .map(|(n, title)| (n, CheckMenuItem::new(title, true, model::pixel_size_checked(n, c), None)))
             .collect();
         for (_, item) in &sizes {
             let _ = size_menu.append(item);
         }
         let presets_menu = Submenu::new("Presets", true);
-        let schedule = CheckMenuItem::new("Change on Schedule", true, false, None);
-        let skip = MenuItem::new("Next in Schedule", true, None);
-        let wallpaper = CheckMenuItem::new("Show on Desktop", true, true, None);
-        let customize = MenuItem::new("Customize...", true, None);
-        let pause = MenuItem::new("Pause Animation", true, None);
-        let lock_screen = CheckMenuItem::new("Use Scene on Lock Screen", true, c.lock_screen_still, None);
-        let guide = MenuItem::new("Welcome Guide...", true, None);
-        let edit = MenuItem::new("Edit Settings File...", true, None);
+        let schedule = CheckMenuItem::new(Item::Schedule.title(), true, false, None);
+        let skip = MenuItem::new(Item::Skip.title(), true, None);
+        let wallpaper = CheckMenuItem::new(Item::ShowOnDesktop.title(), true, true, None);
+        let customize = MenuItem::new(Item::Customize.title(), true, None);
+        let pause = MenuItem::new(Item::Pause.title(), true, None);
+        let lock_screen = CheckMenuItem::new(Item::LockScreen.title(), true, c.lock_screen_still, None);
+        let guide = MenuItem::new(Item::Guide.title(), true, None);
+        let edit = MenuItem::new(Item::EditSettings.title(), true, None);
         let troubleshooting = Submenu::new("Troubleshooting", true);
-        let show_logs = MenuItem::new("Show Logs", true, None);
-        let verbose = CheckMenuItem::new("Verbose Logging", true, crate::log::verbose(), None);
-        let copy_diagnostics = MenuItem::new("Copy Diagnostics", true, None);
+        let show_logs = MenuItem::new(Item::ShowLogs.title(), true, None);
+        let verbose = CheckMenuItem::new(Item::Verbose.title(), true, crate::log::verbose(), None);
+        let copy_diagnostics = MenuItem::new(Item::CopyDiagnostics.title(), true, None);
         let _ = troubleshooting.append_items(&[&show_logs, &verbose, &copy_diagnostics]);
-        let check_updates = MenuItem::new("Check for Updates...", true, None);
-        let quit = MenuItem::new("Quit Deep Field", true, None);
+        let check_updates = MenuItem::new(Item::CheckForUpdates.title(), true, None);
+        let quit = MenuItem::new(Item::Quit.title(), true, None);
         // the Mac's order, with the scene and pixel size submenus it doesn't have after Customize
         let _ = menu.append_items(&[&wallpaper, &pause, &customize, &PredefinedMenuItem::separator(), &scene_menu,
                                     &presets_menu, &schedule, &size_menu,
@@ -136,18 +107,6 @@ impl Tray {
     pub fn poll(&self) -> Option<TrayAction> {
         let ev = MenuEvent::receiver().try_recv().ok()?;
         let id = ev.id;
-        if id == *self.wallpaper.id() {
-            return Some(TrayAction::ToggleWallpaper);
-        }
-        if id == self.customize {
-            return Some(TrayAction::Customize);
-        }
-        if id == *self.lock_screen.id() {
-            return Some(TrayAction::ToggleLockScreen);
-        }
-        if id == self.guide {
-            return Some(TrayAction::Request("welcome"));
-        }
         if let Some((s, _)) = self.scenes.iter().find(|(_, i)| *i.id() == id) {
             return Some(TrayAction::Scene(*s));
         }
@@ -160,34 +119,22 @@ impl Tray {
         if let Some((n, _)) = self.sizes.iter().find(|(_, i)| *i.id() == id) {
             return Some(TrayAction::PixelSize(*n));
         }
-        if id == *self.schedule.id() {
-            return Some(TrayAction::ToggleSchedule);
-        }
-        if id == *self.skip.id() {
-            return Some(TrayAction::SkipSchedule);
-        }
-        if id == *self.pause.id() {
-            return Some(TrayAction::TogglePause);
-        }
-        if id == self.edit {
-            return Some(TrayAction::EditSettings);
-        }
-        if id == self.show_logs {
-            return Some(TrayAction::ShowLogs);
-        }
-        if id == *self.verbose.id() {
-            return Some(TrayAction::ToggleVerbose);
-        }
-        if id == self.copy_diagnostics {
-            return Some(TrayAction::CopyDiagnostics);
-        }
-        if self.updates.as_ref() == Some(&id) {
-            return Some(TrayAction::CheckForUpdates);
-        }
-        if id == self.quit {
-            return Some(TrayAction::Quit);
-        }
-        None
+        let fixed = [
+            (Some(self.wallpaper.id()), Item::ShowOnDesktop),
+            (Some(&self.customize), Item::Customize),
+            (Some(self.lock_screen.id()), Item::LockScreen),
+            (Some(&self.guide), Item::Guide),
+            (Some(self.schedule.id()), Item::Schedule),
+            (Some(self.skip.id()), Item::Skip),
+            (Some(self.pause.id()), Item::Pause),
+            (Some(&self.edit), Item::EditSettings),
+            (Some(&self.show_logs), Item::ShowLogs),
+            (Some(self.verbose.id()), Item::Verbose),
+            (Some(&self.copy_diagnostics), Item::CopyDiagnostics),
+            (self.updates.as_ref(), Item::CheckForUpdates),
+            (Some(&self.quit), Item::Quit),
+        ];
+        fixed.into_iter().find(|(i, _)| *i == Some(&id)).map(|(_, item)| item.action())
     }
 
     /// A saved file that didn't read or write, shown on the icon's tooltip until the next good
@@ -204,13 +151,13 @@ impl Tray {
     /// Check marks follow the config (a click toggles a check item on its own).
     pub fn update(&self, c: &WallpaperConfig, paused: bool) {
         for (s, item) in &self.scenes {
-            item.set_checked(*s == c.scene);
+            item.set_checked(model::scene_checked(*s, c));
         }
         for (n, item) in &self.sizes {
-            item.set_checked(*n == c.pixel_size as i64);
+            item.set_checked(model::pixel_size_checked(*n, c));
         }
         self.lock_screen.set_checked(c.lock_screen_still);
-        self.pause.set_text(if paused { "Resume Animation" } else { "Pause Animation" });
+        self.pause.set_text(model::pause_title(paused));
     }
 
     /// Verbose Logging's check (a click toggles a check item on its own).
@@ -229,14 +176,14 @@ impl Tray {
     /// the current look, then saving, importing and exporting.
     pub fn set_presets(&mut self, store: &crate::presets::PresetStore, c: &WallpaperConfig) {
         while self.presets_menu.remove_at(0).is_some() {}
-        let current = store.current(c).map(|p| p.id.clone());
+        let current = model::current_preset(store, c);
         self.presets = store
             .presets
             .iter()
             .map(|p| (p.id.clone(), CheckMenuItem::new(&p.name, true, current.as_ref() == Some(&p.id), None)))
             .collect();
         if self.presets.is_empty() {
-            let _ = self.presets_menu.append(&MenuItem::new("No saved presets yet", false, None));
+            let _ = self.presets_menu.append(&MenuItem::new(model::NO_PRESETS, false, None));
         }
         for (_, item) in &self.presets {
             let _ = self.presets_menu.append(item);
@@ -246,8 +193,7 @@ impl Tray {
             let _ = self.presets_menu.append(&MenuItem::new(p, false, None));
         }
         let _ = self.presets_menu.append(&PredefinedMenuItem::separator());
-        self.requests = [("save-preset", "Save Current Settings as Preset..."), ("import-preset", "Import Preset..."),
-                         ("export-preset", "Export Current Settings...")]
+        self.requests = model::PRESET_REQUESTS
             .into_iter()
             .map(|(r, title)| (r, MenuItem::new(title, true, None)))
             .collect();
@@ -256,13 +202,12 @@ impl Tray {
         }
     }
 
-
     /// The schedule items as the Mac's menu has them: with nothing scheduled yet the toggle
     /// opens Customize to set it up, and Next shows only while a rotation of two or more runs.
     pub fn update_schedule(&mut self, s: &crate::schedule::WallpaperSchedule) {
         self.schedule.set_checked(s.enabled);
-        self.schedule.set_text(if s.entries.is_empty() { "Set Up Schedule..." } else { "Change on Schedule" });
-        let show = s.enabled && s.mode == crate::schedule::Mode::Rotate && s.entries.len() > 1;
+        self.schedule.set_text(model::schedule_title(s));
+        let show = model::shows_skip(s);
         if show != self.skip_shown {
             if show {
                 // just below the toggle: Show on Desktop, Pause, Customize, separator, Scene,
@@ -277,25 +222,17 @@ impl Tray {
 
     /// Moves the preset check mark to the current look.
     pub fn update_presets(&self, store: &crate::presets::PresetStore, c: &WallpaperConfig) {
-        let current = store.current(c).map(|p| p.id.clone());
+        let current = model::current_preset(store, c);
         for (id, item) in &self.presets {
             item.set_checked(current.as_ref() == Some(id));
         }
     }
 }
 
-/// Where the tray asks the Customize window to open one of its preset dialogs, or the Schedule
-/// section to set one up: the request's name, read and removed by the window within half a
-/// second, whether it was open already or is just starting.
-pub fn customize_request_path() -> std::path::PathBuf {
-    crate::config_store::dir().join("customize-request")
-}
-
 /// Opens the Customize window with one of its preset dialogs, its Schedule section or the
 /// welcome guide showing.
 pub fn request_customize(request: &str) {
-    let _ = std::fs::create_dir_all(crate::config_store::dir());
-    let _ = std::fs::write(customize_request_path(), request);
+    model::write_customize_request(request);
     open_customize();
 }
 

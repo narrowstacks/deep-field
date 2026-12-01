@@ -49,7 +49,7 @@ jobs:
           any() { grep -Eq "$1" <<<"$files" && echo true || echo false; }
           {
             # the Rust workspace; shaders/ is read by render-wgpu/build.rs
-            echo "rust=$(any '^(core|render-wgpu|windows|ffi|shaders)/|^(Cargo\.(toml|lock)|VERSION|rust-toolchain\.toml|clippy\.toml|rustfmt\.toml)$|^\.cargo/|^\.github/workflows/ci\.yml$')"
+            echo "rust=$(any '^(core|render-wgpu|desktop|windows|ffi|shaders)/|^(Cargo\.(toml|lock)|VERSION|rust-toolchain\.toml|clippy\.toml|rustfmt\.toml)$|^\.cargo/|^\.github/workflows/ci\.yml$')"
             # the translator and the generated layouts (generate_layouts.py writes into the Swift and the core)
             echo "shaders=$(any '^(shaders|render-wgpu)/|^Sources/DeepFieldKit/Rendering/GPULayouts\.swift$|^core/src/gpu_types\.rs$|^\.github/workflows/ci\.yml$')"
             # the shared Swift library and what it compiles against (the core's C header)
