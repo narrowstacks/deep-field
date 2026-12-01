@@ -3616,7 +3616,7 @@ fn gasGiantFragment(in: VOut) -> @location(0) vec4<f32> {
     return finalize(col, vec2<u32>(in.pos.xy));
 }
 
-// protoDisk.metal:25
+// protoDisk.metal:26
 fn pdOutburst(a: f32) -> f32 {
     var _t15: f32;
     if (a <= 0.0) {
@@ -3627,7 +3627,7 @@ fn pdOutburst(a: f32) -> f32 {
     return _t15;
 }
 
-// protoDisk.metal:31
+// protoDisk.metal:32
 fn pdGap(k: i32, n: i32, gw: f32, seed: f32) -> vec2<f32> {
     let h = hash13(vec3<f32>(f32(k), f32(n), seed));
     let u = (f32(k) + 0.5 + 0.45 * (h - 0.5)) / f32(n);
@@ -3636,18 +3636,18 @@ fn pdGap(k: i32, n: i32, gw: f32, seed: f32) -> vec2<f32> {
     return vec2<f32>(x, w);
 }
 
-// protoDisk.metal:40
+// protoDisk.metal:41
 fn pdNearestGap(x: f32, n: i32) -> i32 {
     let u = pow(max(saturate((x - 0.14) / 0.74), 0.0), 1.0 / 0.9);
     return clamp(i32(u * f32(n)), 0, n - 1);
 }
 
-// protoDisk.metal:46
+// protoDisk.metal:47
 fn pdP125(x: f32) -> f32 {
     return x * sqrt(sqrt(x));
 }
 
-// protoDisk.metal:49
+// protoDisk.metal:50
 fn pdCavity(x: f32) -> vec2<f32> {
     if (x > 0.2) {
         return vec2<f32>(1.0, 0.0);
@@ -3657,7 +3657,7 @@ fn pdCavity(x: f32) -> vec2<f32> {
     return vec2<f32>(cav, exp(-q) * 4.0 * q / x / max(cav, 1e-4));
 }
 
-// protoDisk.metal:58
+// protoDisk.metal:59
 fn pdGas(x: f32, n: i32, gaps: ptr<function, array<vec4<f32>, 7>>) -> vec2<f32> {
     let xs = max(x, 1e-3);
     let cav = pdCavity(xs);
@@ -3677,7 +3677,7 @@ fn pdGas(x: f32, n: i32, gaps: ptr<function, array<vec4<f32>, 7>>) -> vec2<f32> 
     return vec2<f32>(gas, dln);
 }
 
-// protoDisk.metal:77
+// protoDisk.metal:78
 fn pdDust(x: f32, n: i32, gaps: ptr<function, array<vec4<f32>, 7>>) -> f32 {
     let xs = max(x, 1e-3);
     var mm = inverseSqrt(xs) * exp(-sq(sq(xs / 0.9) * (xs / 0.9))) * pdCavity(xs).x;
@@ -3692,14 +3692,14 @@ fn pdDust(x: f32, n: i32, gaps: ptr<function, array<vec4<f32>, 7>>) -> f32 {
     return mm;
 }
 
-// protoDisk.metal:90
+// protoDisk.metal:91
 fn pdRot(p: vec2<f32>, a: f32) -> vec2<f32> {
     let c = cos(a);
     let s = sin(a);
     return vec2<f32>(c * p.x - s * p.y, s * p.x + c * p.y);
 }
 
-// protoDisk.metal:99
+// protoDisk.metal:100
 fn pdClumps(q: vec2<f32>, x: f32, T: f32, om0: f32, cycMax: f32, seed: f32) -> f32 {
     let om = om0 * pow(max(max(x, 0.05), 0.0), -1.5);
     let cyc = clamp(1.9 / max(om, 1e-4), 12.0, cycMax);
@@ -3716,7 +3716,7 @@ fn pdClumps(q: vec2<f32>, x: f32, T: f32, om0: f32, cycMax: f32, seed: f32) -> f
     return s;
 }
 
-// protoDisk.metal:117
+// protoDisk.metal:118
 fn pdWake(x: f32, phi: f32, xp: f32, ap: f32) -> f32 {
     let u = x / xp;
     let eps = u - 1.0;
@@ -3731,7 +3731,7 @@ fn pdWake(x: f32, phi: f32, xp: f32, ap: f32) -> f32 {
     return exp(-sq(d / width)) * exp(-abs(eps) * 2.0);
 }
 
-// protoDisk.metal:129
+// protoDisk.metal:130
 fn pdTexture(X: vec3<f32>, ax: vec3<f32>, e1: vec3<f32>, e2: vec3<f32>, R: f32, n: i32, gaps: ptr<function, array<vec4<f32>, 7>>, T: f32, om0: f32, cyc: f32, seed: f32) -> vec2<f32> {
     let q = vec2<f32>(dot(X, e1), dot(X, e2)) / R;
     let x = length(q);
@@ -3747,7 +3747,7 @@ fn pdTexture(X: vec3<f32>, ax: vec3<f32>, e1: vec3<f32>, e2: vec3<f32>, R: f32, 
     return vec2<f32>(tex, wake);
 }
 
-// protoDisk.metal:145
+// protoDisk.metal:146
 fn pdBoost(X: vec3<f32>, ro: vec3<f32>, age: f32, echoV: f32, amp: f32) -> f32 {
     if (age < 0.0) {
         return 1.0;
@@ -3756,7 +3756,7 @@ fn pdBoost(X: vec3<f32>, ro: vec3<f32>, age: f32, echoV: f32, amp: f32) -> f32 {
     return 1.0 + amp * pdOutburst(age - delay / echoV);
 }
 
-// protoDisk.metal:151
+// protoDisk.metal:152
 fn protoDiskScene(in: VOut, T: f32) -> vec3<f32> {
     let p = vec2<u32>(in.pos.xy);
     let rd = octDecode(textureLoad(dirTex, vec2<i32>(p), 0).xy);
@@ -4019,7 +4019,7 @@ fn protoDiskScene(in: VOut, T: f32) -> vec3<f32> {
     return col;
 }
 
-// protoDisk.metal:387
+// protoDisk.metal:388
 @fragment
 fn protoDiskFragment(in: VOut) -> @location(0) vec4<f32> {
     var col = vec3<f32>(0.0);
@@ -5250,14 +5250,14 @@ fn rogueFragment(in: VOut) -> @location(0) vec4<f32> {
     return finalize(col, vec2<u32>(in.pos.xy));
 }
 
-// eclipse.metal:32
+// eclipse.metal:33
 fn ecLimb(a: f32) -> f32 {
     let hills = 0.35 * sin(7.0 * a + 1.3) + 0.2 * sin(13.0 * a + 0.4) + 0.1 * sin(29.0 * a + 2.1);
     let notches = pow(abs(max(sin(11.0 * a + 0.7), 0.0)), 12.0) + 0.8 * pow(abs(max(sin(17.0 * a + 2.9), 0.0)), 12.0) + 0.7 * pow(abs(max(sin(23.0 * a + 4.4), 0.0)), 16.0);
     return hills - 1.3 * notches;
 }
 
-// eclipse.metal:40
+// eclipse.metal:41
 fn ecUncovered(d: f32, R: f32) -> f32 {
     if (d >= (1.0 + R)) {
         return 1.0;
@@ -5271,7 +5271,7 @@ fn ecUncovered(d: f32, R: f32) -> f32 {
     return 1.0 - (a1 + R * R * a2 - 0.5 * sqrt(k)) / 3.14159265358979;
 }
 
-// eclipse.metal:53
+// eclipse.metal:54
 fn ecCorona(d: vec2<f32>, r: f32, T: f32, size: f32, tint: vec3<f32>) -> vec3<f32> {
     let a = atan2(d.y, d.x);
     let rs = 1.0 + (r - 1.0) / size;
@@ -5309,7 +5309,7 @@ fn ecCorona(d: vec2<f32>, r: f32, T: f32, size: f32, tint: vec3<f32>) -> vec3<f3
     return c * I;
 }
 
-// eclipse.metal:103
+// eclipse.metal:104
 fn ecCraters(uv: vec2<f32>, cell: f32, seed: f32, fp: f32, fps: f32, depth: f32, L1: vec4<f32>, L2: vec4<f32>, h: ptr<function, f32>, g: ptr<function, vec2<f32>>, sh1: ptr<function, f32>, sh2: ptr<function, f32>, alb: ptr<function, f32>, occ: ptr<function, f32>, ej: ptr<function, f32>) {
     if (((cell * 0.12) < fps) || ((cell * 2.1) < fp)) {
         return;
@@ -5376,7 +5376,7 @@ fn ecCraters(uv: vec2<f32>, cell: f32, seed: f32, fp: f32, fps: f32, depth: f32,
     }
 }
 
-// eclipse.metal:167
+// eclipse.metal:168
 fn ecBoulders(uv: vec2<f32>, cell: f32, seed: f32, fp: f32, fps: f32, chance: f32, ej: f32, L: vec4<f32>, g: ptr<function, vec2<f32>>, sh: ptr<function, f32>, alb: ptr<function, f32>) {
     if (((cell * 0.15) < fps) || ((cell * 1.1) < fp)) {
         return;
@@ -5413,7 +5413,7 @@ fn ecBoulders(uv: vec2<f32>, cell: f32, seed: f32, fp: f32, fps: f32, chance: f3
     }
 }
 
-// eclipse.metal:201
+// eclipse.metal:202
 fn ecCellEdge(x: vec2<f32>, seed: f32) -> f32 {
     let i = floor(x);
     let f = fract(x);
@@ -5435,14 +5435,14 @@ fn ecCellEdge(x: vec2<f32>, seed: f32) -> f32 {
     return 0.5 * (sqrt(f2) - sqrt(f1));
 }
 
-// eclipse.metal:215
+// eclipse.metal:216
 fn ecSkyline(az: f32, relief: f32) -> f32 {
     let c = vec2<f32>(cos(az), sin(az));
     let mesa = smoothstep(0.35, 0.75, fbm(vec3<f32>(c * 2.6, 1.7)));
     return (0.003 + 0.016 * mesa + 0.006 * fbm(vec3<f32>(c * 11.0, 5.0))) * relief + 0.002 * noise3(vec3<f32>(c * 40.0, 2.0));
 }
 
-// eclipse.metal:222
+// eclipse.metal:223
 fn ecRing(rr: f32, fpR: f32) -> f32 {
     if ((rr < 1.28) || (rr > 2.4)) {
         return 0.0;
@@ -5456,13 +5456,13 @@ fn ecRing(rr: f32, fpR: f32) -> f32 {
     return saturate(a) * 0.9;
 }
 
-// eclipse.metal:234
+// eclipse.metal:235
 fn ecAirmass(y: f32) -> f32 {
     let yy = max(y, 0.0);
     return 1.0 / (yy + 0.065 * exp(-yy * 10.0) + 0.012);
 }
 
-// eclipse.metal:239
+// eclipse.metal:240
 fn eclipseScene(in: VOut, T: f32) -> vec3<f32> {
     let p = vec2<u32>(in.pos.xy);
     let W = F.camRight.w;
@@ -5976,7 +5976,7 @@ fn eclipseScene(in: VOut, T: f32) -> vec3<f32> {
     return col;
 }
 
-// eclipse.metal:790
+// eclipse.metal:791
 @fragment
 fn eclipseFragment(in: VOut) -> @location(0) vec4<f32> {
     var col = vec3<f32>(0.0);
