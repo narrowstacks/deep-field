@@ -1,7 +1,7 @@
 //! The GPU side, after Rendering/Renderer.swift: pipelines, the one-time ray bake, per-frame
 //! encoding, bloom, and the nearest-neighbor present pass.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 use std::rc::Rc;
@@ -11,7 +11,6 @@ use std::time::Instant;
 
 use wgpu::util::DeviceExt;
 
-use crate::camera::Camera;
 use crate::config::{BakeKey, SceneKind, WallpaperConfig};
 use crate::events::EventSchedule;
 use crate::gpu_types::*;
@@ -57,10 +56,9 @@ pub struct Baked {
     /// new for every bake, so a frame's kept bind group knows when its lookups changed
     id: u64,
     pub key: BakeKey,
-    /// Whether planet orbit-shell crossings were recorded (lensed scenes with planets).
-    pub shells: bool,
-    /// The camera the rays were traced from, reused by frames drawn from this bake.
-    pub camera: Camera,
+    /// The core's bake: the camera the rays were traced from, which frames drawn from this bake
+    /// reuse, and whether planet orbit-shell crossings were recorded (lensed scenes with planets).
+    pub core: crate::frame::Bake,
     pub width: u32,
     pub height: u32,
     #[allow(dead_code)]
@@ -70,7 +68,7 @@ pub struct Baked {
 impl Baked {
     /// Whether this bake still serves `c`, or it needs a new one.
     pub fn matches(&self, c: &WallpaperConfig) -> bool {
-        self.key == c.bake_key() && self.shells == needs_shells(c)
+        self.key == c.bake_key() && self.core.shells == needs_shells(c)
     }
 }
 
@@ -243,6 +241,9 @@ pub struct EarthState {
     sky: crate::earth_maps::Loaded<crate::earth_maps::SkyTextures>,
     pub feeds: crate::live_earth_feeds::LiveEarthFeeds,
     pub history: crate::historical_clouds::HistoricalClouds,
+    /// Live Earth's Earth seconds per scene second in this renderer's frames (`--earth-timelapse`,
+    /// `render` videos); 0 for real time.
+    pub time_lapse: Cell<f64>,
 }
 
 /// The aurora table's size: 8192 texels round the pole, about six per cell of the finest ray
@@ -844,7 +845,8 @@ impl Renderer {
             bytes += w as u64 * h as u64 * s.format().block_copy_size(None).unwrap_or(4) as u64;
             textures.push(Some(t));
         }
-        let crate::frame::Bake { camera: cam, params: p, scene: tde, shells } = crate::frame::bake(c, w, h);
+        let core = crate::frame::bake(c, w, h);
+        let (p, tde) = (core.params, core.scene);
         let pbuf = self.uniform(bytemuck::bytes_of(&p));
         crate::uniform_tap::record("bake", &[p]);
         crate::uniform_tap::record("bakeScene", &[tde]);
@@ -888,7 +890,7 @@ impl Renderer {
         }
         self.queue.submit([enc.finish()]);
         let id = NEXT_BAKE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Baked { textures, views, id, key: c.bake_key(), shells, camera: cam, width: w, height: h, bytes }
+        Baked { textures, views, id, key: c.bake_key(), core, width: w, height: h, bytes }
     }
 
     fn uniform(&self, bytes: &[u8]) -> wgpu::Buffer {
@@ -979,36 +981,42 @@ impl Renderer {
     }
 
     /// `encode_frame` for a look on screen, with its kept buffers, its shaders' clock counted
-    /// from `clock_base` (`rebase_clock`). Frames follow each other, so an Earth scene's maps are
-    /// read on a worker thread rather than stalling one (its stand-ins show for the first few).
+    /// from `clock_base` (`rebase_clock`), at `wall_clock` (Unix seconds, read once for everything
+    /// drawn this pass). Frames follow each other, so an Earth scene's maps are read on a worker
+    /// thread rather than stalling one (its stand-ins show for the first few).
     #[allow(clippy::too_many_arguments)]
     pub fn encode_frame_clocked(&self, res: &mut FrameResources, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture,
-                                baked: &Baked, elapsed: f64, clock_base: f64, c: &WallpaperConfig, events: &EventSchedule,
-                                demo: &HashMap<u64, f64>) {
-        self.encode(res, enc, target, baked, elapsed, clock_base, c, events, demo, None, true);
+                                baked: &Baked, elapsed: f64, clock_base: f64, wall_clock: f64, c: &WallpaperConfig,
+                                events: &EventSchedule, demo: &HashMap<u64, f64>) {
+        self.encode(res, enc, target, baked, elapsed, clock_base, wall_clock, c, events, demo, None, true);
     }
 
     /// `encode_frame`, with planets and star orbits held at `orbit_time` if given (phone loops,
     /// which are too short for an orbit to read as motion and have to come round to the start).
-    /// `res` must not be used for another frame before this one is submitted.
+    /// `res` must not be used for another frame before this one is submitted. Reads the clock for
+    /// the frame (Live Earth's moment when it isn't frozen).
     #[allow(clippy::too_many_arguments)]
     pub fn encode_frame_orbit(&self, res: &mut FrameResources, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture,
                               baked: &Baked, elapsed: f64, clock_base: f64, c: &WallpaperConfig, events: &EventSchedule,
                               demo: &HashMap<u64, f64>, orbit_time: Option<f64>) {
-        self.encode(res, enc, target, baked, elapsed, clock_base, c, events, demo, orbit_time, false);
+        let now = crate::scenes::live_earth::now();
+        self.encode(res, enc, target, baked, elapsed, clock_base, now, c, events, demo, orbit_time, false);
     }
 
     /// A frame, with the Earth maps read in the `background` (see `earth_maps::Loaded`).
     #[allow(clippy::too_many_arguments)]
     fn encode(&self, res: &mut FrameResources, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture, baked: &Baked,
-              elapsed: f64, clock_base: f64, c: &WallpaperConfig, events: &EventSchedule, demo: &HashMap<u64, f64>,
-              orbit_time: Option<f64>, background: bool) {
+              elapsed: f64, clock_base: f64, wall_clock: f64, c: &WallpaperConfig, events: &EventSchedule,
+              demo: &HashMap<u64, f64>, orbit_time: Option<f64>, background: bool) {
         let (tw, th) = (target.width(), target.height());
         let bloom_amount = c.bloom + c.scene.extra_bloom();
         let bloom = bloom_amount > 0.0;
+        let input = crate::frame::FrameInput {
+            elapsed, clock_base, width: tw, height: th, events, demo, orbit_time, bloom_on: bloom, wall_clock,
+            earth_time_lapse: self.earth.time_lapse.get(),
+        };
         let crate::frame::Frame { camera: _, frame: mut f, palette, events: ev, galaxy, mut scene, planets, stars, lights,
-                                  sky_planets, labels } =
-            crate::frame::frame(c, elapsed, clock_base, tw, th, &baked.camera, baked.shells, events, demo, orbit_time, bloom);
+                                  sky_planets, labels } = crate::frame::frame(c, &baked.core, &input);
         // the Earth maps and live layers the scene has (the flags in its parameters say which)
         let mut maps: Vec<Option<Rc<wgpu::Texture>>> = vec![None; 13];
         match c.scene {
@@ -1017,7 +1025,7 @@ impl Renderer {
                 let night = self.night_maps(background);
                 scene.g[2] = if night.is_some() { 1.0 } else { 0.0 };
             }
-            SceneKind::LiveEarth => maps = self.live_earth_maps(c, elapsed, &mut scene, background),
+            SceneKind::LiveEarth => maps = self.live_earth_maps(c, &input, &mut scene, background),
             _ => {}
         }
 
@@ -1157,7 +1165,7 @@ impl Renderer {
     /// Live Earth's maps for bindings 22 to 32 (index 2 to 12; the night maps are 0 and 1, see
     /// encode_frame) and the live layers that are on; the flags in S.h, S.j and S.p tell the
     /// shader which ones it got.
-    fn live_earth_maps(&self, c: &WallpaperConfig, elapsed: f64, s: &mut SceneParamsGpu, background: bool)
+    fn live_earth_maps(&self, c: &WallpaperConfig, input: &crate::frame::FrameInput, s: &mut SceneParamsGpu, background: bool)
                        -> Vec<Option<Rc<wgpu::Texture>>> {
         use crate::live_earth_feeds::Feed;
         let (device, queue) = (&self.device, &self.queue);
@@ -1179,9 +1187,10 @@ impl Renderer {
         // clouds, moving between frames; anything else keeps the live map.
         let mut moment = None;
         if c.earth_clouds && c.earth_freeze_time {
-            let date = crate::scenes::live_earth::date(c, elapsed);
+            // the frame's own moment and clock, so the clouds match the sun and Moon
+            let date = input.earth_date(c);
             let home = crate::astronomy::point(c.home_latitude, c.home_longitude);
-            if let Some(source) = crate::historical_clouds::source(date, home, c.earth_distance, crate::scenes::live_earth::now()) {
+            if let Some(source) = crate::historical_clouds::source(date, home, c.earth_distance, input.wall_clock) {
                 moment = self.earth.history.moment(date, source, device, queue);
             }
         }

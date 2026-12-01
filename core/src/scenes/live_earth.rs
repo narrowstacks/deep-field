@@ -2,8 +2,6 @@
 //! The home location is homeLatitude / homeLongitude, which the wallpaper keeps at this PC's
 //! location when homeFromDevice is on (src/location.rs).
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use glam::{DQuat, DVec3};
 
 use crate::astronomy;
@@ -13,37 +11,26 @@ use crate::gpu_types::{SceneParamsGpu, SkyPlanetGpu};
 use crate::math::{normalize, v4w};
 use crate::sky_planets;
 
-/// Dev only (`--earth-timelapse`): Earth seconds per second of the scene's clock, 0 for real
-/// time (an f64's bits).
-static TIME_LAPSE: AtomicU64 = AtomicU64::new(0);
-
-pub fn set_time_lapse(rate: f64) {
-    TIME_LAPSE.store(rate.to_bits(), Ordering::Relaxed);
-}
-
-fn time_lapse() -> f64 {
-    f64::from_bits(TIME_LAPSE.load(Ordering::Relaxed))
-}
-
-/// Now, as Unix seconds.
+/// Now, as Unix seconds: what an app reads once per frame for `FrameInput::wall_clock`.
 pub fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
-/// The moment Live Earth shows (Unix seconds): now, or the time it's frozen at.
-pub fn date(c: &WallpaperConfig, t: f64) -> f64 {
-    let base = if c.earth_freeze_time { c.earth_frozen_time } else { now() };
-    base + time_lapse() * t
+/// The moment Live Earth shows (Unix seconds) at `t` on the scene's clock: `wall_clock`, or the
+/// time it's frozen at, run forward `time_lapse` Earth seconds per scene second (0: real time).
+pub fn date(c: &WallpaperConfig, t: f64, wall_clock: f64, time_lapse: f64) -> f64 {
+    let base = if c.earth_freeze_time { c.earth_frozen_time } else { wall_clock };
+    base + time_lapse * t
 }
 
 fn d3(v: [f32; 4]) -> DVec3 {
     DVec3::new(v[0] as f64, v[1] as f64, v[2] as f64)
 }
 
-/// Live Earth's planets for the shader (skyP), in its Earth-fixed frame, from the frame's scene
-/// parameters: the sky turn in rows k, l, m, the camera at a, the Moon at f. A label shows only
-/// while its planet isn't behind Earth or the Moon.
-pub fn planets(c: &WallpaperConfig, t: f64, p: &SceneParamsGpu) -> Vec<SkyPlanetGpu> {
+/// Live Earth's planets at `date` for the shader (skyP), in its Earth-fixed frame, from the
+/// frame's scene parameters: the sky turn in rows k, l, m, the camera at a, the Moon at f. A
+/// label shows only while its planet isn't behind Earth or the Moon.
+pub fn planets(c: &WallpaperConfig, date: f64, p: &SceneParamsGpu) -> Vec<SkyPlanetGpu> {
     if !c.earth_planets {
         return Vec::new();
     }
@@ -59,7 +46,7 @@ pub fn planets(c: &WallpaperConfig, t: f64, p: &SceneParamsGpu) -> Vec<SkyPlanet
         b < 0.0 && oc.length_squared() - b * b < r * r
     };
     let clear = |dir: DVec3| !blocked(DVec3::ZERO, 1.02, dir) && !blocked(moon, moon_r, dir);
-    sky_planets::gpu(&sky_planets::planets(date(c, t)), to_scene, clear)
+    sky_planets::gpu(&sky_planets::planets(date), to_scene, clear)
 }
 
 /// Where the planets' labels go, for Renderer::encode_labels: each name's left edge and vertical
@@ -123,9 +110,9 @@ pub fn labels(c: &WallpaperConfig, planets: &[SkyPlanetGpu], p: &SceneParamsGpu,
     out
 }
 
-pub fn build(c: &WallpaperConfig, t: f64, cam: &Camera, width: u32, height: u32) -> SceneParamsGpu {
+/// The scene at `date` (Unix seconds, as `date` works it out).
+pub fn build(c: &WallpaperConfig, date: f64, cam: &Camera, width: u32, height: u32) -> SceneParamsGpu {
     let mut p = SceneParamsGpu::default();
-    let date = date(c, t);
     let home = astronomy::point(c.home_latitude, c.home_longitude);
     let pos = home * c.earth_distance;
     // looking straight down at the chosen place with north up: east is on the right

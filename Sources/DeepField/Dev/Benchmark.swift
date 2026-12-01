@@ -74,7 +74,8 @@ enum Benchmark {
     private static func sceneState(_ c: WallpaperConfig, elapsed: Double, width: Int, height: Int, baked: Baked,
                                    events: EventSchedule) {
         sink(Core.frame(CoreConfig.for(c), elapsed: elapsed, width: width, height: height, bake: baked.core,
-                        events: events.core, demo: [:], orbitTime: nil, bloomOn: false))
+                        events: events.core, demo: [:], orbitTime: nil, bloomOn: false,
+                        wallClock: Date().timeIntervalSince1970, earthTimeLapse: LiveEarthClock.timeLapse))
     }
 
     @inline(never) private static func sink<T>(_ x: T) { withExtendedLifetime(x) {} }

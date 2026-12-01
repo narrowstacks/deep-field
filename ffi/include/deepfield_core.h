@@ -346,8 +346,10 @@ bool df_config_needs_shells(const DFConfig *c);
 DFEvents *df_events_new(uint64_t seed, bool enabled);
 void df_events_free(DFEvents *e);
 
-/// Dev: Live Earth's clock runs `rate` Earth seconds per scene second from its moment (0: real time).
-void df_set_earth_time_lapse(double rate);
+/// The moment Live Earth shows (Unix seconds) at `elapsed` on the scene's clock: `wall_clock`, or
+/// the time `c` freezes it at, run forward `time_lapse` Earth seconds per scene second (0: real
+/// time). The frames' formula, for the app outside them; `wall_clock` for a NULL `c`.
+double df_live_earth_date(const DFConfig *c, double elapsed, double wall_clock, double time_lapse);
 
 /// NULL for a NULL `c`. The getters below return empty bytes (NULL, 0) or false for a NULL `b`.
 DFBake *df_bake(const DFConfig *c, uint32_t width, uint32_t height);
@@ -374,13 +376,27 @@ void df_clock_cut(DFClock *k, double now, const DFConfig *c);
 /// the outgoing look's in `before`; the same for every screen asking with the same id.
 double df_clock_transition(DFClock *k, uint64_t id, double start, const DFConfig *c, double *before);
 
-/// The frame at `elapsed` seconds over `bake`, the shaders' clock counted from `clock_base`
-/// (df_clock_rebase; 0 for a render). The demo arrays (`demo_count` each, or NULL) are the events
-/// started by hand: kind id and start (a NULL array means none). A negative `orbit_time` means
-/// none. NULL if `c`, `bake` or `events` is NULL.
-DFFrame *df_frame(const DFConfig *c, double elapsed, double clock_base, uint32_t width, uint32_t height,
-                  const DFBake *bake, const DFEvents *events, const uint64_t *demo_ids,
-                  const double *demo_starts, size_t demo_count, double orbit_time, bool bloom_on);
+/// A frame's inputs. `size` is `sizeof(DFFrameInput)`, so the core can tell a caller built
+/// before a field was added; new fields go at the end.
+typedef struct {
+    size_t size;
+    double elapsed;             // seconds on the scene's clock
+    double clock_base;          // where the shaders' clock counts from (df_clock_base; 0 for a render)
+    uint32_t width;             // the target's size in pixels
+    uint32_t height;
+    const DFEvents *events;
+    const uint64_t *demo_ids;   // the events started by hand: kind id and start, `demo_count`
+    const double *demo_starts;  // each (a NULL array means none)
+    size_t demo_count;
+    double orbit_time;          // planets and star orbits held at this time; negative: none
+    double wall_clock;          // now, as Unix seconds, read once for the frame (Live Earth)
+    double earth_time_lapse;    // Live Earth's Earth seconds per scene second; 0: real time
+    bool bloom_on;              // whether the bloom passes run
+} DFFrameInput;
+
+/// The frame `input` describes, over `bake`. NULL if `c`, `bake`, `input` or `input->events` is
+/// NULL, or if `input->size` is smaller than the core's DFFrameInput.
+DFFrame *df_frame(const DFConfig *c, const DFBake *bake, const DFFrameInput *input);
 
 /// Values for `df_frame_buffer`'s `which`, which is a plain `uint32_t` so a stray value is never
 /// an invalid enum.

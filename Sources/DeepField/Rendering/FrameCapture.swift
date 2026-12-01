@@ -93,8 +93,10 @@ enum FrameCapture {
         private let buffer: MTLBuffer
         private let width: Int, height: Int
         private let events: EventSchedule
+        private let earthTimeLapse: Double
 
-        init?(config: WallpaperConfig, width w: Int, height h: Int, eventsEnabled: Bool = false) {
+        init?(config: WallpaperConfig, width w: Int, height h: Int, eventsEnabled: Bool = false,
+              earthTimeLapse: Double = LiveEarthClock.timeLapse) {
             let r = Renderer.shared
             guard let target = r.makeTexture(.bgra8Unorm, w, h, usage: [.renderTarget, .shaderRead]),
                   let buffer = r.device.makeBuffer(length: w * 4 * h, options: .storageModeShared),
@@ -102,6 +104,7 @@ enum FrameCapture {
             self.config = config
             self.baked = baked
             events = EventSchedule(seed: 1, enabled: eventsEnabled)
+            self.earthTimeLapse = earthTimeLapse
             self.target = target
             self.buffer = buffer
             width = w
@@ -114,7 +117,7 @@ enum FrameCapture {
             let cb: MTLCommandBuffer? = onMain {
                 guard let cb = r.queue.makeCommandBuffer(),
                       r.encodeFrame(cb, target: target, baked: baked, elapsed: time, config: config, events: events,
-                                    orbitTime: orbitTime),
+                                    orbitTime: orbitTime, earthTimeLapse: earthTimeLapse),
                       let blit = cb.makeBlitCommandEncoder() else { return nil }
                 blit.copy(from: target, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
                           sourceSize: MTLSize(width: width, height: height, depth: 1),

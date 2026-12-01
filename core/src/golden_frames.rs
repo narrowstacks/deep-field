@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use crate::config::{PhoneFraming, SceneKind, WallpaperConfig};
 use crate::events::{DemoMap, EventSchedule, NAMED, COMET, SUPERNOVA};
-use crate::frame::{bake, frame};
+use crate::frame::{bake, frame, FrameInput};
 use crate::scene_params::rebase_clock;
 
 const REL: f64 = 1e-5;
@@ -153,7 +153,12 @@ fn dump(case: &Case, layouts: &BTreeMap<String, Vec<(String, usize)>>, bad: &mut
     let c = &case.c;
     let b = bake(c, w, h);
     let events = EventSchedule::new(SEED);
-    let f = frame(c, case.t, case.base, w, h, &b.camera, b.shells, &events, &case.demo, None, c.bloom > 0.0);
+    // Live Earth is frozen at EARTH_DATE, so the wall clock is never read
+    let input = FrameInput {
+        elapsed: case.t, clock_base: case.base, width: w, height: h, events: &events, demo: &case.demo, orbit_time: None,
+        bloom_on: c.bloom > 0.0, wall_clock: 0.0, earth_time_lapse: 0.0,
+    };
+    let f = frame(c, &b, &input);
     let mut out = format!("== {}\n", case.name);
     out += &format!(
         "counts planets={} stars={} lights={} sky_planets={} labels={} shells={}\n",
