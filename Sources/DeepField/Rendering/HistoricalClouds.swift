@@ -193,7 +193,7 @@ final class HistoricalClouds {
 
     private func gridsatMap(_ t: Double) -> [UInt8]? {
         guard let url = Self.string(df_clouds_gridsat_url(t)).flatMap(URL.init(string:)),
-              let data = Self.download(url) else { return nil }
+              let data = Self.download(url, limit: df_clouds_download_limit(0)) else { return nil }
         return Self.take(data.withUnsafeBytes { df_clouds_gridsat_map($0.bindMemory(to: UInt8.self).baseAddress, data.count, t) })
     }
 
@@ -204,7 +204,7 @@ final class HistoricalClouds {
         var lons: [Double] = [], frames: [[UInt8]] = []
         for item in list {
             guard item.count == 2, let u = item[0] as? String, let url = URL(string: u), let lon = item[1] as? Double,
-                  let data = Self.download(url), let rgba = Self.decodeRGBA(data, Self.mapWidth, Self.mapHeight) else { continue }
+                  let data = Self.download(url, limit: df_clouds_download_limit(1)), let rgba = Self.decodeRGBA(data, Self.mapWidth, Self.mapHeight) else { continue }
             lons.append(lon)
             frames.append(rgba)
         }
@@ -225,7 +225,7 @@ final class HistoricalClouds {
         lock.unlock()
         let file = Self.directory.appendingPathComponent("band13-colormap.xml")
         var data = try? Data(contentsOf: file)
-        if data == nil, let fetched = Self.download(URL(string: String(cString: df_clouds_colormap_url()))!) {
+        if data == nil, let fetched = Self.download(URL(string: String(cString: df_clouds_colormap_url()))!, limit: df_clouds_download_limit(2)) {
             try? FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
             try? fetched.write(to: file, options: .atomic)
             data = fetched
@@ -255,25 +255,31 @@ final class HistoricalClouds {
 
     // MARK: files and images
 
-    private static func download(_ url: URL) -> Data? {
+    private static func download(_ url: URL, limit: Int) -> Data? {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 90)
         request.setValue("DeepField", forHTTPHeaderField: "User-Agent")
         var result: Data?
+        var tooLarge = false
         let done = DispatchSemaphore(value: 0)
         for attempt in 0..<3 {
-            URLSession.shared.dataTask(with: request) { data, response, _ in
-                if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) { result = data }
+            BoundedDownload.fetch(request, maxBytes: limit) { data, _, error in
+                result = data
+                tooLarge = error is BoundedDownload.TooLarge
                 done.signal()
-            }.resume()
+            }
             done.wait()
-            if result != nil { break }
+            // an oversized answer would be the same next time, and each try could read up to the limit
+            if result != nil || tooLarge {
+                if tooLarge { NSLog("DeepField: a cloud history download was over \(limit) bytes, not retrying") }
+                break
+            }
             Thread.sleep(forTimeInterval: Double(attempt + 1))
         }
         return result
     }
 
     private static func decodeRGBA(_ data: Data, _ W: Int, _ H: Int) -> [UInt8]? {
-        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil), EarthMaps.sizeAllowed(src),
               let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         var px = [UInt8](repeating: 0, count: W * H * 4)
         // exact colors matter (they're looked up in the colormap), so no color management

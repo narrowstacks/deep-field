@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 pub use deepfield_core::cloud_history::*;
 
 use crate::earth_maps;
+use crate::live_earth_feeds::DownloadError;
+use deepfield_core::download_limits as limits;
 
 /// What the shader needs for one moment: the frames either side, the motion between them, and
 /// how far between them the moment is (0 at `a`, 1 at `b`).
@@ -212,7 +214,7 @@ fn produce(kind: Kind, source: Source, t: f64, shared: &Mutex<Shared>) {
     match kind {
         Kind::Map => {
             let cover = if source == Source::Gibs { gibs_frames(t, shared) } else {
-                download(&gridsat_url(t)).and_then(|data| gridsat_cover(&data, t))
+                download(&gridsat_url(t), limits::GRIDSAT_MAX_BYTES).and_then(|data| gridsat_cover(&data, t))
             };
             let Some(cover) = cover else { return };
             let px = finish_map(cover);
@@ -279,7 +281,7 @@ fn gibs_frames(t: f64, shared: &Mutex<Shared>) -> Option<Vec<f32>> {
     let cmap = load_colormap(shared)?;
     let frames: Vec<(f64, Vec<u8>)> = gibs_urls(t)
         .into_iter()
-        .filter_map(|(url, lon)| Some((lon, decode_rgba(&download(&url)?, MAP_WIDTH, MAP_HEIGHT)?)))
+        .filter_map(|(url, lon)| Some((lon, decode_rgba(&download(&url, limits::GIBS_FRAME_MAX_BYTES)?, MAP_WIDTH, MAP_HEIGHT)?)))
         .collect();
     let refs: Vec<(f64, &[u8])> = frames.iter().map(|(lon, px)| (*lon, px.as_slice())).collect();
     gibs_cover(&refs, &cmap, t)
@@ -313,7 +315,7 @@ fn load_colormap(shared: &Mutex<Shared>) -> Option<Arc<HashMap<u32, f32>>> {
     let file = directory().join("band13-colormap.xml");
     let mut data = std::fs::read(&file).ok();
     if data.is_none() {
-        if let Some(fetched) = download(GIBS_COLORMAP_URL) {
+        if let Some(fetched) = download(GIBS_COLORMAP_URL, limits::COLORMAP_MAX_BYTES) {
             let _ = std::fs::create_dir_all(directory());
             let _ = std::fs::write(&file, &fetched);
             data = Some(fetched);
@@ -329,13 +331,27 @@ fn load_colormap(shared: &Mutex<Shared>) -> Option<Arc<HashMap<u32, f32>>> {
 }
 
 
-/// A GET with three tries, waiting a little longer after each failure.
-fn download(url: &str) -> Option<Vec<u8>> {
+/// A GET with three tries, waiting a little longer after each failure. A too large answer is
+/// final (it would be the same next time, and each try could read up to the limit). A failure is
+/// logged once per address, not once per try.
+fn download(url: &str, max_bytes: usize) -> Option<Vec<u8>> {
+    let mut last = None;
     for attempt in 0..3 {
-        if let Ok(data) = crate::live_earth_feeds::download(url, Duration::from_secs(90)) {
-            return Some(data);
+        match crate::live_earth_feeds::download(url, Duration::from_secs(90), max_bytes) {
+            Ok(data) => return Some(data),
+            Err(e @ DownloadError::TooLarge(_)) => {
+                last = Some(e);
+                break;
+            }
+            Err(e) => last = Some(e),
         }
         std::thread::sleep(Duration::from_secs(attempt + 1));
+    }
+    if let Some(why) = last {
+        static LOGGED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+        if LOGGED.lock().unwrap().get_or_insert_with(HashSet::new).insert(url.to_string()) {
+            eprintln!("deepfield: couldn't download a cloud history frame: {why}");
+        }
     }
     None
 }

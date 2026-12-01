@@ -23,7 +23,7 @@ final class LiveEarthFeeds {
         /// The feed's source and files, from the core (deepfield_core::live_earth_feeds) so both
         /// apps fetch and cache the same.
         private struct Info: Decodable {
-            let url: String, file_name: String, fallback_name: String, refresh_seconds: Double
+            let url: String, file_name: String, fallback_name: String, refresh_seconds: Double, max_bytes: Int
         }
 
         private static let info: [Feed: Info] = Dictionary(uniqueKeysWithValues: allCases.map { feed in
@@ -38,6 +38,8 @@ final class LiveEarthFeeds {
         var fallbackName: String { Self.info[self]!.fallback_name }
         /// How often the source changes, so how often it's worth asking.
         var refreshInterval: TimeInterval { Self.info[self]!.refresh_seconds }
+        /// The most bytes the answer may have, so a wrong one can't fill memory.
+        var maxBytes: Int { Self.info[self]!.max_bytes }
     }
 
     struct State {
@@ -110,11 +112,10 @@ final class LiveEarthFeeds {
     private func refresh(_ feed: Feed, _ device: MTLDevice, _ queue: MTLCommandQueue, done: (() -> Void)? = nil) {
         var request = URLRequest(url: feed.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
         request.setValue("DeepField", forHTTPHeaderField: "User-Agent")
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+        BoundedDownload.fetch(request, maxBytes: feed.maxBytes) { [weak self] data, _, error in
             guard let self else { return }
-            let ok = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
             var texture: MTLTexture?
-            if ok, let data, error == nil, let file = self.store(feed, data) {
+            if let data, error == nil, let file = self.store(feed, data) {
                 texture = EarthMaps.load(file, device, queue)
             }
             self.lock.lock()
@@ -131,7 +132,7 @@ final class LiveEarthFeeds {
                 NSLog("DeepField: couldn't update the Live Earth \(feed) map: \(error?.localizedDescription ?? "bad response")")
             }
             done?()
-        }.resume()
+        }
     }
 
     /// Writes the fetched data to the cache as an image, replacing the old one only when the
@@ -142,7 +143,7 @@ final class LiveEarthFeeds {
         let url = cacheURL(feed)
         switch feed {
         case .clouds:
-            guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+            guard let src = CGImageSourceCreateWithData(data as CFData, nil), EarthMaps.sizeAllowed(src),
                   let image = CGImageSourceCreateImageAtIndex(src, 0, nil), image.width >= 512 else { return nil }
             do { try data.write(to: url, options: .atomic) } catch { return nil }
         case .aurora:
