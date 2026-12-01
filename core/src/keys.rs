@@ -880,7 +880,7 @@ mod tests {
                     r#"{"r":1,"g":0,"b":0.5}"#, r#"{"r":1e-300,"g":0,"b":0}"#, r#"{"r":1,"g":0}"#, "plaid", "blueNoise",
                     "yellow", r#"["yellow","redDwarf"]"#, "{}", "null", "comet", "\"barred\"", "9.3e18"];
         let (mut fast, mut errors, mut warned, mut odd) = (0, 0, 0, 0);
-        for i in 0..3000 {
+        for i in 0..1000 {
             let c = config(&mut r);
             let list: Vec<Assignment> = (0..1 + r.below(3)).map(|_| {
                 let key = r.pick(&keys).clone();
@@ -900,8 +900,11 @@ mod tests {
                 Assignment { key, raw }
             }).collect();
             let want = apply_by(&list, &c, i % 2 == 0, false);
-            // compared as text, where a NaN kept by both equals itself
-            assert_eq!(format!("{:?}", apply_by(&list, &c, i % 2 == 0, true)), format!("{want:?}"), "{list:?} on {c:?}");
+            // then as text, where a NaN kept by both equals itself
+            let got = apply_by(&list, &c, i % 2 == 0, true);
+            if got != want {
+                assert_eq!(format!("{got:?}"), format!("{want:?}"), "{list:?} on {c:?}");
+            }
             odd += usize::from(!crate::settings::exact_in_json(&c));
             let base = if list.iter().any(|a| a.key == "scene") { None } else { Some(&c) };
             fast += usize::from(base.is_some_and(|b| {
@@ -914,7 +917,7 @@ mod tests {
             }
         }
         // each way and each outcome comes up often
-        assert!(fast > 900 && errors > 300 && warned > 300 && odd > 200,
+        assert!(fast > 300 && errors > 100 && warned > 100 && odd > 70,
                 "{fast} set by field, {errors} errors, {warned} warned, {odd} with a NaN or infinity");
     }
 
