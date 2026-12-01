@@ -8,13 +8,13 @@ import Foundation
 ///
 /// Every line has the home folder shortened to ~ and latitude and longitude values hidden, and
 /// nothing here logs Live Earth's place.
-enum Log {
-    enum Level: Int32 { case error = 1, warning, event, detail }
+package enum Log {
+    package enum Level: Int32 { case error = 1, warning, event, detail }
 
     private static let verboseKey = "verboseLogging"
 
     /// Troubleshooting's Verbose Logging, kept across launches.
-    static var verbose: Bool {
+    package static var verbose: Bool {
         get { UserDefaults.standard.bool(forKey: verboseKey) }
         set {
             UserDefaults.standard.set(newValue, forKey: verboseKey)
@@ -24,23 +24,23 @@ enum Log {
     }
 
     /// Whether a message at `level` would be kept, for code that would do work to make one.
-    static func isOn(_ level: Level) -> Bool { df_log_enabled(level.rawValue) }
+    package static func isOn(_ level: Level) -> Bool { df_log_enabled(level.rawValue) }
 
-    static func error(_ message: @autoclosure () -> String, file: String = #fileID, line: Int = #line) {
+    package static func error(_ message: @autoclosure () -> String, file: String = #fileID, line: Int = #line) {
         write(.error, message, file, line)
     }
 
-    static func warning(_ message: @autoclosure () -> String, file: String = #fileID, line: Int = #line) {
+    package static func warning(_ message: @autoclosure () -> String, file: String = #fileID, line: Int = #line) {
         write(.warning, message, file, line)
     }
 
     /// Something notable: kept in the simple log.
-    static func event(_ message: @autoclosure () -> String, file: String = #fileID, line: Int = #line) {
+    package static func event(_ message: @autoclosure () -> String, file: String = #fileID, line: Int = #line) {
         write(.event, message, file, line)
     }
 
     /// Detail, kept only with Verbose Logging on.
-    static func detail(_ message: @autoclosure () -> String, file: String = #fileID, line: Int = #line) {
+    package static func detail(_ message: @autoclosure () -> String, file: String = #fileID, line: Int = #line) {
         write(.detail, message, file, line)
     }
 
@@ -53,5 +53,5 @@ enum Log {
 
     // MARK: Troubleshooting
 
-    static var folder: URL? { CoreCall.text(df_log_dir()).map { URL(fileURLWithPath: $0, isDirectory: true) } }
+    package static var folder: URL? { CoreCall.text(df_log_dir()).map { URL(fileURLWithPath: $0, isDirectory: true) } }
 }

@@ -1,3 +1,4 @@
+import DeepFieldKit
 import SwiftUI
 
 /// The scene picker: a grid of baked thumbnails, square-cornered and drawn nearest-neighbor so

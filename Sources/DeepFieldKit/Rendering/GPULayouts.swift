@@ -3,146 +3,166 @@
 
 import simd
 
-struct BakeParams {
-    var width: Float = 0
-    var height: Float = 0
-    var camDist: Float = 0
-    var camElev: Float = 0
-    var tanHalfFov: Float = 0
-    var diskIn: Float = 0
-    var diskOut: Float = 0
-    var roll: Float = 0
-    var shellR0: Float = 0
-    var shellR1: Float = 0
-    var throat: Float = 0
-    var starDensity: Float = 0
-    var lensing: Float = 0   // 0 none, 1 black hole, 2 wormhole
-    var galaxies: Float = 0
-    var lookX: Float = 0
-    var lookY: Float = 0
-    var milkyWay: Float = 0
-    var nebulaType: Float = 0
-    var nebulaSeed: Float = 0
-    var shells: Float = 0   // 1 = record planet shell crossings
-    var skySeed: Float = 0   // 0 = the original sky; otherwise the star field is turned to a new orientation
+package struct BakeParams {
+    package init() {}
+
+    package var width: Float = 0
+    package var height: Float = 0
+    package var camDist: Float = 0
+    package var camElev: Float = 0
+    package var tanHalfFov: Float = 0
+    package var diskIn: Float = 0
+    package var diskOut: Float = 0
+    package var roll: Float = 0
+    package var shellR0: Float = 0
+    package var shellR1: Float = 0
+    package var throat: Float = 0
+    package var starDensity: Float = 0
+    package var lensing: Float = 0   // 0 none, 1 black hole, 2 wormhole
+    package var galaxies: Float = 0
+    package var lookX: Float = 0
+    package var lookY: Float = 0
+    package var milkyWay: Float = 0
+    package var nebulaType: Float = 0
+    package var nebulaSeed: Float = 0
+    package var shells: Float = 0   // 1 = record planet shell crossings
+    package var skySeed: Float = 0   // 0 = the original sky; otherwise the star field is turned to a new orientation
 }
 
-struct FrameParams {
-    var time: Float = 0
-    var levels: Float = 0
-    var diskIn: Float = 0
-    var diskOut: Float = 0
-    var exposure: Float = 0
-    var diskSpeed: Float = 0
-    var flowPeriod: Float = 0
-    var planetCount: Float = 0
-    var shellR0: Float = 0
-    var shellR1: Float = 0
-    var saturation: Float = 0
-    var scene: Float = 0
-    var dither: Float = 0
-    var twinkle: Float = 0
-    var pulsars: Float = 0
-    var skyBrightness: Float = 0
-    var pixelAngle: Float = 0   // radians per drawable pixel
-    var starCount: Float = 0
-    var lightCount: Float = 0
-    var ringStrength: Float = 0
-    var nebulaType: Float = 0
-    var screenScale: Float = 0   // screen-space scenes' units per half screen height (1 on the desktop)
-    var twinkleBrightness: Float = 0
-    var twinkleSpeed: Float = 0
-    var camPos = SIMD4<Float>(repeating: 0)
-    var camRight = SIMD4<Float>(repeating: 0)   // w = drawable width
-    var camUp = SIMD4<Float>(repeating: 0)   // w = drawable height
-    var image = SIMD4<Float>(repeating: 0)   // contrast, black point, highlight rolloff, vignette
-    var bloom = SIMD4<Float>(repeating: 0)   // amount, threshold, 1 = the scene pass writes linear light for the bloom passes, radius (glow scale in imageFragment)
-    var clock = SIMD4<Float>(repeating: 0)   // while a forced wrap of `time` cross-fades: the clock before the wrap, its weight (0 otherwise), Black Hole Merger's own clock before the wrap
+package struct FrameParams {
+    package init() {}
+
+    package var time: Float = 0
+    package var levels: Float = 0
+    package var diskIn: Float = 0
+    package var diskOut: Float = 0
+    package var exposure: Float = 0
+    package var diskSpeed: Float = 0
+    package var flowPeriod: Float = 0
+    package var planetCount: Float = 0
+    package var shellR0: Float = 0
+    package var shellR1: Float = 0
+    package var saturation: Float = 0
+    package var scene: Float = 0
+    package var dither: Float = 0
+    package var twinkle: Float = 0
+    package var pulsars: Float = 0
+    package var skyBrightness: Float = 0
+    package var pixelAngle: Float = 0   // radians per drawable pixel
+    package var starCount: Float = 0
+    package var lightCount: Float = 0
+    package var ringStrength: Float = 0
+    package var nebulaType: Float = 0
+    package var screenScale: Float = 0   // screen-space scenes' units per half screen height (1 on the desktop)
+    package var twinkleBrightness: Float = 0
+    package var twinkleSpeed: Float = 0
+    package var camPos = SIMD4<Float>(repeating: 0)
+    package var camRight = SIMD4<Float>(repeating: 0)   // w = drawable width
+    package var camUp = SIMD4<Float>(repeating: 0)   // w = drawable height
+    package var image = SIMD4<Float>(repeating: 0)   // contrast, black point, highlight rolloff, vignette
+    package var bloom = SIMD4<Float>(repeating: 0)   // amount, threshold, 1 = the scene pass writes linear light for the bloom passes, radius (glow scale in imageFragment)
+    package var clock = SIMD4<Float>(repeating: 0)   // while a forced wrap of `time` cross-fades: the clock before the wrap, its weight (0 otherwise), Black Hole Merger's own clock before the wrap
 }
 
-struct PaletteGPU {
-    var receding = SIMD4<Float>(repeating: 0)
-    var approaching = SIMD4<Float>(repeating: 0)
-    var core = SIMD4<Float>(repeating: 0)
-    var ring = SIMD4<Float>(repeating: 0)
-    var nebulaA = SIMD4<Float>(repeating: 0)
-    var nebulaB = SIMD4<Float>(repeating: 0)
-    var farA = SIMD4<Float>(repeating: 0)
-    var farB = SIMD4<Float>(repeating: 0)
-    var starWarm = SIMD4<Float>(repeating: 0)
-    var starCool = SIMD4<Float>(repeating: 0)
-    var galaxy = SIMD4<Float>(repeating: 0)
+package struct PaletteGPU {
+    package init() {}
+
+    package var receding = SIMD4<Float>(repeating: 0)
+    package var approaching = SIMD4<Float>(repeating: 0)
+    package var core = SIMD4<Float>(repeating: 0)
+    package var ring = SIMD4<Float>(repeating: 0)
+    package var nebulaA = SIMD4<Float>(repeating: 0)
+    package var nebulaB = SIMD4<Float>(repeating: 0)
+    package var farA = SIMD4<Float>(repeating: 0)
+    package var farB = SIMD4<Float>(repeating: 0)
+    package var starWarm = SIMD4<Float>(repeating: 0)
+    package var starCool = SIMD4<Float>(repeating: 0)
+    package var galaxy = SIMD4<Float>(repeating: 0)
 }
 
 /// Occasional phenomena, scheduled on the CPU (EventSchedule).
-struct EventsGPU {
-    var snDir = SIMD4<Float>(0, 0, 1, 0)   // supernova sky direction, w = core brightness
-    var snParams = SIMD4<Float>(repeating: 0)   // halo brightness, echo radius (rad), echo brightness, cooling 0..1
-    var cometHead = SIMD4<Float>(0, 0, 1, 0)   // sky direction, w = brightness
-    var cometTail = SIMD4<Float>(0, 0, 1, 0.001)   // tail-end direction, w = head width (rad)
+package struct EventsGPU {
+    package init() {}
+
+    package var snDir = SIMD4<Float>(0, 0, 1, 0)   // supernova sky direction, w = core brightness
+    package var snParams = SIMD4<Float>(repeating: 0)   // halo brightness, echo radius (rad), echo brightness, cooling 0..1
+    package var cometHead = SIMD4<Float>(0, 0, 1, 0)   // sky direction, w = brightness
+    package var cometTail = SIMD4<Float>(0, 0, 1, 0.001)   // tail-end direction, w = head width (rad)
     // wormhole
-    var farSn = SIMD4<Float>(0, 0, 1, 0)   // far-universe supernova direction, w = core brightness
-    var farSnParams = SIMD4<Float>(repeating: 0)   // halo, cooling
-    var flare = SIMD4<Float>(repeating: 0)   // rim angle, brightness, angular spread
-    var obj = SIMD4<Float>(repeating: 0)   // infalling or emerging object: pixel x, y, brightness, size (px)
-    var objDir = SIMD4<Float>(1, 0, 1, 0)   // screen velocity direction, tangential stretch
-    var throat = SIMD4<Float>(repeating: 0)   // throat center (pixels), radius (pixels)
+    package var farSn = SIMD4<Float>(0, 0, 1, 0)   // far-universe supernova direction, w = core brightness
+    package var farSnParams = SIMD4<Float>(repeating: 0)   // halo, cooling
+    package var flare = SIMD4<Float>(repeating: 0)   // rim angle, brightness, angular spread
+    package var obj = SIMD4<Float>(repeating: 0)   // infalling or emerging object: pixel x, y, brightness, size (px)
+    package var objDir = SIMD4<Float>(1, 0, 1, 0)   // screen velocity direction, tangential stretch
+    package var throat = SIMD4<Float>(repeating: 0)   // throat center (pixels), radius (pixels)
 }
 
-struct PlanetGPU {
-    var center = SIMD4<Float>(repeating: 0)   // xyz position, w = shell index
-    var colorA = SIMD4<Float>(repeating: 0)   // rgb, w = radius
-    var colorB = SIMD4<Float>(repeating: 0)   // rgb, w = noise seed
-    var misc = SIMD4<Float>(repeating: 0)   // spin angle, band frequency, atmosphere strength
+package struct PlanetGPU {
+    package init() {}
+
+    package var center = SIMD4<Float>(repeating: 0)   // xyz position, w = shell index
+    package var colorA = SIMD4<Float>(repeating: 0)   // rgb, w = radius
+    package var colorB = SIMD4<Float>(repeating: 0)   // rgb, w = noise seed
+    package var misc = SIMD4<Float>(repeating: 0)   // spin angle, band frequency, atmosphere strength
 }
 
-struct StarGPU {
-    var pos = SIMD4<Float>(repeating: 0)   // xyz, w = radius
-    var color = SIMD4<Float>(repeating: 0)   // rgb, w = glow scale
-    var misc = SIMD4<Float>(repeating: 0)   // spin angle, seed, spot activity
+package struct StarGPU {
+    package init() {}
+
+    package var pos = SIMD4<Float>(repeating: 0)   // xyz, w = radius
+    package var color = SIMD4<Float>(repeating: 0)   // rgb, w = glow scale
+    package var misc = SIMD4<Float>(repeating: 0)   // spin angle, seed, spot activity
 }
 
-struct LightGPU {
-    var pos = SIMD4<Float>(repeating: 0)   // xyz, w = intensity
-    var color = SIMD4<Float>(repeating: 0)
+package struct LightGPU {
+    package init() {}
+
+    package var pos = SIMD4<Float>(repeating: 0)   // xyz, w = intensity
+    package var color = SIMD4<Float>(repeating: 0)
 }
 
 /// Per-scene slots, for the scenes built in SceneParams; each fragment shader documents its own
 /// use of them.
-struct SceneParamsGPU {
-    var a = SIMD4<Float>(repeating: 0)
-    var b = SIMD4<Float>(repeating: 0)
-    var c = SIMD4<Float>(repeating: 0)
-    var d = SIMD4<Float>(repeating: 0)
-    var e = SIMD4<Float>(repeating: 0)
-    var f = SIMD4<Float>(repeating: 0)
-    var g = SIMD4<Float>(repeating: 0)
-    var h = SIMD4<Float>(repeating: 0)
-    var i = SIMD4<Float>(repeating: 0)
-    var j = SIMD4<Float>(repeating: 0)
-    var k = SIMD4<Float>(repeating: 0)
-    var l = SIMD4<Float>(repeating: 0)
-    var m = SIMD4<Float>(repeating: 0)
-    var n = SIMD4<Float>(repeating: 0)
-    var o = SIMD4<Float>(repeating: 0)
-    var p = SIMD4<Float>(repeating: 0)
+package struct SceneParamsGPU {
+    package init() {}
+
+    package var a = SIMD4<Float>(repeating: 0)
+    package var b = SIMD4<Float>(repeating: 0)
+    package var c = SIMD4<Float>(repeating: 0)
+    package var d = SIMD4<Float>(repeating: 0)
+    package var e = SIMD4<Float>(repeating: 0)
+    package var f = SIMD4<Float>(repeating: 0)
+    package var g = SIMD4<Float>(repeating: 0)
+    package var h = SIMD4<Float>(repeating: 0)
+    package var i = SIMD4<Float>(repeating: 0)
+    package var j = SIMD4<Float>(repeating: 0)
+    package var k = SIMD4<Float>(repeating: 0)
+    package var l = SIMD4<Float>(repeating: 0)
+    package var m = SIMD4<Float>(repeating: 0)
+    package var n = SIMD4<Float>(repeating: 0)
+    package var o = SIMD4<Float>(repeating: 0)
+    package var p = SIMD4<Float>(repeating: 0)
 }
 
-struct GalaxyGPU {
-    var shape = SIMD4<Float>(repeating: 0)   // type (0 spiral, 1 barred, 2 elliptical, 3 irregular, 4 ring), arm count, tan(pitch), bar length (fraction of radius)
-    var motion = SIMD4<Float>(repeating: 0)   // pattern angle, velocity scale, dark matter (0/1), flow period (s)
-    var core = SIMD4<Float>(repeating: 0)
-    var arms = SIMD4<Float>(repeating: 0)
-    var nebula = SIMD4<Float>(repeating: 0)
-    var dust = SIMD4<Float>(repeating: 0)
-    var misc = SIMD4<Float>(repeating: 0)   // radius (scene units), solid-body angle (irregulars)
+package struct GalaxyGPU {
+    package init() {}
+
+    package var shape = SIMD4<Float>(repeating: 0)   // type (0 spiral, 1 barred, 2 elliptical, 3 irregular, 4 ring), arm count, tan(pitch), bar length (fraction of radius)
+    package var motion = SIMD4<Float>(repeating: 0)   // pattern angle, velocity scale, dark matter (0/1), flow period (s)
+    package var core = SIMD4<Float>(repeating: 0)
+    package var arms = SIMD4<Float>(repeating: 0)
+    package var nebula = SIMD4<Float>(repeating: 0)
+    package var dust = SIMD4<Float>(repeating: 0)
+    package var misc = SIMD4<Float>(repeating: 0)   // radius (scene units), solid-body angle (irregulars)
 }
 
 /// One real planet for scenes that draw the real sky (SkyPlanets, the shader's skyPlanets()),
 /// bound as fragment buffer 8.
-struct SkyPlanetGPU {
-    var dir = SIMD4<Float>(repeating: 0)   // direction in the scene's frame, w = true angular radius (rad)
-    var color = SIMD4<Float>(repeating: 0)   // rgb, w = brightness (the stars' magnitude scale)
-    var light = SIMD4<Float>(repeating: 0)   // toward the sun from the planet, w = label shows (0/1)
-    var pole = SIMD4<Float>(repeating: 0)   // north pole, w = which planet (0 Mercury ... 6 Neptune)
+package struct SkyPlanetGPU {
+    package init() {}
+
+    package var dir = SIMD4<Float>(repeating: 0)   // direction in the scene's frame, w = true angular radius (rad)
+    package var color = SIMD4<Float>(repeating: 0)   // rgb, w = brightness (the stars' magnitude scale)
+    package var light = SIMD4<Float>(repeating: 0)   // toward the sun from the planet, w = label shows (0/1)
+    package var pole = SIMD4<Float>(repeating: 0)   // north pole, w = which planet (0 Mercury ... 6 Neptune)
 }

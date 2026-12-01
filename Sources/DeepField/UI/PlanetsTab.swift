@@ -1,3 +1,4 @@
+import DeepFieldKit
 import SwiftUI
 
 /// The planet rows of the Scene section, for the scenes that have planets. The caller wraps

@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import DeepFieldKit
 import ImageIO
 import UniformTypeIdentifiers
 

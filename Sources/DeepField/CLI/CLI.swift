@@ -1,5 +1,6 @@
 import AppKit
 import CDeepFieldCore
+import DeepFieldKit
 
 /// The `deepfield` command. It's the app's own executable: `deepfield install` links it onto
 /// the PATH, and running it under that name (or with a command as the first argument) runs the

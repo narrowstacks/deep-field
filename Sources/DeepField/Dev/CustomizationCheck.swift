@@ -1,3 +1,4 @@
+import DeepFieldKit
 import Foundation
 
 /// `--check-customization`: checks per-scene reset, tilt and image settings on plain

@@ -1,4 +1,5 @@
 import AppKit
+import DeepFieldKit
 import SwiftUI
 
 /// Small baked stills of every listed scene with the current settings, for the scene gallery.

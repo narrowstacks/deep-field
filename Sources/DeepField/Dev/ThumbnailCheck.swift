@@ -1,4 +1,5 @@
 import CoreGraphics
+import DeepFieldKit
 import Foundation
 
 /// Part of `--check-customization`: a gallery thumbnail leaves out events started by hand (Show

@@ -1,4 +1,5 @@
 import AppKit
+import DeepFieldKit
 import SwiftUI
 
 /// Two columns: the stage (preview, caption, scene gallery) and the inspector (a section picker

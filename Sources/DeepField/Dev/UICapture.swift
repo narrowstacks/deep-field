@@ -1,4 +1,5 @@
 import AppKit
+import DeepFieldKit
 
 extension CustomizeWindowController {
     /// Dev aid: `--capture-ui out.png` opens the window, saves an image of it, and quits.

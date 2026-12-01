@@ -1,5 +1,6 @@
 import AppKit
 import CDeepFieldCore
+import DeepFieldKit
 import SwiftUI
 
 /// The first-launch guide. The desktop stays as it was until the last step's Set as Wallpaper,

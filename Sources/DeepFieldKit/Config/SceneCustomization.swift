@@ -1,13 +1,13 @@
 import Foundation
 
 /// Everything on the Image tab: tone, glow and the pixel look.
-struct ImageSettings: Codable, Equatable {
-    var saturation, brightness, contrast, blackPoint, highlights, vignette: Double
-    var bloom, bloomRadius, bloomThreshold: Double
-    var pixelSize, levels: Int
-    var dither: DitherPattern
+package struct ImageSettings: Codable, Equatable {
+    package var saturation, brightness, contrast, blackPoint, highlights, vignette: Double
+    package var bloom, bloomRadius, bloomThreshold: Double
+    package var pixelSize, levels: Int
+    package var dither: DitherPattern
 
-    init(_ c: WallpaperConfig) {
+    package init(_ c: WallpaperConfig) {
         saturation = c.saturation; brightness = c.brightness; contrast = c.contrast
         blackPoint = c.blackPoint; highlights = c.highlights; vignette = c.vignette
         bloom = c.bloom; bloomRadius = c.bloomRadius; bloomThreshold = c.bloomThreshold
@@ -15,7 +15,7 @@ struct ImageSettings: Codable, Equatable {
     }
 
     /// Missing keys fall back to the defaults, so settings saved before a field existed still load.
-    init(from decoder: Decoder) throws {
+    package init(from decoder: Decoder) throws {
         let k = try decoder.container(keyedBy: CodingKeys.self)
         // Only the defaults themselves are read strictly: falling back there would need them.
         let d = decoder.userInfo[Self.strict] != nil ? nil : Self.defaults
@@ -60,7 +60,7 @@ extension WallpaperConfig {
 
     /// `self` at `other`'s place for Live Earth. Presets and preset files leave the place out
     /// unless asked: it can be where someone is.
-    func withPlace(of other: WallpaperConfig) -> WallpaperConfig {
+    package func withPlace(of other: WallpaperConfig) -> WallpaperConfig {
         var c = self
         c.homeLatitude = other.homeLatitude
         c.homeLongitude = other.homeLongitude
@@ -72,7 +72,7 @@ extension WallpaperConfig {
 
     /// Turns the active scene's own image settings on (starting from the shared ones) or off
     /// (going back to the shared ones and forgetting its own).
-    var sceneHasOwnImage: Bool {
+    package var sceneHasOwnImage: Bool {
         get { hasOwnImage(scene) }
         set {
             guard newValue != sceneHasOwnImage else { return }
@@ -130,17 +130,17 @@ extension WallpaperConfig {
 extension WallpaperConfig {
     /// `self` with `kind`'s own settings put back to their defaults. Everything else (the sky,
     /// image, system settings and the other scenes) stays as it is.
-    func resettingScene(_ kind: SceneKind) -> WallpaperConfig { CustomizationCore.resetting(self, kind) }
+    package func resettingScene(_ kind: SceneKind) -> WallpaperConfig { CustomizationCore.resetting(self, kind) }
 
     /// True when any of `kind`'s own settings differ from their defaults.
-    func isCustomized(_ kind: SceneKind) -> Bool { CustomizationCore.isCustomized(self, kind) }
+    package func isCustomized(_ kind: SceneKind) -> Bool { CustomizationCore.isCustomized(self, kind) }
 
     /// `kind`'s own saved keys, with its palette colors as `palette.<color>`, for the command line.
-    static func sceneKeys(_ kind: SceneKind) -> [String] { CustomizationCore.sceneKeys(kind) }
+    package static func sceneKeys(_ kind: SceneKind) -> [String] { CustomizationCore.sceneKeys(kind) }
 
     /// The saved settings the active scene's look depends on, for comparing two looks: the same
     /// for two configs that look alike, even if one was saved and loaded since.
-    var visibleSettings: NSDictionary { CustomizationCore.visibleSettings(self) }
+    package var visibleSettings: NSDictionary { CustomizationCore.visibleSettings(self) }
 
     /// Saved keys (and palette colors) that can't change a still of each scene, asked once
     /// because they never change.
@@ -149,7 +149,7 @@ extension WallpaperConfig {
     })
 
     /// What a small still of one scene depends on: two that are equal make the same still.
-    struct StillSettings: Equatable {
+    package struct StillSettings: Equatable {
         let saved: NSDictionary
         let image: ImageSettings
         /// Live Earth also shows the time, and maps that load in the background, so its stills never match.
@@ -158,7 +158,7 @@ extension WallpaperConfig {
 
     /// `StillSettings` for each of `kinds`, empty if the config can't be encoded. They share one
     /// encoding, which is the slow part. The pixel size is left out, since these stills fix it.
-    func stillSettings(_ kinds: [SceneKind], at now: Date) -> [SceneKind: StillSettings] {
+    package func stillSettings(_ kinds: [SceneKind], at now: Date) -> [SceneKind: StillSettings] {
         guard let data = try? JSONEncoder().encode(self),
               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let palette = dict["palette"] as? [String: Any] else { return [:] }

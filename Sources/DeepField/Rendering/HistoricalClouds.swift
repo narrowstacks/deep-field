@@ -1,4 +1,5 @@
 import CDeepFieldCore
+import DeepFieldKit
 import Foundation
 import ImageIO
 import Metal

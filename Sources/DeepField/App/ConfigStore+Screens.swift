@@ -1,4 +1,5 @@
 import AppKit
+import DeepFieldKit
 
 extension ConfigStore {
     /// Why a sky event started now couldn't be seen on any of this Mac's displays, or nil if it

@@ -42,8 +42,12 @@ ditto shaders/metal "$APP/Contents/Resources/Shaders"
 
 # App Intents metadata: without it macOS doesn't list the Focus filter or the Shortcuts actions.
 # Xcode runs this step itself; SwiftPM doesn't, so it's run here on the compiler's const values.
-CONSTVALS=$(find .build -name 'DeepField*.swiftconstvalues' -newer Package.swift -path '*Release*' | head -1)
-if [[ -n "$CONSTVALS" ]] && xcrun --find appintentsmetadataprocessor >/dev/null 2>&1; then
+# Only the app module's: DeepFieldKit has no App Intents, and its const values would name the
+# wrong module.
+if xcrun --find appintentsmetadataprocessor >/dev/null 2>&1; then
+  CONSTVALS=$(find .build -name 'DeepField-primary.swiftconstvalues' -path '*/DeepField-p.build/*' \
+    -path '*Release*' | head -1)
+  [[ -n "$CONSTVALS" ]] || { echo "the app's Swift const values (DeepField-primary.swiftconstvalues) are missing" >&2; exit 1; }
   LISTS=$(mktemp -d)
   find "$PWD/Sources/DeepField" -name '*.swift' > "$LISTS/sources"
   echo "$PWD/$CONSTVALS" > "$LISTS/constvals"

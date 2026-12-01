@@ -1,4 +1,5 @@
 import AppKit
+import DeepFieldKit
 import ServiceManagement
 
 /// Menu bar item, one wallpaper window per screen, and pausing when nobody can see them.

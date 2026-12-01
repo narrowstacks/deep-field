@@ -4,16 +4,16 @@ import Foundation
 /// The Rust core (ffi/ in the repo), shared with the Windows port. Data crosses as JSON in the
 /// saved config's format, configs as `CoreConfig` handles, through `CoreCall`; each call here
 /// wraps one function of `deepfield_core.h`.
-enum Core {
-    static var version: String { String(cString: df_core_version()) }
+package enum Core {
+    package static var version: String { String(cString: df_core_version()) }
 
     /// Panic lines the core logged (a site that repeats is logged at its 1st, 10th, 100th...
     /// time), for `--check-core`.
-    private(set) static var panicsLogged = 0
+    package private(set) static var panicsLogged = 0
 
     /// Sends the core's panic messages to the system log. A call that panicked returns its failure
     /// value (NULL, an empty buffer, -1) instead of taking the app down.
-    static func startLogging() {
+    package static func startLogging() {
         df_set_log { message in
             Core.panicsLogged += 1
             NSLog("DeepField: %@", message.map { String(cString: $0) } ?? "core panic")
@@ -21,7 +21,7 @@ enum Core {
     }
 
     /// The config as the core reads it: its saved JSON, loaded and written back out by Rust.
-    static func normalized(_ configJSON: Data) -> Data? {
+    package static func normalized(_ configJSON: Data) -> Data? {
         CoreCall.take(String(decoding: configJSON, as: UTF8.self).withCString { df_config_normalize($0) })
     }
 
@@ -34,7 +34,7 @@ enum Core {
     static func defaultConfig() -> Data { CoreCall.take(df_config_default()) ?? Data() }
 
     /// The palette presets as the core lists them, JSON.
-    static func paletteJSON() -> Data { CoreCall.take(df_palette_presets()) ?? Data() }
+    package static func paletteJSON() -> Data { CoreCall.take(df_palette_presets()) ?? Data() }
 
     /// The shared palette presets as picks, the default first.
     static let palettePresets: [(String, PaletteConfig)] = {
@@ -44,20 +44,20 @@ enum Core {
     }()
 
     /// Each star type's swatch color, by StarType raw value.
-    static let starColors: [String: RGB] =
+    package static let starColors: [String: RGB] =
         CoreCall.decode([String: RGB].self, df_star_colors(), "star colors") ?? [:]
 }
 
 extension SceneKind {
     /// How the scene bends light: 0 not at all, 1 black hole (with a shadow), 2 wormhole.
-    var lensing: Float { rawValue.withCString { df_scene_lensing($0) } }
+    package var lensing: Float { rawValue.withCString { df_scene_lensing($0) } }
 }
 
 /// A config handed to the core, for bakes, frames and the settings' questions about it. The
 /// renderer asks for one each frame and the settings on each redraw; the last few made are reused
 /// while the config stays the same (a transition draws two each frame), so a config is encoded
 /// once per change.
-final class CoreConfig {
+package final class CoreConfig {
     let config: WallpaperConfig
     let handle: OpaquePointer
     /// The core couldn't read `config`, so `handle` holds the default config, for drawing only.
@@ -74,12 +74,12 @@ final class CoreConfig {
     deinit { df_config_free(handle) }
 
     /// Whether a bake for this config traces the orbit shells (lensed scenes with planets).
-    var needsShells: Bool { df_config_needs_shells(handle) }
+    package var needsShells: Bool { df_config_needs_shells(handle) }
 
     private static var recent: [CoreConfig] = []
     private static let lock = NSLock()
 
-    static func `for`(_ c: WallpaperConfig) -> CoreConfig {
+    package static func `for`(_ c: WallpaperConfig) -> CoreConfig {
         lock.lock()
         defer { lock.unlock() }
         if let i = recent.firstIndex(where: { $0.config == c }) {
@@ -105,14 +105,14 @@ final class CoreConfig {
     /// push it out of the cache meanwhile. The handle is nil when the core couldn't read `c`, so a
     /// question about it fails (and its caller keeps `c`) rather than answering for the default
     /// config, whose answers would replace the user's settings.
-    static func with<R>(_ c: WallpaperConfig, _ body: (OpaquePointer?) -> R) -> R {
+    package static func with<R>(_ c: WallpaperConfig, _ body: (OpaquePointer?) -> R) -> R {
         let made = self.for(c)
         return withExtendedLifetime(made) { body(made.fallback ? nil : made.handle) }
     }
 }
 
 /// The core's event schedule for one view: the same seed gives the same events as the Swift one.
-final class CoreEvents {
+package final class CoreEvents {
     let seed: UInt64
     let enabled: Bool
     fileprivate let handle: OpaquePointer
@@ -129,32 +129,32 @@ final class CoreEvents {
 /// A shader clock base shared by the views of one desktop (the core's DesktopClock), so screens
 /// showing one scene stay in step; the core decides when it restarts. Each view reports whether
 /// it shows, and the clock hears whether any does.
-final class CoreClock {
+package final class CoreClock {
     /// The wallpaper's, for every screen; the Customize preview keeps its own.
-    static let desktop = CoreClock()
+    package static let desktop = CoreClock()
 
     private let handle: OpaquePointer?
     private var hidden: [ObjectIdentifier: Bool] = [:]
 
-    init() { handle = df_clock_new() }
+    package init() { handle = df_clock_new() }
 
     deinit { if let handle { df_clock_free(handle) } }
 
     /// Where the look on screen counts its shader clock from.
-    var base: Double { handle.map { df_clock_base($0) } ?? 0 }
+    package var base: Double { handle.map { df_clock_base($0) } ?? 0 }
 
     /// Whether `view` shows now, and whether the displays sleep or the session isn't active.
-    func seen(_ view: AnyObject, onScreen: Bool, asleep: Bool, now: Double) {
+    package func seen(_ view: AnyObject, onScreen: Bool, asleep: Bool, now: Double) {
         hidden[ObjectIdentifier(view)] = !onScreen
         guard let handle else { return }
         df_clock_seen(handle, now, hidden.values.contains(false), asleep)
     }
 
     /// `view` is gone, so it no longer counts as showing.
-    func forget(_ view: AnyObject) { hidden[ObjectIdentifier(view)] = nil }
+    package func forget(_ view: AnyObject) { hidden[ObjectIdentifier(view)] = nil }
 
     /// `config`'s scene cutting in at `now`; nothing if the clock last restarted for that scene.
-    func cut(now: Double, config: WallpaperConfig) {
+    package func cut(now: Double, config: WallpaperConfig) {
         guard let handle else { return }
         // the drawn handle (the default look's, if the core couldn't read `config`), so the clock
         // follows what's on screen
@@ -164,7 +164,7 @@ final class CoreClock {
 
     /// Transition `id` starting at `start`: the outgoing look's base and the incoming one's, the
     /// same for every view asking with the same id.
-    func transition(id: Int, start: Double, to config: WallpaperConfig) -> (before: Double, after: Double) {
+    package func transition(id: Int, start: Double, to config: WallpaperConfig) -> (before: Double, after: Double) {
         guard let handle else { return (0, 0) }
         var before = 0.0
         let c = CoreConfig.for(config)   // the drawn handle, as in `cut`
@@ -174,18 +174,18 @@ final class CoreClock {
 }
 
 /// A bake's parameters from the core, and the camera it keeps for the frames drawn over it.
-final class CoreBake {
+package final class CoreBake {
     fileprivate let handle: OpaquePointer
-    let params: BakeParams
-    let scene: SceneParamsGPU
-    let shells: Bool
+    package let params: BakeParams
+    package let scene: SceneParamsGPU
+    package let shells: Bool
     /// The last frame built over this bake, drawn again if the core fails a frame.
     fileprivate var lastFrame: FrameBuffers?
     fileprivate var frameFailureLogged = false
     fileprivate let lock = NSLock()
 
     /// nil if the core panicked making it.
-    init?(_ c: CoreConfig, width: Int, height: Int) {
+    package init?(_ c: CoreConfig, width: Int, height: Int) {
         guard let h = df_bake(c.handle, UInt32(max(width, 1)), UInt32(max(height, 1))) else { return nil }
         guard let params: BakeParams = Core.value(df_bake_params(h)), let scene: SceneParamsGPU = Core.value(df_bake_scene(h)) else {
             // an empty buffer means a panic, which the core has logged already
@@ -215,7 +215,7 @@ extension Core {
 
     /// Empty after a panic, like a list with nothing in it; a size that isn't whole items is a
     /// layout bug, as in `value`.
-    static func list<T>(_ b: DFBytes) -> [T] {
+    package static func list<T>(_ b: DFBytes) -> [T] {
         let stride = coreStride(T.self)
         if b.size % stride != 0 { fatalError("\(T.self): \(b.size) bytes from the core, not a multiple of \(stride)") }
         guard b.size > 0, let data = b.data else { return [] }
@@ -229,9 +229,9 @@ extension Core {
     /// is drawn again, so the wallpaper holds still rather than the app quitting; nil if there's
     /// none yet. `wallClock` is now (Unix seconds), read once for the frame; `earthTimeLapse` is
     /// Live Earth's Earth seconds per scene second (0: real time).
-    static func frame(_ c: CoreConfig, elapsed: Double, clockBase: Double = 0, width: Int, height: Int, bake: CoreBake,
-                      events: CoreEvents, demo: [UInt64: Double], orbitTime: Double?, bloomOn: Bool,
-                      wallClock: Double, earthTimeLapse: Double) -> FrameBuffers? {
+    package static func frame(_ c: CoreConfig, elapsed: Double, clockBase: Double = 0, width: Int, height: Int, bake: CoreBake,
+                              events: CoreEvents, demo: [UInt64: Double], orbitTime: Double?, bloomOn: Bool,
+                              wallClock: Double, earthTimeLapse: Double) -> FrameBuffers? {
         let ids = Array(demo.keys), starts = ids.map { demo[$0]! }
         let f = ids.withUnsafeBufferPointer { idp in
             starts.withUnsafeBufferPointer { sp in

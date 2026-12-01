@@ -14,18 +14,18 @@ enum CustomizationCore {
     }
 
     /// False if the core couldn't tell, which leaves Reset off.
-    static func isCustomized(_ c: WallpaperConfig, _ kind: SceneKind) -> Bool {
+    package static func isCustomized(_ c: WallpaperConfig, _ kind: SceneKind) -> Bool {
         let r = CoreConfig.with(c) { h in kind.rawValue.withCString { df_scene_customized(h, $0) } }
         if r < 0 { Log.error("the core couldn't check whether \(kind.rawValue) is customized") }
         return r == 1
     }
 
-    static func sceneKeys(_ kind: SceneKind) -> [String] {
+    package static func sceneKeys(_ kind: SceneKind) -> [String] {
         CoreCall.decode([String].self, kind.rawValue.withCString { df_scene_keys($0) }, "\(kind.rawValue) keys") ?? []
     }
 
     /// Empty if the core couldn't answer.
-    static func visibleSettings(_ c: WallpaperConfig) -> NSDictionary {
+    package static func visibleSettings(_ c: WallpaperConfig) -> NSDictionary {
         let out = CoreCall.take(CoreConfig.with(c) { df_visible_settings($0) })
         guard let out, let dict = try? JSONSerialization.jsonObject(with: out) as? NSDictionary else {
             Log.error("the core couldn't give the visible settings")

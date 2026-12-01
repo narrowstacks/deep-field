@@ -4,17 +4,17 @@ import simd
 // shaders/gpu_layouts.def, like the shaders' and the Windows port's copies).
 
 extension PlanetGPU {
-    static let empty = PlanetGPU()
+    package static let empty = PlanetGPU()
 }
 
 extension StarGPU {
-    static let empty = StarGPU()
+    package static let empty = StarGPU()
 }
 
 extension LightGPU {
-    static let empty = LightGPU()
+    package static let empty = LightGPU()
 }
 
 extension GalaxyGPU {
-    static let empty = GalaxyGPU()
+    package static let empty = GalaxyGPU()
 }

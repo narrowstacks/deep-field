@@ -1,3 +1,4 @@
+import DeepFieldKit
 import SwiftUI
 
 /// Changing the wallpaper over time: rotate through presets and scenes, or switch at set times

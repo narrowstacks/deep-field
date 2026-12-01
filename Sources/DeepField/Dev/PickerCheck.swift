@@ -1,4 +1,5 @@
 import AppKit
+import DeepFieldKit
 
 /// `--check-picker outdir -captureTab 0`: opens the Customize window on the Scene section, whose
 /// Colors group holds the scene's pickers (without the wallpaper windows, and without saving

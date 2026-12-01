@@ -1,3 +1,4 @@
+import DeepFieldKit
 import SwiftUI
 
 /// How every scene's light becomes pixels: tone and glow before the dither, then the dither.
