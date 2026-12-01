@@ -17,44 +17,6 @@ use crate::config::WallpaperConfig;
 use crate::events::EventSchedule;
 use crate::renderer::Renderer;
 
-pub const USAGE: &str = "\
-deepfield render [image|video|timelapse] OUT [KEY=VALUE...] [options]
-
-The extension of OUT picks the format: .png .jpg .tiff .bmp for a still, .mp4 for video, .gif
-for an animated GIF, and a folder (ending in \\ or /) for numbered PNG frames.
-Starts from the current wallpaper's settings; KEY=VALUE changes them for this render only.
-
-Look:
-  --scene NAME          a scene other than the current one
-  --preset NAME|FILE    a saved preset, palette, scene color preset or .deepfield file
-  --defaults            start from the default settings instead of yours
-  --config JSON|FILE    settings as a JSON object, or a file holding one
-  --smooth              full color at full resolution, without the pixel look
-  --no-events           no supernovae or comets in the sky (scene events still happen)
-  --demo NAME:SECONDS   start an event at that scene time (repeatable, comma-separated)
-Frame:
-  --size WIDTHxHEIGHT   output size (default: your main display's pixels)
-  --scale N             multiply the size (0.5 for half size)
-  --time SECONDS        scene time of a still, or where a video starts (default: a good moment)
-Motion:
-  --duration SECONDS    video length (default 10)
-  --fps N               frames per second (default: the wallpaper's, 24)
-  --speed N             scene seconds per video second (default 1; timelapse: 60)
-  --loop[=SECONDS]      blend the last second (or SECONDS) into the start, for a seamless loop
-  --codec h264|hevc     default h264 (hevc needs Windows' HEVC Video Extensions)
-  --bitrate MBPS        video bit rate
-Output:
-  --open                open the result when it's done
-  --quiet               no progress
-
-Examples:
-  deepfield render shot.png
-  deepfield render image galaxy.jpg --scene galaxy --size 5120x2880 galaxyType=barred
-  deepfield render video loop.mp4 --duration 8 --loop
-  deepfield render timelapse earth.mp4 --scene liveEarth --speed 3600 --duration 12
-  deepfield render frames\\ --duration 2 --fps 12
-Live Earth's day runs at --speed too, so --speed 3600 shows an hour a second.";
-
 #[derive(Clone, Copy, PartialEq)]
 enum Format {
     Png,

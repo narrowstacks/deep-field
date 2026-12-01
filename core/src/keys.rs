@@ -135,7 +135,7 @@ pub fn describe(x: f64) -> String {
 
 /// Text as Swift's `Double(_:)` reads it: no surrounding space, decimal or `0x` hex. Only finite
 /// values, since every caller rejects the rest.
-fn read_number(s: &str) -> Option<f64> {
+pub(crate) fn read_number(s: &str) -> Option<f64> {
     let (negative, body) = match s.as_bytes().first() {
         Some(b'-') => (true, &s[1..]),
         Some(b'+') => (false, &s[1..]),
