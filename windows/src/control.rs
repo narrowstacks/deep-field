@@ -1,7 +1,8 @@
 //! The line between `deepfield` and the running wallpaper (the Mac's CLIServer and CLIClient,
 //! over a CFMessagePort there). Most commands work on the settings files, which the wallpaper
 //! watches; what only the running process knows or can do goes through a named pipe: whether it's
-//! paused, its current settings, a change shown with a transition, and quitting.
+//! paused, its current settings, a settings change (from the command or the Customize window, so
+//! the wallpaper is the only process writing config.json), and quitting.
 //!
 //! The messages and their framing are `control_wire`'s; this is the pipe. It is per user and
 //! session, open to its owner only, refuses remote clients, and can't be taken first by another

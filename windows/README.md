@@ -82,8 +82,11 @@ cargo build --release
 .\target\release\deepfield-settings.exe
 ```
 
-It edits `%APPDATA%\DeepField\config.json` (written whole and renamed into place, so the
-wallpaper never reads half a file), and picks up changes made there by the tray menu or by hand.
+It changes `%APPDATA%\DeepField\config.json` and picks up changes made there by the tray menu,
+the command line or by hand. While the wallpaper runs, the window sends it the settings it changed
+over the command line's pipe, and the wallpaper applies them and saves, so it is the only writer
+and two changes made at once both stay; otherwise the window reads the file again, applies its
+changes on top and saves (written whole and renamed into place, so nobody reads half a file).
 The preview renders with the same library as the wallpaper, on a thread of its own. Only one
 copy runs; opening it again brings the window forward. Ctrl+1 to Ctrl+6 pick a section and
 Ctrl+[ and Ctrl+] step through the scenes.
@@ -162,9 +165,10 @@ The commands work on the settings files, which the wallpaper and the Customize w
 What only the running wallpaper knows or can do goes to it through a named pipe
 (`src/control.rs`): whether it's paused, its current settings, a change shown with a transition
 (`--fade`), and quitting. Only its owner can open the pipe, and its messages and framing
-(`src/control_wire.rs`) know nothing of pipes, so another transport can carry them. A change
-is sent to it whole, so it shows at once and the wallpaper is the one that saves it; when it isn't running, changes are saved for its next launch, as on the
-Mac. `render` writes PNG, JPEG, TIFF and BMP stills (through WIC), H.264 or HEVC MP4 (Media
+(`src/control_wire.rs`) know nothing of pipes, so another transport can carry them. A
+settings change is sent to it as the keys that changed, so it shows at once, lands on whatever
+changed meanwhile, and the wallpaper is the one that saves it; when it isn't running, the command
+reads the file again, applies its change on top and saves it for the next launch, as on the Mac. `render` writes PNG, JPEG, TIFF and BMP stills (through WIC), H.264 or HEVC MP4 (Media
 Foundation), animated GIFs and PNG sequences; HEIC, QuickTime and ProRes need Apple's frameworks.
 `install` puts the program's folder on your user PATH (`--remove` takes it off), and
 `completion` prints PowerShell, bash, zsh or fish completion.
