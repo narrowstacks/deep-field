@@ -43,13 +43,13 @@ pub unsafe extern "C" fn df_buffer_free(b: DFBuffer) {
 }
 
 /// The live feed at `feed` (0 clouds, 1 aurora) as JSON {"url", "file_name", "fallback_name",
-/// "refresh_seconds"}; NULL for another index.
+/// "refresh_seconds", "max_bytes"}; NULL for another index.
 #[no_mangle]
 pub extern "C" fn df_live_earth_feed(feed: i32) -> *mut c_char {
     guard("df_live_earth_feed", || {
         out(deepfield_core::live_earth_feeds::Feed::from_index(feed).map(|f| {
             json!({ "url": f.url(), "file_name": f.file_name(), "fallback_name": f.fallback_name(),
-                    "refresh_seconds": f.refresh_seconds() })
+                    "refresh_seconds": f.refresh_seconds(), "max_bytes": f.max_bytes() })
             .to_string()
         }))
     })
@@ -154,6 +154,25 @@ pub extern "C" fn df_clouds_colormap_url() -> *const c_char {
     })
 }
 
+/// The most bytes a download may send: 0 a GridSat frame, 1 a GIBS frame, 2 the GIBS colormap.
+/// 0 for another kind.
+#[no_mangle]
+pub extern "C" fn df_clouds_download_limit(kind: i32) -> usize {
+    use deepfield_core::download_limits as l;
+    guard_or("df_clouds_download_limit", 0, || match kind {
+        0 => l::GRIDSAT_MAX_BYTES,
+        1 => l::GIBS_FRAME_MAX_BYTES,
+        2 => l::COLORMAP_MAX_BYTES,
+        _ => 0,
+    })
+}
+
+/// Whether an image of this size may be decoded (see download_limits::image_size_ok).
+#[no_mangle]
+pub extern "C" fn df_image_size_ok(width: u32, height: u32) -> bool {
+    guard_or("df_image_size_ok", false, || deepfield_core::download_limits::image_size_ok(width, height))
+}
+
 pub struct Colormap(HashMap<u32, f32>);
 
 /// GIBS's colormap XML, read; NULL if it doesn't look like one (100 entries or fewer).
@@ -236,6 +255,7 @@ mod tests {
         assert_eq!(clouds["file_name"], "clouds.jpg");
         assert_eq!(clouds["fallback_name"], "clouds-fallback.jpg");
         assert_eq!(clouds["refresh_seconds"], 10800);
+        assert_eq!(clouds["max_bytes"], 8 << 20);
         let aurora = read(1);
         assert_eq!(aurora["file_name"], "aurora.png");
         assert_eq!(aurora["refresh_seconds"], 1200);

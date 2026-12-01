@@ -8,6 +8,7 @@ pub mod astronomy;
 pub mod camera;
 pub mod catalog;
 pub mod cloud_history;
+pub mod download_limits;
 pub mod color_presets;
 pub mod config;
 pub mod config_store;

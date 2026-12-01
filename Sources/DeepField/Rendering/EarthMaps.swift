@@ -130,10 +130,19 @@ enum EarthMaps {
     /// A file in the Earth maps folder (bundled fallbacks for Live Earth's live layers).
     static func bundled(_ name: String) -> URL? { directory()?.appendingPathComponent(name) }
 
+    /// Whether the image's header says a size the core lets us decode (read before any pixels
+    /// are, so a forged header can't size an allocation).
+    static func sizeAllowed(_ src: CGImageSource) -> Bool {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
+              w > 0, h > 0, w <= Int(UInt32.max), h <= Int(UInt32.max) else { return false }
+        return df_image_size_ok(UInt32(w), UInt32(h))
+    }
+
     /// An 8-bit image into a texture with a full mip chain: grayscale into r8, or color into
     /// sRGB rgba8 (so sampling returns linear light).
     static func load(_ url: URL, _ device: MTLDevice, _ queue: MTLCommandQueue, color: Bool = false) -> MTLTexture? {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil), sizeAllowed(src),
               let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         let w = image.width, h = image.height, bpp = color ? 4 : 1
         var pixels = [UInt8](repeating: 0, count: w * h * bpp)

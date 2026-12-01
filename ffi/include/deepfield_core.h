@@ -86,7 +86,7 @@ typedef struct {
 void df_buffer_free(DFBuffer b);
 
 /// Live feed 0 (clouds) or 1 (aurora) as JSON {"url", "file_name", "fallback_name",
-/// "refresh_seconds"}; NULL for another index.
+/// "refresh_seconds", "max_bytes"}; NULL for another index.
 char *df_live_earth_feed(int32_t feed);
 
 /// The star catalog (stars.bin) as the RGBA star map, df_star_map_width() wide and half as tall.
@@ -107,6 +107,10 @@ DFBuffer df_clouds_gridsat_map(const uint8_t *data, size_t size, double t);
 /// JSON [[url, subsatellite longitude]] for the GIBS frames at `t`.
 char *df_clouds_gibs_urls(double t);
 const char *df_clouds_colormap_url(void);   // static; don't free
+/// The most bytes a download may send: 0 a GridSat frame, 1 a GIBS frame, 2 the colormap.
+size_t df_clouds_download_limit(int32_t kind);
+/// Whether an image of this size may be decoded.
+bool df_image_size_ok(uint32_t width, uint32_t height);
 
 typedef struct DFColormap DFColormap;
 DFColormap *df_clouds_colormap_new(const char *xml);

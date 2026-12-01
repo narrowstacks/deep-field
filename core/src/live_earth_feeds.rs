@@ -28,6 +28,10 @@ impl Feed {
     pub fn fallback_name(self) -> &'static str {
         if self == Feed::Clouds { "clouds-fallback.jpg" } else { "aurora-fallback.png" }
     }
+    /// The most bytes the feed's answer may have (see `download_limits`).
+    pub fn max_bytes(self) -> usize {
+        if self == Feed::Clouds { crate::download_limits::CLOUDS_MAX_BYTES } else { crate::download_limits::AURORA_MAX_BYTES }
+    }
     /// How often the source changes, so how often it's worth asking, in seconds.
     pub fn refresh_seconds(self) -> u64 {
         if self == Feed::Clouds { 3 * 3600 } else { 20 * 60 }
