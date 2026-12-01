@@ -531,6 +531,36 @@ mod tests {
     }
 
     #[test]
+    fn a_pipeline_that_keeps_failing_ends_on_the_desktop_picture() {
+        let mut now = Instant::now();
+        let mut rc = Recovery::default();
+        rc.presented();
+        // each renderer's scene pipeline fails, so its frames are never presented
+        let mut remakes = 0;
+        let mut restored = 0;
+        rc.gpu_failed();
+        loop {
+            match rc.step(now, false, true, true) {
+                Step::RemakeRenderer => {
+                    remakes += 1;
+                    restored += rc.take_restore() as u32;
+                    rc.remade(true);
+                    assert_eq!(rc.step(now, false, true, false), Step::BuildScreens);
+                    // the screens' first frame finds the pipeline failed again
+                    rc.gpu_failed();
+                }
+                Step::Wait => now += Duration::from_secs(1),
+                Step::GiveUp => break,
+                s => panic!("unexpected {s:?}"),
+            }
+        }
+        assert_eq!(remakes, RENDERER_ATTEMPTS);
+        // the frame shown before the failure is replaced by the desktop picture, once
+        assert_eq!(restored, 1);
+        assert_eq!(rc.step(now + Duration::from_secs(3600), false, true, true), Step::Wait);
+    }
+
+    #[test]
     fn no_screens_are_made_while_a_gpu_failure_is_pending() {
         let t = Instant::now();
         let mut rc = Recovery::default();

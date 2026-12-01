@@ -599,6 +599,14 @@ impl Renderer {
         self.frames.get((Self::fragment_name(scene), format)).map_err(|e| self.health.error(e)).ok()
     }
 
+    /// Makes `c`'s scene pipeline now, if it isn't made yet, and fails if it can't be. The live
+    /// wallpaper asks before each frame, so it keeps the last frame and makes a new renderer
+    /// (with an empty pipeline cache) rather than present a black one; a one-off render draws
+    /// black and fails its `check` instead.
+    pub fn scene_pipeline(&self, c: &WallpaperConfig) -> Result<(), String> {
+        self.frames.get((Self::fragment_name(c.scene), Self::scene_format(c))).map(|_| ())
+    }
+
     /// The format a config's scene pass draws to: linear float light when bloom follows.
     pub fn scene_format(c: &WallpaperConfig) -> wgpu::TextureFormat {
         if c.bloom + c.scene.extra_bloom() > 0.0 { HDR_FORMAT } else { CELL_FORMAT }
@@ -1313,10 +1321,23 @@ impl<K: std::hash::Hash + Eq + Copy + std::fmt::Debug, P> Compiled<K, P> {
         }
         state.insert(key, Compile::Running);
         drop(state);
-        let mut pending = Pending { compiled: self, key, done: None };
-        let p = Arc::new(compile());
-        pending.done = Some(p.clone());
-        Ok(p)
+        let mut pending = Pending { compiled: self, key, outcome: None };
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(compile)) {
+            Ok(p) => {
+                let p = Arc::new(p);
+                pending.outcome = Some(Ok(p.clone()));
+                Ok(p)
+            }
+            Err(payload) => {
+                // the panic's own message, so the log says why
+                let why = payload.downcast_ref::<&str>().copied()
+                    .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("no message");
+                pending.outcome = Some(Err(format!("making the {key:?} pipeline panicked: {why}")));
+                drop(pending);
+                std::panic::resume_unwind(payload)
+            }
+        }
     }
 }
 
@@ -1325,13 +1346,14 @@ impl<K: std::hash::Hash + Eq + Copy + std::fmt::Debug, P> Compiled<K, P> {
 struct Pending<'a, K: std::hash::Hash + Eq + Copy + std::fmt::Debug, P> {
     compiled: &'a Compiled<K, P>,
     key: K,
-    done: Option<Arc<P>>,
+    outcome: Option<Result<Arc<P>, String>>,
 }
 
 impl<K: std::hash::Hash + Eq + Copy + std::fmt::Debug, P> Drop for Pending<'_, K, P> {
     fn drop(&mut self) {
-        let outcome = match self.done.take() {
-            Some(p) => Compile::Done(p),
+        let outcome = match self.outcome.take() {
+            Some(Ok(p)) => Compile::Done(p),
+            Some(Err(e)) => Compile::Failed(e),
             None => Compile::Failed(format!("making the {:?} pipeline failed", self.key)),
         };
         self.compiled.state.lock().unwrap_or_else(|p| p.into_inner()).insert(self.key, outcome);
@@ -1434,7 +1456,7 @@ mod tests {
             // without the guard the waiter never returns
             let got = rx.recv_timeout(Duration::from_secs(10)).expect("the waiter was never woken");
             let e = got.unwrap_err();
-            assert!(e.contains('1'), "{e}");
+            assert!(e.contains('1') && e.contains("bad entry point"), "{e}");
             assert!(compiler.join().is_err(), "the panic reaches the compiling thread");
             waiter.join().unwrap();
         });

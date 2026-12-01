@@ -277,6 +277,14 @@ impl Screen {
             return Err(Rebuild::Renderer);
         }
         let c = &store.config;
+        // A scene pipeline that failed would draw black, and a presented black frame looks
+        // healthy to the recovery. Keep the last frame instead and try a new renderer, whose
+        // empty pipeline cache tries again; after RENDERER_ATTEMPTS the desktop picture shows.
+        let fading = self.fade.as_ref().map(|f| &f.config);
+        if let Err(e) = r.scene_pipeline(c).and_then(|()| fading.map_or(Ok(()), |f| r.scene_pipeline(f))) {
+            eprintln!("deepfield: {e}");
+            return Err(Rebuild::Renderer);
+        }
         let px = c.pixel_size.max(1) as u32;
         let (cw, ch) = (self.size.0.div_ceil(px), self.size.1.div_ceil(px));
         if self.cells.as_ref().map(|t| (t.width(), t.height())) != Some((cw, ch)) {
