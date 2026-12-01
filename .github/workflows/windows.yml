@@ -36,7 +36,10 @@ permissions:
   contents: read
 
 jobs:
-  windows:
+  # The wallpaper and the Customize window are separate workspaces with separate target dirs, so
+  # they build in parallel, each restoring its own cache. Only main saves, so pull requests restore
+  # its caches instead of each filling the 10 GB limit with their own and evicting them.
+  wallpaper:
     runs-on: windows-latest
     defaults:
       run:
@@ -48,27 +51,49 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            .
-            windows/settings
-          # only main saves, so pull requests restore its cache instead of each filling the 10 GB
-          # limit with their own and evicting it
+          shared-key: windows-wallpaper
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build and test the wallpaper and command line
+        # the ci profile (Cargo.toml): our crates at opt-level 1, the cached dependencies at 3. The
+        # tests and the binaries share a profile and the --workspace feature set, so the libraries
+        # the tests link are the ones the binaries link, built once.
         run: |
-          cargo build --release --locked
+          cargo build --profile ci --locked --workspace --bins
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --release --locked --workspace --lib
+          cargo test --profile ci --locked --workspace --lib
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
-      - name: Build the Customize window
-        working-directory: windows/settings
-        run: cargo build --release --locked
 
       - name: Render a frame
         # hosted runners have no GPU; Direct3D 12 falls back to WARP, its software rasterizer
         run: |
-          .\target\release\deepfield.exe --snapshot "$env:RUNNER_TEMP\frame.png" --scene blackHole --size 640x360 --defaults
+          .\target\ci\deepfield.exe --snapshot "$env:RUNNER_TEMP\frame.png" --scene blackHole --size 640x360 --defaults
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ((Get-Item "$env:RUNNER_TEMP\frame.png").Length -eq 0) { throw 'empty frame' }
+
+  customize:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows/settings
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows/settings
+          shared-key: windows-customize
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Pull requests only type-check GPUI's large tree; main also links the release build, so a
+      # link error still shows straight after a merge. Main runs the check too, with the same
+      # profile, so the cache it saves holds what a pull request's check reuses.
+      - name: Check the Customize window
+        run: cargo check --release --locked
+
+      - name: Build the Customize window
+        if: github.event_name != 'pull_request'
+        run: cargo build --release --locked
