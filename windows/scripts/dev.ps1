@@ -5,6 +5,7 @@
 #   pwsh windows\scripts\dev.ps1 -DebugBuild    # debug builds
 #   pwsh windows\scripts\dev.ps1 -Test          # also run the tests of both workspaces
 #   pwsh windows\scripts\dev.ps1 -Run           # then (re)start the wallpaper
+#   pwsh windows\scripts\dev.ps1 -DevShaders    # builds that honor DEEPFIELD_METAL and DEEPFIELD_SHADERS
 #   pwsh windows\scripts\dev.ps1 -DryRun        # print the commands, build nothing
 #
 # The two workspaces build into different target folders and building one never rebuilds the
@@ -16,6 +17,7 @@ param(
     [switch]$DebugBuild,
     [switch]$Test,
     [switch]$Run,
+    [switch]$DevShaders,
     [switch]$DryRun
 )
 
@@ -26,6 +28,9 @@ $settings = Join-Path $windows 'settings'
 $profileName = if ($DebugBuild) { 'debug' } else { 'release' }
 # @(if ...) gives an empty array, not $null, which cargo would receive as an empty argument
 $profileArgs = @(if (-not $DebugBuild) { '--release' })
+
+# Releases carry no shader translator; with this the wallpaper does, so shader edits show up without a rebuild
+$featureArgs = @(if ($DevShaders) { '--features', 'deepfield/dev-shaders' })
 
 function Step($text) { Write-Host "==> $text" -ForegroundColor Cyan }
 
@@ -40,7 +45,7 @@ function Invoke-Checked {
 }
 
 Step "Building deepfield and deepfield-wallpaper ($profileName)"
-Invoke-Checked cargo (@('build') + $profileArgs) $repo
+Invoke-Checked cargo (@('build') + $profileArgs + $featureArgs) $repo
 Step "Building deepfield-settings ($profileName)"
 Invoke-Checked cargo (@('build') + $profileArgs) $settings
 

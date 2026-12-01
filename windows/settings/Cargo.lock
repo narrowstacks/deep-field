@@ -1288,7 +1288,6 @@ dependencies = [
  "gpui-kit",
  "image",
  "serde_json",
- "wgpu",
  "windows 0.58.0",
 ]
 
