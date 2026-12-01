@@ -79,8 +79,13 @@ pub unsafe extern "C" fn df_cli_number(option: *const c_char, text: *const c_cha
     }.to_string()))
 }
 
-fn presets(v: Option<&Value>) -> Vec<UserPreset> {
-    v.and_then(Value::as_array).map(|a| a.iter().filter_map(|p| preset_value(p.clone())).collect()).unwrap_or_default()
+/// The saved presets, or None when any of them doesn't read: a list handed back after `preset
+/// save` replaces the app's, so one skipped here would be deleted there.
+fn presets(v: Option<&Value>) -> Option<Vec<UserPreset>> {
+    match v {
+        None => Some(Vec::new()),
+        Some(v) => v.as_array()?.iter().map(|p| preset_value(p.clone())).collect(),
+    }
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -100,7 +105,7 @@ pub unsafe extern "C" fn df_cli_render_plan(args_json: *const c_char, context_js
     };
     let display = ctx.get("display").and_then(Value::as_array);
     let size = |i: usize| display.and_then(|d| d.get(i)).and_then(Value::as_u64).unwrap_or(0) as u32;
-    let saved = presets(ctx.get("presets"));
+    let Some(saved) = presets(ctx.get("presets")) else { return std::ptr::null_mut() };
     let (cwd, home) = (PathBuf::from(text(&ctx, "cwd")), PathBuf::from(text(&ctx, "home")));
     let host = render::Host { platform: Platform::Mac, cwd: &cwd, home: &home, display: (size(0), size(1)), presets: &saved };
     let base = ctx.get("base").and_then(|b| serde_json::from_value::<WallpaperConfig>(b.clone()).ok());
@@ -134,7 +139,9 @@ pub unsafe extern "C" fn df_cli_service(name: *const c_char, args_json: *const c
     else {
         return std::ptr::null_mut();
     };
-    let Some(config) = ctx.get("config").and_then(|c| serde_json::from_value::<WallpaperConfig>(c.clone()).ok()) else {
+    let (Some(config), Some(saved)) =
+        (ctx.get("config").and_then(|c| serde_json::from_value::<WallpaperConfig>(c.clone()).ok()), presets(ctx.get("presets")))
+    else {
         return std::ptr::null_mut();
     };
     let status = ctx.get("status").filter(|s| s.is_object()).map(|s| service::Status {
@@ -153,7 +160,7 @@ pub unsafe extern "C" fn df_cli_service(name: *const c_char, args_json: *const c
         platform: Platform::Mac,
         running: ctx.get("running").and_then(Value::as_bool).unwrap_or(false),
         config,
-        presets: presets(ctx.get("presets")),
+        presets: saved,
         cwd: &cwd,
         home: &home,
         status,
@@ -243,5 +250,31 @@ mod tests {
         let r = call(|| unsafe { df_cli_service(preset.as_ptr(), save.as_ptr(), ctx.as_ptr()) }).unwrap();
         assert_eq!(r["presets"][0]["name"], "Mine");
         assert!(r.get("commit").is_none());
+
+        // the event to start, with the note for one from another scene, once the app is running
+        let running = text(&json!({ "running": true, "config": config, "presets": [], "cwd": "/tmp", "home": "/tmp" }).to_string());
+        let (event, comet) = (text("event"), text(r#"["cometOutburst"]"#));
+        let r = call(|| unsafe { df_cli_service(event.as_ptr(), comet.as_ptr(), running.as_ptr()) }).unwrap();
+        assert_eq!(r["code"], 0);
+        assert!(r["event"]["id"].as_u64().is_some());
+        assert!(r["event"]["note"].as_str().unwrap().starts_with("note: cometOutburst happens in Comet"));
+        let r = call(|| unsafe { df_cli_service(event.as_ptr(), comet.as_ptr(), ctx.as_ptr()) }).unwrap();
+        assert!(r.get("event").is_none() && r["code"] == 1);
+    }
+
+    #[test]
+    fn an_unreadable_preset_fails_the_call_rather_than_being_dropped() {
+        // a list handed back after `preset save` replaces the app's, so a preset skipped on the way
+        // in would be deleted
+        let text = |a: &str| CString::new(a).unwrap();
+        let config = serde_json::to_value(WallpaperConfig::default()).unwrap();
+        let good = json!({ "id": "A", "name": "Good", "config": config, "includesPlace": false });
+        let bad = json!({ "id": "B", "name": "Bad", "config": { "bloom": "lots" } });
+        let ctx = text(&json!({ "running": false, "config": config, "presets": [good, bad], "cwd": "/tmp", "home": "/tmp" }).to_string());
+        let (preset, save) = (text("preset"), text(r#"["save","New"]"#));
+        assert!(call(|| unsafe { df_cli_service(preset.as_ptr(), save.as_ptr(), ctx.as_ptr()) }).is_none());
+        let plan_ctx = text(&json!({ "cwd": "/tmp", "home": "/tmp", "display": [8, 8], "presets": [bad] }).to_string());
+        let argv = text(r#"["a.png","--defaults"]"#);
+        assert!(call(|| unsafe { df_cli_render_plan(argv.as_ptr(), plan_ctx.as_ptr()) }).is_none());
     }
 }

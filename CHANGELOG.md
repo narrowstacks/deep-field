@@ -5,7 +5,8 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 ## [Unreleased]
 
 - Command line: zsh, bash and fish completion of command names now works (the `deepfield help --commands` it asks failed on the Mac), and bash and fish complete `customize --section`.
-- Command line: `render --config` also takes a file holding the JSON, and `--demo` refuses a start time that isn't a finite number. On Windows, saved preset names match the way they do on the Mac (`STRASSE` finds `Straße`).
+- Command line on the Mac: `render --config` also takes a file holding the JSON. `~name/` in a path no longer means another user's home folder. `preset import` and `preset export` word their errors differently (for example "can't read FILE: No such file or directory").
+- Command line: `--demo` refuses a start time that isn't a finite number, and a preset name typed with spaces around it still finds the preset. On Windows, saved preset names match the way they do on the Mac (`STRASSE` finds `Straße`) in the menus, Customize and the command line.
 - Command line: JSON output (`get` with no key, `--json`, `--raw`) shows numbers short (0.3, not 0.29999999999999999), and `keys` no longer lists the Tidal Disruption cycle, which can't be set.
 - Command line: `--preset` and `preset apply` take a saved preset even when a folder has its name, and read `.DEEPFIELD` and `.JSON` files whatever the case of the extension. `reset` puts a color back exactly, not rounded to the nearest hex value.
 - Comet's Rose colors now stay Rose after Deep Field restarts; its dust tail used to come back in the default color.

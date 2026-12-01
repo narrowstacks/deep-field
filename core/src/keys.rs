@@ -664,7 +664,7 @@ pub fn apply_preset(name: &str, path: &Path, saved: &[UserPreset], c: &mut Wallp
         *c = preset.ok_or(format!("{} isn't a Deep Field preset", path.display()))?.applied(c);
         return Ok(());
     }
-    if let Some(p) = saved.iter().find(|p| same_name(&p.name, name)) {
+    if let Some(p) = crate::presets::named(saved, name) {
         *c = p.applied(c);
         return Ok(());
     }
@@ -845,7 +845,8 @@ mod tests {
         assert_eq!(apply("STRASSE", &[mine.clone()]).unwrap().bloom, 0.42);
         let synth = UserPreset::new("synthwave", mine.config.clone());
         assert_eq!(apply("Synthwave", &[synth]).unwrap().bloom, 0.42);
-        assert!(apply(" Straße", &[mine]).unwrap_err().contains("no preset called"));
+        // the space around a typed name doesn't count, as everywhere presets are named
+        assert_eq!(apply(" Straße ", &[mine]).unwrap().bloom, 0.42);
         std::fs::remove_dir_all(&dir).ok();
     }
 

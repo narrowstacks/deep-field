@@ -91,7 +91,10 @@ struct CLIService {
             }
         }
         if let list = r.presets { PresetStore.shared.replace(list) }
-        if let e = r.event, let kind = EventSchedule.named.first(where: { $0.kind.id == e.id })?.kind {
+        if let e = r.event {
+            guard let kind = EventSchedule.named.first(where: { $0.kind.id == e.id })?.kind else {
+                throw CLIError("no event with id \(e.id) here")
+            }
             if let reason = store.hiddenReason(kind) { throw CLIError(reason) }
             if let note = e.note { o.warn(note) }
             store.demo(kind)

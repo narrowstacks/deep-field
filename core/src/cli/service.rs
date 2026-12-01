@@ -14,7 +14,7 @@ use super::{resolve, Output, ParsedArgs, Platform};
 use crate::config::{SceneKind, WallpaperConfig};
 use crate::events::NAMED;
 use crate::keys;
-use crate::presets::{new_id, read_file, UserPreset, FILE_EXTENSION};
+use crate::presets::{named, new_id, read_file, same_name, UserPreset, FILE_EXTENSION};
 use crate::transition::TransitionStyle;
 
 /// The verbs `run` takes; the rest (on, off, pause, schedule, login, customize, quit) are each
@@ -399,9 +399,8 @@ impl Service<'_> {
         let a = ParsedArgs::new(rest, &["--fade", "--style", "--name"], &["--with-place"])?;
         let p = &a.positional;
         let mut list = self.ctx.presets.clone();
-        // by name, ignoring case, as typed
         let find = |list: &[UserPreset], name: &str| -> Result<UserPreset> {
-            list.iter().find(|q| keys::same_name(&q.name, name)).cloned().ok_or(format!("no saved preset called \u{201C}{name}\u{201D}"))
+            named(list, name).cloned().ok_or(format!("no saved preset called \u{201C}{name}\u{201D}"))
         };
         match sub.as_str() {
             "apply" => {
@@ -527,19 +526,13 @@ impl Service<'_> {
 
 // MARK: the preset list, edited as the Mac's PresetStore does
 
-/// The preset called `name`, ignoring case and the space around `name`.
-fn named<'a>(list: &'a [UserPreset], name: &str) -> Option<&'a UserPreset> {
-    let trimmed = name.trim();
-    list.iter().find(|p| keys::same_name(&p.name, trimmed))
-}
-
 /// Saves `config` under `name`, replacing a preset of the same name (which keeps its place option
 /// unless `include_place` is given).
 fn save_current(list: &mut Vec<UserPreset>, name: &str, config: &WallpaperConfig, include_place: Option<bool>) -> UserPreset {
     let trimmed = name.trim();
     let mut p = UserPreset::new(if trimmed.is_empty() { "Untitled" } else { trimmed }, config.clone());
     p.includes_place = include_place.unwrap_or(false);
-    if let Some(i) = list.iter().position(|q| keys::same_name(&q.name, &p.name)) {
+    if let Some(i) = list.iter().position(|q| same_name(&q.name, &p.name)) {
         p.id = list[i].id.clone();
         p.includes_place = include_place.unwrap_or(list[i].includes_place);
         list[i] = p.clone();
@@ -631,6 +624,102 @@ mod tests {
         assert!(o.code == 1 && e.presets.is_none());
         let (_, e) = run("preset", &args(&["delete", "STRASSE"]), &c);
         assert!(e.presets.unwrap().is_empty());
+    }
+
+    /// A folder of its own under the system's temporary one, removed when dropped.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let d = std::env::temp_dir().join(format!("deepfield-cli-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            Scratch(d)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn import_keeps_the_files_read_before_one_that_fails() {
+        let dir = Scratch::new("import");
+        std::fs::write(dir.0.join("one.deepfield"), UserPreset::new("One", WallpaperConfig::default()).file_data(false)).unwrap();
+        std::fs::write(dir.0.join("bad.deepfield"), "not json").unwrap();
+        let mine = UserPreset::new("One", WallpaperConfig::default());
+        let c = ctx(WallpaperConfig::default(), vec![mine], false, &dir.0);
+        let (o, e) = run("preset", &args(&["import", "one.deepfield", "bad.deepfield", "one.deepfield"]), &c);
+        assert_eq!(o.code, 1);
+        assert_eq!(o.out, "Imported \u{201C}One 2\u{201D}\n");
+        assert!(o.err.contains("bad.deepfield isn't a Deep Field preset"), "{o:?}");
+        let names: Vec<String> = e.presets.unwrap().into_iter().map(|p| p.name).collect();
+        assert_eq!(names, ["One", "One 2"]);
+    }
+
+    #[test]
+    fn export_adds_the_extension_and_writes_the_file() {
+        let dir = Scratch::new("export");
+        let mine = UserPreset::new("Mine", WallpaperConfig::default());
+        let c = ctx(WallpaperConfig::default(), vec![mine], false, &dir.0);
+        for (argv, file) in [(&["export", "Mine", "a"][..], "a.deepfield"), (&["export", "b.json"][..], "b.json"),
+                             (&["export", "c."][..], "c..deepfield")] {
+            let (o, e) = run("preset", &args(argv), &c);
+            let path = dir.0.join(file);
+            assert_eq!(o.out, format!("{}\n", path.display()), "{argv:?}");
+            assert!(e.presets.is_none() && e.commit.is_none());
+            assert!(read_file(&path).is_ok(), "{argv:?}");
+        }
+        let (o, _) = run("preset", &args(&["export", "nodir/x"]), &c);
+        assert!(o.err.starts_with("deepfield: can't write ") && o.code == 1, "{o:?}");
+    }
+
+    #[test]
+    fn status_as_text_and_json() {
+        let dir = Path::new("/nonexistent");
+        let mut c = ctx(WallpaperConfig::default(), vec![UserPreset::new("Mine", WallpaperConfig::default())], true, dir);
+        c.status = Some(Status {
+            version: "1.2".into(), wallpaper: true, paused: Some(true), schedule_enabled: true, schedule_rotating: true,
+            schedule_entries: 3, next_change: Some(("2026-01-01T00:00:00Z".into(), "9:00 AM".into())), focus_filter: Some(true),
+            login: None,
+        });
+        let (o, _) = run("status", &[], &c);
+        assert_eq!(o.out, "Deep Field 1.2, running\nScene:      Black Hole (blackHole)\nPreset:     Mine\nDesktop:    shown, paused\n\
+                           Schedule:   on (rotating, 3 entries), next change 9:00 AM\nFocus:      a Focus filter is choosing the wallpaper\n\
+                           Lock screen still: off\n");
+        let (o, _) = run("status", &args(&["--json"]), &c);
+        let v: Value = serde_json::from_str(&o.out).unwrap();
+        assert_eq!(v, json!({ "running": true, "version": "1.2", "scene": "blackHole", "sceneTitle": "Black Hole", "wallpaper": true,
+                              "schedule": true, "lockScreenStill": false, "focusFilter": true, "preset": "Mine", "paused": true,
+                              "nextScheduledChange": "2026-01-01T00:00:00Z" }));
+        // Windows' line instead of the Focus filter's
+        c.status = Some(Status { login: Some(false), ..Status::default() });
+        c.running = false;
+        let (o, _) = run("status", &[], &c);
+        assert!(o.out.starts_with("Deep Field , not running\n") && o.out.ends_with("Lock screen still: off\nStart at login: off\n"), "{o:?}");
+    }
+
+    #[test]
+    fn reset_keys_scene_and_everything() {
+        let dir = Path::new("/nonexistent");
+        let mut changed = WallpaperConfig::default();
+        changed.bloom = 0.9;
+        changed.fps = 60;
+        changed.home_latitude = 12.0;
+        let c = ctx(changed.clone(), vec![], true, dir);
+        let (_, e) = run("reset", &args(&["bloom"]), &c);
+        assert_eq!(e.commit.unwrap().config.bloom, WallpaperConfig::default().bloom);
+        let (_, e) = run("reset", &args(&["--all", "--fade", "2"]), &c);
+        let all = e.commit.unwrap();
+        // everything but the machine's own settings, Live Earth's place included
+        assert_eq!((all.config.bloom, all.config.fps, all.config.home_latitude, all.fade),
+                   (WallpaperConfig::default().bloom, 60, WallpaperConfig::default().home_latitude, 2.0));
+        let (o, e) = run("reset", &args(&["nosuch"]), &c);
+        assert!(o.code == 1 && e.commit.is_none());
+        let (o, _) = run("reset", &args(&["--scene", "nosuch"]), &c);
+        assert!(o.err.contains("no scene called"));
     }
 
     #[test]
