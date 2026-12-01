@@ -21,6 +21,52 @@ import Foundation
 /// any settings), `--defaults` (start from the default settings instead of the saved ones),
 /// `--demo id:start,...` (forces event kind `id` to start at `start` seconds).
 enum DevCommands {
+    /// Every `--option` the executable reads when it starts the app or runs a dev command. The
+    /// `deepfield` commands' own options (`render --fps` and the like) never get here, since
+    /// `CLI.runIfRequested` has already run them.
+    static let knownFlags: Set<String> = [
+        "--snapshot", "--size", "--time", "--no-events", "--transition-from", "--uniforms",
+        "--benchmark", "--frames", "--list-events", "--live-earth-cache", "--earth-timelapse",
+        "--mobile-export", "--device", "--live", "--smooth", "--phone-pixel", "--zoom", "--shift", "--speed",
+        "--check-live", "--check-core", "--check-customization", "--check-schedule", "--check-picker",
+        "--fetch-live-earth", "--prefetch-history", "--preset-roundtrip", "--preset-check",
+        "--lockscreen-still-test", "--keep", "--capture-ui", "--capture-welcome",
+        "--scene", "--preset", "--config", "--defaults", "--demo", "--customize", "--welcome",
+    ]
+
+    static let usage = """
+    Dev flags (each renders or prints, then exits, except --customize and --welcome, which start the app):
+      --snapshot OUT.png [--size WxH] [--time S] [--no-events] [--transition-from SCENE:PROGRESS[:STYLE]] [--uniforms OUT.json]
+      --benchmark [--size WxH] [--time S] [--frames N] [--no-events]
+      --list-events [MINUTES]
+      --mobile-export DIR [--device NAME|WxH] [--live] [--smooth] [--phone-pixel N] [--zoom Z] [--shift X] [--speed N]
+      --check-live STILL.heic MOVIE.mov
+      --check-core  --check-customization  --check-schedule  --check-picker OUT  --lockscreen-still-test [--keep PATH]
+      --preset-roundtrip PATH  --preset-check PATH
+      --fetch-live-earth  --prefetch-history SECONDS  --earth-timelapse N  --live-earth-cache
+      --capture-ui OUT.png  --capture-welcome OUT.png  --customize  --welcome
+    Shared: --scene KIND  --preset NAME  --config JSON  --defaults  --demo ID:START,...
+
+    """
+
+    /// Handles `--help` and `-h`, and stops on an `--option` nothing reads. Without this a typo
+    /// started the whole menu bar app. Single-dash arguments are left alone: AppKit turns them into
+    /// defaults overrides (`-AppleLanguages`, `-NSDocumentRevisionsDebugMode`, `-captureTab`), and
+    /// Finder may add `-psn_...`.
+    static func rejectUnknownFlags() {
+        let args = Array(CommandLine.arguments.dropFirst())
+        if args.contains("--help") || args.contains("-h") {
+            _ = CLI.run(["--help"])   // the commands' overview, written by run itself
+            FileHandle.standardOutput.write(Data(("\n" + usage).utf8))
+            exit(0)
+        }
+        let unknown = args.filter { $0.hasPrefix("--") && !knownFlags.contains(String($0.split(separator: "=", maxSplits: 1)[0])) }
+        guard !unknown.isEmpty else { return }
+        let list = unknown.map { "\u{201C}\($0)\u{201D}" }.joined(separator: ", ")
+        FileHandle.standardError.write(Data("DeepField: unknown option \(list)\n\n\(usage)".utf8))
+        exit(2)
+    }
+
     static func runIfRequested() {
         let args = Arguments(CommandLine.arguments)
         // --demo also works on a normal launch, so it's applied before looking for a command
