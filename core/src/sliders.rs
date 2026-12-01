@@ -360,6 +360,29 @@ pub static LIMITS: &[(&str, f64, f64, &str)] = &[
     ("bbhMassRatio", 0.05, 1.0, "the lighter hole over the heavier"),
     ("bbhSpin", 0.0, 0.98, "a Kerr hole's spin is below 1"),
     ("gasDistance", 1.2, 4.8, "closer puts the camera inside the planet"),
+    // the ranges the scenes already hold these to
+    ("mergerCycleMinutes", 2.0, 28.0, "the merger clock's shortest cycle"),
+    ("bbhCycleMinutes", 2.0, 28.0, "the merger clock's shortest cycle"),
+    ("bbhSpeed", 0.125, 4.0, "the scene's own speed limit"),
+    ("bbhRingdown", 1.0, 8.0, "the scene's own slow-motion limit"),
+    ("tdeStarDistance", 15.0, 35.0, "where the stream geometry holds"),
+    ("tdeStarSize", 0.3, 2.5, "where the stream geometry holds"),
+    // angles: past 90 degrees these only repeat a smaller angle mirrored, and some divide by the
+    // cosine (the receding quasar jet's beaming has no ceiling past 90)
+    ("quasarView", 20.0, 90.0, "the jets mirror past 90"),
+    ("planetaryView", 0.0, 90.0, "mirrors past edge-on"),
+    ("protoView", 0.0, 90.0, "mirrors past edge-on"),
+    ("mergerView", 0.0, 90.0, "mirrors past edge-on"),
+    ("bbhView", 0.0, 90.0, "mirrors past edge-on"),
+    ("pulsarInclination", 0.0, 90.0, "mirrors past 90"),
+    ("pulsarAxisTilt", -90.0, 90.0, "mirrors past 90"),
+    ("gasTilt", -90.0, 90.0, "mirrors past 90"),
+    ("gasSun", 0.0, 180.0, "wraps round past 180"),
+    ("ringedSun", 0.0, 180.0, "wraps round past 180"),
+    ("ringedSunHeight", -90.0, 90.0, "past the pole"),
+    ("auroraDistance", 11.0, 90.0, "past 90 the pole is below the horizon"),
+    // the camera's own elevation: phone framing divides by its cosine, so it stays well short of 90
+    ("galaxyView", 2.5, 85.0, "phone framing divides by the cosine"),
 ];
 
 /// Every number setting with a slider (or a limit), by saved key.
@@ -550,46 +573,86 @@ mod tests {
         assert_eq!(s.scene_tilt["comet"], 49.0);
     }
 
-    /// Every buffer the GPU reads stays finite with each setting at either end of what it may
-    /// hold, in the scenes that use it, at the start, after five minutes and after four months.
+    /// Every buffer the GPU reads stays finite with each setting across what it may hold (both
+    /// ends, points between and 90 for an angle that reaches it) and each stepper at its ends, in
+    /// the scenes that use it, on a desktop and framed for a phone, at the start, after five
+    /// minutes and after four months. In the first five minutes nothing is huge either, which
+    /// catches a division that only nearly blows up.
     #[test]
-    fn buffers_are_finite_at_every_limit() {
+    fn buffers_are_sane_across_every_range() {
         use crate::events::{DemoMap, EventSchedule};
-        fn finite<T: bytemuck::Pod>(v: &[T]) -> bool {
-            bytemuck::cast_slice::<T, f32>(v).iter().all(|x| x.is_finite())
+        fn floats<T: bytemuck::Pod>(v: &[T]) -> Vec<f32> {
+            bytemuck::cast_slice::<T, f32>(v).to_vec()
         }
         let events = EventSchedule::new(1);
         let demo = DemoMap::new();
-        let mut keys: Vec<&&str> = ranges().keys().collect();
-        keys.sort();
-        let mut failures = Vec::new();
-        for key in keys {
-            let scenes: Vec<SceneKind> = match SceneKind::ALL.iter().copied().filter(|k| crate::customization::owns(*k, key)).collect::<Vec<_>>() {
+        let owners = |key: &str| -> Vec<SceneKind> {
+            match SceneKind::ALL.iter().copied().filter(|k| crate::customization::owns(*k, key)).collect::<Vec<_>>() {
                 v if v.is_empty() => vec![SceneKind::BlackHole, SceneKind::LiveEarth],
                 v => v,
-            };
+            }
+        };
+        // (key, value, scene) for every number and stepper
+        let mut cases: Vec<(String, f64, SceneKind)> = Vec::new();
+        let mut keys: Vec<&&str> = ranges().keys().collect();
+        keys.sort();
+        for key in keys {
             let (lo, hi) = number_limits(key).unwrap();
-            for scene in scenes {
-                for v in [lo, hi] {
-                    let mut c = WallpaperConfig::default();
-                    c.set_scene(scene);
-                    for (name, x) in c.fields_of::<f64>() {
-                        if camel_case(name) == **key {
-                            *x = v;
-                        }
+            let mut values: Vec<f64> = (0..=4).map(|i| lo + (hi - lo) * i as f64 / 4.0).collect();
+            if lo < 90.0 && 90.0 < hi {
+                values.push(90.0);
+            }
+            for scene in owners(key) {
+                cases.extend(values.iter().map(|&v| (key.to_string(), v, scene)));
+            }
+        }
+        for s in STEPPERS {
+            for scene in owners(s.key) {
+                cases.extend([s.lo, s.max].map(|v| (s.key.to_string(), v as f64, scene)));
+            }
+        }
+        let mut failures = Vec::new();
+        for (key, v, scene) in cases {
+            for phone in [false, true] {
+                let mut c = WallpaperConfig::default();
+                c.set_scene(scene);
+                if scene == SceneKind::Galaxy {
+                    c.galaxy_type = GalaxyType::Spiral;
+                }
+                for (name, x) in c.fields_of::<f64>() {
+                    if camel_case(name) == key {
+                        *x = v;
                     }
-                    let c = c.sanitized();
-                    let bake = crate::frame::bake(&c, 640, 360);
-                    let mut ok = finite(&[bake.params]) && finite(&[bake.scene]);
-                    for t in [0.0, 300.0, 1e7] {
-                        let f = crate::frame::frame(&c, t, 640, 360, &bake.camera, bake.shells, &events, &demo, None, true);
-                        ok &= finite(&[f.frame]) && finite(&[f.palette]) && finite(&[f.events]) && finite(&[f.galaxy])
-                            && finite(&[f.scene]) && finite(&f.planets) && finite(&f.stars) && finite(&f.lights)
-                            && finite(&f.sky_planets) && finite(&f.labels);
+                }
+                for (name, x) in c.fields_of::<i64>() {
+                    if camel_case(name) == key {
+                        *x = v as i64;
                     }
-                    if !ok {
-                        failures.push(format!("{key}={v} in {scene:?}"));
+                }
+                let (w, h) = if phone { (390, 844) } else { (640, 360) };
+                if phone {
+                    c.phone_framing = Some(PhoneFraming { zoom: 1.8, shift: 0.25 });
+                }
+                let c = c.sanitized();
+                let bake = crate::frame::bake(&c, w, h);
+                let mut all = [floats(&[bake.params]), floats(&[bake.scene])].concat();
+                let mut early = all.clone();
+                for t in [0.0, 300.0, 1e7] {
+                    let f = crate::frame::frame(&c, t, w, h, &bake.camera, bake.shells, &events, &demo, None, true);
+                    let these = [floats(&[f.frame]), floats(&[f.palette]), floats(&[f.events]), floats(&[f.galaxy]),
+                                 floats(&[f.scene]), floats(&f.planets), floats(&f.stars), floats(&f.lights),
+                                 floats(&f.sky_planets), floats(&f.labels)].concat();
+                    if t < 1e6 {
+                        early.extend(&these);
                     }
+                    all.extend(these);
+                    // the receding jet never outshines the approaching one
+                    if scene == SceneKind::Quasar && f.scene.e[1] > 1.0 {
+                        failures.push(format!("{key}={v} in {scene:?}: receding jet beamed {}", f.scene.e[1]));
+                    }
+                }
+                if !all.iter().all(|x| x.is_finite()) || !early.iter().all(|x| x.abs() < 1e6) {
+                    failures.push(format!("{key}={v} in {scene:?}{}", if phone { " on a phone" } else { "" }));
                 }
             }
         }

@@ -39,8 +39,9 @@ Keys are the saved settings' names; `deepfield keys` lists the current scene's a
   deepfield set bloom=0.6 pixelSize=4 dither=blueNoise
   deepfield set palette.core=#ffd27a diskSpeed=1.5
 tilt is the current scene's own; with scene=NAME in the same command, before or after it, the
-new scene's. A number may go past its slider in the Customize window, with a warning, by up to
-about the slider's length again; beyond that it is clamped.", true),
+new scene's. A number outside its slider's range in the Customize window is kept with a
+warning, up to each setting's own limits; past them it is clamped, and the warning gives the
+range it takes.", true),
         c("keys", "List settings with their values and types", "\
 deepfield keys [--scene NAME] [--all] [--names] [--json]
 
