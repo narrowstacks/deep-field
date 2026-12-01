@@ -1,4 +1,5 @@
 import AppKit
+import DeepFieldKit
 
 /// `--lockscreen-still-test [--keep out.png]`: turns the lock screen still on through the real
 /// code path, checks that every screen shows a fresh still, changes the scene and checks that

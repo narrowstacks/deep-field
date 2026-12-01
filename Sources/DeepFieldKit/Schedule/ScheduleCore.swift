@@ -1,5 +1,4 @@
 import CDeepFieldCore
-import DeepFieldKit
 import Foundation
 
 /// The schedule's logic runs in the Rust core (`core/src/schedule.rs`), which the Windows port

@@ -1,3 +1,4 @@
+import DeepFieldKit
 import SwiftUI
 
 /// The Customize window's Presets menu: apply a saved preset, save the current settings,

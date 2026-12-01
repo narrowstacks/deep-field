@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !Settings.capturingUI {
             CLIServer.start()
             LockScreenStill.shared.start()
+            Scheduler.shared.observeWake()
             Scheduler.shared.start()
             LocationProvider.shared.start()
         } else {

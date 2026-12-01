@@ -1,4 +1,3 @@
-import DeepFieldKit
 import Foundation
 import Metal
 import QuartzCore
@@ -8,8 +7,8 @@ import QuartzCore
 /// on before the next is committed, so GPU times don't overlap. Also reports the CPU time spent
 /// encoding a frame (scene state, events, uniforms), since some scenes do real work there, and
 /// that scene-state work alone in microseconds (repeated per frame to rise above timer noise).
-enum Benchmark {
-    static func run(config base: WallpaperConfig, scenes: [SceneKind], size: (width: Int, height: Int),
+package enum Benchmark {
+    package static func run(config base: WallpaperConfig, scenes: [SceneKind], size: (width: Int, height: Int),
                     startTime: Double, frames: Int, eventsEnabled: Bool) {
         let r = Renderer.shared
         let px = base.pixelSize

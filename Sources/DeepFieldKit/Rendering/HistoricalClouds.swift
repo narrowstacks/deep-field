@@ -1,5 +1,4 @@
 import CDeepFieldCore
-import DeepFieldKit
 import Foundation
 import ImageIO
 import Metal
@@ -23,17 +22,17 @@ import UniformTypeIdentifiers
 /// Between two frames the clouds don't fade from one to the next: the motion between them is
 /// worked out once (block matching) and the shader carries each frame's clouds along it
 /// toward the other, so they drift the way they really moved.
-final class HistoricalClouds {
+package final class HistoricalClouds {
     /// The unit vector at a latitude and longitude, degrees (Earth-fixed: x through 0° E on the
     /// equator, z through the north pole), for comparing places and satellites' views.
-    static func point(latitude: Double, longitude: Double) -> SIMD3<Double> {
+    package static func point(latitude: Double, longitude: Double) -> SIMD3<Double> {
         let la = latitude * .pi / 180, lo = longitude * .pi / 180
         return SIMD3(cos(la) * cos(lo), cos(la) * sin(lo), sin(la))
     }
 
-    static let shared = HistoricalClouds()
+    package static let shared = HistoricalClouds()
 
-    enum Source: String {
+    package enum Source: String {
         case gibs, gridsat
         var step: TimeInterval { self == .gibs ? 600 : 10800 }
     }
@@ -56,7 +55,7 @@ final class HistoricalClouds {
 
     /// Command-line renders wait for downloads; the app asks in the background and shows the
     /// usual clouds until the frames are in.
-    var blocking = false
+    package var blocking = false
 
     private let lock = NSLock()
     private var textures: [String: MTLTexture] = [:]
@@ -84,7 +83,7 @@ final class HistoricalClouds {
     /// The source for a moment seen from above `home` at `distance` Earth radii, or nil when the
     /// moment is too recent for either (then the live map stands in). GIBS covers North America
     /// and the Pacific for the last 2.5 months; GridSat everywhere, up to a month or two ago.
-    static func source(for date: Date, home: SIMD3<Double>, distance: Double, now: Date = Date()) -> Source? {
+    package static func source(for date: Date, home: SIMD3<Double>, distance: Double, now: Date = Date()) -> Source? {
         switch df_clouds_source(date.timeIntervalSince1970, home.x, home.y, home.z, distance, now.timeIntervalSince1970) {
         case 0: .gibs
         case 1: .gridsat
@@ -363,7 +362,7 @@ final class HistoricalClouds {
 
     /// Fetches every frame and flow a span needs, a few at a time, so parallel renders find them
     /// all cached (`--prefetch-history`).
-    func prefetch(from start: Date, seconds: Double, source: Source) {
+    package func prefetch(from start: Date, seconds: Double, source: Source) {
         let first = (start.timeIntervalSince1970 / source.step).rounded(.down) * source.step
         let last = start.timeIntervalSince1970 + seconds
         var times: [Double] = []

@@ -1,3 +1,4 @@
+import DeepFieldKit
 import Foundation
 
 /// Runtime flags from UserDefaults (`defaults write com.narrowstacks.DeepField <key> -bool true`).

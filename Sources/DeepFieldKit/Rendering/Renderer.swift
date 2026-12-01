@@ -1,33 +1,32 @@
-import DeepFieldKit
 import Metal
 import QuartzCore
 
 /// Static per-pixel lookups from a bake (see the texture slot list in ShaderSource.swift).
-struct Baked {
+package struct Baked {
     /// One per `Renderer.Slot`; slots the scene doesn't use hold a shared 1x1 placeholder.
     let textures: [MTLTexture]
-    let key: WallpaperConfig.BakeKey
+    package let key: WallpaperConfig.BakeKey
     /// Whether planet orbit-shell crossings were recorded (lensed scenes with planets).
     let shells: Bool
     /// GPU memory held by this bake's own textures.
-    let bytes: Int
+    package let bytes: Int
     /// The core's side of the bake: its parameters, and the camera the rays were traced from.
     /// Frames drawn from this bake use that camera too, so while a new tilt waits for its bake
     /// the view holds still instead of moving its camera through the old rays.
     let core: CoreBake
 
     /// The shaded size it was traced at (the direction lookup is allocated for every scene).
-    var size: (Int, Int) { (textures[Renderer.Slot.dir.rawValue].width, textures[Renderer.Slot.dir.rawValue].height) }
+    package var size: (Int, Int) { (textures[Renderer.Slot.dir.rawValue].width, textures[Renderer.Slot.dir.rawValue].height) }
 
     /// Whether this bake still serves `c`, or it needs a new one.
-    func matches(_ c: WallpaperConfig) -> Bool { key == c.bakeKey && shells == CoreConfig.for(c).needsShells }
+    package func matches(_ c: WallpaperConfig) -> Bool { key == c.bakeKey && shells == CoreConfig.for(c).needsShells }
 }
 
-final class Renderer {
-    static let shared = Renderer()
+package final class Renderer {
+    package static let shared = Renderer()
 
-    let device: MTLDevice
-    let queue: MTLCommandQueue
+    package let device: MTLDevice
+    package let queue: MTLCommandQueue
     private let bakePipelines: [SceneKind: MTLComputePipelineState]
     private let skyPipeline: MTLComputePipelineState
     private let framePipelines: [SceneKind: MTLRenderPipelineState]
@@ -111,7 +110,7 @@ final class Renderer {
         }
     }
 
-    var elapsed: Double { CACurrentMediaTime() - start }
+    package var elapsed: Double { CACurrentMediaTime() - start }
 
     private static func renderPipeline(_ device: MTLDevice, _ lib: MTLLibrary, _ fragment: String,
                                        format: MTLPixelFormat) throws -> MTLRenderPipelineState {
@@ -122,7 +121,7 @@ final class Renderer {
         return try device.makeRenderPipelineState(descriptor: desc)
     }
 
-    func makeTexture(_ fmt: MTLPixelFormat, _ w: Int, _ h: Int, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]) -> MTLTexture? {
+    package func makeTexture(_ fmt: MTLPixelFormat, _ w: Int, _ h: Int, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]) -> MTLTexture? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: fmt, width: w, height: h, mipmapped: false)
         d.usage = usage
         d.storageMode = .private
@@ -151,7 +150,7 @@ final class Renderer {
 
     /// Trace every pixel's light ray once. Reruns only when the size or a bake-affecting setting
     /// changes. Textures of `old` are reused where size and format match.
-    func bake(width w: Int, height h: Int, config c: WallpaperConfig, wait: Bool, reusing old: Baked? = nil) -> Baked? {
+    package func bake(width w: Int, height h: Int, config c: WallpaperConfig, wait: Bool, reusing old: Baked? = nil) -> Baked? {
         guard let cb = queue.makeCommandBuffer(),
               let baked = encodeBake(cb, width: w, height: h, config: c, reusing: old) else { return nil }
         cb.commit()
@@ -215,7 +214,7 @@ final class Renderer {
     /// False when nothing was drawn to `target`, so the caller mustn't show or sample it.
     @discardableResult
     /// `clockBase` is where the look's shader clock counts from (CoreClock).
-    func encodeFrame(_ cb: MTLCommandBuffer, target: MTLTexture, baked: Baked, elapsed: Double,
+    package func encodeFrame(_ cb: MTLCommandBuffer, target: MTLTexture, baked: Baked, elapsed: Double,
                      clockBase: Double = 0, config c: WallpaperConfig, events: EventSchedule,
                      orbitTime: Double? = nil, demo: [UInt64: Double] = ConfigStore.shared.demoEvents,
                      earthTimeLapse: Double = LiveEarthClock.timeLapse,
@@ -325,7 +324,7 @@ final class Renderer {
     /// Mixes two finished frames into `target` with a transition (`transitionFragment`):
     /// `progress` 0 shows `from`, 1 shows `to`. `seed` varies the pattern or direction, and the
     /// two configs give the levels and dither the mix is dithered back onto.
-    func encodeTransition(_ cb: MTLCommandBuffer, target: MTLTexture, from: MTLTexture, to: MTLTexture,
+    package func encodeTransition(_ cb: MTLCommandBuffer, target: MTLTexture, from: MTLTexture, to: MTLTexture,
                           progress: Double, seed: Float, style: TransitionStyle,
                           fromConfig: WallpaperConfig, toConfig: WallpaperConfig) {
         let rp = MTLRenderPassDescriptor()

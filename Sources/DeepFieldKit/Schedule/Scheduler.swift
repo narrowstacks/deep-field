@@ -1,16 +1,12 @@
-#if os(macOS)
-import AppKit
-#endif
 import Combine
-import DeepFieldKit
 import Foundation
 
 /// Runs the schedule: works out which entry is due, switches to it with a transition, and sets a
 /// timer for the next switch. Each switch happens once, when its slot begins (see
 /// `WallpaperSchedule.Slot.key`), so changes made by hand in between stay until the next one.
 /// A Focus filter takes precedence: nothing switches while one is on.
-final class Scheduler: ObservableObject {
-    static let shared = Scheduler()
+package final class Scheduler: ObservableObject {
+    package static let shared = Scheduler()
 
     private var timer: Timer?
     private var started = false
@@ -20,16 +16,10 @@ final class Scheduler: ObservableObject {
     private var store: ScheduleStore { .shared }
 
     /// Called once at launch. The first switch cuts straight over, since nothing is on screen yet.
-    func start() {
+    package func start() {
         guard !started else { return }
         started = true
-        // iOS and tvOS still get the clock, time zone and day changes below; wake is left to that app
-        #if os(macOS)
-        let ws = NSWorkspace.shared.notificationCenter
-        ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.evaluate()
-        }
-        #endif
+        // the clock, time zone and day changes; waking from sleep is the app's to add (AppKit's NSWorkspace)
         for name in [Notification.Name.NSSystemClockDidChange, .NSSystemTimeZoneDidChange, .NSCalendarDayChanged] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 self?.evaluate()
@@ -47,7 +37,7 @@ final class Scheduler: ObservableObject {
     }
 
     /// Rotation only: moves on to the next entry now, and starts the interval over from here.
-    func skip() {
+    package func skip() {
         var s = store.schedule
         guard s.mode == .rotate, let next = s.slot(at: Date())?.next else { return }
         s.anchor = s.anchor.addingTimeInterval(-next.timeIntervalSinceNow)
@@ -56,7 +46,7 @@ final class Scheduler: ObservableObject {
 
     /// What the Schedule section says now. `objectWillChange` fires when the clock, a switch or a
     /// Focus filter could have changed it.
-    var status: String {
+    package var status: String {
         let d = UserDefaults.standard
         let last = d.string(forKey: lastKey), look = d.dictionary(forKey: lookKey)
         return ScheduleStatus(
@@ -68,7 +58,7 @@ final class Scheduler: ObservableObject {
 
     private var focusActive: Bool { UserDefaults.standard.data(forKey: "focusRestoreConfig") != nil }
 
-    func evaluate(fade: Bool = true) {
+    package func evaluate(fade: Bool = true) {
         objectWillChange.send()
         timer?.invalidate()
         timer = nil

@@ -1,17 +1,16 @@
 import CDeepFieldCore
-import DeepFieldKit
 import Foundation
 
-struct CLIError: Error {
-    let message: String
-    init(_ message: String) { self.message = message }
+package struct CLIError: Error {
+    package let message: String
+    package init(_ message: String) { self.message = message }
 }
 
 /// Settings by key for the command line, worked out by the Rust core (`core/src/keys.rs`), which
 /// the Windows port shares. Keys are the saved format's, and nested values take a dotted path
 /// (`palette.core`). Configs, keys and values cross as JSON; a failed call brings back the message
 /// to print.
-enum ConfigKeys {
+package enum ConfigKeys {
     /// The keys `deepfield keys` lists: every one with `all`, else `c`'s scene's own and the image settings.
     static func names(_ c: WallpaperConfig, all: Bool) -> [String] {
         // the config is Codable with no failing values, so the core always reads it (--check-core)
@@ -27,13 +26,13 @@ enum ConfigKeys {
     }
 
     /// A number for people: whole numbers without a decimal point.
-    static func number(_ x: Double) -> String {
+    package static func number(_ x: Double) -> String {
         CoreCall.text(df_keys_number(x)) ?? "\(x)"
     }
 
     /// `config` with `KEY=VALUE` arguments applied, and notes on values that were clamped. `scene`
     /// goes through the scene switch, so the new scene brings its own tilt and image settings.
-    static func apply(_ args: [String], to c: WallpaperConfig,
+    package static func apply(_ args: [String], to c: WallpaperConfig,
                       listedScenesOnly: Bool = true) throws -> (config: WallpaperConfig, warnings: [String]) {
         try changed(call(c, args) { df_keys_apply($0, $1, listedScenesOnly) })
     }
