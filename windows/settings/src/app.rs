@@ -18,7 +18,7 @@ use gpui_kit::*;
 use crate::controls::readable;
 use crate::render::{self, Frame, Job, Output};
 use crate::supervise;
-use crate::system;
+use crate::platform;
 use crate::theme;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -111,12 +111,11 @@ pub struct Settings {
     /// what the wallpaper last did with the lock screen still
     pub lock_state: deepfield::lock_screen::LockState,
     /// how the wallpaper's last request for this PC's location went
-    pub location_state: deepfield::location::LocationState,
+    pub location_state: platform::LocationState,
     /// the welcome guide, when the window is showing it instead of Customize
     pub guide: Option<crate::welcome::Guide>,
 
     pub screen: (u32, u32),
-    hwnd: Option<isize>,
 
     pub sliders: HashMap<&'static str, Entity<SliderState>>,
     pub colors: HashMap<&'static str, Entity<ColorPickerState>>,
@@ -184,17 +183,16 @@ impl Settings {
             thumbs_due: Some(Instant::now()),
             guide: None,
             lock_state: deepfield::lock_screen::LockState::load(),
-            location_state: deepfield::location::LocationState::load(),
+            location_state: platform::LocationState::load(),
             phone: Default::default(),
-            screen: system::screen_size(),
-            hwnd: None,
+            screen: platform::screen_size(),
             sliders: HashMap::new(),
             colors: HashMap::new(),
             subscriptions: Vec::new(),
             planets_collapsed: false,
             camera_collapsed: false,
-            login_item: system::login_item().is_some(),
-            display_rates: deepfield::wallpaper::display_rates(),
+            login_item: platform::login_item().is_some(),
+            display_rates: platform::display_rates(),
             confirm_reset_until: None,
             status,
         }
@@ -243,8 +241,8 @@ impl Settings {
         let sent = if patch.is_empty() {
             Ok(())
         } else {
-            let req = deepfield::control::Request::Patch { patch: patch.clone(), fade: 0.0, style: String::new() };
-            match deepfield::control::send(&req) {
+            let req = deepfield::control_wire::Request::Patch { patch: patch.clone(), fade: 0.0, style: String::new() };
+            match platform::send_to_wallpaper(&req) {
                 Some(Ok(reply)) => serde_json::from_value::<WallpaperConfig>(reply["config"].clone())
                     .map(|c| self.store.config = c)
                     .map_err(|e| format!("Deep Field gave an answer this window doesn't understand ({e})")),
@@ -282,7 +280,7 @@ impl Settings {
             return true;
         }
         let why = self.save_error.clone().unwrap_or_default();
-        deepfield::error_box(&format!(
+        platform::error_box(&format!(
             "Your latest changes couldn't be saved to {}.\n\n{why}",
             self.store.path().display()
         ));
@@ -431,13 +429,13 @@ impl Settings {
                 changed = true;
             }
             // Live Earth's place following this PC's location, from the wallpaper
-            let location = deepfield::location::LocationState::load();
+            let location = platform::LocationState::load();
             if location != self.location_state {
                 self.location_state = location;
                 changed = true;
             }
             // the tray's Save, Import and Export, which need this window's dialogs
-            let request = deepfield::tray::customize_request_path();
+            let request = platform::customize_request_path();
             if let Ok(r) = std::fs::read_to_string(&request) {
                 let _ = std::fs::remove_file(&request);
                 match r.trim() {
@@ -459,10 +457,7 @@ impl Settings {
         }
 
         // pause the preview while the window is minimized
-        if self.hwnd.is_none() {
-            self.hwnd = system::window().map(|h| h.0 as isize);
-        }
-        let minimized = self.hwnd.is_some_and(|h| system::is_minimized(windows::Win32::Foundation::HWND(h as *mut _)));
+        let minimized = platform::is_minimized();
         // the landscape preview isn't on the stage while the phone's is
         let phone = self.section == Section::Phone && self.guide.is_none();
         let pause = minimized || phone;
@@ -823,7 +818,7 @@ impl Render for Settings {
             .size_full()
             .flex()
             .flex_row()
-            .font_family("Segoe UI")
+            .font_family(platform::fonts::UI)
             .text_size(px(13.0))
             .text_color(theme::text())
             .bg(theme::stage_bg());

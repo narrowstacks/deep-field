@@ -109,7 +109,7 @@ pub fn group_header(title: &str) -> Stateful<Div> {
 /// The group title's look alone, for a header that's a button of its own.
 pub fn caps_header(title: &str) -> Div {
     div()
-        .font_family(theme::MONO)
+        .font_family(crate::platform::fonts::MONO)
         .text_size(px(10.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::secondary())
@@ -575,7 +575,7 @@ impl Settings {
     /// be hidden right now (behind the scene's bodies, or in too bright a sky) instead.
     pub fn show_me(&mut self, kind: deepfield::events::Kind, started: String) {
         let c = self.config().clone();
-        let aspects = deepfield::wallpaper::monitor_aspects();
+        let aspects = crate::platform::monitor_aspects();
         // the moment the wallpaper is showing, or the preview's when it isn't running
         let at = deepfield::demo::wallpaper_elapsed().unwrap_or(300.0);
         match deepfield::sky_cover::hidden_reason(kind, &c, &aspects, at) {

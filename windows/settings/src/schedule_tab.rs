@@ -19,7 +19,7 @@ use crate::app::Settings;
 use crate::controls::{menu_name, readable, row, segmented, Group};
 
 type Rows = Vec<AnyElement>;
-use crate::system;
+use crate::platform;
 use crate::theme;
 
 type Pick = Rc<dyn Fn(&mut WallpaperSchedule, usize)>;
@@ -148,8 +148,8 @@ pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings
         };
         entries.push(div().py(px(8.0)).text_color(theme::secondary()).child(readable(note)).into_any_element());
     }
-    let names = system::weekday_names();
-    let first_day = system::first_weekday();
+    let names = platform::weekday_names();
+    let first_day = platform::first_weekday();
     for (i, e) in sch.entries.iter().enumerate() {
         entries.push(entry_row(s, e, i, mode, &presets, &names, first_day, cx));
     }

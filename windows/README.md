@@ -89,7 +89,9 @@ and two changes made at once both stay; otherwise the window reads the file agai
 changes on top and saves (written whole and renamed into place, so nobody reads half a file).
 The preview renders with the same library as the wallpaper, on a thread of its own. Only one
 copy runs; opening it again brings the window forward. Ctrl+1 to Ctrl+6 pick a section and
-Ctrl+[ and Ctrl+] step through the scenes.
+Ctrl+[ and Ctrl+] step through the scenes. Everything it asks of Windows, and the parts of the
+`deepfield` library only Windows has, go through `settings/src/platform.rs`; off Windows its
+stand-ins keep the window building, which is where a Linux port starts.
 
 The tray menu's Customize item starts `deepfield-settings.exe` from the wallpaper's own folder,
 falling back to `windows\settings\target\<profile>` while developing. The installer puts

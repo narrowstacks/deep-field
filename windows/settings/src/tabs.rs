@@ -15,7 +15,7 @@ use crate::app::Settings;
 use crate::controls::*;
 use crate::model::*;
 use crate::slider;
-use crate::system;
+use crate::platform;
 use crate::theme;
 
 type Rows = Vec<AnyElement>;
@@ -473,7 +473,7 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
             // wallpaper, or a place set by hand
             let mut place = vec![toggle!(s, cx, "Use this PC's location", home_from_device)];
             let location = s.location_state.clone();
-            let running = deepfield::app_state::wallpaper_running();
+            let running = platform::wallpaper_running();
             if c.home_from_device {
                 let updating = location.updating && running;
                 let mut coords = format!("{}, {}", deepfield::sliders::Format::Latitude.text(c.home_latitude),
@@ -488,7 +488,7 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
                     .tooltip("Ask Windows for this PC's location again")
                     .accessibility_label("Update location")
                     .on_click(|_, _, _| {
-                        let _ = std::fs::write(deepfield::location::request_path(), "");
+                        let _ = std::fs::write(platform::location_request_path(), "");
                     });
                 let control = div().flex().items_center().gap(px(12.0))
                     .child(div().text_color(theme::secondary()).child(crate::controls::readable(coords)))
@@ -932,7 +932,7 @@ pub fn image_tab(s: &mut Settings, w: &mut Window, cx: &mut Context<Settings>) -
 
 pub fn system_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings>) -> Rows {
     let c = s.config().clone();
-    let rates = deepfield::wallpaper::frame_rate_choices(&s.display_rates, c.fps);
+    let rates = platform::frame_rate_choices(&s.display_rates, c.fps);
     let items: Vec<(String, bool)> = rates.iter().map(|n| (format!("{n} fps"), *n == c.fps)).collect();
     let picked = rates.clone();
     // the row has room for the usual rates' segments and no more
@@ -954,11 +954,11 @@ pub fn system_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings>)
         .checked(login)
         .color(theme::accent())
         .on_click(cx.listener(|this: &mut Settings, on: &bool, _, cx| {
-            match system::set_login_item(*on) {
+            match platform::set_login_item(*on) {
                 Ok(()) => this.login_item = *on,
                 Err(e) => this.flash(format!("Couldn't change the startup setting: {e}")),
             }
-            this.login_item = system::login_item().is_some();
+            this.login_item = platform::login_item().is_some();
             cx.notify();
         }));
     let startup = Group::titled("Startup")
@@ -967,10 +967,10 @@ pub fn system_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings>)
 
     let path = s.store.path().clone();
     let folder = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    let open_folder = Button::new("open-folder").label("Open Folder").small().on_click(move |_, _, _| system::open(&folder));
+    let open_folder = Button::new("open-folder").label("Open Folder").small().on_click(move |_, _, _| platform::open(&folder));
     let p2 = path.clone();
     let open_file = Button::new("open-file").label("Edit File").small().on_click(move |_, _, _| {
-        let _ = std::process::Command::new("notepad").arg(&p2).spawn();
+        platform::edit_text(&p2);
     });
     let files = Group::titled("Settings file")
         .row(row("config.json", None, div().flex().gap(px(6.0)).child(open_folder).child(open_file)))
@@ -1009,7 +1009,7 @@ fn lock_screen_group(s: &mut Settings, c: &WallpaperConfig, cx: &mut Context<Set
     if c.lock_screen_still {
         let styles = vec![("Dithered".to_string(), !c.lock_screen_smooth), ("Smooth".to_string(), c.lock_screen_smooth)];
         rows.push(s.segmented_row("lock-style", "Style", styles, |c, i| c.lock_screen_smooth = i == 1, cx));
-        let running = deepfield::app_state::wallpaper_running();
+        let running = platform::wallpaper_running();
         let status = if lock.busy {
             "Rendering...".to_string()
         } else if !running {
