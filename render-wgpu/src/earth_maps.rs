@@ -224,7 +224,7 @@ fn linear_to_srgb(c: f32) -> f32 {
 pub fn load(device: &wgpu::Device, queue: &wgpu::Queue, path: &Path, color: bool) -> Option<wgpu::Texture> {
     let img = read(path, color)?;
     if !fits_device(device, &img) {
-        eprintln!("deepfield: {} is {}x{}, more than this GPU's textures hold", path.display(), img.width, img.height);
+        deepfield_core::log_warn!("{} is {}x{}, more than this GPU's textures hold", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(), img.width, img.height);
         return None;
     }
     Some(upload(device, queue, &img, true))
@@ -243,7 +243,7 @@ pub fn night(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<NightTextures
         ground: load(device, queue, &d.join("night-ground.png"), false)?,
     }));
     if maps.is_none() {
-        eprintln!("deepfield: Earth maps not found, the Aurora scene draws a made-up Earth");
+        deepfield_core::log_warn!("Earth maps not found, the Aurora scene draws a made-up Earth");
     }
     maps
 }
@@ -265,7 +265,7 @@ pub fn day(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<DayTextures> {
         moon: load(device, queue, &d.join("moon.png"), false)?,
     }));
     if maps.is_none() {
-        eprintln!("deepfield: daytime Earth maps not found, Live Earth draws a made-up Earth");
+        deepfield_core::log_warn!("daytime Earth maps not found, Live Earth draws a made-up Earth");
     }
     maps
 }
@@ -287,7 +287,7 @@ pub fn sky(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<SkyTextures> {
         milky_way: load(device, queue, &d.join("milkyway.jpg"), true)?,
     }));
     if maps.is_none() {
-        eprintln!("deepfield: star catalog not found, Live Earth shows the usual starfield");
+        deepfield_core::log_warn!("star catalog not found, Live Earth shows the usual starfield");
     }
     maps
 }
