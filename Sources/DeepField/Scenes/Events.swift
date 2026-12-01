@@ -54,9 +54,7 @@ struct EventSchedule {
     /// the command line's `deepfield event`.
     static let named: [(name: String, kind: Kind, scene: SceneKind?)] = {
         struct Entry: Decodable { let name: String; let id: UInt64; let scene: String? }
-        guard let s = df_event_kinds() else { return [] }
-        defer { df_string_free(s) }
-        let entries = (try? JSONDecoder().decode([Entry].self, from: Data(bytes: s, count: strlen(s)))) ?? []
+        let entries = CoreCall.decode([Entry].self, df_event_kinds(), "event kinds") ?? []
         return entries.map { ($0.name, Kind(id: $0.id), $0.scene.flatMap(SceneKind.init(rawValue:))) }
     }()
 
@@ -68,27 +66,24 @@ struct EventSchedule {
     }
 
     /// Why a supernova or comet started at `t` couldn't be seen on a screen of any of `aspects`
-    /// (something covers the open sky, or it's too bright), for Show Me; nil if it could.
+    /// (something covers the open sky, or it's too bright), for Show Me; nil if it could, or
+    /// (logged) if the core couldn't tell.
     static func hiddenReason(_ k: Kind, config c: WallpaperConfig, aspects: [Double], at t: Double) -> String? {
-        guard let json = try? JSONEncoder().encode(c), let text = String(data: json, encoding: .utf8) else { return nil }
-        return text.withCString { cfg in
-            var answered = false
-            guard let s = df_event_hidden_reason(k.id, cfg, aspects, aspects.count, t, &answered), answered else { return nil }
-            defer { df_string_free(s) }
-            return String(cString: s)
-        }
+        var answered = false
+        let s = CoreConfig.with(c) { df_event_hidden_reason(k.id, $0, aspects, aspects.count, t, &answered) }
+        let reason = CoreCall.text(s)
+        if !answered { Log.error("the core couldn't tell whether event \(k.id) would be seen") }
+        return answered ? reason : nil
     }
 
     /// When each event kind (the sky's and each scene's own) starts in the first `minutes`, at the
     /// configured frequencies: (id, name, start seconds). The id is what `--demo` takes.
     func list(minutes: Double, config c: WallpaperConfig) -> [(id: UInt64, name: String, starts: [Int])] {
-        guard let json = try? JSONEncoder().encode(c), let text = String(data: json, encoding: .utf8) else { return [] }
-        let data: Data? = text.withCString { cfg in
-            guard let s = df_events_list(seed, minutes, cfg) else { return nil }
-            defer { df_string_free(s) }
-            return Data(bytes: s, count: strlen(s))
+        let data = CoreCall.take(CoreConfig.with(c) { df_events_list(seed, minutes, $0) })
+        guard let data, let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[Any]] else {
+            Log.error("the core couldn't list the events")
+            return []
         }
-        guard let data, let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[Any]] else { return [] }
         return rows.compactMap { row in
             guard row.count == 3, let id = (row[0] as? NSNumber)?.uint64Value, let name = row[1] as? String,
                   let starts = row[2] as? [NSNumber] else { return nil }

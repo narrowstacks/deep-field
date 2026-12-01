@@ -2,54 +2,42 @@ import CDeepFieldCore
 import Foundation
 
 /// Which saved settings belong to which scene comes from the Rust core
-/// (`core/src/customization.rs`), which the Windows port shares. Configs cross as their JSON.
-/// The config is Codable with no failing values and scene names come from `SceneKind`, so the
-/// core always reads them (--check-core); a refusal is a bug, not something to hide.
+/// (`core/src/customization.rs`), which the Windows port shares. Configs go in as `CoreConfig`
+/// handles and come back as JSON. Scene names come from `SceneKind`, so the core always answers
+/// (--check-core); if it ever doesn't, `CoreCall` logs it and each call falls back to leaving
+/// things as they are.
 enum CustomizationCore {
-    private static func json(_ c: WallpaperConfig) -> String {
-        guard let data = try? JSONEncoder().encode(c), let text = String(data: data, encoding: .utf8) else {
-            fatalError("the config couldn't be encoded for the core")
-        }
-        return text
-    }
-
-    private static func take(_ s: UnsafeMutablePointer<CChar>?, _ what: String) -> Data {
-        guard let s else { fatalError("the core couldn't read the \(what)") }
-        defer { df_string_free(s) }
-        return Data(bytes: s, count: strlen(s))
-    }
-
-    private static func decode<T: Decodable>(_ type: T.Type, _ data: Data, _ what: String) -> T {
-        guard let v = try? JSONDecoder().decode(type, from: data) else { fatalError("the core's \(what) didn't decode") }
-        return v
-    }
-
+    /// `c` unchanged if the core couldn't reset it.
     static func resetting(_ c: WallpaperConfig, _ kind: SceneKind) -> WallpaperConfig {
-        let out = take(json(c).withCString { t in kind.rawValue.withCString { df_scene_reset(t, $0) } }, "config to reset")
-        return decode(WallpaperConfig.self, out, "reset config")
+        let out = CoreConfig.with(c) { h in kind.rawValue.withCString { df_scene_reset(h, $0) } }
+        return CoreCall.decode(WallpaperConfig.self, out, "config with \(kind.rawValue) reset") ?? c
     }
 
+    /// False if the core couldn't tell, which leaves Reset off.
     static func isCustomized(_ c: WallpaperConfig, _ kind: SceneKind) -> Bool {
-        let r = json(c).withCString { t in kind.rawValue.withCString { df_scene_customized(t, $0) } }
-        if r < 0 { fatalError("the core couldn't read the config to check \(kind)") }
+        let r = CoreConfig.with(c) { h in kind.rawValue.withCString { df_scene_customized(h, $0) } }
+        if r < 0 { Log.error("the core couldn't check whether \(kind.rawValue) is customized") }
         return r == 1
     }
 
     static func sceneKeys(_ kind: SceneKind) -> [String] {
-        decode([String].self, take(kind.rawValue.withCString { df_scene_keys($0) }, "scene \(kind)"), "scene keys")
+        CoreCall.decode([String].self, kind.rawValue.withCString { df_scene_keys($0) }, "\(kind.rawValue) keys") ?? []
     }
 
+    /// Empty if the core couldn't answer.
     static func visibleSettings(_ c: WallpaperConfig) -> NSDictionary {
-        let out = take(json(c).withCString { df_visible_settings($0) }, "config for its look")
-        guard let dict = try? JSONSerialization.jsonObject(with: out) as? NSDictionary else {
-            fatalError("the core's visible settings aren't a JSON object")
+        let out = CoreCall.take(CoreConfig.with(c) { df_visible_settings($0) })
+        guard let out, let dict = try? JSONSerialization.jsonObject(with: out) as? NSDictionary else {
+            Log.error("the core couldn't give the visible settings")
+            return [:]
         }
         return dict
     }
 
+    /// Nothing left out if the core couldn't answer, so a still is never skipped for it.
     static func unusedInStills(_ kind: SceneKind) -> (keys: Set<String>, palette: Set<String>) {
         struct Unused: Decodable { let keys: Set<String>; let palette: Set<String> }
-        let u = decode(Unused.self, take(kind.rawValue.withCString { df_unused_in_stills($0) }, "scene \(kind)"), "still lists")
-        return (u.keys, u.palette)
+        let u = CoreCall.decode(Unused.self, kind.rawValue.withCString { df_unused_in_stills($0) }, "\(kind.rawValue) still lists")
+        return (u?.keys ?? [], u?.palette ?? [])
     }
 }

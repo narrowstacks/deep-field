@@ -1,6 +1,7 @@
 //! User presets for the Mac (deepfield_core::presets): applying one over the current settings,
 //! whether the current settings are one, and the `.deepfield` file format both apps read and
-//! write. The Mac keeps its list (UserDefaults, panels) and passes presets and configs as JSON.
+//! write. The Mac keeps its list (UserDefaults, panels) and passes presets as JSON, the current
+//! settings as a `df_config_new` handle.
 
 use std::ffi::c_char;
 
@@ -9,7 +10,7 @@ use deepfield_core::presets::UserPreset;
 use serde_json::{Map, Value};
 
 use crate::guard::guard;
-use crate::{arg, out};
+use crate::{arg, config, out};
 
 /// A preset the app holds in memory, read as is: its config through serde, not the saved-config
 /// loader, whose migrations would rewrite a color that happens to equal an old saved value.
@@ -27,33 +28,30 @@ pub(crate) fn preset_value(v: Value) -> Option<UserPreset> {
     })
 }
 
-pub(crate) fn live_config(json: *const c_char) -> Option<WallpaperConfig> {
-    serde_json::from_str(unsafe { arg(json) }?).ok()
-}
-
 /// The config `preset` makes over `current`: its look, with the machine's own settings (frame
-/// rate, lock screen) and, unless it includes it, Live Earth's place kept. NULL if either doesn't
-/// parse.
+/// rate, lock screen) and, unless it includes it, Live Earth's place kept. NULL if the preset
+/// doesn't parse or `current` is NULL.
 ///
 /// # Safety
-/// Both are NUL-terminated strings.
+/// `preset` is a NUL-terminated string; `current` is NULL or a live `df_config_new` handle.
 #[no_mangle]
-pub unsafe extern "C" fn df_preset_apply(preset: *const c_char, current: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn df_preset_apply(preset: *const c_char, current: *const WallpaperConfig) -> *mut c_char {
     guard("df_preset_apply", || {
-        let (Some(p), Some(c)) = (live_preset(preset), live_config(current)) else { return std::ptr::null_mut() };
-        out(serde_json::to_string(&p.applied(&c)).ok())
+        let (Some(p), Some(c)) = (live_preset(preset), config(current)) else { return std::ptr::null_mut() };
+        out(serde_json::to_string(&p.applied(c)).ok())
     })
 }
 
-/// Whether `current` is `preset`'s look: 1 yes, 0 no, -1 if either doesn't parse.
+/// Whether `current` is `preset`'s look: 1 yes, 0 no, -1 if the preset doesn't parse or `current`
+/// is NULL.
 ///
 /// # Safety
-/// Both are NUL-terminated strings.
+/// `preset` is a NUL-terminated string; `current` is NULL or a live `df_config_new` handle.
 #[no_mangle]
-pub unsafe extern "C" fn df_preset_matches(preset: *const c_char, current: *const c_char) -> i32 {
+pub unsafe extern "C" fn df_preset_matches(preset: *const c_char, current: *const WallpaperConfig) -> i32 {
     guard("df_preset_matches", || {
-        match (live_preset(preset), live_config(current)) {
-            (Some(p), Some(c)) => p.matches(&c) as i32,
+        match (live_preset(preset), config(current)) {
+            (Some(p), Some(c)) => p.matches(c) as i32,
             _ => -1,
         }
     })

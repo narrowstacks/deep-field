@@ -216,28 +216,30 @@ struct Tweak: Identifiable {
         let canUndo: Bool
     }
 
+    /// No tweaks and nothing to undo if the core couldn't answer.
     static func state(_ c: WallpaperConfig, base: WallpaperConfig) -> State {
-        CoreText.decode(State.self, CoreText.json(c).withCString { t in CoreText.json(base).withCString { df_tweaks(t, $0) } }, "tweaks")
+        let out = CoreConfig.with(c) { h in CoreConfig.with(base) { df_tweaks(h, $0) } }
+        return CoreCall.decode(State.self, out, "tweaks") ?? State(tweaks: [], canUndo: false)
     }
+
+    // The changes below leave `c` as it is if the core couldn't make them.
 
     /// `c` with the tweak turned on, or off back to `base`'s settings (or the defaults, when
     /// `base` had it on already).
     static func toggling(_ id: String, _ c: WallpaperConfig, base: WallpaperConfig) -> WallpaperConfig {
-        CoreText.decode(WallpaperConfig.self, id.withCString { i in
-            CoreText.json(c).withCString { t in CoreText.json(base).withCString { df_tweak_toggle(i, t, $0) } }
-        }, "config with tweak \(id)")
+        let out = CoreConfig.with(c) { h in CoreConfig.with(base) { b in id.withCString { df_tweak_toggle($0, h, b) } } }
+        return CoreCall.decode(WallpaperConfig.self, out, "config with tweak \(id)") ?? c
     }
 
     /// `c` with the tweak on, whether or not it was.
     static func applying(_ id: String, _ c: WallpaperConfig) -> WallpaperConfig {
-        CoreText.decode(WallpaperConfig.self, id.withCString { i in CoreText.json(c).withCString { df_tweak_apply(i, $0) } },
-                        "config with tweak \(id) on")
+        let out = CoreConfig.with(c) { h in id.withCString { df_tweak_apply($0, h) } }
+        return CoreCall.decode(WallpaperConfig.self, out, "config with tweak \(id) on") ?? c
     }
 
     static func undoingAll(_ c: WallpaperConfig, to base: WallpaperConfig) -> WallpaperConfig {
-        CoreText.decode(WallpaperConfig.self, CoreText.json(c).withCString { t in
-            CoreText.json(base).withCString { df_tweaks_undo_all(t, $0) }
-        }, "config with the tweaks undone")
+        let out = CoreConfig.with(c) { h in CoreConfig.with(base) { df_tweaks_undo_all(h, $0) } }
+        return CoreCall.decode(WallpaperConfig.self, out, "config with the tweaks undone") ?? c
     }
 }
 

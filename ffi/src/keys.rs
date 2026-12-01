@@ -11,7 +11,7 @@ use deepfield_core::keys;
 use serde_json::{json, Value};
 
 use crate::guard::guard;
-use crate::presets::live_config;
+use crate::live_config;
 use crate::{arg, out};
 
 fn value(json: *const c_char) -> Option<Value> {

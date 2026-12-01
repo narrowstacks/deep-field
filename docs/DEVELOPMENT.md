@@ -21,7 +21,11 @@ The app links the Rust core (`core/`, shared with the Windows port) through a sm
 `ffi/` (declared in `ffi/include/deepfield_core.h`, wrapped by `Core/Core.swift`).
 `scripts/build-core.sh` builds it as a static library in `target/apple`, which `build.sh` runs
 first; run it yourself before a bare `swift build`. Configs cross as JSON in the saved config's
-format; bakes and frames come back as the GPU buffers themselves (`core/src/frame.rs`), in the
+format, once per change: the core keeps each as a `DFConfig` handle (`CoreConfig`, which caches the
+last few), and bakes, frames and the settings' questions about a config take the handle. Every
+call goes through `Core/CoreCall.swift`, which frees and decodes what the core returns and logs a
+call it couldn't answer, the caller falling back to a safe answer. Bakes and frames come back as
+the GPU buffers themselves (`core/src/frame.rs`), in the
 layouts both sides generate from `shaders/gpu_layouts.def`, so the Mac and Windows renderers
 bind the same bytes and add only what depends on their own GPU resources. `--check-core` hands
 the config to the core and back, names any key the two models disagree on, and checks the

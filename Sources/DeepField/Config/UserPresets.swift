@@ -33,7 +33,10 @@ final class PresetStore: ObservableObject {
 
     private let key = "userPresets"
     @Published private(set) var presets: [UserPreset] = [] {
-        didSet { save() }
+        didSet {
+            save()
+            currentAnswer = nil
+        }
     }
 
     private init() {
@@ -109,11 +112,17 @@ final class PresetStore: ObservableObject {
         return name
     }
 
-    /// The preset the current settings match, if any.
+    /// The preset the current settings match, if any. The menus ask on every redraw, so the answer
+    /// is kept until the settings or the list change.
     var current: UserPreset? {
         let c = ConfigStore.shared.config
-        return presets.first { $0.matches(c) }
+        if let a = currentAnswer, a.config == c { return a.preset }
+        let found = presets.first { $0.matches(c) }
+        currentAnswer = (c, found)
+        return found
     }
+
+    private var currentAnswer: (config: WallpaperConfig, preset: UserPreset?)?
 
     // MARK: files
 

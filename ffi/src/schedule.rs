@@ -11,7 +11,8 @@ use deepfield_core::schedule::{status, LastLook, LocalCalendar, ScheduleState, W
 use serde_json::{json, Value};
 
 use crate::guard::{guard, guard_or};
-use crate::presets::{live_config, preset_value};
+use crate::live_config;
+use crate::presets::preset_value;
 use crate::{arg, out};
 
 /// The caller's local calendar. Times are Swift reference seconds (from 2001); days count from

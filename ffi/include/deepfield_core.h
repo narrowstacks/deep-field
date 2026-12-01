@@ -59,6 +59,14 @@ char *df_config_normalize_live(const char *config_json);
 /// The default config, as saved JSON.
 char *df_config_default(void);
 
+/// A config held in memory, as saved-format JSON read as is (no migrations); NULL if it doesn't
+/// parse. Bakes, frames and the questions below about a config take this handle, so the app
+/// encodes a config, and the core parses it, once per change rather than once per question. A
+/// NULL handle gets the call's failure value.
+typedef struct DFConfig DFConfig;
+DFConfig *df_config_new(const char *json);
+void df_config_free(DFConfig *c);
+
 /// The shared palette presets, as picks: a JSON array of {"name", "palette"}, the default first.
 char *df_palette_presets(void);
 /// Each star type's swatch color (its blackbody color), as a JSON object by StarType raw value.
@@ -67,10 +75,10 @@ char *df_star_colors(void);
 /// The scene's color presets (`scene` is a SceneKind raw value), its default look first, as a
 /// JSON array of {"name", "swatches": [RGB], "matches": whether the config wears it}. Empty for a
 /// scene that uses the shared palette presets.
-char *df_color_presets(const char *scene, const char *config_json);
+char *df_color_presets(const char *scene, const DFConfig *config);
 
 /// The config with the scene's preset called `name` applied; NULL when there's no such preset.
-char *df_color_preset_apply(const char *scene, const char *name, const char *config_json);
+char *df_color_preset_apply(const char *scene, const char *name, const DFConfig *config);
 
 void df_string_free(char *s);
 
@@ -88,13 +96,13 @@ char *df_event_kinds(void);
 
 /// Why event kind `id` started at `t` couldn't be seen on a screen of any of `aspects` (the
 /// config's sky is covered or too bright), or NULL if it could. NULL is also the failure value
-/// (unknown `id`, a config that doesn't parse, `aspects` NULL with a nonzero count); `*ok` (may be
-/// NULL) is true only when the question was answered.
-char *df_event_hidden_reason(uint64_t id, const char *config_json, const double *aspects,
+/// (unknown `id`, a NULL config, `aspects` NULL with a nonzero count); `*ok` (may be NULL) is true
+/// only when the question was answered.
+char *df_event_hidden_reason(uint64_t id, const DFConfig *config, const double *aspects,
                              size_t aspect_count, double t, bool *ok);
 
 /// When each event kind starts in the first `minutes`, as JSON [[id, name, [seconds]]] (`--list-events`).
-char *df_events_list(uint64_t seed, double minutes, const char *config_json);
+char *df_events_list(uint64_t seed, double minutes, const DFConfig *config);
 
 // Live Earth's cloud history (ffi/src/clouds.rs): the Mac downloads and caches; the core decides
 // where from and turns the bytes into the stored maps (gray, 2048x1024) and flows (float32
@@ -176,12 +184,13 @@ DFBuffer df_clouds_gibs_map(const DFColormap *cmap, double t, size_t count, cons
 /// pointer or a length that isn't the map's pixel count.
 DFBuffer df_clouds_flow(const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len);
 
-// User presets (ffi/src/presets.rs), as JSON {"id", "name", "config", "includesPlace"}.
+// User presets (ffi/src/presets.rs), as JSON {"id", "name", "config", "includesPlace"}; the
+// current settings as a handle.
 
 /// The config `preset` makes over `current` (which keeps its frame rate, lock screen and place).
-char *df_preset_apply(const char *preset_json, const char *current_json);
-/// 1 if `current` is the preset's look, 0 if not, -1 if either doesn't parse.
-int32_t df_preset_matches(const char *preset_json, const char *current_json);
+char *df_preset_apply(const char *preset_json, const DFConfig *current);
+/// 1 if `current` is the preset's look, 0 if not, -1 if the preset doesn't parse or `current` is NULL.
+int32_t df_preset_matches(const char *preset_json, const DFConfig *current);
 /// A `.deepfield` file for the preset; without `include_place` it holds the default place.
 char *df_preset_file(const char *preset_json, bool include_place);
 /// A preset from a saved list entry or a `.deepfield` file's JSON, read leniently; NULL if it isn't one.
@@ -251,46 +260,49 @@ int64_t df_days_from_civil(int64_t year, int64_t month, int64_t day);
 /// outputs are left as they were.
 void df_civil_from_days(int64_t days, int64_t *year, int64_t *month, int64_t *day);
 
-// Per-scene settings (ffi/src/customization.rs). Configs are JSON, read as is; scenes are raw
-// names ("blackHole").
+// Per-scene settings (ffi/src/customization.rs). Configs come in as handles and go out as JSON;
+// scenes are raw names ("blackHole").
 
 /// The config with the scene's own settings back at their defaults.
-char *df_scene_reset(const char *config_json, const char *scene);
-/// 1 if any of the scene's own settings differ from their defaults, 0 if not, -1 if either doesn't parse.
-int32_t df_scene_customized(const char *config_json, const char *scene);
+char *df_scene_reset(const DFConfig *config, const char *scene);
+/// 1 if any of the scene's own settings differ from their defaults, 0 if not, -1 for a NULL
+/// config or no such scene.
+int32_t df_scene_customized(const DFConfig *config, const char *scene);
 /// The scene's own saved keys as a JSON array, its colors as "palette.<color>".
 char *df_scene_keys(const char *scene);
 /// The saved settings the active scene's look depends on, as a JSON object.
-char *df_visible_settings(const char *config_json);
+char *df_visible_settings(const DFConfig *config);
 /// What a still of the scene can't show, as JSON {"keys", "palette"}.
 char *df_unused_in_stills(const char *scene);
 
-// The settings windows' words and named choices (ffi/src/catalog.rs). Configs are JSON, read as is.
+// The settings windows' words and named choices (ffi/src/catalog.rs). Configs come in as handles
+// and go out as JSON.
 
 /// Option titles, scene blurbs and notes, detections, air presets, tweaks, transitions and sliders, as JSON.
 char *df_ui_catalog(void);
 /// The note under the scene's own controls, as JSON {"note": text or null}.
-char *df_scene_note(const char *config_json);
+char *df_scene_note(const DFConfig *config);
 /// The choice the config shows in `list` ("detection" or "air"), as JSON {"name": name or null}.
-char *df_named_choice(const char *list, const char *config_json);
+char *df_named_choice(const char *list, const DFConfig *config);
 /// The config with `list`'s choice `name` applied; NULL for no such choice.
-char *df_named_choice_apply(const char *list, const char *name, const char *config_json);
+char *df_named_choice_apply(const char *list, const char *name, const DFConfig *config);
 /// The welcome guide's tweaks for the config's scene, as JSON {"tweaks": [{"id", "on"}], "canUndo"}.
-char *df_tweaks(const char *config_json, const char *base_json);
+char *df_tweaks(const DFConfig *config, const DFConfig *base);
 /// The config with tweak `id` turned on, or off back to `base`'s settings.
-char *df_tweak_toggle(const char *id, const char *config_json, const char *base_json);
+char *df_tweak_toggle(const char *id, const DFConfig *config, const DFConfig *base);
 /// The config with tweak `id` on, whether or not it was.
-char *df_tweak_apply(const char *id, const char *config_json);
+char *df_tweak_apply(const char *id, const DFConfig *config);
 /// The config with every tweak's settings back at `base`'s.
-char *df_tweaks_undo_all(const char *config_json, const char *base_json);
+char *df_tweaks_undo_all(const DFConfig *config, const DFConfig *base);
 /// How slider `id`'s value reads beside it ("4.0 min").
 char *df_slider_text(const char *id, double value);
 /// The ids of the sliders the config hides, as a JSON array.
-char *df_sliders_hidden(const char *config_json);
+char *df_sliders_hidden(const DFConfig *config);
 /// The style a switch draws for `style` (Random picks one of the others), as a raw name.
 char *df_transition_resolved(const char *style);
 
-// Still plans (ffi/src/still.rs): the phone export's and the lock screen still's, as JSON.
+// Still plans (ffi/src/still.rs): the phone export's and the lock screen still's, as JSON, for a
+// config handle.
 
 /// The phone models, as JSON [{"key", "name", "width", "height"}].
 char *df_phone_models(void);
@@ -301,24 +313,23 @@ int64_t df_phone_auto_pixel_size(int64_t desktop);
 /// The phone export's plan for a config and MobileOptions JSON {"width", "height", "smooth",
 /// "pixelSize", "framing", "motionSpeed"}, as JSON {"config", "width", "height", "factor",
 /// "nearest", "stillTime", "loop": {"duration", "fps", "fade", "speed"}, "baseName"}.
-char *df_phone_plan(const char *config_json, const char *options_json);
+char *df_phone_plan(const DFConfig *config, const char *options_json);
 /// Moves 4-byte pixels `a` (rows `width` wide, color first) towards `b` by `weight`, in place:
 /// cell by cell along a Bayer threshold when `cells`, else a cross-fade. `a` and `b` each hold
 /// `len` bytes; nothing changes for a NULL pointer or a zero `width`. After a panic `a` may be
 /// partly moved.
 void df_phone_dissolve(uint8_t *a, const uint8_t *b, size_t len, uint32_t width, double weight, bool cells);
 /// What the lock screen still depends on, as a config's JSON: equal looks need no new still.
-char *df_lock_still_look(const char *config_json);
-/// The moment the lock screen still shows; NaN if the config doesn't parse.
-double df_lock_still_time(const char *config_json);
+char *df_lock_still_look(const DFConfig *config);
+/// The moment the lock screen still shows; NaN for a NULL config.
+double df_lock_still_time(const DFConfig *config);
 /// The lock screen still for a `width` x `height` screen, as JSON {"config", "time", "factor", "nearest"}.
-char *df_lock_still_plan(const char *config_json, uint32_t width, uint32_t height);
+char *df_lock_still_plan(const DFConfig *config, uint32_t width, uint32_t height);
 
 // Bakes and frames (ffi/src/frame.rs): every buffer the CPU hands the GPU, as bytes in the
 // layouts shaders/gpu_layouts.def generates for both languages. Handles are freed by their
 // df_*_free; bytes stay valid until their handle is freed.
 
-typedef struct DFConfig DFConfig;
 typedef struct DFEvents DFEvents;
 typedef struct DFBake DFBake;
 typedef struct DFFrame DFFrame;
@@ -328,9 +339,6 @@ typedef struct {
     size_t size;
 } DFBytes;
 
-/// A config held in memory, as saved-format JSON read as is (no migrations); NULL if it doesn't parse.
-DFConfig *df_config_new(const char *json);
-void df_config_free(DFConfig *c);
 /// Whether a bake for this config traces the orbit shells (lensed scenes with planets); false for NULL.
 bool df_config_needs_shells(const DFConfig *c);
 
