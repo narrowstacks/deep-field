@@ -170,8 +170,8 @@ fn report(name: &str, at: &str, payload: &(dyn Any + Send)) {
     if n > 1 {
         line.push_str(&format!(" ({n} times)"));
     }
-    // in the log file for bug reports too, once the app has started it
-    deepfield_core::log::write_str(deepfield_core::log::Level::Error, &site, &line);
+    // in the log file for bug reports too, once the app has started it; printed once, below
+    deepfield_core::log::write_file_only(deepfield_core::log::Level::Error, &site, &line);
     let log = *LOG.lock().unwrap_or_else(|e| e.into_inner());
     match (log, CString::new(line.replace('\0', " "))) {
         (Some(f), Ok(c)) => f(c.as_ptr()),

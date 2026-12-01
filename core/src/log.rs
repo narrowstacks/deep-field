@@ -125,11 +125,27 @@ pub struct Log {
     pub home: Option<String>,
     /// None writes every line (tests)
     pub limiter: Option<Limiter>,
+    rotation: Rotation,
 }
+
+/// How rotating has gone: a rename that fails (the old file held open by another program on
+/// Windows) is retried only after `ROTATE_RETRY`, and meanwhile the file stops at twice the cap.
+#[derive(Default)]
+struct Rotation {
+    failed_at: Option<f64>,
+    /// the one line saying lines are being dropped was written
+    warned: bool,
+}
+
+const ROTATE_RETRY: f64 = 60.0;
+/// A rotation lock older than this was left by a process that died partway through.
+const STALE_LOCK: std::time::Duration = std::time::Duration::from_secs(10);
+const LOCK_FILE: &str = "deepfield.log.lock";
 
 impl Log {
     pub fn new(dir: Option<PathBuf>, process: &str, echo: bool, home: Option<String>) -> Log {
-        Log { dir, process: process.to_string(), echo, cap: CAP, home, limiter: Some(Limiter::default()) }
+        Log { dir, process: process.to_string(), echo, cap: CAP, home, limiter: Some(Limiter::default()),
+              rotation: Rotation::default() }
     }
 
     /// Writes one message from call site `key`, at `wall` time, `now` seconds on a monotonic clock.
@@ -156,24 +172,64 @@ impl Log {
         if self.echo {
             eprintln!("deepfield: {text}");
         }
-        let Some(dir) = &self.dir else { return Ok(()) };
-        let line = format!("{} {:<5} [{}] {text}\n", timestamp(wall), level.tag(), self.process);
-        append(dir, &line, self.cap)
+        let Some(dir) = self.dir.clone() else { return Ok(()) };
+        let stamp = timestamp(wall);
+        let line = format!("{stamp} {:<5} [{}] {text}\n", level.tag(), self.process);
+        self.append(&dir, &line, &stamp, now)
+    }
+
+    /// Appends `line` to `FILE` in `dir`, first moving a file that would pass the cap to
+    /// `OLD_FILE` (replacing the one there).
+    fn append(&mut self, dir: &Path, line: &str, stamp: &str, now: f64) -> io::Result<()> {
+        fs::create_dir_all(dir)?;
+        let path = dir.join(FILE);
+        let size = |p: &Path| fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+        let mut len = size(&path);
+        let waiting = self.rotation.failed_at.is_some_and(|t| now - t < ROTATE_RETRY);
+        if len > 0 && len + line.len() as u64 > self.cap && !waiting {
+            match rotate(dir, len) {
+                Ok(()) => self.rotation = Rotation::default(),
+                Err(e) => {
+                    self.rotation.failed_at = Some(now);
+                    if !self.rotation.warned {
+                        self.rotation.warned = true;
+                        let warning = format!("{stamp} WARN  [{}] the log can't be rotated ({e}); past {} KB new lines are \
+                                               dropped until it can\n", self.process, 2 * self.cap / 1024);
+                        OpenOptions::new().create(true).append(true).open(&path)?.write_all(warning.as_bytes())?;
+                    }
+                }
+            }
+            len = size(&path);
+        }
+        // a file that can't be rotated still stops growing
+        if len + line.len() as u64 > 2 * self.cap {
+            return Ok(());
+        }
+        OpenOptions::new().create(true).append(true).open(&path)?.write_all(line.as_bytes())
     }
 }
 
-/// Appends `line` to `FILE` in `dir`, first moving a file that would pass `cap` to `OLD_FILE`
-/// (replacing the one there).
-fn append(dir: &Path, line: &str, cap: u64) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    let path = dir.join(FILE);
-    let len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-    if len > 0 && len + line.len() as u64 > cap {
-        // another process may have rotated it a moment ago; then this one's file is new and small
-        let _ = fs::rename(&path, dir.join(OLD_FILE));
+/// Moves `FILE` to `OLD_FILE` while holding a lock file, so two processes that both found it
+/// full don't both rotate (the second would move the first's fresh file over the full one). The
+/// size is measured again under the lock: if it's smaller than the `measured` size that made
+/// this one rotate, another process rotated it meanwhile, and nothing is moved. A lock held by
+/// another process skips the rotation; the line is written anyway and the next one tries again.
+fn rotate(dir: &Path, measured: u64) -> io::Result<()> {
+    let lock = dir.join(LOCK_FILE);
+    let stale = fs::metadata(&lock).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > STALE_LOCK));
+    if stale {
+        let _ = fs::remove_file(&lock);
     }
-    let mut f = OpenOptions::new().create(true).append(true).open(&path)?;
-    f.write_all(line.as_bytes())
+    match OpenOptions::new().write(true).create_new(true).open(&lock) {
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(e) => return Err(e),
+    }
+    let path = dir.join(FILE);
+    let still_full = fs::metadata(&path).map(|m| m.len()).unwrap_or(0) >= measured;
+    let result = if still_full { fs::rename(&path, dir.join(OLD_FILE)) } else { Ok(()) };
+    let _ = fs::remove_file(&lock);
+    result
 }
 
 /// UTC, to the millisecond: `2026-11-30T14:03:22.123Z`.
@@ -189,65 +245,106 @@ pub fn timestamp(t: SystemTime) -> String {
 pub fn scrub(text: &str, home: Option<&str>) -> String {
     let mut s = text.to_string();
     if let Some(home) = home.map(|h| h.trim_end_matches(['/', '\\'])).filter(|h| h.len() > 1) {
-        // Windows paths turn up with either slash
-        for h in [home.to_string(), home.replace('\\', "/"), home.replace('/', "\\")] {
+        // Windows paths turn up with either slash, and in its 8.3 short form (C:\Users\ALEXAN~1)
+        let mut forms = vec![home.to_string(), home.replace('\\', "/"), home.replace('/', "\\")];
+        if let Some(short) = short_name(home) {
+            forms.extend([short.clone(), short.replace('\\', "/")]);
+        }
+        for h in forms {
             s = replace_path(&s, &h);
         }
     }
     hide_place(&s)
 }
 
-/// Each `prefix` that's a whole path component (not `/Users/al` in `/Users/alex`) as `~`.
-fn replace_path(text: &str, prefix: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(i) = rest.find(prefix) {
-        let after = &rest[i + prefix.len()..];
-        let whole = after.chars().next().is_none_or(|c| !(c.is_alphanumeric() || "_-.".contains(c)));
-        out.push_str(&rest[..i]);
-        out.push_str(if whole { "~" } else { prefix });
-        rest = after;
+/// The 8.3 short form's start for a Windows home folder whose last part is longer than 8
+/// characters or has a space: `C:\Users\Alexandra Smith` as `C:\Users\ALEXAN~`, which
+/// `replace_path` matches with the digits after it.
+fn short_name(home: &str) -> Option<String> {
+    let (parent, name) = home.rsplit_once('\\')?;
+    if name.len() <= 8 && !name.contains(' ') {
+        return None;
     }
-    out.push_str(rest);
+    let stem: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).take(6).collect();
+    (!stem.is_empty()).then(|| format!("{parent}\\{}~", stem.to_ascii_uppercase()))
+}
+
+/// Each `prefix` that's a whole path component (not `/Users/al` in `/Users/alex`) as `~`,
+/// matched without regard to ASCII case (Windows' and the Mac's file systems ignore it). A
+/// prefix ending in `~` is a short form and takes the digits after it.
+fn replace_path(text: &str, prefix: &str) -> String {
+    // ASCII lowercasing keeps every byte where it was, so positions carry over
+    let (lower, pre) = (text.to_ascii_lowercase(), prefix.to_ascii_lowercase());
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(i) = lower[at..].find(&pre).map(|i| i + at) {
+        let mut end = i + pre.len();
+        if pre.ends_with('~') {
+            let digits = lower[end..].bytes().take_while(u8::is_ascii_digit).count();
+            if digits == 0 {
+                out.push_str(&text[at..end]);
+                at = end;
+                continue;
+            }
+            end += digits;
+        }
+        let whole = text[end..].chars().next().is_none_or(|c| !(c.is_alphanumeric() || "_-.".contains(c)));
+        out.push_str(&text[at..i]);
+        out.push_str(if whole { "~" } else { &text[i..end] });
+        at = end;
+    }
+    out.push_str(&text[at..]);
     out
 }
 
-/// The names a place is written under: the config's JSON keys and Rust fields, and plain words.
-const PLACE_KEYS: [&str; 6] = ["homeLatitude", "homeLongitude", "home_latitude", "home_longitude", "latitude", "longitude"];
+/// The names a place is written under, lowercase: the config's JSON keys and Rust fields, and
+/// plain words and their short forms. Longer names come first so they win.
+const PLACE_KEYS: [&str; 9] = ["homelatitude", "homelongitude", "home_latitude", "home_longitude", "latitude", "longitude", "lat",
+                               "lon", "lng"];
 
-/// A number after one of `PLACE_KEYS` (`"homeLatitude": 51.5`, `latitude=51.5`) as `hidden`.
+/// A number after one of `PLACE_KEYS` as `hidden`, the key matched as a whole word in any case,
+/// then an optional quote, `:`, `=` or spaces, and an optional quote: `"homeLatitude": 51.5`,
+/// `latitude 51.5`, `"lat":"51.5"`, `?lat=51.5&lon=-0.1`.
 fn hide_place(text: &str) -> String {
-    let mut s = text.to_string();
-    for key in PLACE_KEYS {
-        let mut from = 0;
-        while let Some(i) = s[from..].find(key).map(|i| i + from) {
-            let mut j = i + key.len();
-            let b = s.as_bytes();
-            // a closing quote, then `:` or `=`, with spaces around
-            if b.get(j) == Some(&b'"') {
-                j += 1;
-            }
-            while b.get(j) == Some(&b' ') {
-                j += 1;
-            }
-            if matches!(b.get(j), Some(b':') | Some(b'=')) {
-                j += 1;
-                while b.get(j) == Some(&b' ') {
-                    j += 1;
-                }
-                let start = j;
-                while b.get(j).is_some_and(|c| c.is_ascii_digit() || b"+-.eE".contains(c)) {
-                    j += 1;
-                }
-                if s[start..j].bytes().any(|c| c.is_ascii_digit()) {
-                    s.replace_range(start..j, "hidden");
-                    j = start + "hidden".len();
-                }
-            }
-            from = j.max(i + 1);
+    let lower = text.to_ascii_lowercase();
+    let b = lower.as_bytes();
+    let word = |c: Option<&u8>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+    let mut out = String::with_capacity(text.len());
+    let (mut copied, mut i) = (0, 0);
+    while i < b.len() {
+        let key = (i == 0 || !word(b.get(i - 1)))
+            .then(|| PLACE_KEYS.iter().find(|k| b[i..].starts_with(k.as_bytes()) && !word(b.get(i + k.len()))))
+            .flatten();
+        let Some(key) = key else {
+            i += 1;
+            continue;
+        };
+        let mut j = i + key.len();
+        if matches!(b.get(j), Some(b'"' | b'\'')) {
+            j += 1;
+        }
+        let sep_start = j;
+        while matches!(b.get(j), Some(b' ' | b':' | b'=')) {
+            j += 1;
+        }
+        if j > sep_start && matches!(b.get(j), Some(b'"' | b'\'')) {
+            j += 1;
+        }
+        let start = j;
+        while b.get(j).is_some_and(|c| c.is_ascii_digit() || b"+-.e".contains(c)) {
+            j += 1;
+        }
+        if j > sep_start && b[start..j].iter().any(u8::is_ascii_digit) {
+            out.push_str(&text[copied..start]);
+            out.push_str("hidden");
+            copied = j;
+            i = j;
+        } else {
+            i += key.len();
         }
     }
-    s
+    out.push_str(&text[copied..]);
+    out
 }
 
 fn home_from_env() -> Option<String> {
@@ -314,15 +411,33 @@ pub fn write(level: Level, key: &str, args: fmt::Arguments) {
 
 /// `write` for text already made.
 pub fn write_str(level: Level, key: &str, message: &str) {
+    write_with(level, key, message, true);
+}
+
+/// `write_str` that never prints to stderr, for a caller that prints the message itself (the C
+/// interface's panic report).
+pub fn write_file_only(level: Level, key: &str, message: &str) {
+    write_with(level, key, message, false);
+}
+
+fn write_with(level: Level, key: &str, message: &str, echo: bool) {
     if !enabled(level) || WRITING.with(|w| w.replace(true)) {
         return;
     }
-    {
-        let mut log = global().lock().unwrap_or_else(|e| e.into_inner());
-        // a failed write (a full disk, a folder taken away) has nowhere better to be reported
-        let _ = log.write(level, key, message, SystemTime::now(), clock());
+    /// Clears the flag however the write ends, a panic included.
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            WRITING.with(|w| w.set(false));
+        }
     }
-    WRITING.with(|w| w.set(false));
+    let _done = Done;
+    let mut log = global().lock().unwrap_or_else(|e| e.into_inner());
+    let was = log.echo;
+    log.echo &= echo;
+    // a failed write (a full disk, a folder taken away) has nowhere better to be reported
+    let _ = log.write(level, key, message, SystemTime::now(), clock());
+    log.echo = was;
 }
 
 #[macro_export]
@@ -485,6 +600,52 @@ mod tests {
     }
 
     #[test]
+    fn a_rotation_locked_by_another_process_waits_and_a_stale_lock_is_cleared() {
+        let dir = temp("lock");
+        let mut log = Log::new(Some(dir.clone()), "t", false, None);
+        log.cap = 500;
+        log.limiter = None;
+        fs::create_dir_all(&dir).unwrap();
+        let lock = fs::File::create(dir.join(LOCK_FILE)).unwrap();
+        for i in 0..15 {
+            log.write(Level::Info, "a", &format!("line {i}"), at(0), 0.0).unwrap();
+        }
+        assert!(!dir.join(OLD_FILE).exists(), "another process is rotating");
+        assert!(fs::metadata(dir.join(FILE)).unwrap().len() > 500);
+        lock.set_modified(SystemTime::now() - Duration::from_secs(60)).unwrap();
+        drop(lock);
+        log.write(Level::Info, "a", "after", at(0), 0.0).unwrap();
+        assert!(dir.join(OLD_FILE).exists() && !dir.join(LOCK_FILE).exists(), "a stale lock is cleared and the file rotated");
+        // a second process that measured the full file before the rotation doesn't rotate again
+        let old = fs::read_to_string(dir.join(OLD_FILE)).unwrap();
+        rotate(&dir, fs::metadata(dir.join(OLD_FILE)).unwrap().len()).unwrap();
+        assert_eq!(fs::read_to_string(dir.join(OLD_FILE)).unwrap(), old, "the small new file isn't moved over the full one");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_that_cannot_rotate_stops_at_twice_the_cap() {
+        let dir = temp("stuck");
+        // a folder where the old file goes makes the rename fail on every system
+        fs::create_dir_all(dir.join(OLD_FILE).join("x")).unwrap();
+        let mut log = Log::new(Some(dir.clone()), "t", false, None);
+        log.cap = 500;
+        log.limiter = None;
+        for i in 0..100 {
+            log.write(Level::Info, "a", &format!("line {i}"), at(0), i as f64).unwrap();
+        }
+        let text = fs::read_to_string(dir.join(FILE)).unwrap();
+        assert!(text.len() <= 1000 + 200, "{}", text.len());
+        assert_eq!(text.matches("can't be rotated").count(), 1, "one warning");
+        // once the rename works again (retried a minute after it failed), rotation goes on
+        fs::remove_dir_all(dir.join(OLD_FILE)).unwrap();
+        log.write(Level::Info, "a", "later", at(0), 1000.0).unwrap();
+        assert!(dir.join(OLD_FILE).is_file());
+        assert!(fs::read_to_string(dir.join(FILE)).unwrap().ends_with("later\n"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn levels_filter_what_is_kept_and_shown() {
         // the global level, set and put back here only
         set_verbose(false);
@@ -525,11 +686,24 @@ mod tests {
         assert_eq!(scrub("home_latitude: -33.9, home_longitude: 151.2", None), "home_latitude: hidden, home_longitude: hidden");
         assert_eq!(scrub("latitude=1e1 longitude", None), "latitude=hidden longitude");
         assert_eq!(scrub("homeFromDevice: true", None), "homeFromDevice: true");
+        // any case, a space or a quoted value, short names, URL queries
+        assert_eq!(scrub("Latitude 51.5, LONGITUDE -0.1", None), "Latitude hidden, LONGITUDE hidden");
+        assert_eq!(scrub(r#"{"lat":"51.5","lng":'-0.12'}"#, None), r#"{"lat":"hidden","lng":'hidden'}"#);
+        assert_eq!(scrub("https://x.org/q?lat=51.5&lon=-0.1&zoom=3", None), "https://x.org/q?lat=hidden&lon=hidden&zoom=3");
+        assert_eq!(scrub("HOMELATITUDE=1", None), "HOMELATITUDE=hidden");
+        // whole words only, and a key needs a value right after it
+        assert_eq!(scrub("lateral 5, latency=12 ms, long 3, lat", None), "lateral 5, latency=12 ms, long 3, lat");
+        assert_eq!(scrub("latitude unknown", None), "latitude unknown");
+        // Windows homes in any case, and their 8.3 short form
+        let win = Some("C:\\Users\\Alexandra Smith");
+        assert_eq!(scrub("c:\\users\\alexandra smith\\x and C:\\Users\\ALEXAN~1\\AppData", win), "~\\x and ~\\AppData");
+        assert_eq!(scrub("C:\\Users\\ALEXAN~ and C:\\Users\\ALEXAN~12x", win), "C:\\Users\\ALEXAN~ and C:\\Users\\ALEXAN~12x");
+        assert_eq!(scrub("/USERS/ALEX/a", home), "~/a");
 
         let dir = temp("scrub");
         let mut log = Log::new(Some(dir.clone()), "t", false, home.map(String::from));
         log.write(Level::Warn, "a", "can't read /Users/alex/x.json (latitude 5)", at(0), 0.0).unwrap();
-        assert!(fs::read_to_string(dir.join(FILE)).unwrap().ends_with("can't read ~/x.json (latitude 5)\n"));
+        assert!(fs::read_to_string(dir.join(FILE)).unwrap().ends_with("can't read ~/x.json (latitude hidden)\n"));
         let _ = fs::remove_dir_all(&dir);
     }
 

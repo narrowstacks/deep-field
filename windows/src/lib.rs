@@ -105,11 +105,22 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
 
 /// Logs each panic with the file and line it happened at, the rate limit keyed by that place, so
 /// one repeating every frame can't fill the log. In the windowed processes there's no stderr for
-/// Rust's own hook to print to.
+/// Rust's own hook to print to. With RUST_BACKTRACE set, the log line carries the backtrace and
+/// Rust's hook prints it as usual.
 fn install_panic_hook() {
-    std::panic::set_hook(Box::new(|info| {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
         let at = info.location().map_or_else(|| "?".to_string(), |l| format!("{}:{}", l.file(), l.line()));
-        log::write_str(log::Level::Error, &at, &format!("panic at {at}: {}", panic_text(info.payload())));
+        let mut line = format!("panic at {at}: {}", panic_text(info.payload()));
+        let backtrace = std::env::var_os("RUST_BACKTRACE").is_some_and(|v| v != "0");
+        if backtrace {
+            line += &format!("
+{}", std::backtrace::Backtrace::force_capture());
+            previous(info);
+            log::write_file_only(log::Level::Error, &at, &line);
+        } else {
+            log::write_str(log::Level::Error, &at, &line);
+        }
     }));
 }
 

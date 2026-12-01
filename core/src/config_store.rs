@@ -235,12 +235,12 @@ impl ConfigStore {
         let path = match try_dir() {
             Ok(d) => d.join("config.json"),
             Err(why) => {
-                eprintln!("deepfield: {why}; using the defaults");
+                crate::log_warn!("{why}; using the defaults");
                 return WallpaperConfig::default();
             }
         };
         let read = parse(std::fs::read_to_string(&path)).unwrap_or_else(|e| {
-            eprintln!("deepfield: {} doesn't read ({e}); using the defaults", path.display());
+            crate::log_warn!("{} doesn't read ({e}); using the defaults", path.display());
             None
         });
         read.unwrap_or_default()
