@@ -1,11 +1,12 @@
 name: CI
 
-# Builds on every push to main and every pull request, on GitHub-hosted macOS (free for
+# Builds on every push to main, every pull request and on demand, on GitHub-hosted macOS (free for
 # public repos). Release signing lives in release.yml, which never runs pull request code.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -50,29 +51,38 @@ jobs:
             echo "rust=$(any '^(core|render-wgpu|windows|ffi|shaders)/|^(Cargo\.(toml|lock)|VERSION|rust-toolchain\.toml|clippy\.toml|rustfmt\.toml)$|^\.cargo/|^\.github/workflows/ci\.yml$')"
             # the translator and the generated layouts (generate_layouts.py writes into the Swift and the core)
             echo "shaders=$(any '^(shaders|render-wgpu)/|^Sources/DeepField/Rendering/GPULayouts\.swift$|^core/src/gpu_types\.rs$|^\.github/workflows/ci\.yml$')"
-            # the parity job needs both apps: anything but docs and the website
+            # the mac job's parity checks need both apps: anything but docs and the website
             echo "parity=$(grep -Evq '^(docs/|README\.md$|CHANGELOG\.md$|Design/|\.github/(ISSUE_TEMPLATE|workflows/(cla|release|windows)\.yml))' <<<"$files" && echo true || echo false)"
           } >> "$GITHUB_OUTPUT"
 
-  build:
+  mac:
+    needs: changes
+    # One macOS job per run, since hosted macOS runners are few and pull requests queue for them:
+    # it builds the app once and runs both the bundle checks and the parity checks on that build.
+    # Pull requests build arm64 only; main and manual runs build the universal release binary.
     runs-on: macos-26
+    env:
+      UNIVERSAL: ${{ github.event_name == 'pull_request' && '0' || '1' }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # build.sh numbers builds by commit count
 
       - name: Select the newest Xcode
+        id: xcode
         run: |
-          XC=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1 || true)
+          XC=$(find /Applications -maxdepth 1 -name 'Xcode_*.app' | sort -V | tail -1)
           if [[ -n "$XC" ]]; then sudo xcode-select -s "$XC"; fi
           xcodebuild -version
           swift --version
+          # names the compiler for the SDK module cache below
+          echo "id=$(xcodebuild -version | awk '/Build version/ {print $3}')-$(swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
 
-      # the Rust core the app links (scripts/build-core.sh), for both architectures
+      # the Rust core the app links (scripts/build-core.sh), for the app's architectures
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-          targets: aarch64-apple-darwin, x86_64-apple-darwin
+          targets: ${{ env.UNIVERSAL == '1' && 'aarch64-apple-darwin, x86_64-apple-darwin' || 'aarch64-apple-darwin' }}
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -89,13 +99,36 @@ jobs:
           key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
           restore-keys: spm-${{ runner.os }}-
 
-      - name: Build (universal, ad-hoc signed)
-        run: UNIVERSAL=1 ./build.sh
+      # Only the SDK's precompiled modules (Foundation, AppKit, Metal and the rest), about a fifth
+      # of a cold Swift build. They depend on the Xcode alone, so they can't go stale against the
+      # app; the app's own objects and modules are left out and always build from this checkout.
+      - name: Restore the SDK module cache
+        id: sdk-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            .build/out/SDKExplicitPrecompiledModules
+            .build/out/SDKStatCaches.noindex
+          key: swift-sdk-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.id }}-${{ hashFiles('Package.resolved') }}
+
+      - name: Build (ad-hoc signed)
+        run: ./build.sh
+
+      - name: Save the SDK module cache
+        # main only, like the Rust cache; a universal build holds both architectures' modules
+        if: github.ref == 'refs/heads/main' && steps.sdk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            .build/out/SDKExplicitPrecompiledModules
+            .build/out/SDKStatCaches.noindex
+          key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
 
       - name: Check the bundle
         run: |
           plutil -lint build/DeepField.app/Contents/Info.plist
-          test "$(lipo -archs build/DeepField.app/Contents/MacOS/DeepField)" = "x86_64 arm64"
+          if [[ "$UNIVERSAL" == 1 ]]; then ARCHS="x86_64 arm64"; else ARCHS=arm64; fi
+          test "$(lipo -archs build/DeepField.app/Contents/MacOS/DeepField)" = "$ARCHS"
           test -d build/DeepField.app/Contents/Frameworks/Sparkle.framework
           codesign --verify --deep --strict build/DeepField.app
 
@@ -111,59 +144,30 @@ jobs:
           V=$(tr -d '[:space:]' < VERSION)
           test -n "$(scripts/release/notes.sh "$V")" || { echo "CHANGELOG.md has no section for $V" >&2; exit 1; }
 
-  parity:
-    needs: changes
-    if: needs.changes.outputs.parity == 'true'
-    # The Mac app and the Windows port each keep their own copy of the scene physics, events and
-    # config; render every scene with both and compare what they hand the GPU, so a change made on
-    # one side only fails here (scripts/parity/compare.py).
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Select the newest Xcode
-        run: |
-          XC=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1 || true)
-          if [[ -n "$XC" ]]; then sudo xcode-select -s "$XC"; fi
-
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          # only main saves, so PR caches don't evict main's (the repo cache sits at its limit)
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Cache SwiftPM
-        uses: actions/cache@v6
-        with:
-          path: |
-            .build/artifacts
-            .build/checkouts
-            ~/Library/Caches/org.swift.swiftpm
-          key: spm-parity-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
-          restore-keys: spm-parity-${{ runner.os }}-
-
-      - name: Build both
-        run: |
-          scripts/build-core.sh
-          swift build -c release
-          cargo build --release --locked
+      # Parity: the Mac app and the Windows port share the Rust core but each keep their own
+      # renderer and config model; render every scene with both and compare what they hand the
+      # GPU, so a change made on one side only fails here (scripts/parity/compare.py). Skipped
+      # when a pull request touches only docs or the website.
+      - name: Build the port
+        if: needs.changes.outputs.parity == 'true'
+        run: cargo build --release --locked
 
       - name: The config survives the core
         # the Mac's config, read and written back by the Rust core it links (Dev/CoreCheck.swift)
-        run: DYLD_FRAMEWORK_PATH=$PWD/.build/out/Products/Release .build/release/DeepField --check-core
+        if: needs.changes.outputs.parity == 'true'
+        run: build/DeepField.app/Contents/MacOS/DeepField --check-core
 
       - name: Core and ffi tests on macOS
         # the platform that links the core; --release reuses the core built above
+        if: needs.changes.outputs.parity == 'true'
         run: cargo test --release --locked -p deepfield-core -p deepfield-ffi --lib
 
       - name: Compare every scene
-        run: scripts/parity/compare.py --out "$RUNNER_TEMP/parity"
+        if: needs.changes.outputs.parity == 'true'
+        run: scripts/parity/compare.py --swift build/DeepField.app/Contents/MacOS/DeepField --out "$RUNNER_TEMP/parity"
 
       - name: Keep the renders and dumps
-        if: failure()
+        if: failure() && needs.changes.outputs.parity == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: parity

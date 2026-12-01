@@ -3,7 +3,7 @@ name: Windows
 # Builds and tests the Windows port on a hosted Windows runner. It has its own workflow so it runs
 # only when a pull request can break it: the Rust crates, the Metal shaders render-wgpu's build.rs
 # translates, and VERSION, which windows/build.rs reads. Swift-side changes that the port should mirror are caught by
-# CI's parity job on macOS instead.
+# the parity checks in CI's mac job instead.
 on:
   push:
     branches: [main]
