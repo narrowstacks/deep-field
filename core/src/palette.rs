@@ -1,5 +1,5 @@
 //! Colors: picks, shader light, the shared disk palette and the per-scene tuned colors
-//! (Config/Palette.swift, Config/PickedColor.swift and GPUTypes' PaletteGPU in the macOS app).
+//! (Config/Palette.swift models the saved colors in the macOS app; it reads the rest from here).
 #![allow(dead_code)]
 
 use serde::{Deserialize, Serialize};
@@ -52,10 +52,10 @@ impl Rgb {
     }
 }
 
-// PickedColor: a pick is the sRGB color the element should show where it's typically lit. The
+// Picked colors: a pick is the sRGB color the element should show where it's typically lit. The
 // shaders work in linear light that is exposed, tone mapped (1 - e^-x), saturated and gamma
 // encoded, so `light` runs that chain backwards at the default exposure and saturation. All of it
-// is Float math, as in Swift.
+// is Float math.
 
 /// The default look the compensation aims at (WallpaperConfig's brightness and saturation).
 pub const PICK_EXPOSURE: f32 = 1.15;
@@ -92,7 +92,7 @@ pub fn pick_for_light(v: Rgb, level: f32) -> Rgb {
     rgb(enc(s[0]), enc(s[1]), enc(s[2]))
 }
 
-/// Typical brightness of each element in its shader, per unit of color (PickedColor.Level).
+/// Typical brightness of each element in its shader, per unit of color.
 pub mod level {
     pub const DISK_RECEDING: f32 = 0.52;
     pub const DISK_APPROACHING: f32 = 0.8;

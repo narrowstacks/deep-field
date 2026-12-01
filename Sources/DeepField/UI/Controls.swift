@@ -110,6 +110,14 @@ struct StarPicker: View {
     }
 }
 
+extension RGB {
+    var nsColor: NSColor { NSColor(srgbRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: 1) }
+    init(_ color: NSColor) {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        self.init(Float(c.redComponent), Float(c.greenComponent), Float(c.blueComponent))
+    }
+}
+
 extension ConfigStore {
     /// A color picker binding for an RGB setting.
     func color(_ kp: WritableKeyPath<WallpaperConfig, RGB>) -> Binding<Color> {

@@ -376,28 +376,33 @@ impl StarType {
         }
     }
 
-    /// Approximate blackbody color (Tanner Helland's fit), pushed toward saturation for the art
-    /// style. Double math, rounded to Float at the end, as in Swift.
+    /// The star type menu's swatch: the blackbody color of the type's temperature.
     pub fn color(self) -> Rgb {
-        let t = self.temperature() / 100.0;
-        let (r, g, b);
-        if t <= 66.0 {
-            r = 255.0;
-            g = 99.4708025861 * t.ln() - 161.1195681661;
-            b = if t <= 19.0 { 0.0 } else { 138.5177312231 * (t - 10.0).ln() - 305.0447927307 };
-        } else {
-            r = 329.698727446 * (t - 60.0).powf(-0.1332047592);
-            g = 288.1221695283 * (t - 60.0).powf(-0.0755148492);
-            b = 255.0;
-        }
-        fn c(v: f64) -> f64 {
-            v.max(0.0).min(255.0) / 255.0
-        }
-        let mut v = [c(r), c(g), c(b)];
-        let luma = v[0] * 0.2126 + v[1] * 0.7152 + v[2] * 0.0722;
-        v = v.map(|x| (luma + (x - luma) * 2.2).max(0.0).min(1.0));
-        rgb(v[0] as f32, v[1] as f32, v[2] as f32)
+        blackbody(self.temperature())
     }
+}
+
+/// Approximate blackbody color at `temperature` kelvin (Tanner Helland's fit), pushed toward
+/// saturation for the art style. Double math, rounded to Float at the end.
+pub fn blackbody(temperature: f64) -> Rgb {
+    let t = temperature / 100.0;
+    let (r, g, b);
+    if t <= 66.0 {
+        r = 255.0;
+        g = 99.4708025861 * t.ln() - 161.1195681661;
+        b = if t <= 19.0 { 0.0 } else { 138.5177312231 * (t - 10.0).ln() - 305.0447927307 };
+    } else {
+        r = 329.698727446 * (t - 60.0).powf(-0.1332047592);
+        g = 288.1221695283 * (t - 60.0).powf(-0.0755148492);
+        b = 255.0;
+    }
+    fn c(v: f64) -> f64 {
+        v.max(0.0).min(255.0) / 255.0
+    }
+    let mut v = [c(r), c(g), c(b)];
+    let luma = v[0] * 0.2126 + v[1] * 0.7152 + v[2] * 0.0722;
+    v = v.map(|x| (luma + (x - luma) * 2.2).max(0.0).min(1.0));
+    rgb(v[0] as f32, v[1] as f32, v[2] as f32)
 }
 
 /// Portrait framing for phone wallpapers (mobile export only; never set on the saved config).

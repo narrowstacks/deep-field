@@ -25,6 +25,13 @@ char *df_config_normalize(const char *config_json);
 /// The same for a config held in memory with some values changed: lenient and clamped, but old
 /// saved colors aren't migrated, so a current color equal to one stays as it is.
 char *df_config_normalize_live(const char *config_json);
+/// The default config, as saved JSON.
+char *df_config_default(void);
+
+/// The shared palette presets, as picks: a JSON array of {"name", "palette"}, the default first.
+char *df_palette_presets(void);
+/// Each star type's swatch color (its blackbody color), as a JSON object by StarType raw value.
+char *df_star_colors(void);
 
 /// The scene's color presets (`scene` is a SceneKind raw value), its default look first, as a
 /// JSON array of {"name", "swatches": [RGB], "matches": whether the config wears it}. Empty for a

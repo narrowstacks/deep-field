@@ -1,0 +1,73 @@
+//! The defaults and fixed colors the Mac reads from the core rather than keeping its own copies:
+//! the default config, the shared palette presets and the star type swatches. The tuned colors
+//! behind them are worked out from shader light in `palette.rs`.
+
+use std::ffi::c_char;
+
+use deepfield_core::config::{StarType, WallpaperConfig};
+use deepfield_core::palette::PaletteConfig;
+use serde_json::{json, Map, Value};
+
+use crate::out;
+
+/// The default config as saved JSON.
+#[no_mangle]
+pub extern "C" fn df_config_default() -> *mut c_char {
+    out(serde_json::to_string(&WallpaperConfig::default()).ok())
+}
+
+/// The shared palette presets, as picks: a JSON array of {"name", "palette"}.
+#[no_mangle]
+pub extern "C" fn df_palette_presets() -> *mut c_char {
+    let list: Vec<Value> = PaletteConfig::presets()
+        .into_iter()
+        .map(|(name, palette)| json!({ "name": name, "palette": palette }))
+        .collect();
+    out(serde_json::to_string(&list).ok())
+}
+
+/// Each star type's swatch color, as a JSON object by StarType raw value.
+#[no_mangle]
+pub extern "C" fn df_star_colors() -> *mut c_char {
+    let map: Map<String, Value> =
+        StarType::ALL.iter().map(|t| (t.raw().to_owned(), json!(t.color()))).collect();
+    out(serde_json::to_string(&map).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::df_string_free;
+    use std::ffi::CStr;
+
+    fn take(s: *mut c_char) -> Value {
+        assert!(!s.is_null());
+        let v = serde_json::from_str(unsafe { CStr::from_ptr(s) }.to_str().unwrap()).unwrap();
+        unsafe { df_string_free(s) };
+        v
+    }
+
+    #[test]
+    fn default_config_reads_back_as_the_default() {
+        let v = take(df_config_default());
+        let back: WallpaperConfig = serde_json::from_value(v).unwrap();
+        assert_eq!(back, WallpaperConfig::default());
+    }
+
+    #[test]
+    fn palette_presets_start_with_the_default() {
+        let v = take(df_palette_presets());
+        let list = v.as_array().unwrap();
+        assert_eq!(list.len(), 6);
+        assert_eq!(list[0]["name"], "Gargantua");
+        let first: PaletteConfig = serde_json::from_value(list[0]["palette"].clone()).unwrap();
+        assert_eq!(first, WallpaperConfig::default().palette);
+    }
+
+    #[test]
+    fn a_color_for_every_star_type() {
+        let v = take(df_star_colors());
+        assert_eq!(v.as_object().unwrap().len(), StarType::ALL.len());
+        assert_eq!(v["redDwarf"]["r"], 1.0);
+    }
+}
