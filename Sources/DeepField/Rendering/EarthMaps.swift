@@ -37,16 +37,7 @@ enum EarthMaps {
     /// In the app bundle's Resources, or, for a `swift build` binary, the repo's Resources
     /// folder found by walking up from the executable.
     private static func directory() -> URL? {
-        let fm = FileManager.default
-        if let res = Bundle.main.resourceURL?.appendingPathComponent("Earth"),
-           fm.fileExists(atPath: res.appendingPathComponent("night-lights.png").path) { return res }
-        var dir = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
-        for _ in 0..<6 {
-            let candidate = dir.appendingPathComponent("Resources/Earth")
-            if fm.fileExists(atPath: candidate.appendingPathComponent("night-lights.png").path) { return candidate }
-            dir.deleteLastPathComponent()
-        }
-        return nil
+        ResourceLocator.directory(bundled: "Earth", repo: "Resources/Earth", marker: "night-lights.png")
     }
 
     /// Live Earth's daytime surface (January and July), open water and the Moon; loaded on first

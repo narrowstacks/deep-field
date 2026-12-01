@@ -1,4 +1,5 @@
-import AppKit
+import CoreGraphics
+import Foundation
 import Metal
 
 /// Offscreen rendering of a single frame into a CGImage: bakes the scene at the given shaded
@@ -154,13 +155,5 @@ enum FrameCapture {
         let sw = image.width * factor, sh = image.height * factor
         ctx.draw(image, in: CGRect(x: 0, y: height - sh, width: sw, height: sh))
         return ctx.makeImage()
-    }
-
-    static func writePNG(_ image: CGImage, to url: URL) throws {
-        let rep = NSBitmapImageRep(cgImage: image)
-        guard let data = rep.representation(using: .png, properties: [:]) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        try data.write(to: url, options: .atomic)
     }
 }
