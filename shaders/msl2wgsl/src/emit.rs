@@ -1522,9 +1522,12 @@ impl<'p> Gen<'p> {
     /// Metal's `round` takes halves away from zero; WGSL's takes them to even (Metal's `rint`).
     fn metal_round(&mut self, x: String, t: Type) -> V {
         let tn = ty_name(&t);
+        let half = conv(&literal("0.5"), &t).map(|v| v.s).unwrap_or_else(|_| "0.5".into());
         let name = format!("metal_round_{}", tn.replace(['<', '>'], ""));
         self.helpers.entry(name.clone()).or_insert_with(|| {
-            format!("// Metal's round: halves away from zero\nfn {name}(x: {tn}) -> {tn} {{\n    return sign(x) * floor(abs(x) + 0.5);\n}}\n")
+            // exact: x - trunc(x) has no rounding error, where floor(abs(x) + 0.5) rounds
+            // 0.49999997 up and is wrong for odd values from 2^23
+            format!("// Metal's round: halves away from zero\nfn {name}(x: {tn}) -> {tn} {{\n    let t = trunc(x);\n    return select(t, t + sign(x), abs(x - t) >= {half});\n}}\n")
         });
         V::new(format!("{name}({x})"), t, P_PRIMARY)
     }

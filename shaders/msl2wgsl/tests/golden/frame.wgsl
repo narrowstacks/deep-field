@@ -209,7 +209,8 @@ const QSR_KNOT_GAP: f32 = 1.4;
 
 // Metal's round: halves away from zero
 fn metal_round_vec2f32(x: vec2<f32>) -> vec2<f32> {
-    return sign(x) * floor(abs(x) + 0.5);
+    let t = trunc(x);
+    return select(t, t + sign(x), abs(x - t) >= vec2<f32>(0.5));
 }
 
 // common.metal:143

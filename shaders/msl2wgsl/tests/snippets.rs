@@ -221,8 +221,8 @@ fn pow_keeps_the_base_defined() {
 fn round_takes_halves_away_from_zero() {
     // WGSL's round is Metal's rint (halves to even)
     let out = wgsl("float2 f(float x, float2 v) { return round(v) + round(x) + rint(x); }");
-    has(&out, &["fn metal_round_f32(x: f32) -> f32 {", "return sign(x) * floor(abs(x) + 0.5);", "}"]);
-    has(&out, &["fn metal_round_vec2f32(x: vec2<f32>) -> vec2<f32> {", "return sign(x) * floor(abs(x) + 0.5);", "}"]);
+    has(&out, &["fn metal_round_f32(x: f32) -> f32 {", "let t = trunc(x);", "return select(t, t + sign(x), abs(x - t) >= 0.5);", "}"]);
+    has(&out, &["fn metal_round_vec2f32(x: vec2<f32>) -> vec2<f32> {", "let t = trunc(x);", "return select(t, t + sign(x), abs(x - t) >= vec2<f32>(0.5));", "}"]);
     has(&out, &["return metal_round_vec2f32(v) + metal_round_f32(x) + round(x);"]);
 }
 

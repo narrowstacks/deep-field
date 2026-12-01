@@ -67,7 +67,8 @@ The translator handles the Metal the shaders use, and writes out what Metal does
   even whole number is taken as its magnitude (what the Metal compiler's folding into `x * x`
   gave); any other base is kept at zero or above with `max(x, 0.0)`, which leaves a
   non-negative base exactly as it was. Write `sq(x)` for squares regardless.
-- `round` is written as `sign(x) * floor(abs(x) + 0.5)` (a `metal_round_*` helper): Metal rounds
+- `round` goes through a `metal_round_*` helper (`trunc`, then a step away from zero when the
+  fraction is at least a half): Metal rounds
   halves away from zero, WGSL's `round` to even (which is Metal's `rint`).
 - Samplers: a `constexpr sampler` maps to one of the samplers the bindings declare, by its
   addressing: clamped (`linearClamp`), repeating east-west and clamped at the poles

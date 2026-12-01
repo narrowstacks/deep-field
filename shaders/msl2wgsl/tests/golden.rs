@@ -47,6 +47,9 @@ fn golden_wgsl() {
     let names: Vec<String> = modules.iter().map(|(n, _)| format!("{n}.wgsl")).collect();
     for entry in std::fs::read_dir(&dir).unwrap() {
         let file = entry.unwrap().file_name().into_string().unwrap();
+        if file.starts_with('.') {
+            continue; // .DS_Store and the like
+        }
         assert!(names.contains(&file), "tests/golden/{file} matches no module");
     }
 }
