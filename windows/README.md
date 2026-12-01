@@ -234,14 +234,16 @@ code can be shared with a Linux port:
   lock screen still and the phone export.
 - `desktop/` at the repo root (`deepfield-desktop`): the desktop shell without the platform, for
   Windows and the Linux port to share: the command line's requests to the running wallpaper and
-  their framing over any transport, the `render` command's frames and encoders (behind an
-  `Mp4Writer` the platform supplies), the location provider, and finding the app's programs and
-  editing a PATH.
+  their framing over any transport, the frame loop's pieces (each display's pane over its view,
+  transitions, pacing and the pause policy) and the schedule runner, the lock screen still's state
+  (behind a `LockScreenImage` the platform supplies), the tray menu's items and actions, the
+  `render` command's frames and encoders (behind an `Mp4Writer`), the location provider, and
+  finding the app's programs and editing a PATH.
 - `windows/src/` (`deepfield`, this folder): the Windows shell and the command line: the wallpaper
-  windows, tray, login item, the location service, updater, the named pipe, and the Win32 and WinRT
-  halves of the schedule's calendar, the lock screen, still formats (WIC) and the MP4 writer (Media
-  Foundation). It re-exports the core and renderer's modules, so `deepfield::config` reads as
-  before; the Customize window (`settings/`) builds on it.
+  windows and their loop, drawing the tray menu, login item, the location service, updater, the
+  named pipe, and the Win32 and WinRT halves of the schedule's calendar, the lock screen picture,
+  still formats (WIC) and the MP4 writer (Media Foundation). It re-exports the core and renderer's
+  modules, so `deepfield::config` reads as before; the Customize window (`settings/`) builds on it.
 
 Run `cargo test --workspace` to test all four.
 
