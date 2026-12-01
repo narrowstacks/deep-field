@@ -129,7 +129,7 @@ final class LiveEarthFeeds {
             self.states[feed] = st
             self.lock.unlock()
             if texture == nil {
-                NSLog("DeepField: couldn't update the Live Earth \(feed) map: \(error?.localizedDescription ?? "bad response")")
+                Log.warning("couldn't update the Live Earth \(feed) map: \(error?.localizedDescription ?? "bad response")")
             }
             done?()
         }

@@ -289,7 +289,7 @@ final class HistoricalClouds {
         guard let data = try? Data(contentsOf: url) else { return .unreadable }
         let ok = data.withUnsafeBytes { df_clouds_cache_file_ok($0.bindMemory(to: UInt8.self).baseAddress, data.count, kind == .map) }
         if ok { return .whole(data) }
-        NSLog("DeepField: \(url.path) is damaged, fetching it again")
+        Log.warning("cloud history file \(url.lastPathComponent) is damaged, fetching it again")
         try? FileManager.default.removeItem(at: url)
         return .missing
     }
@@ -481,7 +481,7 @@ final class HistoricalClouds {
             done.wait()
             // an oversized answer would be the same next time, and each try could read up to the limit
             if result != nil || tooLarge {
-                if tooLarge { NSLog("DeepField: a cloud history download was over \(limit) bytes, not retrying") }
+                if tooLarge { Log.warning("a cloud history download was over \(limit) bytes, not retrying") }
                 break
             }
             Thread.sleep(forTimeInterval: Double(attempt + 1))

@@ -399,6 +399,10 @@ pub fn run() -> Result<(), String> {
         crate::tray::open_customize();
         return Ok(());
     }
+    // The command line's pipe goes up first, so a command sent while the renderer starts waits
+    // for its answer instead of finding the wallpaper missing. Requests queue until the loop runs.
+    let main_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+    let control = crate::control::Server::start(main_thread);
     // On a first launch the desktop stays as it was until the welcome guide says otherwise.
     // Worked out before the config store writes its defaults.
     let first_launch = crate::app_state::is_first_launch();
@@ -431,7 +435,6 @@ pub fn run() -> Result<(), String> {
     // every scene ready before it is picked, the current one first
     r.warm(store.config.scene, &[Renderer::scene_format(&store.config)], 6);
     // WinSparkle, in an installed copy; it can ask this loop to quit so its installer can run
-    let main_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
     let updater = crate::updater::Updater::start(main_thread);
     let mut tray = make_tray(&store.config, updater.is_some())?;
     if let Some(e) = &store.unreadable {
@@ -457,8 +460,6 @@ pub fn run() -> Result<(), String> {
         report_save(&tray, &store, saved);
     }
     let mut paused = false;
-    // the command line's requests, which wake this loop with a thread message
-    let control = crate::control::Server::start(main_thread);
     let mut next = Instant::now();
     let mut last_config_check = Instant::now();
     let mut demos = crate::demo::DemoWatcher::default();

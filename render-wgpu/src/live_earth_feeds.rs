@@ -142,7 +142,7 @@ impl LiveEarthFeeds {
             if earth_maps::fits_device(device, &img) {
                 self.textures.borrow_mut()[i] = Some(Rc::new(earth_maps::upload(device, queue, &img, true)));
             } else {
-                eprintln!("deepfield: the new Live Earth {} map is too big for this GPU, keeping the old one", feed.name());
+                deepfield_core::log_warn!("the new Live Earth {} map is too big for this GPU, keeping the old one", feed.name());
             }
         }
         let stale = st.fetched.and_then(|f| f.elapsed().ok()).map_or(true, |age| age > Duration::from_secs(feed.refresh_seconds()));
@@ -173,7 +173,7 @@ fn refresh(feed: Feed, shared: &Mutex<Shared>) -> bool {
         true
     } else {
         let why = result.err().unwrap_or_else(|| "unreadable image".into());
-        eprintln!("deepfield: couldn't update the Live Earth {} map: {why}", feed.name());
+        deepfield_core::log_warn!("couldn't update the Live Earth {} map: {why}", feed.name());
         false
     }
 }

@@ -3,6 +3,9 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::num::NonZeroU64;
+use std::rc::Rc;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
@@ -49,6 +52,10 @@ const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub struct Baked {
     /// One per Slot; None where the scene doesn't use the slot (a placeholder is bound).
     textures: Vec<Option<wgpu::Texture>>,
+    /// a view of each slot's texture or its placeholder, made once for every frame's bind group
+    views: Vec<wgpu::TextureView>,
+    /// new for every bake, so a frame's kept bind group knows when its lookups changed
+    id: u64,
     pub key: BakeKey,
     /// Whether planet orbit-shell crossings were recorded (lensed scenes with planets).
     pub shells: bool,
@@ -67,10 +74,101 @@ impl Baked {
     }
 }
 
+static NEXT_BAKE: AtomicU64 = AtomicU64::new(1);
+
 struct BloomTargets {
-    hdr: wgpu::Texture,
+    /// the scene's linear light, drawn through `hdr_view`
+    _hdr: wgpu::Texture,
+    hdr_view: wgpu::TextureView,
     /// Ping-pong pairs for the blur: quarter size, then each level half the one before.
     levels: Vec<(wgpu::Texture, wgpu::Texture)>,
+    level_views: Vec<(wgpu::TextureView, wgpu::TextureView)>,
+}
+
+/// A storage buffer kept between frames: grown when a frame needs more, and bound at the size
+/// the frame wrote, so the shader sees exactly the items it was given.
+struct Storage {
+    buf: wgpu::Buffer,
+    bound: u64,
+}
+
+impl Storage {
+    /// What a bind group made from it depends on: the size bound, and the buffer's size, which
+    /// only grows, so a new buffer always differs.
+    fn key(&self) -> (u64, u64) {
+        (self.bound, self.buf.size())
+    }
+}
+
+/// What a frame's bind group was made from, besides the frame's own buffers.
+struct FrameGroupKey {
+    bake: u64,
+    scene: SceneKind,
+    /// the live and past layers, held so a texture can't be freed and another made at its address
+    maps: Vec<Option<Rc<wgpu::Texture>>>,
+    /// the planets', stars', lights' and sky planets' buffers (`Storage::key`)
+    storage: [(u64, u64); 4],
+}
+
+impl FrameGroupKey {
+    fn same(&self, other: &FrameGroupKey) -> bool {
+        self.bake == other.bake && self.scene == other.scene && self.storage == other.storage
+            && self.maps.len() == other.maps.len()
+            && self.maps.iter().zip(&other.maps).all(|(a, b)| match (a, b) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            })
+    }
+}
+
+/// The bloom passes' bind groups for one set of bloom targets: a down group per level, and a
+/// pair of blur groups and a composite group for each level the blur can end on.
+struct BloomGroups {
+    targets: Rc<BloomTargets>,
+    bright: wgpu::BindGroup,
+    down: Vec<wgpu::BindGroup>,
+    blur: Vec<[wgpu::BindGroup; 2]>,
+    image: Vec<wgpu::BindGroup>,
+}
+
+/// One frame's buffers and bind groups, kept between frames: the buffers are written with
+/// `queue.write_buffer` and the bind groups made again only when a texture they bind changes (a
+/// bake, a resize, a Live Earth map swap). Writes land at the next submit, so two frames encoded
+/// into one submit (a transition's) each need their own.
+pub struct FrameResources {
+    frame: wgpu::Buffer,
+    events: wgpu::Buffer,
+    palette: wgpu::Buffer,
+    galaxy: wgpu::Buffer,
+    scene: wgpu::Buffer,
+    planets: Storage,
+    stars: Storage,
+    lights: Storage,
+    sky_planets: Storage,
+    /// the frame parameters the bloom composite reads, with the glow's scale
+    image_frame: wgpu::Buffer,
+    /// the horizontal and the vertical blur's parameters
+    blur: [wgpu::Buffer; 2],
+    labels: Storage,
+    label_info: wgpu::Buffer,
+    frame_group: Option<(FrameGroupKey, wgpu::BindGroup)>,
+    aurora_group: Option<wgpu::BindGroup>,
+    bloom: Option<BloomGroups>,
+    label_group: Option<((u64, u64), wgpu::BindGroup)>,
+}
+
+/// A transition's bind group, for as long as its two frames' targets last.
+pub struct TransitionPass {
+    params: wgpu::Buffer,
+    group: wgpu::BindGroup,
+}
+
+/// The present pass's bind group, for as long as its cells last.
+pub struct PresentPass {
+    scale: wgpu::Buffer,
+    group: wgpu::BindGroup,
+    cells: (u32, u32),
 }
 
 pub struct Renderer {
@@ -111,7 +209,10 @@ pub struct Renderer {
     blue_noise: wgpu::Buffer,
     linear_clamp: wgpu::Sampler,
     mip_repeat: wgpu::Sampler,
-    bloom_targets: RefCell<HashMap<(u32, u32), BloomTargets>>,
+    bloom_targets: RefCell<HashMap<(u32, u32), Rc<BloomTargets>>>,
+    /// The last frame's readback buffer, used again while the size stays: the Customize preview
+    /// reads one up to 30 times a second. Only one, so an export's large buffer doesn't stay.
+    readback: RefCell<Option<wgpu::Buffer>>,
 
     /// Fills the aurora's per-frame table of its curtains along the oval (`auroraLUT`).
     aurora_lut_layout: wgpu::BindGroupLayout,
@@ -520,6 +621,7 @@ impl Renderer {
             blue_noise,
             linear_clamp,
             bloom_targets: RefCell::new(HashMap::new()),
+            readback: RefCell::new(None),
         })
     }
 
@@ -771,18 +873,73 @@ impl Renderer {
             pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
         }
         self.queue.submit([enc.finish()]);
-        Baked { textures, key: c.bake_key(), shells, camera: cam, width: w, height: h, bytes }
+        let id = NEXT_BAKE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Baked { textures, views, id, key: c.bake_key(), shells, camera: cam, width: w, height: h, bytes }
     }
 
     fn uniform(&self, bytes: &[u8]) -> wgpu::Buffer {
         self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytes, usage: wgpu::BufferUsages::UNIFORM })
     }
 
-    fn storage<T: bytemuck::Pod + Default>(&self, items: &[T]) -> wgpu::Buffer {
-        // a binding needs at least one element
+    /// An empty uniform buffer for a `T`, written each frame.
+    fn uniform_for<T>(&self, label: &str) -> wgpu::Buffer {
+        self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: std::mem::size_of::<T>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn storage_buffer(&self, size: u64) -> wgpu::Buffer {
+        self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// Writes `items` (one default item when there are none: a binding needs one), growing the
+    /// buffer when they don't fit.
+    fn write_storage<T: bytemuck::Pod + Default>(&self, s: &mut Storage, items: &[T]) {
         let one = [T::default()];
-        let data: &[T] = if items.is_empty() { &one } else { items };
-        self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(data), usage: wgpu::BufferUsages::STORAGE })
+        let bytes: &[u8] = bytemuck::cast_slice(if items.is_empty() { &one } else { items });
+        let len = bytes.len() as u64;
+        if len > s.buf.size() {
+            s.buf = self.storage_buffer(len.next_power_of_two());
+        }
+        self.queue.write_buffer(&s.buf, 0, bytes);
+        s.bound = len;
+    }
+
+    /// A storage buffer's binding at the size last written.
+    fn bound(s: &Storage) -> wgpu::BindingResource<'_> {
+        wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &s.buf, offset: 0, size: NonZeroU64::new(s.bound) })
+    }
+
+    /// Buffers for frames drawn over and over (a view's), one set per frame in a submit.
+    pub fn frame_resources(&self) -> FrameResources {
+        let storage = || Storage { buf: self.storage_buffer(256), bound: 0 };
+        FrameResources {
+            frame: self.uniform_for::<FrameParams>("frame"),
+            events: self.uniform_for::<EventsGpu>("events"),
+            palette: self.uniform_for::<PaletteGpu>("palette"),
+            galaxy: self.uniform_for::<GalaxyGpu>("galaxy"),
+            scene: self.uniform_for::<SceneParamsGpu>("scene"),
+            planets: storage(),
+            stars: storage(),
+            lights: storage(),
+            sky_planets: storage(),
+            image_frame: self.uniform_for::<FrameParams>("image frame"),
+            blur: [self.uniform_for::<V4>("blur"), self.uniform_for::<V4>("blur")],
+            labels: storage(),
+            label_info: self.uniform_for::<V4>("label info"),
+            frame_group: None,
+            aurora_group: None,
+            bloom: None,
+            label_group: None,
+        }
     }
 
     pub fn make_target(&self, w: u32, h: u32, extra: wgpu::TextureUsages) -> wgpu::Texture {
@@ -801,38 +958,36 @@ impl Renderer {
     /// Encodes one frame of the scene into `target` (CELL_FORMAT, the shaded size). With bloom
     /// on, the scene renders its linear light to a float texture and the bloom passes and the
     /// final tone map and dither (imageFragment) follow; with it off the scene pass finishes the
-    /// image itself.
+    /// image itself. A one-off: frames drawn over and over keep a `FrameResources`.
     pub fn encode_frame(&self, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture, baked: &Baked, elapsed: f64,
                         c: &WallpaperConfig, events: &EventSchedule, demo: &HashMap<u64, f64>) {
-        self.encode_frame_orbit(enc, target, baked, elapsed, 0.0, c, events, demo, None);
+        self.encode_frame_orbit(&mut self.frame_resources(), enc, target, baked, elapsed, 0.0, c, events, demo, None);
     }
 
-    /// `encode_frame` for a look on screen, its shaders' clock counted from `clock_base`
-    /// (`rebase_clock`).
+    /// `encode_frame` for a look on screen, with its kept buffers, its shaders' clock counted
+    /// from `clock_base` (`rebase_clock`).
     #[allow(clippy::too_many_arguments)]
-    pub fn encode_frame_clocked(&self, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture, baked: &Baked,
-                                elapsed: f64, clock_base: f64, c: &WallpaperConfig, events: &EventSchedule,
+    pub fn encode_frame_clocked(&self, res: &mut FrameResources, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture,
+                                baked: &Baked, elapsed: f64, clock_base: f64, c: &WallpaperConfig, events: &EventSchedule,
                                 demo: &HashMap<u64, f64>) {
-        self.encode_frame_orbit(enc, target, baked, elapsed, clock_base, c, events, demo, None);
+        self.encode_frame_orbit(res, enc, target, baked, elapsed, clock_base, c, events, demo, None);
     }
 
     /// `encode_frame`, with planets and star orbits held at `orbit_time` if given (phone loops,
     /// which are too short for an orbit to read as motion and have to come round to the start).
+    /// `res` must not be used for another frame before this one is submitted.
     #[allow(clippy::too_many_arguments)]
-    pub fn encode_frame_orbit(&self, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture, baked: &Baked,
-                              elapsed: f64, clock_base: f64, c: &WallpaperConfig, events: &EventSchedule,
+    pub fn encode_frame_orbit(&self, res: &mut FrameResources, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture,
+                              baked: &Baked, elapsed: f64, clock_base: f64, c: &WallpaperConfig, events: &EventSchedule,
                               demo: &HashMap<u64, f64>, orbit_time: Option<f64>) {
         let (tw, th) = (target.width(), target.height());
         let bloom_amount = c.bloom + c.scene.extra_bloom();
         let bloom = bloom_amount > 0.0;
-        if bloom {
-            self.ensure_bloom_targets(tw, th);
-        }
         let crate::frame::Frame { camera: _, frame: mut f, palette, events: ev, galaxy, mut scene, planets, stars, lights,
                                   sky_planets, labels } =
             crate::frame::frame(c, elapsed, clock_base, tw, th, &baked.camera, baked.shells, events, demo, orbit_time, bloom);
         // the Earth maps and live layers the scene has (the flags in its parameters say which)
-        let mut maps: Vec<Option<std::rc::Rc<wgpu::Texture>>> = vec![None; 13];
+        let mut maps: Vec<Option<Rc<wgpu::Texture>>> = vec![None; 13];
         match c.scene {
             SceneKind::AuroraOrbit => {
                 // the real Earth at night, if its maps are there (S.g.z tells the shader)
@@ -842,7 +997,6 @@ impl Renderer {
             SceneKind::LiveEarth => maps = self.live_earth_maps(c, elapsed, &mut scene),
             _ => {}
         }
-        let night = if matches!(c.scene, SceneKind::AuroraOrbit | SceneKind::LiveEarth) { self.night_maps() } else { None };
 
         {
             use crate::uniform_tap::record;
@@ -859,25 +1013,90 @@ impl Renderer {
             record("galaxy", &[galaxy]);
             record("scene", &[scene]);
         }
-        let fbuf = self.uniform(bytemuck::bytes_of(&f));
-        let pbuf = self.storage(&planets);
-        let ebuf = self.uniform(bytemuck::bytes_of(&ev));
-        let palbuf = self.uniform(bytemuck::bytes_of(&palette));
-        let sbuf = self.storage(&stars);
-        let lbuf = self.storage(&lights);
-        let gbuf = self.uniform(bytemuck::bytes_of(&galaxy));
-        let scbuf = self.uniform(bytemuck::bytes_of(&scene));
-        let views: Vec<wgpu::TextureView> = (0..SLOTS.len())
-            .map(|i| baked.textures[i].as_ref().unwrap_or(&self.placeholders[i]).create_view(&Default::default()))
-            .collect();
-        let mut entries: Vec<wgpu::BindGroupEntry> = (0..SLOTS.len())
-            .map(|i| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(&views[i]) })
-            .collect();
-        for (b, buf) in [(10, &fbuf), (11, &pbuf), (12, &ebuf), (13, &palbuf), (14, &sbuf), (15, &lbuf), (16, &gbuf), (17, &scbuf), (18, &self.blue_noise)] {
-            entries.push(wgpu::BindGroupEntry { binding: b, resource: buf.as_entire_binding() });
+        let q = &self.queue;
+        q.write_buffer(&res.frame, 0, bytemuck::bytes_of(&f));
+        q.write_buffer(&res.events, 0, bytemuck::bytes_of(&ev));
+        q.write_buffer(&res.palette, 0, bytemuck::bytes_of(&palette));
+        q.write_buffer(&res.galaxy, 0, bytemuck::bytes_of(&galaxy));
+        q.write_buffer(&res.scene, 0, bytemuck::bytes_of(&scene));
+        self.write_storage(&mut res.planets, &planets);
+        self.write_storage(&mut res.stars, &stars);
+        self.write_storage(&mut res.lights, &lights);
+        self.write_storage(&mut res.sky_planets, &sky_planets);
+        let storage = [res.planets.key(), res.stars.key(), res.lights.key(), res.sky_planets.key()];
+        let key = FrameGroupKey { bake: baked.id, scene: c.scene, maps, storage };
+        if !res.frame_group.as_ref().is_some_and(|(k, _)| k.same(&key)) {
+            let group = self.frame_group(res, baked, c, &key.maps);
+            res.frame_group = Some((key, group));
         }
+        if c.scene == SceneKind::AuroraOrbit {
+            // the aurora's table pass goes first, so the scene pass reads this frame's table
+            self.encode_aurora_lut(enc, res);
+        }
+
+        let bloom_targets = if bloom { Some(self.bloom_targets(tw, th)) } else { None };
+        match &bloom_targets {
+            Some(t) if !res.bloom.as_ref().is_some_and(|b| Rc::ptr_eq(&b.targets, t)) => {
+                res.bloom = Some(self.bloom_groups(res, t.clone()));
+            }
+            Some(_) => {}
+            // bloom turned off: let its targets go
+            None => res.bloom = None,
+        }
+        let target_view;
+        let scene_view = match &bloom_targets {
+            Some(b) => &b.hdr_view,
+            None => {
+                target_view = target.create_view(&Default::default());
+                &target_view
+            }
+        };
+        {
+            let pipeline = self.frame_pipeline(c.scene, if bloom_targets.is_some() { HDR_FORMAT } else { CELL_FORMAT });
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("scene"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: scene_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            // without its pipeline the scene pass only clears, so the frame is black
+            if let Some(pipeline) = pipeline {
+                pass.set_pipeline(&pipeline);
+                pass.set_bind_group(0, &res.frame_group.as_ref().unwrap().1, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        if bloom_targets.is_some() {
+            self.encode_bloom(enc, res, target, &mut f);
+        }
+        if !labels.is_empty() {
+            self.encode_labels(enc, res, target, &labels);
+        }
+    }
+
+    /// The scene pass's bind group: the bake's lookups, the frame's buffers, and bindings 20 to
+    /// 33, the night maps (both Earth scenes), Live Earth's other maps and the aurora table.
+    fn frame_group(&self, res: &FrameResources, baked: &Baked, c: &WallpaperConfig,
+                   maps: &[Option<Rc<wgpu::Texture>>]) -> wgpu::BindGroup {
+        let mut entries: Vec<wgpu::BindGroupEntry> = (0..SLOTS.len())
+            .map(|i| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(&baked.views[i]) })
+            .collect();
+        entries.push(wgpu::BindGroupEntry { binding: 10, resource: res.frame.as_entire_binding() });
+        entries.push(wgpu::BindGroupEntry { binding: 11, resource: Self::bound(&res.planets) });
+        entries.push(wgpu::BindGroupEntry { binding: 12, resource: res.events.as_entire_binding() });
+        entries.push(wgpu::BindGroupEntry { binding: 13, resource: res.palette.as_entire_binding() });
+        entries.push(wgpu::BindGroupEntry { binding: 14, resource: Self::bound(&res.stars) });
+        entries.push(wgpu::BindGroupEntry { binding: 15, resource: Self::bound(&res.lights) });
+        entries.push(wgpu::BindGroupEntry { binding: 16, resource: res.galaxy.as_entire_binding() });
+        entries.push(wgpu::BindGroupEntry { binding: 17, resource: res.scene.as_entire_binding() });
+        entries.push(wgpu::BindGroupEntry { binding: 18, resource: self.blue_noise.as_entire_binding() });
         entries.push(wgpu::BindGroupEntry { binding: 19, resource: wgpu::BindingResource::Sampler(&self.linear_clamp) });
-        // bindings 20 to 33: the night maps (both scenes), Live Earth's other maps, the aurora table
+        let night = if matches!(c.scene, SceneKind::AuroraOrbit | SceneKind::LiveEarth) { self.night_maps() } else { None };
         let live = c.scene == SceneKind::LiveEarth;
         let day = if live { self.earth.day.get().and_then(|d| d.as_ref()) } else { None };
         let sky = if live { self.earth.sky.get().and_then(|d| d.as_ref()) } else { None };
@@ -901,47 +1120,9 @@ impl Renderer {
         for (i, v) in map_views.iter().enumerate() {
             entries.push(wgpu::BindGroupEntry { binding: 20 + i as u32, resource: wgpu::BindingResource::TextureView(v) });
         }
-        let skybuf = self.storage(&sky_planets);
-        entries.push(wgpu::BindGroupEntry { binding: 34, resource: skybuf.as_entire_binding() });
+        entries.push(wgpu::BindGroupEntry { binding: 34, resource: Self::bound(&res.sky_planets) });
         entries.push(wgpu::BindGroupEntry { binding: 35, resource: wgpu::BindingResource::Sampler(&self.mip_repeat) });
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("frame"), layout: &self.frame_layout, entries: &entries });
-        if c.scene == SceneKind::AuroraOrbit {
-            // the aurora's table pass goes first, so the scene pass reads this frame's table
-            self.encode_aurora_lut(enc, &fbuf, &scbuf);
-        }
-
-        let targets = self.bloom_targets.borrow();
-        let bloom_targets = if bloom { targets.get(&(tw, th)) } else { None };
-        let scene_view = match bloom_targets {
-            Some(b) => b.hdr.create_view(&Default::default()),
-            None => target.create_view(&Default::default()),
-        };
-        {
-            let pipeline = self.frame_pipeline(c.scene, if bloom_targets.is_some() { HDR_FORMAT } else { CELL_FORMAT });
-            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("scene"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &scene_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            // without its pipeline the scene pass only clears, so the frame is black
-            if let Some(pipeline) = pipeline {
-                pass.set_pipeline(&pipeline);
-                pass.set_bind_group(0, &group, &[]);
-                pass.draw(0..3, 0..1);
-            }
-        }
-        if let Some(b) = bloom_targets {
-            self.encode_bloom(enc, b, target, &mut f, &fbuf);
-        }
-        if !labels.is_empty() {
-            self.encode_labels(enc, target, &labels);
-        }
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("frame"), layout: &self.frame_layout, entries: &entries })
     }
 
     fn night_maps(&self) -> Option<&crate::earth_maps::NightTextures> {
@@ -951,9 +1132,8 @@ impl Renderer {
     /// Live Earth's maps for bindings 22 to 32 (index 2 to 12; the night maps are 0 and 1, see
     /// encode_frame) and the live layers that are on; the flags in S.h, S.j and S.p tell the
     /// shader which ones it got.
-    fn live_earth_maps(&self, c: &WallpaperConfig, elapsed: f64, s: &mut SceneParamsGpu) -> Vec<Option<std::rc::Rc<wgpu::Texture>>> {
+    fn live_earth_maps(&self, c: &WallpaperConfig, elapsed: f64, s: &mut SceneParamsGpu) -> Vec<Option<Rc<wgpu::Texture>>> {
         use crate::live_earth_feeds::Feed;
-        use std::rc::Rc;
         let (device, queue) = (&self.device, &self.queue);
         let night = self.night_maps();
         let day = self.earth.day.get_or_init(|| crate::earth_maps::day(device, queue)).as_ref();
@@ -990,38 +1170,43 @@ impl Renderer {
 
     /// Fills the aurora's per-frame table: everything about the curtains that depends only on
     /// the angle round the pole and on time.
-    fn encode_aurora_lut(&self, enc: &mut wgpu::CommandEncoder, fbuf: &wgpu::Buffer, scbuf: &wgpu::Buffer) {
-        let view = self.aurora_lut.create_view(&Default::default());
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("auroraLUT"),
-            layout: &self.aurora_lut_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: fbuf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: scbuf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&view) },
-            ],
+    fn encode_aurora_lut(&self, enc: &mut wgpu::CommandEncoder, res: &mut FrameResources) {
+        let group = res.aurora_group.get_or_insert_with(|| {
+            let view = self.aurora_lut.create_view(&Default::default());
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("auroraLUT"),
+                layout: &self.aurora_lut_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: res.frame.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: res.scene.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&view) },
+                ],
+            })
         });
         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("auroraLUT"), timestamp_writes: None });
         pass.set_pipeline(&self.aurora_lut_pipeline);
-        pass.set_bind_group(0, &group, &[]);
+        pass.set_bind_group(0, &*group, &[]);
         pass.dispatch_workgroups(AURORA_LUT_WIDTH.div_ceil(64), 1, 1);
     }
 
     /// Draws labels over the finished frame in `target`: solid letters and a soft shadow blended
     /// over it, after the tone map and dither, so the text stays clean. Each label is (left edge,
     /// vertical center, name, font pixel size), in target pixels.
-    pub fn encode_labels(&self, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture, labels: &[[f32; 4]]) {
-        let list = self.storage(labels);
+    fn encode_labels(&self, enc: &mut wgpu::CommandEncoder, res: &mut FrameResources, target: &wgpu::Texture, labels: &[[f32; 4]]) {
         let info: V4 = [labels.len() as f32, 0.82, 0.55, 0.0];
-        let ibuf = self.uniform(bytemuck::bytes_of(&info));
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("labels"),
-            layout: &self.label_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: list.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: ibuf.as_entire_binding() },
-            ],
-        });
+        self.queue.write_buffer(&res.label_info, 0, bytemuck::bytes_of(&info));
+        self.write_storage(&mut res.labels, labels);
+        let key = res.labels.key();
+        if res.label_group.as_ref().map(|(k, _)| *k) != Some(key) {
+            res.label_group = Some((key, self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("labels"),
+                layout: &self.label_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: Self::bound(&res.labels) },
+                    wgpu::BindGroupEntry { binding: 1, resource: res.label_info.as_entire_binding() },
+                ],
+            })));
+        }
         let view = target.create_view(&Default::default());
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("labels"),
@@ -1035,22 +1220,13 @@ impl Renderer {
             occlusion_query_set: None,
         });
         pass.set_pipeline(&self.label_pipeline);
-        pass.set_bind_group(0, &group, &[]);
+        pass.set_bind_group(0, res.label_group.as_ref().map(|(_, g)| g), &[]);
         pass.draw(0..3, 0..1);
     }
 
-    /// Mixes two finished frames into `target` with a transition (`transitionFragment`):
-    /// `progress` 0 shows `from`, 1 shows `to`. `seed` varies the pattern or direction, and the
-    /// two configs give the levels and dither the mix is dithered back onto.
-    #[allow(clippy::too_many_arguments)]
-    pub fn encode_transition(&self, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture, from: &wgpu::Texture,
-                             to: &wgpu::Texture, progress: f64, seed: f32, style: crate::transition::TransitionStyle,
-                             from_config: &WallpaperConfig, to_config: &WallpaperConfig) {
-        let params: [V4; 2] = [
-            [progress.clamp(0.0, 1.0) as f32, seed, style.resolved().shader_index(), 0.0],
-            [from_config.levels as f32, from_config.dither.shader_index(), to_config.levels as f32, to_config.dither.shader_index()],
-        ];
-        let pbuf = self.uniform(bytemuck::cast_slice(&params));
+    /// The transition's bind group for mixing `from` into `to`, kept while both last.
+    pub fn transition_pass(&self, from: &wgpu::Texture, to: &wgpu::Texture) -> TransitionPass {
+        let params = self.uniform_for::<[V4; 2]>("transition");
         let (fv, tv) = (from.create_view(&Default::default()), to.create_view(&Default::default()));
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("transition"),
@@ -1058,11 +1234,36 @@ impl Renderer {
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&fv) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&tv) },
-                wgpu::BindGroupEntry { binding: 2, resource: pbuf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: params.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 18, resource: self.blue_noise.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 19, resource: wgpu::BindingResource::Sampler(&self.mirrored) },
             ],
         });
+        TransitionPass { params, group }
+    }
+
+    /// Mixes two finished frames into `target` with a transition (`transitionFragment`):
+    /// `progress` 0 shows `from`, 1 shows `to`. `seed` varies the pattern or direction, and the
+    /// two configs give the levels and dither the mix is dithered back onto. A one-off; a view
+    /// keeps a `TransitionPass` for the frames of its transition.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_transition(&self, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture, from: &wgpu::Texture,
+                             to: &wgpu::Texture, progress: f64, seed: f32, style: crate::transition::TransitionStyle,
+                             from_config: &WallpaperConfig, to_config: &WallpaperConfig) {
+        let pass = self.transition_pass(from, to);
+        self.encode_transition_pass(enc, &pass, target, progress, seed, style, from_config, to_config);
+    }
+
+    /// `encode_transition` with the pass made by `transition_pass` for the two frames' targets.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_transition_pass(&self, enc: &mut wgpu::CommandEncoder, t: &TransitionPass, target: &wgpu::Texture,
+                                  progress: f64, seed: f32, style: crate::transition::TransitionStyle,
+                                  from_config: &WallpaperConfig, to_config: &WallpaperConfig) {
+        let params: [V4; 2] = [
+            [progress.clamp(0.0, 1.0) as f32, seed, style.resolved().shader_index(), 0.0],
+            [from_config.levels as f32, from_config.dither.shader_index(), to_config.levels as f32, to_config.dither.shader_index()],
+        ];
+        self.queue.write_buffer(&t.params, 0, bytemuck::cast_slice(&params));
         let view = target.create_view(&Default::default());
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("transition"),
@@ -1076,14 +1277,15 @@ impl Renderer {
             occlusion_query_set: None,
         });
         pass.set_pipeline(&self.transition_pipeline);
-        pass.set_bind_group(0, &group, &[]);
+        pass.set_bind_group(0, &t.group, &[]);
         pass.draw(0..3, 0..1);
     }
 
-    fn ensure_bloom_targets(&self, w: u32, h: u32) {
+    /// The bloom targets for a frame of `w` x `h`, made the first time that size is asked for.
+    fn bloom_targets(&self, w: u32, h: u32) -> Rc<BloomTargets> {
         let mut targets = self.bloom_targets.borrow_mut();
-        if targets.contains_key(&(w, h)) {
-            return;
+        if let Some(t) = targets.get(&(w, h)) {
+            return t.clone();
         }
         let make = |w: u32, h: u32, usage: wgpu::TextureUsages| {
             self.device.create_texture(&wgpu::TextureDescriptor {
@@ -1114,48 +1316,70 @@ impl Renderer {
         if targets.len() >= 6 {
             targets.clear(); // sizes come and go (previews, exports)
         }
-        targets.insert((w, h), BloomTargets { hdr, levels });
+        let view = |t: &wgpu::Texture| t.create_view(&Default::default());
+        let level_views = levels.iter().map(|(a, b)| (view(a), view(b))).collect();
+        let t = Rc::new(BloomTargets { hdr_view: view(&hdr), _hdr: hdr, levels, level_views });
+        targets.insert((w, h), t.clone());
+        t
+    }
+
+    /// The bloom passes' bind groups for `t`, with `res`'s buffers.
+    fn bloom_groups(&self, res: &FrameResources, t: Rc<BloomTargets>) -> BloomGroups {
+        let tex = |binding, view| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) };
+        let clamp = wgpu::BindGroupEntry { binding: 19, resource: wgpu::BindingResource::Sampler(&self.linear_clamp) };
+        let group = |label, layout, entries: &[wgpu::BindGroupEntry]| {
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries })
+        };
+        let v = &t.level_views;
+        let bright = group("bloomBright", &self.bright_layout, &[
+            wgpu::BindGroupEntry { binding: 10, resource: res.frame.as_entire_binding() },
+            tex(30, &t.hdr_view),
+            tex(31, &v[0].0),
+        ]);
+        let down = (0..v.len() - 1)
+            .map(|k| group("bloomDown", &self.down_layout, &[clamp.clone(), tex(32, &v[k].0), tex(31, &v[k + 1].0)]))
+            .collect();
+        let blur = v.iter()
+            .map(|(a, b)| {
+                [(a, b, &res.blur[0]), (b, a, &res.blur[1])].map(|(src, dst, params)| {
+                    group("bloomBlur", &self.blur_layout, &[
+                        clamp.clone(), tex(32, src), tex(31, dst),
+                        wgpu::BindGroupEntry { binding: 34, resource: params.as_entire_binding() },
+                    ])
+                })
+            })
+            .collect();
+        let image = v.iter()
+            .map(|(a, _)| group("image", &self.image_layout, &[
+                wgpu::BindGroupEntry { binding: 10, resource: res.image_frame.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 18, resource: self.blue_noise.as_entire_binding() },
+                clamp.clone(),
+                tex(30, &t.hdr_view),
+                tex(33, a),
+            ]))
+            .collect();
+        BloomGroups { targets: t, bright, down, blur, image }
     }
 
     /// Bright pass into a quarter-size texture, halved until the glow's sigma is 3 texels or
     /// less, a horizontal and a vertical blur there, then the composite that adds the glow and
     /// tone maps, quantizes and dithers into `target`.
-    fn encode_bloom(&self, enc: &mut wgpu::CommandEncoder, t: &BloomTargets, target: &wgpu::Texture, f: &mut FrameParams, fbuf: &wgpu::Buffer) {
-        let view = |tex: &wgpu::Texture| tex.create_view(&Default::default());
+    fn encode_bloom(&self, enc: &mut wgpu::CommandEncoder, res: &FrameResources, target: &wgpu::Texture, f: &mut FrameParams) {
+        let g = res.bloom.as_ref().expect("bloom groups made for this frame");
+        let t = &g.targets;
         let dispatch = |enc: &mut wgpu::CommandEncoder, pipeline: &wgpu::ComputePipeline, group: &wgpu::BindGroup, out: &wgpu::Texture| {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("bloom"), timestamp_writes: None });
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, group, &[]);
             pass.dispatch_workgroups(out.width().div_ceil(8), out.height().div_ceil(8), 1);
         };
-        let hdr_view = view(&t.hdr);
-        let l0 = view(&t.levels[0].0);
-        let bright = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("bloomBright"),
-            layout: &self.bright_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 10, resource: fbuf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 30, resource: wgpu::BindingResource::TextureView(&hdr_view) },
-                wgpu::BindGroupEntry { binding: 31, resource: wgpu::BindingResource::TextureView(&l0) },
-            ],
-        });
-        dispatch(enc, &self.bloom_bright, &bright, &t.levels[0].0);
+        dispatch(enc, &self.bloom_bright, &g.bright, &t.levels[0].0);
         // the radius is a fraction of the frame's shorter side, so the glow looks the same at any size
         let l0t = &t.levels[0].0;
         let mut sigma = f.bloom[3] * l0t.width().min(l0t.height()) as f32;
         let mut k = 0;
         while sigma > 3.0 && k + 1 < t.levels.len() {
-            let (src, dst) = (view(&t.levels[k].0), view(&t.levels[k + 1].0));
-            let g = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("bloomDown"),
-                layout: &self.down_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 19, resource: wgpu::BindingResource::Sampler(&self.linear_clamp) },
-                    wgpu::BindGroupEntry { binding: 32, resource: wgpu::BindingResource::TextureView(&src) },
-                    wgpu::BindGroupEntry { binding: 31, resource: wgpu::BindingResource::TextureView(&dst) },
-                ],
-            });
-            dispatch(enc, &self.bloom_down, &g, &t.levels[k + 1].0);
+            dispatch(enc, &self.bloom_down, &g.down[k], &t.levels[k + 1].0);
             k += 1;
             sigma /= 2.0;
         }
@@ -1164,39 +1388,16 @@ impl Renderer {
             sigma = (sigma * sigma - 0.4).max(0.25).sqrt();
         }
         let (a, b) = &t.levels[k];
-        for (src, dst, dir) in [(a, b, [1.0f32, 0.0]), (b, a, [0.0, 1.0])] {
+        for (i, (dst, dir)) in [(b, [1.0f32, 0.0]), (a, [0.0, 1.0])].into_iter().enumerate() {
             let params: V4 = [dir[0], dir[1], sigma, 0.0];
-            let pb = self.uniform(bytemuck::bytes_of(&params));
-            let (sv, dv) = (view(src), view(dst));
-            let g = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("bloomBlur"),
-                layout: &self.blur_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 19, resource: wgpu::BindingResource::Sampler(&self.linear_clamp) },
-                    wgpu::BindGroupEntry { binding: 32, resource: wgpu::BindingResource::TextureView(&sv) },
-                    wgpu::BindGroupEntry { binding: 31, resource: wgpu::BindingResource::TextureView(&dv) },
-                    wgpu::BindGroupEntry { binding: 34, resource: pb.as_entire_binding() },
-                ],
-            });
-            dispatch(enc, &self.bloom_blur, &g, dst);
+            self.queue.write_buffer(&res.blur[i], 0, bytemuck::bytes_of(&params));
+            dispatch(enc, &self.bloom_blur, &g.blur[k][i], dst);
         }
 
         f.bloom[2] = 0.0;
         f.bloom[3] = 1.0 / (4u32 << k) as f32; // frame pixels to glow texels, for imageFragment
-        let fb = self.uniform(bytemuck::bytes_of(f));
-        let glow_view = view(a);
-        let g = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("image"),
-            layout: &self.image_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 10, resource: fb.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 18, resource: self.blue_noise.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 19, resource: wgpu::BindingResource::Sampler(&self.linear_clamp) },
-                wgpu::BindGroupEntry { binding: 30, resource: wgpu::BindingResource::TextureView(&hdr_view) },
-                wgpu::BindGroupEntry { binding: 33, resource: wgpu::BindingResource::TextureView(&glow_view) },
-            ],
-        });
-        let target_view = view(target);
+        self.queue.write_buffer(&res.image_frame, 0, bytemuck::bytes_of(f));
+        let target_view = target.create_view(&Default::default());
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("image"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1209,32 +1410,39 @@ impl Renderer {
             occlusion_query_set: None,
         });
         pass.set_pipeline(&self.image_pipeline);
-        pass.set_bind_group(0, &g, &[]);
+        pass.set_bind_group(0, &g.image[k], &[]);
         pass.draw(0..3, 0..1);
     }
 
-    /// Scales a finished frame of cells onto a screen-sized target with nearest-neighbor
-    /// filtering. `cell` is screen pixels per cell; the frame is centered if it overhangs.
-    pub fn encode_present(&self, enc: &mut wgpu::CommandEncoder, cells: &wgpu::Texture, target: &wgpu::TextureView,
+    /// The present pass's bind group for `cells`, kept while they last.
+    pub fn present_pass(&self, cells: &wgpu::Texture) -> PresentPass {
+        let scale = self.uniform_for::<V4>("present");
+        let cv = cells.create_view(&Default::default());
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("present"),
+            layout: &self.present_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&cv) },
+                wgpu::BindGroupEntry { binding: 1, resource: scale.as_entire_binding() },
+            ],
+        });
+        PresentPass { scale, group, cells: (cells.width(), cells.height()) }
+    }
+
+    /// Scales a finished frame of cells (the ones `p` was made for) onto a screen-sized target
+    /// with nearest-neighbor filtering. `cell` is screen pixels per cell; the frame is centered
+    /// if it overhangs.
+    pub fn encode_present(&self, enc: &mut wgpu::CommandEncoder, p: &PresentPass, target: &wgpu::TextureView,
                           format: wgpu::TextureFormat, screen: (u32, u32), cell: u32) {
         if !self.present_pipelines.borrow().contains_key(&format) {
             let p = Self::render_pipeline(&self.device, &self.present_module, &self.present_pipeline_layout, "presentFragment", format);
             self.present_pipelines.borrow_mut().insert(format, p);
         }
         let pipelines = self.present_pipelines.borrow();
-        let ox = (cells.width() * cell).saturating_sub(screen.0) as f32 / 2.0 / cell as f32;
-        let oy = (cells.height() * cell).saturating_sub(screen.1) as f32 / 2.0 / cell as f32;
+        let ox = (p.cells.0 * cell).saturating_sub(screen.0) as f32 / 2.0 / cell as f32;
+        let oy = (p.cells.1 * cell).saturating_sub(screen.1) as f32 / 2.0 / cell as f32;
         let scale: V4 = [cell as f32, cell as f32, ox, oy];
-        let sb = self.uniform(bytemuck::bytes_of(&scale));
-        let cv = cells.create_view(&Default::default());
-        let g = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("present"),
-            layout: &self.present_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&cv) },
-                wgpu::BindGroupEntry { binding: 1, resource: sb.as_entire_binding() },
-            ],
-        });
+        self.queue.write_buffer(&p.scale, 0, bytemuck::bytes_of(&scale));
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("present"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1247,7 +1455,7 @@ impl Renderer {
             occlusion_query_set: None,
         });
         pass.set_pipeline(&pipelines[&format]);
-        pass.set_bind_group(0, &g, &[]);
+        pass.set_bind_group(0, &p.group, &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -1256,27 +1464,35 @@ impl Renderer {
         let (w, h) = (tex.width(), tex.height());
         let row = w * 4;
         let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("readback"),
-            size: (padded * h) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        let size = (padded * h) as u64;
+        let mut kept = self.readback.borrow_mut();
+        if kept.as_ref().is_none_or(|b| b.size() != size) {
+            *kept = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("readback"),
+                size,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            }));
+        }
+        let buf = kept.as_ref().unwrap();
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.copy_texture_to_buffer(
             wgpu::ImageCopyTexture { texture: tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            wgpu::ImageCopyBuffer { buffer: &buf, layout: wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: None } },
+            wgpu::ImageCopyBuffer { buffer: buf, layout: wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: None } },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
         self.queue.submit([enc.finish()]);
         let slice = buf.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
         self.device.poll(wgpu::Maintain::Wait);
-        let data = slice.get_mapped_range();
         let mut out = Vec::with_capacity((row * h) as usize);
-        for y in 0..h as usize {
-            out.extend_from_slice(&data[y * padded as usize..y * padded as usize + row as usize]);
+        {
+            let data = slice.get_mapped_range();
+            for y in 0..h as usize {
+                out.extend_from_slice(&data[y * padded as usize..y * padded as usize + row as usize]);
+            }
         }
+        buf.unmap();
         out
     }
 }
