@@ -72,6 +72,9 @@ jobs:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          # only main saves, so PR caches don't evict main's (the repo cache sits at its limit)
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Cache SwiftPM
         uses: actions/cache@v6
@@ -125,6 +128,9 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          # only main saves, so PR caches don't evict main's (the repo cache sits at its limit)
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Cache SwiftPM
         uses: actions/cache@v6
@@ -198,6 +204,9 @@ jobs:
           components: clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          # only main saves, so PR caches don't evict main's (the repo cache sits at its limit)
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Clippy
         # Correctness and suspicious lints only for now: the core still has about 50 style
