@@ -1,7 +1,7 @@
 //! WGSL source, compiled when the app starts (like the macOS app's Metal source). Each module is
-//! its bindings (`render-wgpu/wgsl/<module>.bindings.wgsl`, where every resource lives on Windows) joined
-//! with the code build.rs generates from the Metal shaders in shaders/metal,
-//! the one source both apps share. `check` validates every module with naga and prints readable
+//! its bindings (`render-wgpu/wgsl/<module>.bindings.wgsl`, where every resource lives on
+//! Windows) joined with the code build.rs generates from the Metal shaders in shaders/metal, the
+//! one source both apps share. `check` validates every module with naga and prints readable
 //! errors, pointing at the Metal function an error came from.
 
 macro_rules! wgsl {

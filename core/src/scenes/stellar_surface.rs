@@ -88,7 +88,8 @@ pub fn build(c: &WallpaperConfig, t: f64, cam: &Camera, _width: u32, _height: u3
         best
     };
 
-    // Slots: see the star close-up section of shaders/metal/stars.metal. Progress is age / duration.
+    // Slots: see the star close-up section of shaders/metal/stars.metal. Progress is age /
+    // duration.
     let rate = c.star_flares.rate();
     if let Some((age, mut rng)) = events.active(events::STELLAR_FLARE, rate, t, demo) {
         let ang = limb_angle(&mut rng);

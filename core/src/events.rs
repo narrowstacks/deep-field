@@ -192,7 +192,8 @@ impl EventSchedule {
     fn occurrence(&self, k: Kind, rate: f64, t: f64, demo: &DemoMap) -> Option<(f64, Rng)> {
         if let Some(&s) = demo.get(&k.id) {
             if t >= s && t - s < k.duration {
-                // `s * 1000` truncates toward zero in the cast; the product wraps, then is xored with the seed
+                // `s * 1000` truncates toward zero in the cast; the product wraps, then is xored
+                // with the seed
                 return Some((s, Rng::new(self.seed ^ ((s * 1000.0) as u64).wrapping_mul(0x9FB2_1C65_1E98_DF25))));
             }
         }

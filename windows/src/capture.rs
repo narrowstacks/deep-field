@@ -311,8 +311,8 @@ fn benchmark(r: &Renderer, c: &WallpaperConfig, size: (u32, u32), frames: u32) -
     Ok(())
 }
 
-/// `--mobile-export OUTDIR` (Dev/MobileExportCommand.swift on the Mac): the Phone section's exports without the
-/// UI. Always writes the portrait still as `<name>.png` (deterministic for a given config and
+/// `--mobile-export OUTDIR` (Dev/MobileExportCommand.swift on the Mac): the Phone section's
+/// exports without the UI. Always writes the portrait still as `<name>.png` (deterministic for a given config and
 /// device). With `--live` it also writes the loop, `<name>.mp4`, standing in for the Mac's Live
 /// Photo pair, and `<name> preview.mp4`, the loop played three times.
 fn mobile_export(r: &Renderer, c: &WallpaperConfig, o: &Opts, folder: &std::path::Path) -> Result<(), String> {

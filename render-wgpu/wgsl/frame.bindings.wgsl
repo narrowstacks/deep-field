@@ -34,8 +34,8 @@
 @group(0) @binding(19) var linearClamp: sampler;
 
 // Earth maps and live layers, filterable (the Metal texture slots 10 to 22, at bindings 20 to
-// 32), for Aurora from Orbit (20, 21) and Live Earth (all of them); see shaders/metal/liveEarth.metal.
-// Unbound ones hold a 1x1 placeholder, and the scene parameters say which are real.
+// 32), for Aurora from Orbit (20, 21) and Live Earth (all of them); see
+// shaders/metal/liveEarth.metal. Unbound ones hold a 1x1 placeholder, and the scene parameters say which are real.
 @group(0) @binding(20) var earthLights: texture_2d<f32>;
 @group(0) @binding(21) var earthGround: texture_2d<f32>;
 @group(0) @binding(22) var dayJan: texture_2d<f32>;

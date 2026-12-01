@@ -100,7 +100,8 @@ impl EclipseAirPreset {
 
 // MARK: Eclipse geometry
 
-/// The occluder's limb relief (mountains +, valleys -); mirrors ecLimb in shaders/metal/eclipse.metal.
+/// The occluder's limb relief (mountains +, valleys -); mirrors ecLimb in
+/// shaders/metal/eclipse.metal.
 pub fn eclipse_limb(a: f64) -> f64 {
     let hills = 0.35 * (7.0 * a + 1.3).sin() + 0.2 * (13.0 * a + 0.4).sin() + 0.1 * (29.0 * a + 2.1).sin();
     let n1 = (11.0 * a + 0.7).sin().max(0.0).powi(12);

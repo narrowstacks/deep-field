@@ -61,11 +61,11 @@ Deep Field for Windows: developer flags (`deepfield help` lists the commands)
       [--transition-from SCENE:PROGRESS[:STYLE]]
                                  a frame partway (0 to 1) through a schedule transition from SCENE
       [--no-events] [--demo NAME:START,...]
+      [--lock-screen | --lock-screen-smooth]
+                                 the lock screen still as it would be set (smooth style with the second)
       [--uniforms OUT.json]      also the buffers the frame bound, for scripts/parity/compare.py
       [--live-earth-cache]       Live Earth: the last fetched clouds and aurora, not the bundled ones
       [--earth-timelapse N]      Live Earth: its clock runs N times as fast from its moment
-  deepfield --lock-screen        the lock screen still as it would be set, at --size
-      [--lock-screen-smooth]     (instead) its smooth style
   deepfield --mobile-export OUTDIR
                                  the Phone section's exports: the portrait still as a PNG
       [--device KEY|WxH] [--live] [--smooth] [--phone-pixel N] [--zoom Z] [--shift S] [--speed X]

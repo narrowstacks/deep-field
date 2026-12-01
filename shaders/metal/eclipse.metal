@@ -28,7 +28,8 @@ constant float EC_MOUNT = 0.012;     // the occluder's limb relief, sun radii
 constant float EC_AXIS = 0.35;       // the sun's spin axis, radians from the sky's up
 
 // The occluder's limb: mountains (+) and valleys (-), whole numbers of waves round the limb so
-// there's no seam. Valleys let the last beads of sunlight through. Mirrors `eclipse_limb` in core/src/scenes/eclipse.rs.
+// there's no seam. Valleys let the last beads of sunlight through. Mirrors `eclipse_limb` in
+// core/src/scenes/eclipse.rs.
 static float ecLimb(float a) {
     float hills = 0.35 * sin(7.0 * a + 1.3) + 0.2 * sin(13.0 * a + 0.4) + 0.1 * sin(29.0 * a + 2.1);
     float notches = pow(max(sin(11.0 * a + 0.7), 0.0), 12.0) + 0.8 * pow(max(sin(17.0 * a + 2.9), 0.0), 12.0)
