@@ -39,8 +39,15 @@ final class HistoricalClouds {
         let a: MTLTexture, b: MTLTexture, flow: MTLTexture, fraction: Float
     }
 
-    static let mapWidth = 2048, mapHeight = 1024
-    static let flowWidth = 512, flowHeight = 256
+    /// The sizes the core's maps and flows have (cloud_history.rs), so only one side states them.
+    static let (mapWidth, mapHeight) = coreSize(df_clouds_map_size)
+    static let (flowWidth, flowHeight) = coreSize(df_clouds_flow_size)
+
+    private static func coreSize(_ get: (UnsafeMutablePointer<Int>?, UnsafeMutablePointer<Int>?) -> Void) -> (Int, Int) {
+        var w = 0, h = 0
+        get(&w, &h)
+        return (w, h)
+    }
 
     /// Command-line renders wait for downloads; the app asks in the background and shows the
     /// usual clouds until the frames are in.
@@ -159,7 +166,7 @@ final class HistoricalClouds {
             produce(.map, source, t + source.step)
             guard let a = readGray(fileURL(.map, source, t)), let b = readGray(fileURL(.map, source, t + source.step)),
                   let flow = Self.take(a.withUnsafeBufferPointer { pa in
-                      b.withUnsafeBufferPointer { pb in df_clouds_flow(pa.baseAddress, pb.baseAddress) }
+                      b.withUnsafeBufferPointer { pb in df_clouds_flow(pa.baseAddress, pa.count, pb.baseAddress, pb.count) }
                   }) else { return }
             try? Data(flow).write(to: url, options: .atomic)
         }
@@ -214,7 +221,7 @@ final class HistoricalClouds {
             if i == frames.count { return body(ptrs) }
             return frames[i].withUnsafeBufferPointer { withPointers(i + 1, ptrs + [$0.baseAddress], body) }
         }
-        return Self.take(withPointers(0, []) { ptrs in df_clouds_gibs_map(cmap, t, frames.count, lons, ptrs) })
+        return Self.take(withPointers(0, []) { ptrs in df_clouds_gibs_map(cmap, t, frames.count, lons, ptrs, Self.mapWidth * Self.mapHeight * 4) })
     }
 
     /// GIBS paints its infrared frames with a color scale; its colormap gives the temperature
