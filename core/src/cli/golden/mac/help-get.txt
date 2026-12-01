@@ -1,0 +1,6 @@
+Print settings.
+
+deepfield get [KEY...] [--json]
+
+With no keys, prints every setting as JSON. One key prints just its value (colors as hex),
+so it works in scripts: bloom=$(deepfield get bloom)

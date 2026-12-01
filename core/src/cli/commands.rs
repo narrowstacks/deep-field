@@ -289,7 +289,8 @@ mod tests {
             assert_eq!(o.code, 2);
             assert!(o.err.contains("(did you mean scene, scenes, schedule?)"));
             assert_eq!(done(route(&args(&["-v"]), p, "1.0", None)).out, "1.0\n");
-            assert_eq!(done(route(&args(&["set", "x", "-h"]), p, "1.0", None)).out, help_text(&commands(p)[4]));
+            let set = commands(p).into_iter().find(|c| c.name == "set").unwrap();
+            assert_eq!(done(route(&args(&["set", "x", "-h"]), p, "1.0", None)).out, help_text(&set));
             assert_eq!(route(&args(&["set", "bloom=1"]), p, "1.0", None), Route::Run { name: "set", service: true });
             assert_eq!(route(&args(&["render", "a.png"]), p, "1.0", None), Route::Run { name: "render", service: false });
             let o = done(route(&args(&["help", "nosuch"]), p, "1.0", None));
@@ -305,5 +306,35 @@ mod tests {
         assert!(o.starts_with("Deep Field 2.0: animated space wallpapers"));
         assert!(o.contains("\n  status      What's showing"));
         assert!(o.ends_with("saved for its next launch.\n"));
+    }
+
+    /// Every help text, the overview and every completion script, against the expected files in
+    /// `golden/`, so an edit to a shared template can't change one platform's output unseen.
+    /// `DEEPFIELD_BLESS=1 cargo test -p deepfield-core golden` rewrites them after a deliberate change.
+    #[test]
+    fn golden_output() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli/golden");
+        let bless = std::env::var_os("DEEPFIELD_BLESS").is_some();
+        let mut checked = 0;
+        for (p, name) in [(Platform::Mac, "mac"), (Platform::Windows, "windows")] {
+            let mut files: Vec<(String, String)> = commands(p).iter().map(|c| (format!("help-{}.txt", c.name), help_text(c))).collect();
+            files.push(("overview.txt".into(), overview(p, "VERSION")));
+            for shell in ["zsh", "bash", "fish", "powershell"] {
+                if let Some(s) = crate::cli::completions::script(shell, p) {
+                    files.push((format!("completion-{shell}.txt"), s + "\n"));
+                }
+            }
+            for (file, text) in files {
+                let path = dir.join(name).join(&file);
+                if bless {
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    std::fs::write(&path, &text).unwrap();
+                }
+                let expected = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("no {}", path.display()));
+                assert!(text == expected, "{name}/{file} differs from its golden file");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 2 * (26 + 1) + 3 + 4);
     }
 }

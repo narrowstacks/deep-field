@@ -59,17 +59,18 @@ pub unsafe extern "C" fn df_cli_parse(args_json: *const c_char, values_json: *co
     }.to_string()))
 }
 
-/// {"value": n} for `text`, the value given for `option`, read as a number (`whole`: a whole one),
-/// or the error to print.
+/// {} when `text`, the value given for `option`, is a number (`whole`: a whole one), or the error
+/// to print. It only checks: the number itself would come back through Foundation's JSON reader,
+/// which rounds 17-digit values, so Swift reads the text itself.
 ///
 /// # Safety
 /// Both are NUL-terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn df_cli_number(option: *const c_char, text: *const c_char, whole: bool) -> *mut c_char {
     let (Some(option), Some(text)) = (arg(option), arg(text)) else { return std::ptr::null_mut() };
-    let r = if whole { args::whole_number(option, text).map(|n| json!(n)) } else { args::number(option, text).map(|x| json!(x)) };
+    let r = if whole { args::whole_number(option, text).map(|_| ()) } else { args::number(option, text).map(|_| ()) };
     out(Some(match r {
-        Ok(v) => json!({ "value": v }),
+        Ok(()) => json!({}),
         Err(e) => json!({ "error": e }),
     }.to_string()))
 }
@@ -113,8 +114,10 @@ mod tests {
         let bad = call(|| unsafe { df_cli_parse(x.as_ptr(), none.as_ptr(), none.as_ptr()) }).unwrap();
         assert_eq!(bad["error"], "unknown option --x");
 
-        let (fps, hex, half) = (text("--fps"), text("0x10"), text("1.5"));
-        assert_eq!(call(|| unsafe { df_cli_number(fps.as_ptr(), hex.as_ptr(), false) }).unwrap()["value"], 16.0);
+        let (fps, hex, half, long) = (text("--fps"), text("0x10"), text("1.5"), text("0.013448320764660961"));
+        assert_eq!(call(|| unsafe { df_cli_number(fps.as_ptr(), hex.as_ptr(), false) }).unwrap(), json!({}));
+        // only checked: 17 significant digits pass, and Swift reads the text itself
+        assert_eq!(call(|| unsafe { df_cli_number(fps.as_ptr(), long.as_ptr(), false) }).unwrap(), json!({}));
         let e = call(|| unsafe { df_cli_number(fps.as_ptr(), half.as_ptr(), true) }).unwrap();
         assert_eq!(e["error"], "--fps takes a whole number, got \u{201C}1.5\u{201D}");
     }

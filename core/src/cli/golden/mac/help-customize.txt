@@ -1,0 +1,3 @@
+Open the Customize window.
+
+deepfield customize [--section scene|sky|image|system|phone|schedule]

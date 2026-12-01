@@ -1,0 +1,3 @@
+List saved, scene color and palette presets.
+
+deepfield presets [--scene NAME] [--names|--json]

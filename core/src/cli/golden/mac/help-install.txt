@@ -1,0 +1,6 @@
+Link `deepfield` into a folder on your PATH.
+
+deepfield install [--dir FOLDER] [--force]
+
+Links /usr/local/bin/deepfield (or /opt/homebrew/bin, or ~/.local/bin, the first one you
+can write to) to this copy of the app. Run it again if you move the app.

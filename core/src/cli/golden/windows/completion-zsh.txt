@@ -1,0 +1,57 @@
+#compdef deepfield deepfield.exe
+
+_deepfield() {
+  local -a cmds
+  if (( CURRENT == 2 )); then
+    cmds=(${(f)"$(deepfield help --commands 2>/dev/null | tr -d '\r')"})
+    _describe 'command' cmds
+    return
+  fi
+  local cmd=$words[2]
+  case $cmd in
+    scene)
+      if (( CURRENT == 3 )); then
+        compadd -- random ${(f)"$(deepfield scenes --names 2>/dev/null | tr -d '\r')"}
+      else
+        compadd -S '=' -- ${(f)"$(deepfield keys --all --names 2>/dev/null | tr -d '\r')"}
+      fi ;;
+    set)
+      compadd -S '=' -- ${(f)"$(deepfield keys --all --names 2>/dev/null | tr -d '\r')"} ;;
+    get|reset)
+      compadd -- ${(f)"$(deepfield keys --all --names 2>/dev/null | tr -d '\r')"} ;;
+    keys|presets)
+      [[ $words[CURRENT-1] == --scene ]] && compadd -- ${(f)"$(deepfield scenes --names 2>/dev/null | tr -d '\r')"} ;;
+    preset)
+      if (( CURRENT == 3 )); then
+        compadd -- apply save delete rename export import
+      elif [[ $words[3] == (import|export) ]]; then
+        _files
+      else
+        compadd -- ${(f)"$(deepfield presets --names 2>/dev/null | tr -d '\r')"}
+        _files -g '*.deepfield'
+      fi ;;
+    event)
+      compadd -- ${(f)"$(deepfield events --all --names 2>/dev/null | tr -d '\r')"} ;;
+    schedule) compadd -- status on off next ;;
+    login) compadd -- status on off ;;
+    completion) compadd -- powershell bash zsh fish ;;
+    help) compadd -- dev ${${(f)"$(deepfield help --commands 2>/dev/null | tr -d '\r')"}%%:*} ;;
+    customize) compadd -- --section scene sky image system phone schedule ;;
+    render)
+      case $words[CURRENT-1] in
+        --scene) compadd -- ${(f)"$(deepfield scenes --names 2>/dev/null | tr -d '\r')"} ;;
+        --preset) compadd -- ${(f)"$(deepfield presets --names 2>/dev/null | tr -d '\r')"}; _files -g '*.deepfield' ;;
+        --codec) compadd -- h264 hevc ;;
+        *)
+          if [[ $PREFIX == -* ]]; then
+            compadd -- --scene --preset --defaults --config --smooth --no-events --demo --size --scale \
+              --time --duration --fps --speed --loop --codec --bitrate --open --quiet
+          else
+            compadd -- image video timelapse
+            _files
+          fi ;;
+      esac ;;
+  esac
+}
+
+compdef _deepfield deepfield deepfield.exe

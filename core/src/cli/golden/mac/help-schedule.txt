@@ -1,0 +1,3 @@
+Schedule status, on, off, or skip to the next entry.
+
+deepfield schedule [status|on|off|next] [--json]

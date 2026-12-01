@@ -172,17 +172,25 @@ struct ParsedArgs {
     /// Every value given for a repeatable option, in order.
     func values(_ option: String) -> [String] { allOptions[option] ?? [] }
 
+    // The core says whether the text is a number (and words the error); Swift reads it, since a
+    // number crossing as JSON would come back through Foundation, which rounds 17-digit values.
     func double(_ option: String) throws -> Double? {
-        try number(option, whole: false).map { ($0 as? NSNumber)?.doubleValue ?? 0 }
+        guard let s = try checked(option, whole: false) else { return nil }
+        guard let x = Double(s), x.isFinite else { throw CLIError("\(option) takes a number, got \u{201C}\(s)\u{201D}") }
+        return x
     }
 
     func int(_ option: String) throws -> Int? {
-        try number(option, whole: true).map { ($0 as? NSNumber)?.intValue ?? 0 }
+        guard let s = try checked(option, whole: true) else { return nil }
+        guard let x = Int(s) else { throw CLIError("\(option) takes a whole number, got \u{201C}\(s)\u{201D}") }
+        return x
     }
 
-    private func number(_ option: String, whole: Bool) throws -> Any? {
+    /// The option's text, once the core has found it to be a number.
+    private func checked(_ option: String, whole: Bool) throws -> String? {
         guard let s = options[option] else { return nil }
-        return try CLICore.result(CLICore.take(df_cli_number(option, s, whole)))["value"]
+        _ = try CLICore.result(CLICore.take(df_cli_number(option, s, whole)))
+        return s
     }
 }
 

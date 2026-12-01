@@ -258,7 +258,10 @@ mod tests {
         for (p, list) in [(Platform::Mac, &["zsh", "bash", "fish"][..]), (Platform::Windows, &["powershell", "pwsh", "BASH", "zsh", "fish"][..])] {
             for shell in list {
                 let s = script(shell, p).unwrap();
-                assert!(!s.contains('{') || !s.contains("{names}") && !s.contains("{codecs}") && !s.contains("{completion}"), "{shell}");
+                // every placeholder filled in
+                for placeholder in ["{names}", "{help}", "{codecs}", "{completion}"] {
+                    assert!(!s.contains(placeholder), "{shell} still has {placeholder}");
+                }
                 assert!(!s.ends_with('\n'));
             }
         }
