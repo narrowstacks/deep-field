@@ -67,11 +67,11 @@ impl Settings {
 
     /// The preview's size on a stage `stage_h` tall, fitted to the export's shape: it shrinks to
     /// fit short windows, and is capped so the gallery keeps its room in tall ones.
-    pub fn phone_fitted(&self, stage_h: f32) -> (f32, f32) {
+    pub fn phone_fitted(&self, stage: (f32, f32)) -> (f32, f32) {
         let o = &self.phone.options;
         let size = (mobile_export::clamped_side(o.width) as f32, mobile_export::clamped_side(o.height) as f32);
-        let box_h = BOX.1.min((stage_h - CAPTION_H).max(1.0));
-        let f = Settings::fit(size, (BOX.0, box_h));
+        let box_h = BOX.1.min((stage.1 - CAPTION_H).max(1.0));
+        let f = Settings::fit(size, (BOX.0.min(stage.0), box_h));
         (f.0.floor(), f.1.floor())
     }
 
@@ -96,7 +96,7 @@ impl Settings {
 
     /// The phone preview and its caption (PhoneStage), with the gallery beside it.
     pub fn render_phone_stage(&mut self, stage: (f32, f32), cx: &mut Context<Self>) -> AnyElement {
-        let fitted = self.phone_fitted(stage.1);
+        let fitted = self.phone_fitted(stage);
         let (w, h) = fitted;
         let o = self.phone.options;
         let radius = w * 0.12;
@@ -361,7 +361,7 @@ impl Settings {
     /// Asks where to save, then has the render thread write the still or the loop.
     fn phone_export(&mut self, movie: bool, cx: &mut Context<Self>) {
         let plan = self.phone_plan();
-        let dir = std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Pictures")).unwrap_or_default();
+        let dir = crate::platform::pictures_dir();
         let ext = if movie { "mp4" } else { "png" };
         let suggested = format!("{}.{ext}", mobile_export::base_name(&plan));
         let path = cx.prompt_for_new_path(&dir, Some(&suggested));
@@ -403,7 +403,7 @@ impl Settings {
             Ok(path) => {
                 let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 self.phone.status = format!("Saved {name}.");
-                let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
+                crate::platform::reveal(&path);
             }
             Err(e) => self.phone.status = format!("Couldn't save it: {e}"),
         }
@@ -455,6 +455,6 @@ fn clock_guide(size: (f32, f32)) -> Div {
         .pt(px(h * 0.1))
         .text_color(theme::white(0.85))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(div().text_size(px(scale * 0.022)).child(crate::system::lock_screen_date()))
+        .child(div().text_size(px(scale * 0.022)).child(crate::platform::lock_screen_date()))
         .child(div().text_size(px(scale * 0.12)).line_height(px(scale * 0.14)).child("9:41"))
 }

@@ -8,10 +8,11 @@ mod controls;
 mod model;
 mod phone_tab;
 mod presets_menu;
+mod preview;
 mod render;
 mod schedule_tab;
+mod platform;
 mod supervise;
-mod system;
 mod tabs;
 mod theme;
 mod welcome;
@@ -20,13 +21,13 @@ mod welcome;
 use gpui_kit::*;
 
 fn main() {
-    if !system::claim_single_instance() {
+    if !platform::claim_single_instance() {
         return;
     }
     deepfield::start_log("settings");
     // Opened for the welcome guide (the wallpaper's first launch, or the tray's Welcome Guide
     // while this wasn't running): the window starts at the guide's size, as the guide.
-    let request = deepfield::tray::customize_request_path();
+    let request = platform::customize_request_path();
     let welcome = std::env::args().any(|a| a == "--welcome")
         || std::fs::read_to_string(&request).is_ok_and(|r| r.trim() == "welcome");
     if welcome {
@@ -37,9 +38,9 @@ fn main() {
         theme::apply(cx);
         app::bind_keys(cx);
         let (w, h, title) = if welcome {
-            (welcome::WINDOW.0, welcome::WINDOW.1, system::WELCOME_TITLE)
+            (welcome::WINDOW.0, welcome::WINDOW.1, platform::WELCOME_TITLE)
         } else {
-            (theme::WINDOW_W, theme::WINDOW_H, system::WINDOW_TITLE)
+            (theme::WINDOW_W, theme::WINDOW_H, platform::WINDOW_TITLE)
         };
         let size = size(px(w), px(h));
         let options = WindowOptions {
@@ -49,19 +50,22 @@ fn main() {
             app_id: Some("DeepField.Settings".into()),
             ..Default::default()
         };
-        let opened = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| {
-            let mut s = app::Settings::new(window, cx);
-            if welcome {
-                s.open_guide(true, window, cx);
-            }
-            s
-        }));
+        let opened = gpui_kit::open_window(options, cx, |window, cx| {
+            let settings = cx.new(|cx| {
+                let mut s = app::Settings::new(window, cx);
+                if welcome {
+                    s.open_guide(true, window, cx);
+                }
+                s
+            });
+            cx.new(|cx| preview::Shell::new(settings, cx))
+        });
         if let Err(e) = opened {
-            deepfield::error_box(&format!("Could not open the settings window: {e}"));
+            platform::error_box(&format!("Could not open the settings window: {e}"));
             cx.quit();
             return;
         }
-        system::dark_title_bar();
+        platform::dark_title_bar();
         // closing the window ends the app; the view saves any pending change as it goes
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.activate(true);

@@ -11,8 +11,8 @@ license-file = "../../LICENSE"
 check = ["dep:naga"]
 
 [dependencies]
-naga = { version = "23", features = ["wgsl-in"], optional = true }
+naga = { version = "30", features = ["wgsl-in"], optional = true }
 
 [dev-dependencies]
 # the tests validate what they translate, as `--check` does
-naga = { version = "23", features = ["wgsl-in"] }
+naga = { version = "30", features = ["wgsl-in"] }

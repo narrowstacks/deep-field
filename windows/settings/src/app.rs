@@ -16,9 +16,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::controls::readable;
+use crate::preview::{PreviewFrame, PreviewSlot};
 use crate::render::{self, Frame, Job, Output};
 use crate::supervise;
-use crate::system;
+use crate::platform;
 use crate::theme;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -94,7 +95,9 @@ pub struct Settings {
 
     pub jobs: Sender<Job>,
     outputs: Receiver<Output>,
-    pub preview: Option<Arc<RenderImage>>,
+    /// the stage preview's newest frame, and where the stage leaves room for it (`preview.rs`)
+    pub frame: Entity<PreviewFrame>,
+    pub slot: PreviewSlot,
     pub preview_error: Option<String>,
     /// what the last preview request was for, so a change sends a new one
     preview_sent: Option<(WallpaperConfig, (u32, u32), bool)>,
@@ -103,7 +106,9 @@ pub struct Settings {
     retired: Vec<Arc<RenderImage>>,
 
     thumbs: HashMap<SceneKind, Arc<RenderImage>>,
-    thumb_sent: HashMap<SceneKind, (WallpaperConfig, (u32, u32), u64)>,
+    /// what each scene's last still request showed (`customization::still_keys`), at what size,
+    /// and its generation
+    thumb_sent: HashMap<SceneKind, (serde_json::Value, (u32, u32), u64)>,
     thumb_generation: u64,
     pub thumbs_due: Option<Instant>,
     /// the Phone section's options, preview and exports
@@ -111,15 +116,24 @@ pub struct Settings {
     /// what the wallpaper last did with the lock screen still
     pub lock_state: deepfield::lock_screen::LockState,
     /// how the wallpaper's last request for this PC's location went
-    pub location_state: deepfield::location::LocationState,
+    pub location_state: platform::LocationState,
+    /// whether the wallpaper process runs, checked with the files below rather than per render
+    pub wallpaper_running: bool,
+    /// the wallpaper's record of the schedule's last switch, read again when the file changes
+    pub schedule_state: deepfield::schedule::ScheduleState,
+    schedule_state_stamp: Option<std::time::SystemTime>,
+    /// the minute the Schedule section's status (which says "Tomorrow") or Live Earth's sky note
+    /// was last shown for
+    shown_minute: i64,
     /// the welcome guide, when the window is showing it instead of Customize
     pub guide: Option<crate::welcome::Guide>,
 
     pub screen: (u32, u32),
-    hwnd: Option<isize>,
 
     pub sliders: HashMap<&'static str, Entity<SliderState>>,
     pub colors: HashMap<&'static str, Entity<ColorPickerState>>,
+    /// Live Earth's frozen moment's picker, made when first shown
+    pub moment: Option<Entity<gpui_kit::component::date_picker::DatePickerState>>,
     pub subscriptions: Vec<Subscription>,
 
     pub planets_collapsed: bool,
@@ -172,7 +186,8 @@ impl Settings {
             last_reload_check: Instant::now(),
             jobs,
             outputs: out_rx,
-            preview: None,
+            frame: cx.new(|_| PreviewFrame::default()),
+            slot: PreviewSlot::default(),
             preview_error: None,
             preview_sent: None,
             actual_pixels: false,
@@ -184,17 +199,21 @@ impl Settings {
             thumbs_due: Some(Instant::now()),
             guide: None,
             lock_state: deepfield::lock_screen::LockState::load(),
-            location_state: deepfield::location::LocationState::load(),
+            location_state: platform::LocationState::load(),
+            wallpaper_running: platform::wallpaper_running(),
+            schedule_state: deepfield::schedule::ScheduleState::load_from(&deepfield::schedule::ScheduleState::path()),
+            schedule_state_stamp: std::fs::metadata(deepfield::schedule::ScheduleState::path()).and_then(|m| m.modified()).ok(),
+            shown_minute: 0,
             phone: Default::default(),
-            screen: system::screen_size(),
-            hwnd: None,
+            screen: platform::screen_size(),
             sliders: HashMap::new(),
             colors: HashMap::new(),
+            moment: None,
             subscriptions: Vec::new(),
             planets_collapsed: false,
             camera_collapsed: false,
-            login_item: system::login_item().is_some(),
-            display_rates: deepfield::wallpaper::display_rates(),
+            login_item: platform::login_item().is_some(),
+            display_rates: platform::display_rates(),
             confirm_reset_until: None,
             status,
         }
@@ -243,8 +262,8 @@ impl Settings {
         let sent = if patch.is_empty() {
             Ok(())
         } else {
-            let req = deepfield::control::Request::Patch { patch: patch.clone(), fade: 0.0, style: String::new() };
-            match deepfield::control::send(&req) {
+            let req = deepfield::control_wire::Request::Patch { patch: patch.clone(), fade: 0.0, style: String::new() };
+            match platform::send_to_wallpaper(&req) {
                 Some(Ok(reply)) => serde_json::from_value::<WallpaperConfig>(reply["config"].clone())
                     .map(|c| self.store.config = c)
                     .map_err(|e| format!("Deep Field gave an answer this window doesn't understand ({e})")),
@@ -282,7 +301,7 @@ impl Settings {
             return true;
         }
         let why = self.save_error.clone().unwrap_or_default();
-        deepfield::error_box(&format!(
+        platform::error_box(&format!(
             "Your latest changes couldn't be saved to {}.\n\n{why}",
             self.store.path().display()
         ));
@@ -324,17 +343,14 @@ impl Settings {
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut changed = false;
 
-        for image in self.retired.drain(..) {
+        let retired = self.frame.update(cx, |f, _| f.take_retired());
+        for image in self.retired.drain(..).chain(retired) {
             let _ = window.drop_image(image);
         }
         while let Ok(out) = self.outputs.try_recv() {
             match out {
-                Output::Preview(frame) => {
-                    if let Some(old) = self.preview.replace(to_image(frame)) {
-                        self.retired.push(old);
-                    }
-                    changed = true;
-                }
+                // only the frame's entity is told, so the rest of the window isn't rendered again
+                Output::Preview(frame) => self.frame.update(cx, |f, cx| f.show(to_image(frame), cx)),
                 Output::Thumbnail { kind, frame, generation } => {
                     // only the newest request for each scene counts
                     if self.thumb_sent.get(&kind).is_some_and(|s| s.2 == generation) {
@@ -361,6 +377,8 @@ impl Settings {
                     changed = true;
                 }
                 Output::Failed(e) => {
+                    // a frame from before would hide why the preview stopped
+                    self.frame.update(cx, |f, cx| f.clear(cx));
                     self.preview_error = Some(e.clone());
                     self.render_stopped(e);
                     changed = true;
@@ -420,6 +438,19 @@ impl Settings {
             if self.schedule.reload_if_changed().is_some() {
                 changed = true;
             }
+            // the wallpaper's record of the schedule's switches
+            let path = deepfield::schedule::ScheduleState::path();
+            let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+            if stamp != self.schedule_state_stamp {
+                self.schedule_state_stamp = stamp;
+                self.schedule_state = deepfield::schedule::ScheduleState::load_from(&path);
+                changed = true;
+            }
+            let running = platform::wallpaper_running();
+            if running != self.wallpaper_running {
+                self.wallpaper_running = running;
+                changed = true;
+            }
             // presets applied from the tray menu
             if self.presets.reload_if_changed() {
                 changed = true;
@@ -431,13 +462,13 @@ impl Settings {
                 changed = true;
             }
             // Live Earth's place following this PC's location, from the wallpaper
-            let location = deepfield::location::LocationState::load();
+            let location = platform::LocationState::load();
             if location != self.location_state {
                 self.location_state = location;
                 changed = true;
             }
             // the tray's Save, Import and Export, which need this window's dialogs
-            let request = deepfield::tray::customize_request_path();
+            let request = platform::customize_request_path();
             if let Ok(r) = std::fs::read_to_string(&request) {
                 let _ = std::fs::remove_file(&request);
                 match r.trim() {
@@ -459,10 +490,7 @@ impl Settings {
         }
 
         // pause the preview while the window is minimized
-        if self.hwnd.is_none() {
-            self.hwnd = system::window().map(|h| h.0 as isize);
-        }
-        let minimized = self.hwnd.is_some_and(|h| system::is_minimized(windows::Win32::Foundation::HWND(h as *mut _)));
+        let minimized = platform::is_minimized();
         // the landscape preview isn't on the stage while the phone's is
         let phone = self.section == Section::Phone && self.guide.is_none();
         let pause = minimized || phone;
@@ -471,7 +499,7 @@ impl Settings {
             let _ = self.jobs.send(Job::Pause(pause));
         }
         if phone {
-            let fitted = self.phone_fitted(self.stage_size(window).1);
+            let fitted = self.phone_fitted(self.stage_size(window));
             let s = window.scale_factor();
             self.request_phone_preview(((fitted.0 * s).round() as u32, (fitted.1 * s).round() as u32));
         }
@@ -491,12 +519,28 @@ impl Settings {
             self.request_thumbnails(window);
         }
 
+        // the schedule's status names times relative to today, and Live Earth's says where the
+        // sun is now
+        let live_earth = self.section == Section::Scene && self.store.config.scene == SceneKind::LiveEarth;
+        if self.section == Section::Schedule || live_earth {
+            let minute = (deepfield::schedule::now() / 60.0).floor() as i64;
+            if minute != self.shown_minute {
+                self.shown_minute = minute;
+                changed = true;
+            }
+        }
+
         if self.status.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(4)) {
             self.status = None;
             changed = true;
         }
         if self.confirm_reset_until.is_some_and(|t| Instant::now() > t) {
             self.confirm_reset_until = None;
+            changed = true;
+        }
+        // The moment's date picker notifies only when its date changes, so while it has the focus
+        // (its calendar's paging, its time field's keys) the cached window renders every tick.
+        if self.moment.as_ref().is_some_and(|m| m.read(cx).focus_handle(cx).contains_focused(window, cx)) {
             changed = true;
         }
         if changed {
@@ -506,11 +550,14 @@ impl Settings {
 
     // MARK: layout (Theme.swift)
 
+    /// The room the stage has inside its padding, never more: at the window's narrowest the
+    /// preview, its caption (with the 1:1 picker at its right end) and the gallery shrink to it
+    /// rather than slide under the inspector.
     pub fn stage_size(&self, window: &Window) -> (f32, f32) {
         let v = window.viewport_size();
         let w = f32::from(v.width) - theme::INSPECTOR_W - 1.0 - 2.0 * theme::STAGE_PAD_X;
         let h = f32::from(v.height) - 2.0 * theme::STAGE_PAD_Y;
-        (w.max(theme::PREVIEW_BOX.0), h.max(200.0))
+        (w.max(1.0), h.max(1.0))
     }
 
     /// `size` scaled to fit inside `bx`, keeping its aspect ratio.
@@ -553,7 +600,7 @@ impl Settings {
         }
         let stage = self.stage_size(window);
         let row = self.gallery_box().0 .1 + 40.0;
-        let h = (stage.1 - theme::CAPTION_H - 12.0 - row).max(theme::PREVIEW_BOX.1 * 0.6);
+        let h = (stage.1 - theme::CAPTION_H - 12.0 - row).max(theme::PREVIEW_BOX.1 * 0.6).min(stage.1);
         (stage.0, h)
     }
 
@@ -569,25 +616,33 @@ impl Settings {
     }
 
     pub fn gallery_columns(&self, window: &Window) -> usize {
-        let ((bw, _), base) = self.gallery_box();
+        // as many as fit the stage (five at its usual 680 points), at least one
+        let ((bw, _), _) = self.gallery_box();
         let width = self.stage_size(window).0;
-        base.max(((width + 10.0) / (bw + 10.0)) as usize)
+        (((width + 10.0) / (bw + 10.0)) as usize).max(1)
     }
 
     pub fn scenes() -> Vec<SceneKind> {
         SceneKind::listed().into_iter().filter(|s| s.is_ported()).collect()
     }
 
-    /// The settings a still of `kind` depends on, as SceneThumbnails.swift sets them: one shaded
-    /// pixel per point, so shown 1:1 it has the wallpaper's dither look.
-    fn thumb_config(&self, kind: SceneKind) -> WallpaperConfig {
+    /// The settings the stills start from, without the phone's framing and the computer's own
+    /// settings, which they don't show.
+    fn still_base(&self) -> WallpaperConfig {
         let mut c = self.store.config.clone();
-        c.set_scene(kind);
         c.phone_framing = None;
-        c.pixel_size = 1;
         c.fps = 24;
         c.lock_screen_still = false;
         c.lock_screen_smooth = false;
+        c
+    }
+
+    /// The settings a still of `kind` renders with, as SceneThumbnails.swift sets them: one
+    /// shaded pixel per point, so shown 1:1 it has the wallpaper's dither look.
+    fn thumb_config(base: &WallpaperConfig, kind: SceneKind) -> WallpaperConfig {
+        let mut c = base.clone();
+        c.set_scene(kind);
+        c.pixel_size = 1;
         c
     }
 
@@ -603,13 +658,21 @@ impl Settings {
             let k = order.remove(i);
             order.insert(0, k);
         }
-        for kind in order {
-            let c = self.thumb_config(kind);
-            if self.thumb_sent.get(&kind).is_some_and(|s| s.0 == c && s.1 == shown) {
+        // Only the stills whose settings changed render again. A scene that draws the real sky
+        // shows the time too, so its still renders again once the minute has moved on.
+        let base = self.still_base();
+        let minute = (deepfield::schedule::now() / 60.0).floor();
+        let keys = deepfield::customization::still_keys(&base, &order);
+        for (kind, mut key) in order.into_iter().zip(keys) {
+            if let (true, serde_json::Value::Object(m)) = (kind.draws_real_sky(), &mut key) {
+                m.insert("minute".into(), minute.into());
+            }
+            if self.thumb_sent.get(&kind).is_some_and(|s| s.0 == key && s.1 == shown) {
                 continue;
             }
-            self.thumb_sent.insert(kind, (c.clone(), shown, self.thumb_generation));
-            let _ = self.jobs.send(Job::Thumbnail { kind, config: c, cells, shown, generation: self.thumb_generation });
+            self.thumb_sent.insert(kind, (key, shown, self.thumb_generation));
+            let config = Self::thumb_config(&base, kind);
+            let _ = self.jobs.send(Job::Thumbnail { kind, config, cells, shown, generation: self.thumb_generation });
         }
     }
 
@@ -644,7 +707,7 @@ impl Settings {
             .flex()
             .items_center()
             .justify_center()
-            .when_some(self.preview.clone(), |d, image| d.child(img(image).w(px(fitted.0 - 2.0)).h(px(fitted.1 - 2.0))))
+            .child(self.slot.element(fitted.0 - 2.0, fitted.1 - 2.0, 0.0))
             .when_some(self.preview_error.clone(), |d, e| {
                 d.child(div().p_4().text_color(theme::secondary()).child(readable(format!("The preview couldn't start: {e}"))))
             });
@@ -681,6 +744,8 @@ impl Settings {
             .flex_1()
             .h_full()
             .min_w(px(0.0))
+            // a preview wider than a narrow window's stage is cut off at its edge
+            .overflow_hidden()
             .bg(theme::stage_bg())
             .px(px(theme::STAGE_PAD_X))
             .py(px(theme::STAGE_PAD_Y))
@@ -812,6 +877,8 @@ impl Settings {
 
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // the preview's place, if this render shows it, is recorded as it's laid out
+        self.slot.clear();
         let root = div()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CloseWindow, window, _| {
@@ -823,7 +890,7 @@ impl Render for Settings {
             .size_full()
             .flex()
             .flex_row()
-            .font_family("Segoe UI")
+            .font_family(platform::fonts::UI)
             .text_size(px(13.0))
             .text_color(theme::text())
             .bg(theme::stage_bg());

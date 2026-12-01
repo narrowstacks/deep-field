@@ -4,9 +4,10 @@
 
 use std::rc::Rc;
 
+use deepfield::catalog::{interval_title, length_title};
 use deepfield::config::SceneKind;
 use deepfield::schedule::{
-    self, Mode, ScheduleEntry, ScheduleState, ScheduleTarget, SystemCalendar, WallpaperSchedule, FADES, INTERVALS,
+    self, Mode, ScheduleEntry, ScheduleTarget, SystemCalendar, WallpaperSchedule, FADES, INTERVALS,
 };
 use deepfield::transition::TransitionStyle;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -19,28 +20,10 @@ use crate::app::Settings;
 use crate::controls::{menu_name, readable, row, segmented, Group};
 
 type Rows = Vec<AnyElement>;
-use crate::system;
+use crate::platform;
 use crate::theme;
 
 type Pick = Rc<dyn Fn(&mut WallpaperSchedule, usize)>;
-
-/// A number as the Mac's `ConfigKeys.number` writes it: no trailing ".0".
-fn number(v: f64) -> String {
-    if v.fract() == 0.0 { format!("{}", v as i64) } else { format!("{v}") }
-}
-
-fn interval_title(minutes: f64) -> String {
-    match minutes {
-        m if m == 60.0 => "Hour".into(),
-        m if m == 1440.0 => "Day".into(),
-        m if m >= 120.0 && m % 60.0 == 0.0 => format!("{} hours", number(m / 60.0)),
-        m => format!("{} min", number(m)),
-    }
-}
-
-fn length_title(seconds: f64) -> String {
-    if seconds == 0.0 { "Instant".into() } else { format!("{} s", number(seconds)) }
-}
 
 /// The usual values plus the current one, so a picker always has it to show.
 fn including(values: &[f64], current: f64) -> Vec<f64> {
@@ -134,8 +117,7 @@ pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings
     let menu = s.schedule_menu("schedule-length".into(), "Length", length_title(sch.fade_seconds), opts,
                                Rc::new(move |s, i| s.fade_seconds = values[i]), cx);
     rows.push(row("Length", Some("How long each switch takes"), menu));
-    let state = ScheduleState::load_from(&ScheduleState::path());
-    let status = schedule::status(&sch, s.config(), &presets, &state, false, schedule::now(), &SystemCalendar);
+    let status = schedule::status(&sch, s.config(), &presets, &s.schedule_state, false, schedule::now(), &SystemCalendar);
     let head = Group::titled("Schedule").rows(rows).footer(status);
 
     // MARK: the entries
@@ -148,8 +130,8 @@ pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings
         };
         entries.push(div().py(px(8.0)).text_color(theme::secondary()).child(readable(note)).into_any_element());
     }
-    let names = system::weekday_names();
-    let first_day = system::first_weekday();
+    let names = platform::weekday_names();
+    let first_day = platform::first_weekday();
     for (i, e) in sch.entries.iter().enumerate() {
         entries.push(entry_row(s, e, i, mode, &presets, &names, first_day, cx));
     }
