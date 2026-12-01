@@ -21,8 +21,8 @@ use crate::events::{DemoMap, EventSchedule, NAMED, COMET, SUPERNOVA};
 use crate::frame::{bake, frame};
 use crate::scene_params::rebase_clock;
 
-const REL: f64 = 0.0;
-const ABS: f64 = 0.0;
+const REL: f64 = 1e-5;
+const ABS: f64 = 1e-6;
 /// Live Earth's moment, frozen so the sun, Moon and planets don't follow the wall clock (late
 /// January 2026, when the low case's view has planets to label).
 const EARTH_DATE: f64 = 1_769_656_000.0;
@@ -316,7 +316,6 @@ fn golden_event_starts() {
 
 /// The tolerance passes a last-bit difference and catches a real one.
 #[test]
-#[ignore]
 fn tolerance_is_tight() {
     let g = "== a\ncounts x\nscene.a 1 0.5 1000 0\n";
     assert!(differences(g, "== a\ncounts x\nscene.a 1.000001 0.5 1000.001 1e-7\n").is_empty());
