@@ -1,3 +1,4 @@
+import DeepFieldKit
 import SwiftUI
 
 /// One color per row: the inspector is too narrow for pickers side by side.

@@ -1,3 +1,5 @@
+import DeepFieldKit
+
 extension SceneKind {
     /// One line under the scene's name in the Customize window.
     var blurb: String { UICatalog.shared.scene(self).blurb }

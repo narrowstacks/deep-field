@@ -1,3 +1,4 @@
+import DeepFieldKit
 import Foundation
 
 /// `--check-schedule`: checks which entry a schedule picks over time, on plain schedules,

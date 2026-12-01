@@ -44,15 +44,25 @@ the build needs no Metal toolchain. `build.sh` copies them into the app's `Resou
 `swift build` binary finds the repo's copy by walking up from its own path. They're kept out of
 SwiftPM targets, since Xcode's build system would compile them with the Metal toolchain. The Windows port
 translates the same files to WGSL when it builds (`render-wgpu/wgsl/README.md` lists the Metal the
-translator takes). The rest is in `Sources/DeepField`:
+translator takes).
+
+The Swift is two SwiftPM targets. `Sources/DeepFieldKit` is a library for any Apple platform
+(macOS 14, iOS 17, tvOS 17) with no AppKit, Sparkle, ServiceManagement, AppIntents or Photos; CI
+builds it for the iOS and tvOS simulators. It names no library path, so it compiles without a
+Rust build, and the app that links it brings the core. `Sources/DeepField` is the Mac app (the
+`DeepField` executable, which links the core from `target/apple`). Kit symbols the app uses are
+`package`, and the App Intents types stay in the app, since saved Focus filters and Shortcuts name
+its module. A folder can be in both; the Kit holds `Core/`, the config model in `Config/`,
+`Scenes/`, `Support/` (`Log`, `Math`, `ResourceLocator`) and the GPU layouts in `Rendering/`:
 
 - `App/`: entry point, app delegate and menu bar, the per-screen wallpaper windows, runtime flags.
-- `Core/`: the Swift side of the Rust core's C interface.
+- `Core/` (Kit): the Swift side of the Rust core's C interface.
 - `Config/`: the settings model (`WallpaperConfig`, whose Codable keys are the saved format;
   `SceneCustomization` holds per-scene image settings and tilts (`tilt` is always the active
   scene's, `sceneTilt` and `sharedTilt` hold the others'); which keys each scene's Reset covers is
   the core's, `core/src/customization.rs`),
-  scene kinds and options, star types, palettes and presets, and `ConfigStore`. The defaults, the
+  scene kinds and options, star types, palettes and presets (all Kit), and the app's
+  `ConfigStore`, user presets and schedule. The defaults, the
   palette presets and the star type swatches come from the core (`df_config_default` and its
   neighbors), which tunes the colors in shader light and turns them into picks. Saves load
   through the core's loader (`WallpaperConfig::decode` in `core/src/config.rs`: defaults for
@@ -69,12 +79,12 @@ translator takes). The rest is in `Sources/DeepField`:
   So are the sliders (`core/src/sliders.rs`: title, range, value text, help and when each
   shows): a new slider is a spec there, placed by id in each app's layout
   (`SliderRow("id", value:)` on the Mac, `slider!("id", field)` on Windows).
-- `Scenes/`: what the app needs of the scenes outside their frames: event kind ids and the
+- `Scenes/` (Kit): what the app needs of the scenes outside their frames: event kind ids and the
   core's answers about them (`Events.swift`) and Live Earth's clock. The scene physics, astronomy, camera, planets, star systems and
   events are the Rust core's (`core/src/`); the renderer binds its buffers
   (`Rendering/FrameBuffers.swift`).
 - `Rendering/`: `Renderer` (pipelines, bake, frame encoding), `WallpaperView`, and the uniform
-  layouts: `GPULayouts.swift` is generated from `shaders/gpu_layouts.def` by
+  layouts (Kit, with `FrameBuffers` and `BoundedDownload`): `GPULayouts.swift` is generated from `shaders/gpu_layouts.def` by
   `shaders/generate_layouts.py` (which also writes the Metal structs and the Windows port's
   `gpu_types.rs`), and `GPUTypes.swift` adds helpers.
 - `UI/`: the SwiftUI Customize window, one file per section, plus the stage, gallery and theme.

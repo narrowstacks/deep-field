@@ -1,4 +1,5 @@
 import CDeepFieldCore
+import DeepFieldKit
 import Foundation
 
 /// User presets' logic runs in the Rust core (`core/src/presets.rs`), which the Windows port

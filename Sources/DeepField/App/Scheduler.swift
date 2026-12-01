@@ -2,6 +2,7 @@
 import AppKit
 #endif
 import Combine
+import DeepFieldKit
 import Foundation
 
 /// Runs the schedule: works out which entry is due, switches to it with a transition, and sets a

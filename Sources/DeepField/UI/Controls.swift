@@ -1,4 +1,5 @@
 import AppKit
+import DeepFieldKit
 import SwiftUI
 
 /// One of the core's sliders (`core/src/sliders.rs`), by id: its title, range, value text, help

@@ -1,3 +1,4 @@
+import DeepFieldKit
 import Foundation
 
 /// Renders one frame offscreen and saves it as a PNG, upscaled with nearest-neighbor like the

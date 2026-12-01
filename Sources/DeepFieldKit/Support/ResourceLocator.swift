@@ -3,10 +3,10 @@ import Foundation
 /// Finds the files the app reads at run time (shaders, Earth maps). They aren't SwiftPM resources:
 /// build.sh copies them into the app's Resources, and a `swift build` binary finds the repo's
 /// copy by walking up from its own path.
-enum ResourceLocator {
+package enum ResourceLocator {
     /// The app bundle's Resources/`bundled`, or else the repo's `repo` folder in the executable's
     /// folder or up to five levels above it. A folder counts only if it holds `marker`.
-    static func directory(bundled: String, repo: String, marker: String) -> URL? {
+    package static func directory(bundled: String, repo: String, marker: String) -> URL? {
         let fm = FileManager.default
         if let res = Bundle.main.resourceURL?.appendingPathComponent(bundled),
            fm.fileExists(atPath: res.appendingPathComponent(marker).path) { return res }

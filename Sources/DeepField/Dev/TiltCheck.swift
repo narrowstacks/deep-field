@@ -1,3 +1,4 @@
+import DeepFieldKit
 import Foundation
 
 /// Part of `--check-customization`: each scene keeps its own tilt, through scene switches, saves

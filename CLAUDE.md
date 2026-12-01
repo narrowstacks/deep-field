@@ -10,6 +10,10 @@ dev command line; read it before touching rendering or adding a scene.
   `scripts/build-core.sh` has built the Rust core the app links (`ffi/`, needs rustup).
 - Don't set `MACOSX_DEPLOYMENT_TARGET` for cargo here: rustc then writes proc-macro dylibs that
   dyld on this macOS refuses ("mis-aligned LINKEDIT string pool").
+- The Swift is two targets: `Sources/DeepFieldKit`, shared with future iOS and tvOS apps (no
+  AppKit, Sparkle, ServiceManagement, AppIntents or Photos; CI builds it for both simulators), and
+  `Sources/DeepField`, the Mac app. Kit symbols the app uses are `package`, not `public`. App
+  Intents types stay in `DeepField`, since saved Focus filters and Shortcuts name its module.
 - Shaders are plain Metal in `shaders/metal`, compiled when the app starts, so a clean build says
   nothing about them. Render a snapshot of every scene you touched to prove the shader compiles
   and looks right:
@@ -33,8 +37,8 @@ dev command line; read it before touching rendering or adding a scene.
   run `--check-core` and `scripts/parity/compare.py` (CI runs both).
 - The buffers the shaders read (`FrameParams`, `SceneParamsGPU` and the rest) are defined once, in
   `shaders/gpu_layouts.def`. Change a layout there and run `shaders/generate_layouts.py`, which
-  writes the Metal structs, `Rendering/GPULayouts.swift` and `core/src/gpu_types.rs`; never
-  edit those by hand (CI checks they match).
+  writes the Metal structs, `DeepFieldKit/Rendering/GPULayouts.swift` and
+  `core/src/gpu_types.rs`; never edit those by hand (CI checks they match).
 - `--benchmark --defaults --scene <kind>`: keep frame GPU time under about 2 ms.
 - `--check-customization` checks per-scene reset and image settings. A scene's new config keys
   need its prefix (or an entry in `own_keys` in `core/src/customization.rs`) for Reset to cover
@@ -47,7 +51,7 @@ dev command line; read it before touching rendering or adding a scene.
 Copy the shape of an existing one, for example the Gas Giant Storms commit (`git log --grep
 "Gas Giant Storms scene"`): a `shaders/metal/<name>.metal` file (listed in `shaders/metal/order.txt`), its `SceneKind` case, renderer entries,
 `SceneParams` builder (`core/src/scenes/<name>.rs`), config fields on both sides, event `Kind` (in
-`core/src/events.rs`, its id in `Scenes/Events.swift`), color presets (`core/src/color_presets.rs`),
+`core/src/events.rs`, its id in `DeepFieldKit/Scenes/Events.swift`), color presets (`core/src/color_presets.rs`),
 and the Customize UI. `SceneKind::shader_index`
 (`core/src/config.rs`) and event ids must be unique; check the existing ones.
 

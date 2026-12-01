@@ -1,4 +1,5 @@
 import AppKit
+import DeepFieldKit
 
 /// Opt-in (`WallpaperConfig.lockScreenStill`): keeps a full-color still of the current scene as
 /// each screen's desktop picture, so the lock screen and the login screen, which show the

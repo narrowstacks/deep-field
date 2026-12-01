@@ -1,4 +1,5 @@
 import AppKit
+import DeepFieldKit
 import UniformTypeIdentifiers
 
 /// Drives the Phone section: keeps a preview of the phone wallpaper up to date with the current

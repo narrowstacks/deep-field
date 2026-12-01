@@ -1,3 +1,4 @@
+import DeepFieldKit
 import SwiftUI
 
 /// Everything about the selected scene: its parameters, framing, colors, events, planets and

@@ -3,7 +3,10 @@ import PackageDescription
 
 let package = Package(
     name: "DeepField",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v14), .iOS(.v17), .tvOS(.v17)],
+    products: [
+        .library(name: "DeepFieldKit", targets: ["DeepFieldKit"]),
+    ],
     dependencies: [
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
     ],
@@ -11,9 +14,17 @@ let package = Package(
         // The Rust core (ffi/), linked as the static library scripts/build-core.sh builds into
         // target/apple; build.sh runs that first.
         .systemLibrary(name: "CDeepFieldCore", path: "ffi/include"),
+        // What any Apple platform's app shares: the core's Swift side, the config model and the
+        // GPU layouts. It names no library path, so it compiles for iOS and tvOS without a Rust
+        // build; the app that links it brings the core.
+        .target(
+            name: "DeepFieldKit",
+            dependencies: ["CDeepFieldCore"],
+            path: "Sources/DeepFieldKit"
+        ),
         .executableTarget(
             name: "DeepField",
-            dependencies: [.product(name: "Sparkle", package: "Sparkle"), "CDeepFieldCore"],
+            dependencies: ["DeepFieldKit", .product(name: "Sparkle", package: "Sparkle"), "CDeepFieldCore"],
             path: "Sources/DeepField",
             linkerSettings: [
                 // the app bundle carries Sparkle.framework in Contents/Frameworks
