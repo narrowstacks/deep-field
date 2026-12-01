@@ -259,14 +259,20 @@ final class HistoricalClouds {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 90)
         request.setValue("DeepField", forHTTPHeaderField: "User-Agent")
         var result: Data?
+        var tooLarge = false
         let done = DispatchSemaphore(value: 0)
         for attempt in 0..<3 {
-            BoundedDownload.fetch(request, maxBytes: limit) { data, _, _ in
+            BoundedDownload.fetch(request, maxBytes: limit) { data, _, error in
                 result = data
+                tooLarge = error is BoundedDownload.TooLarge
                 done.signal()
             }
             done.wait()
-            if result != nil { break }
+            // an oversized answer would be the same next time, and each try could read up to the limit
+            if result != nil || tooLarge {
+                if tooLarge { NSLog("DeepField: a cloud history download was over \(limit) bytes, not retrying") }
+                break
+            }
             Thread.sleep(forTimeInterval: Double(attempt + 1))
         }
         return result

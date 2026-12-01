@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 pub use deepfield_core::cloud_history::*;
 
 use crate::earth_maps;
+use crate::live_earth_feeds::DownloadError;
 use deepfield_core::download_limits as limits;
 
 /// What the shader needs for one moment: the frames either side, the motion between them, and
@@ -330,14 +331,27 @@ fn load_colormap(shared: &Mutex<Shared>) -> Option<Arc<HashMap<u32, f32>>> {
 }
 
 
-/// A GET with three tries, waiting a little longer after each failure.
+/// A GET with three tries, waiting a little longer after each failure. A too large answer is
+/// final (it would be the same next time, and each try could read up to the limit). A failure is
+/// logged once per address, not once per try.
 fn download(url: &str, max_bytes: usize) -> Option<Vec<u8>> {
+    let mut last = None;
     for attempt in 0..3 {
         match crate::live_earth_feeds::download(url, Duration::from_secs(90), max_bytes) {
             Ok(data) => return Some(data),
-            Err(why) => eprintln!("deepfield: couldn't download a cloud history frame: {why}"),
+            Err(e @ DownloadError::TooLarge(_)) => {
+                last = Some(e);
+                break;
+            }
+            Err(e) => last = Some(e),
         }
         std::thread::sleep(Duration::from_secs(attempt + 1));
+    }
+    if let Some(why) = last {
+        static LOGGED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+        if LOGGED.lock().unwrap().get_or_insert_with(HashSet::new).insert(url.to_string()) {
+            eprintln!("deepfield: couldn't download a cloud history frame: {why}");
+        }
     }
     None
 }

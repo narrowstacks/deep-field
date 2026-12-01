@@ -54,22 +54,39 @@ pub const USER_AGENT: &str = "DeepField";
 /// A GET with a timeout; the body when the server answers 2xx and sends at most `max_bytes`.
 /// A longer body is refused as soon as the limit is passed (or from its Content-Length), without
 /// reading the rest.
-pub fn download(url: &str, timeout: Duration, max_bytes: usize) -> Result<Vec<u8>, String> {
+pub fn download(url: &str, timeout: Duration, max_bytes: usize) -> Result<Vec<u8>, DownloadError> {
     let agent = ureq::AgentBuilder::new().timeout(timeout).user_agent(USER_AGENT).build();
-    let resp = agent.get(url).call().map_err(|e| e.to_string())?;
+    let resp = agent.get(url).call().map_err(|e| DownloadError::Failed(e.to_string()))?;
     if resp.header("Content-Length").and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|n| n > max_bytes as u64) {
-        return Err(format!("the answer is longer than {max_bytes} bytes"));
+        return Err(DownloadError::TooLarge(max_bytes));
     }
     read_limited(resp.into_reader(), max_bytes)
 }
 
+/// Why a download gave nothing. A too large answer is final: asking again gets the same one.
+#[derive(Debug)]
+pub enum DownloadError {
+    TooLarge(usize),
+    Failed(String),
+}
+
+impl std::fmt::Display for DownloadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DownloadError::TooLarge(n) => write!(f, "the answer is longer than {n} bytes"),
+            DownloadError::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
 /// Everything `reader` gives, or an error once it has given more than `max_bytes` (reading one
 /// byte past the limit, no more).
-pub fn read_limited(reader: impl std::io::Read, max_bytes: usize) -> Result<Vec<u8>, String> {
+pub fn read_limited(reader: impl std::io::Read, max_bytes: usize) -> Result<Vec<u8>, DownloadError> {
     let mut body = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(reader, max_bytes as u64 + 1), &mut body).map_err(|e| e.to_string())?;
+    std::io::Read::read_to_end(&mut std::io::Read::take(reader, max_bytes as u64 + 1), &mut body)
+        .map_err(|e| DownloadError::Failed(e.to_string()))?;
     if body.len() > max_bytes {
-        return Err(format!("the answer is longer than {max_bytes} bytes"));
+        return Err(DownloadError::TooLarge(max_bytes));
     }
     Ok(body)
 }
@@ -144,7 +161,7 @@ impl LiveEarthFeeds {
 
 /// Fetches a feed, stores it, and hands the decoded image to the render thread.
 fn refresh(feed: Feed, shared: &Mutex<Shared>) -> bool {
-    let result = download(feed.url(), Duration::from_secs(60), feed.max_bytes()).and_then(|data| store(feed, &data).ok_or("bad data".into()));
+    let result = download(feed.url(), Duration::from_secs(60), feed.max_bytes()).map_err(|e| e.to_string()).and_then(|data| store(feed, &data).ok_or("bad data".into()));
     let image = result.as_ref().ok().and_then(|path| earth_maps::read(path, false));
     let mut st = shared.lock().unwrap();
     st.in_flight = false;
@@ -249,7 +266,7 @@ mod tests {
     #[test]
     fn download_refuses_an_announced_length_over_the_limit_and_reads_a_small_one() {
         let big = serve("HTTP/1.1 200 OK\r\nContent-Length: 5000\r\nConnection: close\r\n\r\n", vec![0; 10]);
-        assert!(download(&big, Duration::from_secs(5), 1000).unwrap_err().contains("longer"));
+        assert!(matches!(download(&big, Duration::from_secs(5), 1000), Err(DownloadError::TooLarge(1000))));
         let ok = serve("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n", b"abcd".to_vec());
         assert_eq!(download(&ok, Duration::from_secs(5), 1000).unwrap(), b"abcd");
     }

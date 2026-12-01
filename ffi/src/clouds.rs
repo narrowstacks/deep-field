@@ -158,12 +158,14 @@ pub extern "C" fn df_clouds_colormap_url() -> *const c_char {
 /// 0 for another kind.
 #[no_mangle]
 pub extern "C" fn df_clouds_download_limit(kind: i32) -> usize {
-    use deepfield_core::download_limits as l;
-    guard_or("df_clouds_download_limit", 0, || match kind {
-        0 => l::GRIDSAT_MAX_BYTES,
-        1 => l::GIBS_FRAME_MAX_BYTES,
-        2 => l::COLORMAP_MAX_BYTES,
-        _ => 0,
+    guard_or("df_clouds_download_limit", 0, || {
+        use deepfield_core::download_limits as l;
+        match kind {
+            0 => l::GRIDSAT_MAX_BYTES,
+            1 => l::GIBS_FRAME_MAX_BYTES,
+            2 => l::COLORMAP_MAX_BYTES,
+            _ => 0,
+        }
     })
 }
 
