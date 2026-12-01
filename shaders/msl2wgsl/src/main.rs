@@ -3,18 +3,8 @@
 //! naga (what CI runs after a shader change); `--out DIR` writes them as DIR/<module>.wgsl, to
 //! read or diff. `--metal DIR` and `--bindings DIR` point at other copies of the two folders.
 
+use msl2wgsl::BINDINGS;
 use std::path::PathBuf;
-
-/// Each module's bindings file in render-wgpu/wgsl (render-wgpu/src/shader.rs joins the same ones).
-const BINDINGS: &[(&str, &str)] = &[
-    ("bake", "bake.bindings.wgsl"),
-    ("frame", "frame.bindings.wgsl"),
-    ("auroraLUT", "aurora_lut.bindings.wgsl"),
-    ("labels", "labels.bindings.wgsl"),
-    ("bloom", "bloom.bindings.wgsl"),
-    ("transition", "transition.bindings.wgsl"),
-    ("present", "present.wgsl"),
-];
 
 fn main() {
     let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

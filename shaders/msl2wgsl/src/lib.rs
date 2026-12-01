@@ -69,7 +69,8 @@ pub const MODULES: &[ModuleSpec] = &[
         entries: &["fullscreenVertex", "bloomBright", "bloomDown", "bloomBlur", "imageFragment"],
         externals: &["blueNoise64"],
         renames: &[],
-        kernels: &[],
+        // each checks its own bounds against the destination's size
+        kernels: &[("bloomBright", (8, 8), None), ("bloomDown", (8, 8), None), ("bloomBlur", (8, 8), None)],
     },
     ModuleSpec {
         name: "transition",
@@ -79,6 +80,17 @@ pub const MODULES: &[ModuleSpec] = &[
         kernels: &[],
     },
     ModuleSpec { name: "present", entries: &["fullscreenVertex"], externals: &[], renames: &[], kernels: &[] },
+];
+
+/// Each module's bindings file in render-wgpu/wgsl (render-wgpu/src/shader.rs joins the same ones).
+pub const BINDINGS: &[(&str, &str)] = &[
+    ("bake", "bake.bindings.wgsl"),
+    ("frame", "frame.bindings.wgsl"),
+    ("auroraLUT", "aurora_lut.bindings.wgsl"),
+    ("labels", "labels.bindings.wgsl"),
+    ("bloom", "bloom.bindings.wgsl"),
+    ("transition", "transition.bindings.wgsl"),
+    ("present", "present.wgsl"),
 ];
 
 /// Reads the Metal source from `dir` (the repo's `shaders` folder): the files in `metal/`, in the
@@ -108,7 +120,7 @@ pub fn parse_program(sources: &[(String, String, usize)]) -> Result<emit::Progra
     let mut toks = Vec::new();
     let file_names: Vec<String> = sources.iter().map(|s| s.0.clone()).collect();
     for (k, (name, src, line)) in sources.iter().enumerate() {
-        toks.extend(lex::preprocess(src, k, *line, &mut macros).map_err(|e| format!("{name}: {e}"))?);
+        toks.extend(lex::preprocess(src, k, *line, &mut macros).map_err(|e| format!("{name}:{e}"))?);
     }
     let mut p = parse::Parser::new(&toks, &file_names);
     let items = p.items()?;

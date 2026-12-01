@@ -34,6 +34,13 @@ pub fn scalar_type(name: &str) -> Option<Type> {
     }
 }
 
+/// `float3x3` and the like, which WGSL has but the translator doesn't handle.
+fn is_matrix(name: &str) -> bool {
+    let Some(rest) = ["float", "half"].iter().find_map(|b| name.strip_prefix(b)) else { return false };
+    let b = rest.as_bytes();
+    b.len() == 3 && b[0].is_ascii_digit() && b[1] == b'x' && b[2].is_ascii_digit()
+}
+
 impl<'a> Parser<'a> {
     pub fn new(t: &'a [Token], file_names: &'a [String]) -> Self {
         Parser { t, i: 0, structs: HashSet::new(), int_consts: Default::default(), file_names }
@@ -95,7 +102,7 @@ impl<'a> Parser<'a> {
         }
         let mut s = String::new();
         while !(self.is("]") && matches!(self.peek_at(1), Some(Tok::Punct("]")))) {
-            let t = self.peek().ok_or("unclosed attribute")?.clone();
+            let Some(t) = self.peek().cloned() else { return self.err("unclosed attribute") };
             s.push_str(&tok_text(&t));
             self.i += 1;
         }
@@ -121,7 +128,7 @@ impl<'a> Parser<'a> {
             "texture2d" => {
                 self.expect("<")?;
                 let elem = self.ident()?;
-                let sc = scalar_type(&elem).and_then(|t| t.sc()).ok_or("bad texture element type")?;
+                let Some(sc) = scalar_type(&elem).and_then(|t| t.sc()) else { return self.err("bad texture element type") };
                 let mut write = false;
                 if self.eat(",") {
                     let a = self.ident()?;
@@ -136,9 +143,9 @@ impl<'a> Parser<'a> {
                 Ok(Type::Texture { sc, write })
             }
             s if self.structs.contains(s) => Ok(Type::Struct(s.to_string())),
-            _ => {
+            s => {
                 self.i -= 1;
-                self.err("unknown type")
+                self.err(if is_matrix(s) { "matrices aren't supported" } else { "unknown type" })
             }
         }
     }
@@ -157,7 +164,7 @@ impl<'a> Parser<'a> {
                     d.push(Some(n));
                 }
                 Some(Tok::Num(n)) => {
-                    let n = n.trim_end_matches(['u', 'U']).parse().map_err(|_| "bad array size")?;
+                    let Ok(n) = n.trim_end_matches(['u', 'U']).parse() else { return self.err("bad array size") };
                     self.i += 1;
                     d.push(Some(n));
                 }
@@ -173,6 +180,9 @@ impl<'a> Parser<'a> {
         while self.i < self.t.len() {
             if self.is_ident("using") {
                 while !self.eat(";") {
+                    if self.i >= self.t.len() {
+                        return self.err("expected `;`");
+                    }
                     self.i += 1;
                 }
                 continue;
@@ -300,10 +310,16 @@ impl<'a> Parser<'a> {
 
     fn block(&mut self) -> R<Vec<Stmt>> {
         self.expect("{")?;
+        // a local constant sizes arrays only in its own block, not in later functions
+        let outer = self.int_consts.clone();
         let mut out = Vec::new();
         while !self.eat("}") {
+            if self.i >= self.t.len() {
+                return self.err("unclosed `{`");
+            }
             out.push(self.stmt()?);
         }
+        self.int_consts = outer;
         Ok(out)
     }
 
@@ -414,8 +430,11 @@ impl<'a> Parser<'a> {
                             self.expect(":")?;
                             cases.push((vec![None], vec![]));
                         } else {
+                            if cases.is_empty() {
+                                return self.err("statement before the first case");
+                            }
                             let s = self.stmt()?;
-                            cases.last_mut().ok_or("statement before the first case")?.1.push(s);
+                            cases.last_mut().unwrap().1.push(s);
                         }
                     }
                     return Ok(Stmt::Switch(e, cases, line));
@@ -452,16 +471,24 @@ impl<'a> Parser<'a> {
                     self.expect("(")?;
                     let mut args = Vec::new();
                     while !self.eat(")") {
+                        // one property, which may hold parentheses (`max_anisotropy(4)`)
                         let mut a = String::new();
-                        while !self.is(",") && !self.is(")") {
-                            a.push_str(&tok_text(self.peek().ok_or("unclosed sampler")?));
+                        let mut depth = 0;
+                        while depth > 0 || (!self.is(",") && !self.is(")")) {
+                            let Some(t) = self.peek() else { return self.err("unclosed sampler") };
+                            match t {
+                                Tok::Punct("(") => depth += 1,
+                                Tok::Punct(")") => depth -= 1,
+                                _ => {}
+                            }
+                            a.push_str(&tok_text(t));
                             self.i += 1;
                         }
                         args.push(a);
                         self.eat(",");
                     }
                     self.expect(";")?;
-                    return Ok(Stmt::Sampler { name, args });
+                    return Ok(Stmt::Sampler { name, args, line });
                 }
                 _ => {}
             }
@@ -636,6 +663,9 @@ impl<'a> Parser<'a> {
                 Ok(Expr::Num(n))
             }
             Some(Tok::Ident(s)) => {
+                if is_matrix(&s) {
+                    return self.err("matrices aren't supported");
+                }
                 self.i += 1;
                 if s == "true" || s == "false" {
                     return Ok(Expr::Bool(s == "true"));

@@ -1,2 +1,4 @@
 # Golden CLI output is compared byte for byte, so Windows checkouts must keep LF line endings.
 core/src/cli/golden/** text eol=lf
+# The translator's expected WGSL is compared byte for byte too.
+shaders/msl2wgsl/tests/golden/** text eol=lf

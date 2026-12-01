@@ -292,6 +292,71 @@ fn swizzle_index(c: char) -> Option<usize> {
     }
 }
 
+// ---------- samplers ----------
+
+/// What a `constexpr sampler` becomes: one of the samplers the bindings declare.
+#[derive(Clone, Debug)]
+struct SamplerUse {
+    /// the WGSL sampler global
+    global: &'static str,
+    /// a mip filter, so `sample` without `level()` picks the level itself
+    mip: bool,
+    /// `coord::pixel`: coordinates in texels
+    pixel: bool,
+}
+
+/// Maps a `constexpr sampler`'s properties onto one of the three samplers the bindings declare
+/// (render-wgpu/src/renderer.rs). Anything those can't reproduce is an error, so a new kind of
+/// sampler can't quietly read with the wrong filtering or addressing on Windows.
+fn sampler_use(args: &[String]) -> R<SamplerUse> {
+    let mut filter = None;
+    let mut mip = false;
+    // Metal's defaults: clamp to edge on both axes
+    let (mut s, mut t) = ("clamp_to_edge", "clamp_to_edge");
+    let mut pixel = false;
+    for a in args {
+        let (key, value) = a.split_once("::").ok_or(format!("sampler property {a} isn't one the translator knows"))?;
+        match (key, value) {
+            ("filter", v) => filter = Some(v.to_string()),
+            ("mip_filter", "linear") => mip = true,
+            ("mip_filter", "none") => mip = false,
+            ("address", v @ ("clamp_to_edge" | "repeat" | "mirrored_repeat")) => (s, t) = (v, v),
+            ("s_address", v @ ("clamp_to_edge" | "repeat" | "mirrored_repeat")) => s = v,
+            ("t_address", v @ ("clamp_to_edge" | "repeat" | "mirrored_repeat")) => t = v,
+            ("coord", "pixel") => pixel = true,
+            ("coord", "normalized") => pixel = false,
+            _ => return Err(format!("sampler property {a} has no matching sampler in the bindings")),
+        }
+    }
+    if filter.as_deref() != Some("linear") {
+        // Metal's default filter is nearest; every sampler the bindings declare is linear
+        return Err("a sampler needs filter::linear (the bindings have no nearest sampler)".into());
+    }
+    let global = match (s, t, mip) {
+        ("clamp_to_edge", "clamp_to_edge", false) => "linearClamp",
+        ("repeat", "clamp_to_edge", _) => "mipRepeat",
+        ("mirrored_repeat", "mirrored_repeat", false) => "mirrored",
+        _ => {
+            let m = if mip { ", mip_filter::linear" } else { "" };
+            return Err(format!("no sampler in the bindings has s_address::{s}, t_address::{t}{m}"));
+        }
+    };
+    Ok(SamplerUse { global, mip, pixel })
+}
+
+/// How many arguments a Metal builtin takes; a call with any other count is an error rather than
+/// extra arguments silently dropped.
+fn builtin_arity(n: &str) -> Option<usize> {
+    Some(match n {
+        "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "exp" | "exp2" | "log" | "log2" | "sqrt" | "rsqrt"
+        | "floor" | "ceil" | "fract" | "trunc" | "round" | "rint" | "saturate" | "radians" | "degrees" | "dfdx" | "dfdy" | "fwidth" | "abs"
+        | "sign" | "length" | "length_squared" | "normalize" | "all" | "any" => 1,
+        "dot" | "distance" | "cross" | "reflect" | "pow" | "atan2" | "min" | "max" | "step" | "fmod" => 2,
+        "clamp" | "fma" | "smoothstep" | "mix" | "select" => 3,
+        _ => return None,
+    })
+}
+
 // ---------- the generator ----------
 
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -321,7 +386,7 @@ struct Var {
 
 struct Ctx {
     scopes: Vec<HashMap<String, Var>>,
-    samplers: HashMap<String, Vec<String>>,
+    samplers: HashMap<String, SamplerUse>,
     ret: Type,
     assigned: HashSet<String>,
     /// statements an expression needs run before the statement it's in
@@ -357,6 +422,8 @@ pub struct Gen<'p> {
     refs: Refs,
     /// the Metal line of the statement being written, for error messages
     line: usize,
+    /// helper functions the module needs (Metal builtins WGSL lacks), by name
+    helpers: BTreeMap<String, String>,
 }
 
 pub fn generate(prog: &Program, spec: &ModuleSpec) -> R<String> {
@@ -377,6 +444,7 @@ pub fn generate(prog: &Program, spec: &ModuleSpec) -> R<String> {
         tmp: 0,
         current: String::new(),
         line: 0,
+        helpers: BTreeMap::new(),
         refs: prog
             .funcs
             .iter()
@@ -386,6 +454,12 @@ pub fn generate(prog: &Program, spec: &ModuleSpec) -> R<String> {
                 m
             }),
     };
+    for (e, p, _) in spec.renames {
+        let f = spec.entries.contains(e).then(|| g.by_name.get(*e)).flatten().map(|v| &prog.funcs[v[0]]);
+        if !f.is_some_and(|f| f.params.iter().any(|q| q.name == *p && q.pass == Pass::Resource)) {
+            return Err(format!("{}: the rename of {e}'s {p} matches no resource parameter of an entry point", spec.name));
+        }
+    }
     for e in spec.entries {
         let fi = *g.by_name.get(*e).and_then(|v| v.first()).ok_or(format!("{}: no entry point {e}", spec.name))?;
         let f = &prog.funcs[fi];
@@ -429,6 +503,10 @@ pub fn generate(prog: &Program, spec: &ModuleSpec) -> R<String> {
         s.push('\n');
     }
     s.push('\n');
+    for h in g.helpers.values() {
+        s.push_str(h);
+        s.push('\n');
+    }
     for (_, f) in &g.out {
         s.push_str(f);
         s.push('\n');
@@ -531,13 +609,15 @@ impl<'p> Gen<'p> {
             Stage::Fragment => head.push_str(&format!("@fragment\nfn {name}({}) -> @location(0) vec4<f32> {{\n", params.join(", "))),
             Stage::Vertex => head.push_str(&format!("@vertex\nfn {name}({}) -> {} {{\n", params.join(", "), ty_name(&f.ret))),
             Stage::Kernel => {
+                // no default: the grid is rounded up to whole workgroups, so each kernel states its
+                // size and whether it needs a bounds check in MODULES
                 let (wg, bounds) = self
                     .spec
                     .kernels
                     .iter()
                     .find(|k| k.0 == f.name)
                     .map(|k| (k.1, k.2))
-                    .unwrap_or(((8, 8), None));
+                    .ok_or(format!("kernel {} has no workgroup size in MODULES", f.name))?;
                 let gid = builtin_gid.clone().ok_or("a kernel needs thread_position_in_grid")?;
                 head.push_str(&format!(
                     "@compute @workgroup_size({}, {})\nfn {name}(@builtin(global_invocation_id) {gid}3: vec3<u32>) {{\n    let {gid} = {gid}3.xy;\n",
@@ -602,7 +682,7 @@ impl<'p> Gen<'p> {
         ctx.can_hoist = true;
         match s {
             Stmt::Decl { line, .. } | Stmt::Expr(_, line) | Stmt::If(.., line) | Stmt::For { line, .. } | Stmt::While(.., line)
-            | Stmt::DoWhile(.., line) | Stmt::Switch(.., line) | Stmt::Return(_, line) => self.line = *line,
+            | Stmt::DoWhile(.., line) | Stmt::Switch(.., line) | Stmt::Return(_, line) | Stmt::Sampler { line, .. } => self.line = *line,
             _ => {}
         }
         match s {
@@ -612,8 +692,9 @@ impl<'p> Gen<'p> {
                 self.body(ctx, &Stmt::Block(v.clone()), out)?;
                 out.push(Self::line(ctx, "}"));
             }
-            Stmt::Sampler { name, args } => {
-                ctx.samplers.insert(name.clone(), args.clone());
+            Stmt::Sampler { name, args, .. } => {
+                let u = sampler_use(args)?;
+                ctx.samplers.insert(name.clone(), u);
             }
             Stmt::Decl { ty, konst, vars, .. } => {
                 for d in vars {
@@ -1214,8 +1295,10 @@ impl<'p> Gen<'p> {
         if self.struct_idx.contains_key(n) {
             let st = self.prog.structs[self.struct_idx[n]].clone();
             let mut parts = Vec::new();
-            for (k, f) in st.fields.iter().enumerate() {
-                let a = args.get(k).ok_or(format!("{n}(...) needs every field"))?;
+            if args.len() != st.fields.len() {
+                return Err(format!("{n}(...) takes its {} fields, got {} values", st.fields.len(), args.len()));
+            }
+            for (f, a) in st.fields.iter().zip(args) {
                 parts.push(self.expr_to(ctx, a, &f.ty)?.s);
             }
             return Ok(V::new(format!("{}({})", wname(n), parts.join(", ")), Type::Struct(n.into()), P_PRIMARY));
@@ -1375,7 +1458,7 @@ impl<'p> Gen<'p> {
                 return Err(format!("a vector component (.{f}) passed by reference isn't supported"));
             }
         }
-        let lv = self.lvalue(ctx, a)?;
+        let lv = self.lvalue(ctx, a).map_err(|e| format!("{e}: a `thread` argument must be a variable, field or element (no pointer arithmetic)"))?;
         Ok((format!("&{}", lv.s), lv.ty))
     }
 
@@ -1384,6 +1467,18 @@ impl<'p> Gen<'p> {
         let Type::Texture { sc, .. } = ov.ty else { return Err(format!(".{m}() on a {}", ty_name(&ov.ty))) };
         let t = ov.s.clone();
         let v4 = Type::Vector(sc, 4);
+        let arity = match m {
+            "read" => 1..=1,
+            "write" => 2..=2,
+            "get_width" | "get_height" => 0..=0,
+            "sample" => 2..=3,
+            _ => return Err(format!("unsupported texture method {m}")),
+        };
+        if !arity.contains(&args.len()) {
+            // a mip level (`read(p, lod)`, `get_width(lod)`) would otherwise be dropped
+            let n = if arity.start() == arity.end() { arity.start().to_string() } else { format!("{} or {}", arity.start(), arity.end()) };
+            return Err(format!(".{m}() takes {n} arguments here, got {} (a mip level isn't supported)", args.len()));
+        }
         match m {
             "read" => {
                 let p = self.expr(ctx, &args[0])?;
@@ -1398,23 +1493,16 @@ impl<'p> Gen<'p> {
             "get_height" => Ok(V::new(format!("textureDimensions({t}).y"), Type::Scalar(Sc::U32), P_PRIMARY)),
             "sample" => {
                 let Expr::Ident(sn) = &args[0] else { return Err("sample() needs a sampler by name".into()) };
-                let props = ctx.samplers.get(sn).cloned().ok_or(format!("unknown sampler {sn}"))?;
-                let has = |p: &str| props.iter().any(|a| a == p);
-                let global = if has("address::mirrored_repeat") {
-                    "mirrored"
-                } else if has("s_address::repeat") || has("address::repeat") {
-                    "mipRepeat"
-                } else {
-                    "linearClamp"
-                };
+                let su = ctx.samplers.get(sn).cloned().ok_or(format!("unknown sampler {sn}"))?;
+                let global = su.global;
                 let mut uv = self.expr_to(ctx, &args[1], &Type::Vector(Sc::F32, 2))?;
-                if has("coord::pixel") {
+                if su.pixel {
                     uv = V::new(format!("{} / vec2<f32>(textureDimensions({t}))", uv.wrapped()), uv.ty, 10);
                 }
                 let level = match args.get(2) {
-                    Some(Expr::Call(l, la)) if l == "level" => Some(self.expr_to(ctx, &la[0], &Type::Scalar(Sc::F32))?.s),
+                    Some(Expr::Call(l, la)) if l == "level" && la.len() == 1 => Some(self.expr_to(ctx, &la[0], &Type::Scalar(Sc::F32))?.s),
                     Some(_) => return Err("only level() is supported as a sample option".into()),
-                    None if props.iter().any(|a| a.starts_with("mip_filter")) => None,
+                    None if su.mip => None,
                     None => Some("0.0".into()), // no mip filter: Metal reads the top level
                 };
                 Ok(match level {
@@ -1431,7 +1519,25 @@ impl<'p> Gen<'p> {
         }
     }
 
+    /// Metal's `round` takes halves away from zero; WGSL's takes them to even (Metal's `rint`).
+    fn metal_round(&mut self, x: String, t: Type) -> V {
+        let tn = ty_name(&t);
+        let half = conv(&literal("0.5"), &t).map(|v| v.s).unwrap_or_else(|_| "0.5".into());
+        let name = format!("metal_round_{}", tn.replace(['<', '>'], ""));
+        self.helpers.entry(name.clone()).or_insert_with(|| {
+            // exact: x - trunc(x) has no rounding error, where floor(abs(x) + 0.5) rounds
+            // 0.49999997 up and is wrong for odd values from 2^23
+            format!("// Metal's round: halves away from zero\nfn {name}(x: {tn}) -> {tn} {{\n    let t = trunc(x);\n    return select(t, t + sign(x), abs(x - t) >= {half});\n}}\n")
+        });
+        V::new(format!("{name}({x})"), t, P_PRIMARY)
+    }
+
     fn builtin(&mut self, ctx: &mut Ctx, n: &str, args: &[Expr]) -> R<V> {
+        if let Some(k) = builtin_arity(n) {
+            if args.len() != k {
+                return Err(format!("{n} takes {k} argument{}, got {}", if k == 1 { "" } else { "s" }, args.len()));
+            }
+        }
         let vals: Vec<V> = args.iter().map(|a| self.expr(ctx, a)).collect::<R<_>>()?;
         let f32s = Sc::F32;
         let call = |name: &str, parts: Vec<String>, ty: Type| Ok(V::new(format!("{name}({})", parts.join(", ")), ty, P_PRIMARY));
@@ -1443,6 +1549,9 @@ impl<'p> Gen<'p> {
                 let v = one(&vals)?;
                 let t = v.ty.with_sc(f32s);
                 let a = conv(&v, &t)?;
+                if n == "round" {
+                    return Ok(self.metal_round(a.s, t));
+                }
                 let name = match n {
                     "rsqrt" => "inverseSqrt",
                     "dfdx" => "dpdx",

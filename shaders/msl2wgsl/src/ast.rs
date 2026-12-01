@@ -100,7 +100,7 @@ pub struct Declarator {
 #[derive(Clone, Debug)]
 pub enum Stmt {
     Decl { ty: Type, konst: bool, vars: Vec<Declarator>, line: usize },
-    Sampler { name: String, args: Vec<String> },
+    Sampler { name: String, args: Vec<String>, line: usize },
     Expr(Expr, usize),
     If(Expr, Box<Stmt>, Option<Box<Stmt>>, usize),
     For { init: Option<Box<Stmt>>, cond: Option<Expr>, step: Vec<Expr>, body: Box<Stmt>, line: usize },
