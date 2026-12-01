@@ -76,6 +76,12 @@ jobs:
           .\target\ci\deepfield.exe --snapshot "$env:RUNNER_TEMP\frame.png" --scene blackHole --size 640x360 --defaults
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ((Get-Item "$env:RUNNER_TEMP\frame.png").Length -eq 0) { throw 'empty frame' }
+          # a DXC that can't load must fall back to FXC and still draw
+          $env:DEEPFIELD_DXC_PATH = 'C:\nowhere\dxcompiler.dll'
+          $log = .\target\ci\deepfield.exe --snapshot "$env:RUNNER_TEMP\fxc.png" --scene blackHole --size 640x360 --defaults 2>&1 | Out-String
+          if ($LASTEXITCODE) { $log; exit $LASTEXITCODE }
+          if ($log -notmatch 'FXC \(DXC failed to load\)') { $log; throw 'no FXC fallback in the trace' }
+          if ((Get-Item "$env:RUNNER_TEMP\fxc.png").Length -eq 0) { throw 'empty FXC frame' }
 
   customize:
     runs-on: windows-latest

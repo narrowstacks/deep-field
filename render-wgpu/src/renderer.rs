@@ -1681,6 +1681,11 @@ impl<K: std::hash::Hash + Eq + Copy + std::fmt::Debug, P> Drop for Pending<'_, K
 /// but is far slower on big shaders. wgpu loads only dxcompiler.dll, by its path; dxcompiler.dll
 /// loads dxil.dll (the signer) by name, which finds it when it sits beside the program.
 fn dx12_compiler() -> wgpu::Dx12Compiler {
+    // a dxcompiler.dll to load instead; CI points it at nothing to prove the FXC fallback
+    if let Some(path) = std::env::var_os("DEEPFIELD_DXC_PATH") {
+        trace(&format!("DXC from DEEPFIELD_DXC_PATH {}", path.to_string_lossy()));
+        return wgpu::Dx12Compiler::DynamicDxc { dxc_path: path.to_string_lossy().into_owned() };
+    }
     let mut dirs: Vec<std::path::PathBuf> =
         std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())).into_iter().collect();
     if let Ok(versions) = std::fs::read_dir(r"C:\Program Files (x86)\Windows Kits\10\bin") {
