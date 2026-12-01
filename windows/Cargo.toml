@@ -26,12 +26,11 @@ embed-resource = "3"
 [dependencies]
 deepfield-core = { path = "../core" }
 deepfield-render = { path = "../render-wgpu" }
+deepfield-desktop = { path = "../desktop" }
 wgpu.workspace = true
 bytemuck.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# `deepfield render` to an animated GIF
-gif = "0.13"
 raw-window-handle = "0.6"
 
 # DEEPFIELD_METAL and DEEPFIELD_SHADERS (windows/scripts/dev.ps1 -DevShaders); off in releases

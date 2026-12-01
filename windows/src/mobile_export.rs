@@ -1,5 +1,6 @@
-//! The phone export (`deepfield_render::mobile_export` plans and renders it), plus its loop as an
-//! MP4, written through Windows' Media Foundation.
+//! The phone export (`deepfield_render::mobile_export` plans and renders it, and
+//! `deepfield_desktop::mp4` makes its loop a movie), plus the MP4 writer, through Windows' Media
+//! Foundation.
 
 pub use deepfield_render::mobile_export::*;
 
@@ -9,38 +10,8 @@ use crate::renderer::Renderer;
 
 /// Writes the loop as an H.264 MP4 at the output size, `repeats` times over (one loop to use as
 /// a video wallpaper, more for a preview to share). `progress` gets the fraction done.
-pub fn write_movie(r: &Renderer, plan: &Plan, path: &Path, repeats: u32, mut progress: impl FnMut(f64))
-                   -> Result<(), String> {
-    let _ = std::fs::remove_file(path);
-    // 4:2:0 video needs even sizes; an odd last column or row is left out (iPhone 16: 1179)
-    let (w, h) = (plan.width & !1, plan.height & !1);
-    let fps = plan.loop_.fps;
-    let mut movie = mp4::Writer::new(path, w, h, fps, (w as f64 * h as f64 * fps as f64 * 0.25) as u32, mp4::Codec::H264)?;
-    let frames = plan.loop_.frames();
-    let total = frames * repeats.max(1);
-    // repeats reuse the shaded frames (small) instead of rendering them again
-    let mut cached: Vec<Vec<u8>> = Vec::new();
-    let mut index = 0u32;
-    let mut append = |shaded: &[u8], movie: &mut mp4::Writer| -> Result<(), String> {
-        let full = upscale(shaded, plan);
-        movie.write_frame(&full, plan.width, index)?;
-        index += 1;
-        progress(index as f64 / total as f64);
-        Ok(())
-    };
-    render_loop(r, plan, |_, frame| {
-        append(&frame, &mut movie)?;
-        if repeats > 1 {
-            cached.push(frame);
-        }
-        Ok(())
-    })?;
-    for _ in 1..repeats.max(1) {
-        for frame in &cached {
-            append(frame, &mut movie)?;
-        }
-    }
-    movie.finish()
+pub fn write_movie(r: &Renderer, plan: &Plan, path: &Path, repeats: u32, progress: impl FnMut(f64)) -> Result<(), String> {
+    deepfield_desktop::mp4::write_movie(mp4::open, r, plan, path, repeats, progress)
 }
 
 /// Off Windows there's no MP4 writer yet: the dev flags that make movies say so.
@@ -48,26 +19,12 @@ pub fn write_movie(r: &Renderer, plan: &Plan, path: &Path, repeats: u32, mut pro
 pub mod mp4 {
     use std::path::Path;
 
-    #[derive(Clone, Copy, PartialEq)]
-    pub enum Codec {
-        H264,
-        Hevc,
-    }
+    pub use deepfield_desktop::mp4::Codec;
+    use deepfield_desktop::mp4::Mp4Writer;
 
-    pub struct Writer;
-
-    impl Writer {
-        pub fn new(_path: &Path, _width: u32, _height: u32, _fps: u32, _bit_rate: u32, _codec: Codec) -> Result<Writer, String> {
-            Err("writing MP4 needs Windows' Media Foundation".into())
-        }
-
-        pub fn write_frame(&mut self, _rgba: &[u8], _stride: u32, _index: u32) -> Result<(), String> {
-            unreachable!()
-        }
-
-        pub fn finish(self) -> Result<(), String> {
-            unreachable!()
-        }
+    pub fn open(_path: &Path, _width: u32, _height: u32, _fps: u32, _bit_rate: u32, _codec: Codec)
+                -> Result<Box<dyn Mp4Writer>, String> {
+        Err("writing MP4 needs Windows' Media Foundation".into())
     }
 }
 
@@ -83,11 +40,13 @@ pub mod mp4 {
     use windows::Win32::Media::MediaFoundation::*;
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
-    #[derive(Clone, Copy, PartialEq)]
-    pub enum Codec {
-        H264,
-        /// needs an HEVC encoder: the GPU's, or Windows' HEVC Video Extensions
-        Hevc,
+    pub use deepfield_desktop::mp4::Codec;
+    use deepfield_desktop::mp4::Mp4Writer;
+
+    /// A Media Foundation movie, as `deepfield_desktop::mp4` writes one.
+    pub fn open(path: &Path, width: u32, height: u32, fps: u32, bit_rate: u32, codec: Codec)
+                -> Result<Box<dyn Mp4Writer>, String> {
+        Ok(Box::new(Writer::new(path, width, height, fps, bit_rate, codec)?))
     }
 
     pub struct Writer {
@@ -191,6 +150,16 @@ pub mod mp4 {
                 let _ = MFShutdown();
                 done
             }
+        }
+    }
+
+    impl Mp4Writer for Writer {
+        fn write_frame(&mut self, rgba: &[u8], stride: u32, index: u32) -> Result<(), String> {
+            Writer::write_frame(self, rgba, stride, index)
+        }
+
+        fn finish(self: Box<Self>) -> Result<(), String> {
+            Writer::finish(*self)
         }
     }
 }

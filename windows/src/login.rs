@@ -1,7 +1,10 @@
 //! Where the three programs are, starting the wallpaper at login (an HKCU Run entry, the Mac's
-//! SMAppService), and the user's PATH for `deepfield install`.
+//! SMAppService), and the user's PATH for `deepfield install`. Finding a program and editing the
+//! PATH string are `deepfield_desktop`'s; the registry is this module's.
 
 use std::path::PathBuf;
+
+pub use deepfield_desktop::login::sibling_exe;
 
 use windows::core::HSTRING;
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, WIN32_ERROR};
@@ -12,31 +15,6 @@ use windows::Win32::System::Registry::{
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "Deep Field";
-
-/// One of deepfield.exe, deepfield-wallpaper.exe and deepfield-settings.exe. An installed copy
-/// keeps them side by side; while developing the settings crate builds to its own target folder,
-/// windows\settings\target\<profile>, and the rest to the workspace's, target\<profile> at the
-/// repo root.
-pub fn sibling_exe(name: &str) -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    let beside = dir.join(name);
-    if beside.exists() {
-        return Some(beside);
-    }
-    let profile = dir.file_name()?.to_owned();
-    let target = dir.parent()?;
-    // the folder holding `target`: windows\settings for the Customize window, else the repo root
-    let base = target.parent()?;
-    // the same profile only: a debug build must not pick up a release one
-    let candidate = if base.file_name().is_some_and(|n| n == "settings") {
-        let repo = base.parent()?.parent()?;
-        repo.join("target").join(&profile).join(name)
-    } else {
-        base.join("windows").join("settings").join("target").join(&profile).join(name)
-    };
-    candidate.exists().then_some(candidate)
-}
 
 pub fn wallpaper_exe() -> Option<PathBuf> {
     sibling_exe("deepfield-wallpaper.exe")
@@ -163,10 +141,10 @@ pub fn set_login_item(on: bool) -> Result<(), String> {
 /// other failure to read it is an error and nothing is written, since writing back a PATH we
 /// couldn't read would replace the user's own. The value keeps its type (REG_EXPAND_SZ as Windows
 /// stores it, so `%USERPROFILE%` entries keep working) and every other entry stays as it was (see
-/// `path_list::edit`). Returns whether anything changed.
+/// `deepfield_desktop::path_list::edit`). Returns whether anything changed.
 pub fn set_on_user_path(dir: &str, on: bool) -> Result<bool, String> {
     let (raw, kind) = read_string("Environment", "Path")?.unwrap_or((String::new(), REG_EXPAND_SZ));
-    let Some(new) = crate::path_list::edit(&raw, dir, on) else {
+    let Some(new) = deepfield_desktop::path_list::edit(&raw, dir, on) else {
         return Ok(false);
     };
     write_string("Environment", "Path", &new, kind)?;

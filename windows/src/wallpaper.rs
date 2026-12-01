@@ -479,7 +479,7 @@ pub fn run() -> Result<(), String> {
         crate::tray::request_customize("welcome");
     }
     let mut lock_screen = crate::lock_screen::LockScreenStill::start(&store.config);
-    let mut location = crate::location::LocationProvider::start();
+    let mut location = crate::location::LocationProvider::start(crate::location::locate);
     let mut schedules = ScheduleStore::load();
     let mut sched_state = ScheduleState::load_from(&ScheduleState::path());
     tray.update_schedule(&schedules.schedule);

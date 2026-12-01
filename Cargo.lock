@@ -257,9 +257,9 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "deepfield-core",
+ "deepfield-desktop",
  "deepfield-render",
  "embed-resource",
- "gif",
  "raw-window-handle",
  "serde",
  "serde_json",
@@ -278,6 +278,18 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "deepfield-desktop"
+version = "0.1.0"
+dependencies = [
+ "deepfield-core",
+ "deepfield-render",
+ "gif",
+ "serde",
+ "serde_json",
+ "wgpu",
 ]
 
 [[package]]
