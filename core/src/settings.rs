@@ -485,7 +485,7 @@ pub(crate) mod testing {
                 }),
                 Typed::Whole(_) => Typed::Whole(r.below(12) as i64 - 2),
                 Typed::Bool(b) => Typed::Bool(!b),
-                Typed::Choice(_) => Typed::Choice(*r.pick::<&str>(s.choices.as_ref().unwrap())),
+                Typed::Choice(_) => Typed::Choice(r.pick::<&str>(s.choices.as_ref().unwrap())),
                 Typed::Color(_) => Typed::Color(Rgb { r: r.unit() as f32, g: r.unit() as f32, b: (r.below(1000) as f32) / 1000.0 }),
                 Typed::Json(_) => continue,
             };

@@ -1,5 +1,4 @@
 //! The orbiting planets of the black hole and star system scenes.
-#![allow(dead_code)]
 
 use std::f64::consts::PI;
 
@@ -98,7 +97,7 @@ pub fn make(c: &WallpaperConfig) -> Vec<PlanetSpec> {
         let j = (rng.next() * (i + 1) as f64) as usize;
         order.swap(i, j);
     }
-    let count = c.planet_count.min(6).max(0) as usize;
+    let count = c.planet_count.clamp(0, 6) as usize;
     (0..count)
         .map(|i| {
             let style = &STYLES[order[i % STYLES.len()]];

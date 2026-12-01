@@ -623,7 +623,7 @@ impl Settings {
     }
 
     pub fn scenes() -> Vec<SceneKind> {
-        SceneKind::listed().into_iter().filter(|s| s.is_ported()).collect()
+        SceneKind::listed()
     }
 
     /// The settings the stills start from, without the phone's framing and the computer's own

@@ -1,6 +1,5 @@
 //! Colors: picks, shader light, the shared disk palette and the per-scene tuned colors
 //! (Config/Palette.swift models the saved colors in the macOS app; it reads the rest from here).
-#![allow(dead_code)]
 
 use serde::{Deserialize, Serialize};
 
@@ -46,9 +45,6 @@ impl Rgb {
     /// A tuned shader light value, expressed as the pick that reproduces it.
     pub fn as_pick(self, level: f32) -> Rgb {
         pick_for_light(self, level)
-    }
-    pub fn arr(self) -> [f32; 3] {
-        [self.r, self.g, self.b]
     }
 }
 

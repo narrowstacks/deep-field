@@ -1,6 +1,5 @@
 //! Per-frame uniforms worked out on the CPU: each scene's `SceneParamsGpu` (one file per scene in
 //! `scenes/`), and the `FrameParams` and `BakeParams` both renderers bind (see `frame.rs`).
-#![allow(dead_code)]
 
 use std::f64::consts::PI;
 
@@ -60,11 +59,6 @@ fn nebula(c: &WallpaperConfig) -> SceneParamsGpu {
 }
 
 // MARK: Gas giant storms
-
-/// Wind speed at latitude sine `sl`, radians of longitude per second; mirrors the shader's ggWind.
-pub fn gas_wind(sl: f64, wind: f64) -> f64 {
-    wind * 0.0025 * (0.75 * (sl * 21.0).sin() + 0.35 * (sl * 8.0).cos() + 0.25)
-}
 
 fn gas_giant(c: &WallpaperConfig, t: f64, cam: &Camera, events: &EventSchedule, demo: &DemoMap) -> SceneParamsGpu {
     let mut p = SceneParamsGpu::default();
@@ -440,7 +434,7 @@ mod tests {
             }
         }
         // the old clock stays where a float's step is 3.9 ms
-        assert!(CLOCK_MAX_AGE + CLOCK_FADE < 65_536.0);
+        const _: () = assert!(CLOCK_MAX_AGE + CLOCK_FADE < 65_536.0);
     }
 
     #[test]

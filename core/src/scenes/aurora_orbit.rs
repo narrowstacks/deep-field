@@ -14,8 +14,7 @@ fn ieee_remainder(x: f64, y: f64) -> f64 {
     x - (x / y).round_ties_even() * y
 }
 
-#[allow(unused_variables)]
-pub fn build(c: &WallpaperConfig, t: f64, cam: &Camera, width: u32, height: u32,
+pub fn build(c: &WallpaperConfig, t: f64, cam: &Camera, _width: u32, _height: u32,
              events: &EventSchedule, demo: &DemoMap) -> SceneParamsGpu {
     let mut p = SceneParamsGpu::default();
     let h = c.aurora_altitude / 6371.0;

@@ -67,7 +67,7 @@ mod tests {
         assert!(d.shared_image.is_none());
         let v = take(df_config_default());
         assert_eq!(v["sceneImage"], json!({}));
-        assert!(v.get("sharedImage").map_or(true, Value::is_null));
+        assert!(v.get("sharedImage").is_none_or(Value::is_null));
     }
 
     #[test]

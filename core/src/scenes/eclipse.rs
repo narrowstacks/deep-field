@@ -1,7 +1,6 @@
 //! The eclipse scene's SceneParams builder, with the option data it needs that config.rs doesn't
 //! carry (EclipseWorld/EclipseSkyBody's shader values) and the air presets both settings windows
 //! offer.
-#![allow(dead_code)]
 
 use std::f64::consts::PI;
 use std::sync::OnceLock;
@@ -328,7 +327,7 @@ pub fn build(c: &WallpaperConfig, t: f64, cam: &Camera, width: u32, height: u32,
             length = tot_length;
         }
         let f = (t - start) / length;
-        if f >= 0.0 && f < 1.0 {
+        if (0.0..1.0).contains(&f) {
             // leave the sun upward or sideways, into open sky; held, anywhere off the horizon
             let ang = if hold { rng.range(-0.4, 3.5) } else { rng.range(0.9, 2.6) };
             let bright = smoothstep(0.0, 0.04, f) * (1.0 - smoothstep(0.85, 1.0, f));

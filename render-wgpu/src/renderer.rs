@@ -61,8 +61,6 @@ pub struct Baked {
     pub core: crate::frame::Bake,
     pub width: u32,
     pub height: u32,
-    #[allow(dead_code)]
-    pub bytes: u64,
 }
 
 impl Baked {
@@ -776,7 +774,7 @@ impl Renderer {
     /// holds a device lock through each compile); the later formats come last. Returns at once; a scene asked for meanwhile waits only for its
     /// own.
     pub fn warm(&self, first: SceneKind, formats: &[wgpu::TextureFormat], threads: usize) {
-        let mut scenes: Vec<SceneKind> = SceneKind::listed().into_iter().filter(|s| s.is_ported()).collect();
+        let mut scenes = SceneKind::listed();
         scenes.sort_by_key(|s| *s != first);
         let mut keys: Vec<(&'static str, wgpu::TextureFormat)> = Vec::new();
         for f in formats {
@@ -841,7 +839,6 @@ impl Renderer {
         let allocated = Self::allocated(c);
         let mut old_textures = old.map(|b| (b.width, b.height, b.textures));
         let mut textures: Vec<Option<wgpu::Texture>> = Vec::new();
-        let mut bytes = 0u64;
         for (i, s) in SLOTS.iter().enumerate() {
             if !allocated[i] {
                 textures.push(None);
@@ -863,7 +860,6 @@ impl Renderer {
                     view_formats: &[],
                 })
             });
-            bytes += w as u64 * h as u64 * s.format().block_copy_size(None).unwrap_or(4) as u64;
             textures.push(Some(t));
         }
         let core = crate::frame::bake(c, w, h);
@@ -911,7 +907,7 @@ impl Renderer {
         }
         self.queue.submit([enc.finish()]);
         let id = NEXT_BAKE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Baked { textures, views, id, key: c.bake_key(), core, width: w, height: h, bytes }
+        Baked { textures, views, id, key: c.bake_key(), core, width: w, height: h }
     }
 
     fn uniform(&self, bytes: &[u8]) -> wgpu::Buffer {
@@ -996,6 +992,7 @@ impl Renderer {
     /// on, the scene renders its linear light to a float texture and the bloom passes and the
     /// final tone map and dither (imageFragment) follow; with it off the scene pass finishes the
     /// image itself. A one-off: frames drawn over and over keep a `FrameResources`.
+    #[allow(clippy::too_many_arguments)]
     pub fn encode_frame(&self, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture, baked: &Baked, elapsed: f64,
                         c: &WallpaperConfig, events: &EventSchedule, demo: &HashMap<u64, f64>) {
         self.encode_frame_orbit(&mut self.frame_resources(), enc, target, baked, elapsed, 0.0, c, events, demo, None);
@@ -1372,7 +1369,7 @@ impl Renderer {
         let hdr = make(w, h, wgpu::TextureUsages::RENDER_ATTACHMENT);
         // enough levels for the widest radius on a 6K display (sigma ~100 quarter texels)
         let mut levels = Vec::new();
-        let (mut lw, mut lh) = ((w + 3) / 4, (h + 3) / 4);
+        let (mut lw, mut lh) = (w.div_ceil(4), h.div_ceil(4));
         lw = lw.max(1);
         lh = lh.max(1);
         while levels.len() < 7 {
@@ -1380,8 +1377,8 @@ impl Renderer {
             if lw.min(lh) < 8 {
                 break;
             }
-            lw = (lw + 1) / 2;
-            lh = (lh + 1) / 2;
+            lw = lw.div_ceil(2);
+            lh = lh.div_ceil(2);
         }
         if targets.len() >= 6 {
             targets.clear(); // sizes come and go (previews, exports)

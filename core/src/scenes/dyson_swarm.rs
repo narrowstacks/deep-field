@@ -42,7 +42,7 @@ pub fn build(c: &WallpaperConfig, t: f64, cam: &Camera, _width: u32, _height: u3
     let (r0, r1) = (1.7, 4.3);
     let aim = normalize(DVec3::new(0.0, cam.subject_y * cam.tan_half, 1.0));
     let center = aim * 19.0;
-    let rings = c.dyson_rings.max(3).min(20);
+    let rings = c.dyson_rings.clamp(3, 20);
     let sc = c.dyson_star.color();
     p.a = v4w(center, 1.0);
     p.b = [sc.r, sc.g, sc.b, 4.5];
@@ -100,7 +100,7 @@ mod tests {
     /// agree with that to f32 rounding, and the innermost phase is the old one while it is under a turn.
     #[test]
     fn rings_keep_the_old_phases_at_normal_times() {
-        let rings = WallpaperConfig::default().dyson_rings.max(3).min(20) as usize;
+        let rings = WallpaperConfig::default().dyson_rings.clamp(3, 20) as usize;
         for t in [0.0, 1.0, 300.0, 1500.0, 3000.0] {
             let p = scene(t);
             let inner = t * 0.012;
@@ -132,7 +132,7 @@ mod tests {
     #[test]
     fn one_frame_moves_each_ring_by_its_orbit_step() {
         let c = WallpaperConfig::default();
-        let rings = c.dyson_rings.max(3).min(20) as usize;
+        let rings = c.dyson_rings.clamp(3, 20) as usize;
         for t in [300.0, 1.0e6, 1.0e7, 1.0e8] {
             let (a, b) = (ring_phases(&scene(t)), ring_phases(&scene(t + DT)));
             for k in 0..rings {

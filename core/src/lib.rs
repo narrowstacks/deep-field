@@ -3,6 +3,13 @@
 //! layouts the shaders read. The Windows port's renderer (deepfield-render) and shell (deepfield)
 //! build on it, and so can other platforms'.
 
+// Two lints are allowed crate-wide on purpose. `manual_clamp`: `x.max(a).min(b)` turns a NaN into
+// `a`, while `f64::clamp` passes it on to the GPU, and the golden frames pin the former.
+// `neg_cmp_op_on_partial_ord`: `!(a < b)` is written to be true for a NaN. The last, in a
+// config-heavy crate, is a style call: a config is built from its defaults by overriding the few
+// fields that matter, which reads better than a struct-update literal over dozens of fields.
+#![allow(clippy::manual_clamp, clippy::neg_cmp_op_on_partial_ord, clippy::field_reassign_with_default)]
+
 pub mod app_state;
 pub mod astronomy;
 pub mod camera;

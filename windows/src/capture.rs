@@ -128,10 +128,6 @@ fn config(o: &mut Opts) -> Result<WallpaperConfig, String> {
     if let Some(p) = &o.preset {
         apply_preset(p, &mut c)?;
     }
-    if !c.scene.is_ported() {
-        // still rendered, so a scene can be checked while it's being ported
-        eprintln!("deepfield: note: the {} scene isn't marked as ported yet", c.scene.raw());
-    }
     o.demo = crate::events::demo_events(&o.demo_specs, c.scene)?;
     Ok(c)
 }
@@ -155,7 +151,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
     }
     if args.iter().any(|a| a == "--list-scenes") {
         for s in SceneKind::all() {
-            println!("{:<20} {}{}", s.raw(), s.title(), if s.is_ported() { "" } else { "  (not ported yet)" });
+            println!("{:<20} {}", s.raw(), s.title());
         }
         return Ok(());
     }

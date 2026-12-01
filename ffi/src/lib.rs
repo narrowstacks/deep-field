@@ -1,6 +1,9 @@
 //! The C interface the Mac app calls the core through; `include/deepfield_core.h` declares it.
 //! Built as a static library (`scripts/build-core.sh`) that the Swift package links.
 
+// the tests build a config from its defaults and override the one field they exercise
+#![cfg_attr(test, allow(clippy::field_reassign_with_default))]
+
 use std::ffi::{c_char, CStr, CString};
 
 mod catalog;

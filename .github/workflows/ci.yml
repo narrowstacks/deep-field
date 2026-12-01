@@ -223,10 +223,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Clippy
-        # Correctness and suspicious lints only for now: the core still has about 50 style
-        # warnings (clamp-like patterns, field assignment after Default) that N1 clears, after
-        # which this becomes `-D warnings`.
-        run: cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious
+        # Warnings fail here only, so a build never breaks on a new toolchain's lints. Code
+        # behind cfg(windows) is not linted here.
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Build and test
         run: |
