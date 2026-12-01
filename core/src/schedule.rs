@@ -4,7 +4,7 @@
 //! its weekdays, and holds it until the next one. Each switch takes `fade_seconds`, in the
 //! `transition` style.
 //!
-//! The schedule is kept in %APPDATA%\DeepField\schedule.json, in the Mac's format, apart from the
+//! The schedule is kept in schedule.json in `config_store::dir()` (%APPDATA%\DeepField on Windows), in the Mac's format, apart from the
 //! look so presets never carry it. The wallpaper runs it and records the last switch in
 //! schedule-state.json, which the Customize window reads for its status line.
 
@@ -362,7 +362,7 @@ pub fn weekday(day: i64) -> i64 {
     (day + 4).rem_euclid(7) + 1
 }
 
-/// Local dates and times, for timed entries. The system one follows Windows' time zone, with its
+/// Local dates and times, for timed entries. The system one follows the platform's time zone, with its
 /// daylight saving rules; tests use a fixed offset.
 pub trait LocalCalendar {
     /// The local calendar day `t` falls on, counted from 1970-01-01.

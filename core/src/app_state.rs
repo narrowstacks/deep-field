@@ -1,6 +1,6 @@
 //! What the Mac keeps in UserDefaults beside the config: whether the scene is on the desktop
 //! (`wallpaperEnabled`, the menu's Show on Desktop) and whether the welcome guide has been seen.
-//! Kept in %APPDATA%\DeepField\app-state.json, which the wallpaper and the Customize window both
+//! Kept in app-state.json in `config_store::dir()` (%APPDATA%\DeepField on Windows), which the wallpaper and the Customize window both
 //! read: the guide's Set as Wallpaper turns the desktop on from the other process.
 
 use std::path::PathBuf;

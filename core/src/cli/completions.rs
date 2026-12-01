@@ -8,7 +8,7 @@ use super::{Output, Platform};
 
 pub fn usage(p: Platform) -> String {
     match p {
-        Platform::Mac => "\
+        Platform::Mac | Platform::Linux => "\
 deepfield completion zsh|bash|fish
 
   zsh:  deepfield completion zsh > ~/.zfunc/_deepfield   (with ~/.zfunc on fpath)
@@ -27,7 +27,7 @@ deepfield completion powershell|bash|zsh|fish
 
 fn shells(p: Platform) -> &'static [&'static str] {
     match p {
-        Platform::Mac => &["zsh", "bash", "fish"],
+        Platform::Mac | Platform::Linux => &["zsh", "bash", "fish"],
         Platform::Windows => &["powershell", "bash", "zsh", "fish"],
     }
 }
@@ -57,7 +57,7 @@ pub fn script(shell: &str, p: Platform) -> Option<String> {
         return None;
     }
     let completion = shells(p).join(" ");
-    let codecs = if win { "h264 hevc" } else { "h264 hevc prores" };
+    let codecs = if p == Platform::Mac { "h264 hevc prores" } else { "h264 hevc" };
     let text = match shell.as_str() {
         "powershell" => return Some(POWERSHELL.trim().to_string()),
         "zsh" => ZSH

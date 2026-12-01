@@ -1,6 +1,6 @@
 //! Real clouds for past moments (see deepfield_core::cloud_history for the sources and how the
 //! maps and the motion between them are made): this downloads the frames, caches the maps and
-//! flows in %APPDATA%\DeepField\LiveEarth\history, and uploads them for the shader. The cache
+//! flows in the `history` folder of Live Earth's cache (live_earth_feeds::directory), and uploads them for the shader. The cache
 //! files are the same as the Mac's (gray PNG maps, raw little-endian float32 flows).
 
 use std::cell::{Cell, RefCell};

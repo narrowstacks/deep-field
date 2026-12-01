@@ -1,0 +1,8 @@
+Show the current scene, or switch to one.
+
+deepfield scene [NAME|random] [KEY=VALUE...] [--preset NAME] [--fade SECONDS] [--style STYLE]
+
+Switches the wallpaper to a scene with the settings it had last, plus any changes given.
+NAME is an id or title from `deepfield scenes` ("ringedPlanet", "ringed planet").
+  deepfield scene galaxy galaxyType=barred darkMatter=false
+  deepfield scene random --fade 4 --style warp

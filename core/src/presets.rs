@@ -1,6 +1,6 @@
 //! Saved customizations: everything about the look, but not the machine's own settings. Both apps
-//! apply them and read and write their files here (the Mac through ffi/src/presets.rs). Windows
-//! keeps them in %APPDATA%\DeepField\presets.json, a list in the Mac's own format (`{"id",
+//! apply them and read and write their files here (the Mac through ffi/src/presets.rs). Each
+//! platform keeps them in presets.json in `config_store::dir()` (%APPDATA%\DeepField on Windows), a list in the Mac's own format (`{"id",
 //! "name", "config", "includesPlace"}`); both import and export `.deepfield` files (`{"format":
 //! "deep-field-preset", "version": 1, "name", "config", "includesPlace"}`).
 

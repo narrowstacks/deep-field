@@ -35,5 +35,7 @@ pub mod star_map;
 pub mod star_system;
 pub mod store;
 pub mod still;
+#[cfg(feature = "system-calendar")]
+pub mod system_calendar;
 pub mod transition;
 pub mod tweaks;

@@ -15,6 +15,7 @@ pub struct Command {
 /// Every command, in the order the overview lists them.
 pub fn commands(p: Platform) -> Vec<Command> {
     let mac = p == Platform::Mac;
+    let linux = p == Platform::Linux;
     let c = |name, summary, usage: &str, service| Command { name, summary, usage: usage.to_string(), service };
     vec![
         c("status", "What's showing, and whether Deep Field is running", "deepfield status [--json]", true),
@@ -30,7 +31,7 @@ NAME is an id or title from `deepfield scenes` (\"ringedPlanet\", \"ringed plane
 deepfield get [KEY...] [--json]
 
 With no keys, prints every setting as JSON. One key prints just its value (colors as hex),
-so it works in scripts: {}", if mac { "bloom=$(deepfield get bloom)" } else { "$bloom = deepfield get bloom" }), true),
+so it works in scripts: {}", if p != Platform::Windows { "bloom=$(deepfield get bloom)" } else { "$bloom = deepfield get bloom" }), true),
         c("set", "Change settings of the current wallpaper", "\
 deepfield set KEY=VALUE... [--preset NAME] [--fade SECONDS] [--style STYLE]
 
@@ -74,7 +75,7 @@ deepfield event NAME|ID
         c("schedule", "Schedule status, on, off, or skip to the next entry", "deepfield schedule [status|on|off|next] [--json]", true),
         // Windows calls them startup apps, and starts rather than launches them
         c("login", if mac { "Launch at login: status, on or off" } else { "Start at login: status, on or off" },
-          "deepfield login [status|on|off]", true),
+          if linux { "deepfield login [status|on|off]\n\nNot supported on Linux yet." } else { "deepfield login [status|on|off]" }, true),
         c("customize", "Open the Customize window", "deepfield customize [--section scene|sky|image|system|phone|schedule]", true),
         c("render", "Render an image, video, time-lapse, GIF or frames", &render_usage(p), false),
         c("launch", "Start Deep Field", "deepfield launch [--customize]", false),
@@ -85,6 +86,11 @@ deepfield install [--dir FOLDER] [--force]
 
 Links /usr/local/bin/deepfield (or /opt/homebrew/bin, or ~/.local/bin, the first one you
 can write to) to this copy of the app. Run it again if you move the app.", false)
+        } else if linux {
+            c("install", "Put `deepfield` on your PATH", "\
+deepfield install
+
+Not supported on Linux yet: the package puts `deepfield` on your PATH.", false)
         } else {
             c("install", "Put `deepfield` on your PATH", "\
 deepfield install [--remove]
@@ -94,7 +100,7 @@ again if you move the folder; --remove takes it off. The installer does this for
         },
         c("completion", "Print a shell completion script", &completions::usage(p), false),
         c("version", "Print the version", "deepfield version", false),
-        c("help", "Help for a command", if mac { "deepfield help [COMMAND]" } else { "deepfield help [COMMAND|dev]" }, false),
+        c("help", "Help for a command", if p != Platform::Windows { "deepfield help [COMMAND]" } else { "deepfield help [COMMAND|dev]" }, false),
     ]
 }
 
@@ -105,6 +111,7 @@ pub fn is_command(name: &str) -> bool {
 /// `deepfield render`'s help. Each platform writes the formats its own frameworks can.
 pub fn render_usage(p: Platform) -> String {
     let mac = p == Platform::Mac;
+    let win = p == Platform::Windows;
     format!("\
 deepfield render [image|video|timelapse] OUT [KEY=VALUE...] [options]
 
@@ -144,17 +151,22 @@ Live Earth's day runs at --speed too, so --speed 3600 shows an hour a second.",
         formats = if mac {
             "The extension of OUT picks the format: .png .jpg .heic .tiff for a still, .mp4 .mov for
 video, .gif for an animated GIF, and a folder (ending in /) for numbered PNG frames."
-        } else {
+        } else if win {
             "The extension of OUT picks the format: .png .jpg .tiff .bmp for a still, .mp4 for video, .gif
 for an animated GIF, and a folder (ending in \\ or /) for numbered PNG frames."
+        } else {
+            "The extension of OUT picks the format: .png .jpg .tiff .bmp for a still, .mp4 for video, .gif
+for an animated GIF, and a folder (ending in /) for numbered PNG frames."
         },
         codec = if mac {
             "--codec h264|hevc|prores   default h264 for .mp4, hevc for .mov"
-        } else {
+        } else if win {
             "--codec h264|hevc     default h264 (hevc needs Windows' HEVC Video Extensions)"
+        } else {
+            "--codec h264|hevc     default h264 (needs ffmpeg with the encoder)"
         },
         still = if mac { "heic" } else { "jpg" },
-        sep = if mac { "/" } else { "\\" },
+        sep = if win { "\\" } else { "/" },
     )
 }
 
@@ -278,7 +290,7 @@ mod tests {
 
     #[test]
     fn routes() {
-        for p in [Platform::Mac, Platform::Windows] {
+        for p in [Platform::Mac, Platform::Windows, Platform::Linux] {
             let o = done(route(&args(&["help", "--commands"]), p, "1.0", None));
             assert!(o.out.starts_with("status:What's showing") && o.code == 0, "{o:?}");
             assert_eq!(o.out.lines().count(), commands(p).len());
@@ -313,7 +325,7 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cli/golden");
         let bless = std::env::var_os("DEEPFIELD_BLESS").is_some();
         let mut checked = 0;
-        for (p, name) in [(Platform::Mac, "mac"), (Platform::Windows, "windows")] {
+        for (p, name) in [(Platform::Mac, "mac"), (Platform::Windows, "windows"), (Platform::Linux, "linux")] {
             let mut files: Vec<(String, String)> = commands(p).iter().map(|c| (format!("help-{}.txt", c.name), help_text(c))).collect();
             files.push(("overview.txt".into(), overview(p, "VERSION")));
             for shell in ["zsh", "bash", "fish", "powershell"] {
@@ -332,6 +344,6 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 2 * (26 + 1) + 3 + 4);
+        assert_eq!(checked, 3 * (26 + 1) + 3 + 4 + 3);
     }
 }

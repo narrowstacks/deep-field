@@ -78,7 +78,7 @@ const MODES: [&str; 6] = ["image", "still", "video", "timelapse", "gif", "frames
 fn still_extensions(p: Platform) -> &'static [&'static str] {
     match p {
         Platform::Mac => &["png", "jpg", "jpeg", "heic", "tif", "tiff"],
-        Platform::Windows => &["png", "jpg", "jpeg", "tif", "tiff", "bmp"],
+        Platform::Windows | Platform::Linux => &["png", "jpg", "jpeg", "tif", "tiff", "bmp"],
     }
 }
 
@@ -93,6 +93,7 @@ pub fn plan(argv: &[String], host: &Host, base: impl FnOnce() -> WallpaperConfig
 
 fn make(argv: &[String], host: &Host, base: impl FnOnce() -> WallpaperConfig, notes: &mut Vec<String>) -> Result<Plan, String> {
     let mac = host.platform == Platform::Mac;
+    let linux = host.platform == Platform::Linux;
     let a = arguments(argv)?;
     let mut positional = a.positional.clone();
     let mut mode = "auto";
@@ -105,7 +106,7 @@ fn make(argv: &[String], host: &Host, base: impl FnOnce() -> WallpaperConfig, no
     let assignments = &positional[1..];
 
     // where the output goes decides the format
-    let slash = if mac { out_arg.ends_with('/') } else { out_arg.ends_with(['/', '\\']) };
+    let slash = if host.platform == Platform::Windows { out_arg.ends_with(['/', '\\']) } else { out_arg.ends_with('/') };
     let folder = slash || out.is_dir();
     let ext = out.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let image_mode = mode == "image" || mode == "still";
@@ -114,7 +115,7 @@ fn make(argv: &[String], host: &Host, base: impl FnOnce() -> WallpaperConfig, no
         return Err(if mac {
             format!("{out_arg} is a still image format; use .mp4, .mov, .gif or a folder/ for {mode}")
         } else {
-            format!("{out_arg} is a still image format; use .mp4, .gif or a folder\\ for {mode}")
+            format!("{out_arg} is a still image format; use .mp4, .gif or a folder{} for {mode}", if linux { "/" } else { "\\" })
         });
     }
     if image_mode && !still {
@@ -126,14 +127,21 @@ fn make(argv: &[String], host: &Host, base: impl FnOnce() -> WallpaperConfig, no
         Output::Still
     } else {
         match (host.platform, ext.as_str()) {
-            (Platform::Mac, "mp4" | "mov" | "m4v" | "gif") | (Platform::Windows, "mp4" | "m4v" | "gif") => Output::Video,
-            (Platform::Windows, "heic" | "heif") => return Err("HEIC needs Apple's frameworks; use .png or .jpg on Windows".into()),
-            (Platform::Windows, "mov") => return Err("Windows writes video as .mp4 (QuickTime .mov and ProRes are Mac-only)".into()),
+            (Platform::Mac, "mp4" | "mov" | "m4v" | "gif") | (Platform::Windows | Platform::Linux, "mp4" | "m4v" | "gif") => Output::Video,
+            (Platform::Windows | Platform::Linux, "heic" | "heif") => {
+                return Err(format!("HEIC needs Apple's frameworks; use .png or .jpg on {}", if linux { "Linux" } else { "Windows" }))
+            }
+            (Platform::Windows | Platform::Linux, "mov") => {
+                return Err(format!("{} writes video as .mp4 (QuickTime .mov and ProRes are Mac-only)", if linux { "Linux" } else { "Windows" }))
+            }
             (Platform::Mac, _) => {
                 return Err(format!("can't tell the format from \u{201C}{out_arg}\u{201D}: use .png .jpg .heic .tiff .mp4 .mov .gif or a folder/"))
             }
             (Platform::Windows, _) => {
                 return Err(format!("can't tell the format from \u{201C}{out_arg}\u{201D}: use .png .jpg .tiff .bmp .mp4 .gif or a folder\\"))
+            }
+            (Platform::Linux, _) => {
+                return Err(format!("can't tell the format from \u{201C}{out_arg}\u{201D}: use .png .jpg .tiff .bmp .mp4 .gif or a folder/"))
             }
         }
     };

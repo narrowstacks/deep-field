@@ -1,0 +1,3 @@
+Show the scene on the desktop.
+
+deepfield on
