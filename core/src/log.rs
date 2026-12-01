@@ -253,7 +253,10 @@ fn retry_transient<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
 }
 
 /// ERROR_ACCESS_DENIED (5, `PermissionDenied`), ERROR_SHARING_VIOLATION (32) and
-/// ERROR_LOCK_VIOLATION (33), which only Windows reports this way.
+/// ERROR_LOCK_VIOLATION (33), which only Windows reports this way. `PermissionDenied` is
+/// retried on every platform on purpose, so the unit test of the retry runs everywhere; on the
+/// Mac and Linux a real permission problem just costs a few extra milliseconds before it is
+/// reported as before.
 fn is_transient(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::PermissionDenied || (cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)))
 }
@@ -799,10 +802,18 @@ mod tests {
         threads.into_iter().for_each(|t| t.join().unwrap());
         let lines = recent(&dir, 10_000, true);
         assert!(!lines.is_empty());
+        // a block that outlasts the retries (antivirus holding the old log) may add the one
+        // warning that the log can't be rotated; every other line is a whole message
+        let mut warnings = 0;
         for l in &lines {
             let words: Vec<&str> = l.split_whitespace().collect();
-            assert!(words.len() == 7 && words[3] == "thread" && words[5] == "line", "{l}");
+            if words.get(1) == Some(&"WARN") && l.contains("can't be rotated") {
+                warnings += 1;
+            } else {
+                assert!(words.len() == 7 && words[3] == "thread" && words[5] == "line", "{l}");
+            }
         }
+        assert!(warnings <= 1, "{warnings} rotation warnings");
         let _ = fs::remove_dir_all(&dir);
     }
 
