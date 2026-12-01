@@ -357,10 +357,12 @@ final class WallpaperView: NSView {
         // a frame the core failed with nothing to fall back on draws nothing: the screen keeps
         // what it showed rather than an unwritten drawable
         if let f = fade, let progress = fadeProgress(f, now: now), let (a, b) = fadeTargets(for: drawable.texture) {
+            // one clock read, so both looks show Live Earth at the same moment
+            let wall = Date().timeIntervalSince1970
             guard r.encodeFrame(cb, target: a, baked: f.baked, elapsed: now, clockBase: f.clockBase, config: f.config,
-                                events: events),
+                                events: events, wallClock: wall),
                   r.encodeFrame(cb, target: b, baked: baked, elapsed: now, clockBase: clock.base, config: config,
-                                events: events) else { return }
+                                events: events, wallClock: wall) else { return }
             r.encodeTransition(cb, target: drawable.texture, from: a, to: b, progress: progress, seed: f.seed,
                                style: f.style, fromConfig: f.config, toConfig: config)
         } else {

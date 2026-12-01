@@ -210,17 +210,19 @@ final class Renderer {
     /// scene pass finishes the image itself and nothing else runs.
     /// `demo` holds the events started by hand (Show Me, `--demo`): event kind id to start time.
     /// `earthTimeLapse` runs Live Earth's clock that many Earth seconds per scene second.
+    /// `wallClock` is now (Unix seconds); a caller drawing two looks at once reads it once for both.
     /// False when nothing was drawn to `target`, so the caller mustn't show or sample it.
     @discardableResult
     /// `clockBase` is where the look's shader clock counts from (CoreClock).
     func encodeFrame(_ cb: MTLCommandBuffer, target: MTLTexture, baked: Baked, elapsed: Double,
                      clockBase: Double = 0, config c: WallpaperConfig, events: EventSchedule,
                      orbitTime: Double? = nil, demo: [UInt64: Double] = ConfigStore.shared.demoEvents,
-                     earthTimeLapse: Double = LiveEarthClock.timeLapse) -> Bool {
+                     earthTimeLapse: Double = LiveEarthClock.timeLapse,
+                     wallClock: Double = Date().timeIntervalSince1970) -> Bool {
         let bloomAmount = c.bloom + c.scene.extraBloom
         let bloom = bloomAmount > 0 ? bloomResources(for: c.scene, width: target.width, height: target.height) : nil
-        // the clock, read once: the core's Live Earth and the past clouds below see the same moment
-        let now = Date().timeIntervalSince1970
+        // the core's Live Earth and the past clouds below see the same moment
+        let now = wallClock
 
         // nil only when the core failed this view's first frame; nothing to draw until it doesn't
         guard let built = Core.frame(CoreConfig.for(c), elapsed: elapsed, clockBase: clockBase, width: target.width,

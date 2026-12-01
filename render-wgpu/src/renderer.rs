@@ -980,6 +980,14 @@ impl Renderer {
         self.encode_frame_orbit(&mut self.frame_resources(), enc, target, baked, elapsed, 0.0, c, events, demo, None);
     }
 
+    /// `encode_frame` at `wall_clock` (Unix seconds), for frames drawn together that must show
+    /// Live Earth at the same moment (a transition's two looks).
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_frame_at(&self, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture, baked: &Baked, elapsed: f64,
+                           wall_clock: f64, c: &WallpaperConfig, events: &EventSchedule, demo: &HashMap<u64, f64>) {
+        self.encode(&mut self.frame_resources(), enc, target, baked, elapsed, 0.0, wall_clock, c, events, demo, None, false);
+    }
+
     /// `encode_frame` for a look on screen, with its kept buffers, its shaders' clock counted
     /// from `clock_base` (`rebase_clock`), at `wall_clock` (Unix seconds, read once for everything
     /// drawn this pass). Frames follow each other, so an Earth scene's maps are read on a worker

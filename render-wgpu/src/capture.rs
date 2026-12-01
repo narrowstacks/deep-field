@@ -45,8 +45,10 @@ pub fn render_transition_cells(r: &Renderer, c: &WallpaperConfig, w: u32, h: u32
     events.enabled = events_enabled;
     events.demo = demo.clone();
     let mut enc = r.device.create_command_encoder(&Default::default());
-    r.encode_frame(&mut enc, &a, &from_baked, time, &t.from, &events, demo);
-    r.encode_frame(&mut enc, &b, &baked, time, c, &events, demo);
+    // one clock read, so both looks show Live Earth at the same moment
+    let now = crate::scenes::live_earth::now();
+    r.encode_frame_at(&mut enc, &a, &from_baked, time, now, &t.from, &events, demo);
+    r.encode_frame_at(&mut enc, &b, &baked, time, now, c, &events, demo);
     r.encode_transition(&mut enc, &target, &a, &b, t.progress, 1.0, t.style, &t.from, c);
     r.queue.submit([enc.finish()]);
     r.read_rgba(&target)

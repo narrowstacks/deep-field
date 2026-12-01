@@ -41,8 +41,12 @@ enum FrameCapture {
             guard let fromBaked = r.encodeBake(cb, width: w, height: h, config: dissolve.from),
                   let a = r.makeTexture(.bgra8Unorm, w, h, usage: usage),
                   let b = r.makeTexture(.bgra8Unorm, w, h, usage: usage) else { return nil }
-            guard r.encodeFrame(cb, target: a, baked: fromBaked, elapsed: time, config: dissolve.from, events: events, demo: demo),
-                  r.encodeFrame(cb, target: b, baked: baked, elapsed: time, config: config, events: events, demo: demo)
+            // one clock read, so both looks show Live Earth at the same moment
+            let wall = Date().timeIntervalSince1970
+            guard r.encodeFrame(cb, target: a, baked: fromBaked, elapsed: time, config: dissolve.from, events: events, demo: demo,
+                                wallClock: wall),
+                  r.encodeFrame(cb, target: b, baked: baked, elapsed: time, config: config, events: events, demo: demo,
+                                wallClock: wall)
             else { return nil }
             r.encodeTransition(cb, target: target, from: a, to: b, progress: dissolve.progress, seed: 1,
                                style: dissolve.style, fromConfig: dissolve.from, toConfig: config)
