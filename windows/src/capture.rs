@@ -128,6 +128,10 @@ fn config(o: &mut Opts) -> Result<WallpaperConfig, String> {
     if let Some(p) = &o.preset {
         apply_preset(p, &mut c)?;
     }
+    // the parked scenes have no shader here
+    if !c.scene.is_listed() {
+        return Err(format!("the {} scene can't be drawn", c.scene.raw()));
+    }
     o.demo = crate::events::demo_events(&o.demo_specs, c.scene)?;
     Ok(c)
 }
@@ -150,7 +154,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
         return crate::cli::service::run("quit", &[]);
     }
     if args.iter().any(|a| a == "--list-scenes") {
-        for s in SceneKind::all() {
+        for s in SceneKind::listed() {
             println!("{:<20} {}", s.raw(), s.title());
         }
         return Ok(());
