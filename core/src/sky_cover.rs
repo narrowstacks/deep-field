@@ -268,7 +268,7 @@ impl OpenSky {
         let mut best: Option<(usize, Vec<DVec3>)> = None;
         for p in paths {
             let n = self.open_steps(p[0], p[1], false);
-            if best.as_ref().map_or(true, |(m, _)| n > *m) {
+            if best.as_ref().is_none_or(|(m, _)| n > *m) {
                 best = Some((n, p));
             }
         }
@@ -337,7 +337,7 @@ mod tests {
                         let d = normalize(xyz(v));
                         let uv = cam.project(d).unwrap_or(DVec2::new(2.0, 2.0));
                         heads.push(DVec2::new(uv.x * aspect, uv.y));
-                        Some(SkyCover::new(&c, &cam, t).map_or(true, |s| s.open(d)) && (!crossing || uv.x.abs().max(uv.y.abs()) <= 1.0))
+                        Some(SkyCover::new(&c, &cam, t).is_none_or(|s| s.open(d)) && (!crossing || uv.x.abs().max(uv.y.abs()) <= 1.0))
                     })
                     .collect();
                 if open.is_empty() != hidden {
@@ -381,7 +381,7 @@ mod tests {
         let n = xyz(a);
         let e = normalize(n.cross(cam.fwd));
         let spot = e * a[3] as f64 * (1.24 + (1.75 - 1.24) * 1.6);
-        let open = SkyCover::new(&c, &cam, 0.0).map_or(true, |s| s.open(normalize(spot - cam.pos)));
+        let open = SkyCover::new(&c, &cam, 0.0).is_none_or(|s| s.open(normalize(spot - cam.pos)));
         if open == covered {
             vec![format!("ringed planet, {style:?} at {density}: the middle ring is {}", if open { "open" } else { "covered" })]
         } else {

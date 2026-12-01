@@ -1,7 +1,6 @@
 //! Small numeric helpers shared by the scene model (Support/Math.swift in the macOS app).
-#![allow(dead_code)]
 
-use glam::{DVec2, DVec3};
+use glam::DVec3;
 
 /// SplitMix64: small, fast, and seedable, so scene layouts and events are reproducible. The
 /// wrapping arithmetic matches Swift's `&+` and `&*`.
@@ -15,6 +14,8 @@ impl Rng {
         Rng { state: seed }
     }
 
+    // Not an Iterator: it yields a unit float forever, and every scene calls it by this name.
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> f64 {
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.state;
@@ -56,10 +57,6 @@ pub fn v4w(v: DVec3, w: f32) -> [f32; 4] {
 
 pub fn v3w(v: [f32; 3], w: f32) -> [f32; 4] {
     [v[0], v[1], v[2], w]
-}
-
-pub fn dvec2(x: f64, y: f64) -> DVec2 {
-    DVec2::new(x, y)
 }
 
 #[cfg(test)]

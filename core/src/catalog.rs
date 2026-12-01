@@ -351,8 +351,8 @@ pub fn uses_palette(c: &WallpaperConfig) -> bool {
 /// A rotation's interval as its menu names it: "Hour", "Day", "2 hours", "45 min".
 pub fn interval_title(minutes: f64) -> String {
     match minutes {
-        m if m == 60.0 => "Hour".into(),
-        m if m == 1440.0 => "Day".into(),
+        60.0 => "Hour".into(),
+        1440.0 => "Day".into(),
         m if m >= 120.0 && m % 60.0 == 0.0 => format!("{} hours", keys::number(m / 60.0)),
         m => format!("{} min", keys::number(m)),
     }

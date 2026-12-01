@@ -1,5 +1,4 @@
 //! Fixed scene geometry and the camera basis.
-#![allow(dead_code)]
 
 use glam::{DVec2, DVec3};
 

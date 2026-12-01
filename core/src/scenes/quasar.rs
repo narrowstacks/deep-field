@@ -1,5 +1,4 @@
 //! The quasar scene's SceneParams builder.
-#![allow(unused_variables)]
 
 use std::f64::consts::PI;
 
@@ -24,7 +23,9 @@ pub fn quasar_torus_depth(i: f64) -> f64 {
     })
 }
 
-pub fn build(c: &WallpaperConfig, t: f64, clock: ShaderClock, cam: &Camera, width: u32, height: u32,
+// the one signature every scene builder shares in the dispatch
+#[allow(clippy::too_many_arguments)]
+pub fn build(c: &WallpaperConfig, t: f64, clock: ShaderClock, cam: &Camera, _width: u32, _height: u32,
              events: &EventSchedule, demo: &DemoMap) -> SceneParamsGpu {
     let mut p = SceneParamsGpu::default();
     let tau = 2.0 * PI;

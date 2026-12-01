@@ -96,9 +96,9 @@ impl Item {
     }
 }
 
-/// The Scene submenu: the ported scenes, checked when showing.
+/// The Scene submenu: the scenes the Customize window lists, checked when showing.
 pub fn scenes() -> Vec<SceneKind> {
-    SceneKind::all().iter().copied().filter(|s| s.is_ported()).collect()
+    SceneKind::listed()
 }
 
 /// The Pixel Size submenu: each size and its title, checked when it's the setting.
@@ -183,8 +183,8 @@ mod tests {
     }
 
     #[test]
-    fn only_ported_scenes_are_listed() {
-        assert!(scenes().iter().all(|s| s.is_ported()));
+    fn only_listed_scenes_are_offered() {
+        assert!(scenes().iter().all(|s| s.is_listed()));
         assert!(!scenes().is_empty());
     }
 }

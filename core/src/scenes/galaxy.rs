@@ -1,6 +1,5 @@
 //! The galaxy scene's uniforms. Its `SceneParamsGpu` is the zeroed default; the shader reads `G`
 //! (`galaxy_gpu`) instead.
-#![allow(unused_variables)]
 
 use std::f64::consts::PI;
 
@@ -10,8 +9,8 @@ use crate::events::{DemoMap, EventSchedule};
 use crate::gpu_types::{GalaxyGpu, SceneParamsGpu};
 use crate::palette::level;
 
-pub fn build(c: &WallpaperConfig, t: f64, cam: &Camera, width: u32, height: u32,
-             events: &EventSchedule, demo: &DemoMap) -> SceneParamsGpu {
+pub fn build(_c: &WallpaperConfig, _t: f64, _cam: &Camera, _width: u32, _height: u32,
+             _events: &EventSchedule, _demo: &DemoMap) -> SceneParamsGpu {
     SceneParamsGpu::default()
 }
 

@@ -802,7 +802,7 @@ pub fn apply_preset(name: &str, path: &Path, saved: &[UserPreset], c: &mut Wallp
         c.palette = p;
         return Ok(());
     }
-    if let Some(p) = crate::color_presets::color_presets(c.scene).into_iter().find(|p| same_name(&p.name, name)) {
+    if let Some(p) = crate::color_presets::color_presets(c.scene).into_iter().find(|p| same_name(p.name, name)) {
         p.apply(c);
         return Ok(());
     }
@@ -1089,7 +1089,7 @@ mod tests {
             for k in &keys {
                 let path = split(k);
                 let want = if path.is_empty() { Some(Value::Object(dict.clone())) } else { value_at(&path, &dict).cloned() };
-                assert_eq!(get(&c, &[k.clone()]).ok().map(|v| v[0].1.clone()), want, "{k}");
+                assert_eq!(get(&c, std::slice::from_ref(k)).ok().map(|v| v[0].1.clone()), want, "{k}");
             }
         }
         let defaults = object(&WallpaperConfig::default());

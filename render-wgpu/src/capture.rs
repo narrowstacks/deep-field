@@ -16,7 +16,6 @@ pub fn render_cells(r: &Renderer, c: &WallpaperConfig, w: u32, h: u32, time: f64
     let target = r.make_target(w, h, wgpu::TextureUsages::COPY_SRC);
     let mut events = EventSchedule::new(1);
     events.enabled = events_enabled;
-    events.demo = demo.clone();
     let mut enc = r.device.create_command_encoder(&Default::default());
     r.encode_frame(&mut enc, &target, &baked, time, c, &events, demo);
     r.queue.submit([enc.finish()]);
@@ -43,7 +42,6 @@ pub fn render_transition_cells(r: &Renderer, c: &WallpaperConfig, w: u32, h: u32
     let b = r.make_target(w, h, wgpu::TextureUsages::empty());
     let mut events = EventSchedule::new(1);
     events.enabled = events_enabled;
-    events.demo = demo.clone();
     let mut enc = r.device.create_command_encoder(&Default::default());
     // one clock read, so both looks show Live Earth at the same moment
     let now = crate::scenes::live_earth::now();

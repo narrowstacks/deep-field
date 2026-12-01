@@ -229,7 +229,6 @@ impl MotionPlan {
         let target = r.make_target(sw, sh, wgpu::TextureUsages::COPY_SRC);
         let mut events = EventSchedule::new(1);
         events.enabled = self.events;
-        events.demo = self.demo.clone();
         let frame = |t: f64| {
             let mut enc = r.device.create_command_encoder(&Default::default());
             r.encode_frame(&mut enc, &target, &baked, t, c, &events, &self.demo);

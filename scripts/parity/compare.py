@@ -137,8 +137,7 @@ def run(cmd, env=None):
 
 def listed_scenes(rust):
     p = subprocess.run([rust, "--list-scenes"], capture_output=True, text=True, check=True)
-    # hidden scenes the port hasn't done are marked; the Mac's listed scenes are all ported
-    return [line.split()[0] for line in p.stdout.splitlines() if line.strip() and "not ported" not in line]
+    return [line.split()[0] for line in p.stdout.splitlines() if line.strip()]
 
 
 def matches(rule, scene, time, diff):
