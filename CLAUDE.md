@@ -22,7 +22,8 @@ dev command line; read it before touching rendering or adding a scene.
 - The Windows port (`windows/`) runs the same shaders, translated from the Metal to WGSL at build
   time, so write each shader once, in Metal, within the subset the translator takes (listed in
   `render-wgpu/wgsl/README.md`). `cargo run --features check -- --check` in `shaders/msl2wgsl`
-  checks that a shader change translates and validates (CI runs it too).
+  checks that a shader change translates and validates (CI runs it too). When a change alters the
+  WGSL, run `DEEPFIELD_BLESS=1 cargo test --test golden` there and commit the golden files.
 - Both apps render from the Rust core's scene physics, camera and events (`core/src/`;
   `core/src/frame.rs` fills every buffer the GPU reads), so write them once, in Rust. The config
   is still modeled on both sides (Swift's `WallpaperConfig` and `core/src/config.rs`), but its
