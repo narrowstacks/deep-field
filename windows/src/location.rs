@@ -43,9 +43,11 @@ impl LocationState {
     }
 
     fn save(&self) {
-        if let Ok(json) = serde_json::to_vec_pretty(self) {
-            let _ = std::fs::create_dir_all(crate::config_store::dir());
-            let _ = std::fs::write(state_path(), json);
+        let written = serde_json::to_string_pretty(self)
+            .map_err(std::io::Error::other)
+            .and_then(|json| crate::store::write_atomic(&state_path(), &json));
+        if let Err(e) = written {
+            eprintln!("deepfield: couldn't save {}: {e}", state_path().display());
         }
     }
 }

@@ -91,9 +91,20 @@ pub fn run(argv: &[String]) -> Result<(), String> {
                 pr(done);
             }
         })?;
+        // GPU errors are logged rather than panicking: a movie that hit one is not kept (a
+        // frame sequence's files are already written)
+        if let Err(e) = r.check() {
+            drop(sink);
+            if !matches!(format, Format::Frames) {
+                let _ = std::fs::remove_file(&p.out);
+            }
+            return Err(e);
+        }
         sink.finish()?;
     } else {
         let rgba = render_still(&r, &p.config, size, p.time, p.events, &p.demo, p.smooth);
+        // a still that hit a GPU error is not written
+        r.check()?;
         write_still(&p.out, format, size, &rgba)?;
     }
     if !p.quiet {

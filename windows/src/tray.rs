@@ -165,6 +165,17 @@ impl Tray {
         None
     }
 
+    /// A saved file that didn't read or write, shown on the icon's tooltip until the next good
+    /// save or read (the tray crate has no balloon notifications); None clears it.
+    pub fn show_problem(&self, problem: Option<&str>) {
+        let text = match problem {
+            // Windows cuts tooltips at 127 characters
+            Some(p) => format!("Deep Field: {p}").chars().take(127).collect(),
+            None => "Deep Field".to_string(),
+        };
+        let _ = self._icon.set_tooltip(Some(text));
+    }
+
     /// Check marks follow the config (a click toggles a check item on its own).
     pub fn update(&self, c: &WallpaperConfig, paused: bool) {
         for (s, item) in &self.scenes {

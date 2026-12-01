@@ -10,6 +10,7 @@ mod customization;
 mod defaults;
 mod events;
 mod frame;
+mod guard;
 mod keys;
 mod presets;
 mod schedule;
@@ -18,6 +19,8 @@ mod still;
 use deepfield_core::color_presets::color_presets;
 use deepfield_core::config::{SceneKind, WallpaperConfig};
 use serde_json::json;
+
+use crate::guard::{guard, guard_or};
 
 /// Borrows a C string as UTF-8; None for NULL or invalid text.
 pub(crate) unsafe fn arg<'a>(s: *const c_char) -> Option<&'a str> {
@@ -34,14 +37,14 @@ pub(crate) fn out(s: Option<String>) -> *mut c_char {
 
 #[no_mangle]
 pub extern "C" fn df_core_version() -> *const c_char {
-    concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast()
+    guard("df_core_version", || concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast())
 }
 
 /// # Safety
 /// `config_json` is NULL or a NUL-terminated string that lives for the call.
 #[no_mangle]
 pub unsafe extern "C" fn df_config_normalize(config_json: *const c_char) -> *mut c_char {
-    out(arg(config_json).and_then(normalize))
+    guard("df_config_normalize", || out(arg(config_json).and_then(normalize)))
 }
 
 /// Like `df_config_normalize` but for a config held in memory with some values changed: lenient
@@ -51,14 +54,16 @@ pub unsafe extern "C" fn df_config_normalize(config_json: *const c_char) -> *mut
 /// `config_json` is NULL or a NUL-terminated string that lives for the call.
 #[no_mangle]
 pub unsafe extern "C" fn df_config_normalize_live(config_json: *const c_char) -> *mut c_char {
-    out(arg(config_json).and_then(WallpaperConfig::decode_live).and_then(|c| serde_json::to_string(&c).ok()))
+    guard("df_config_normalize_live", || {
+        out(arg(config_json).and_then(WallpaperConfig::decode_live).and_then(|c| serde_json::to_string(&c).ok()))
+    })
 }
 
 /// # Safety
 /// Both are NULL or NUL-terminated strings that live for the call.
 #[no_mangle]
 pub unsafe extern "C" fn df_color_presets(scene: *const c_char, config_json: *const c_char) -> *mut c_char {
-    out(arg(scene).zip(arg(config_json)).and_then(|(s, c)| presets(s, c)))
+    guard("df_color_presets", || out(arg(scene).zip(arg(config_json)).and_then(|(s, c)| presets(s, c))))
 }
 
 /// # Safety
@@ -66,7 +71,9 @@ pub unsafe extern "C" fn df_color_presets(scene: *const c_char, config_json: *co
 #[no_mangle]
 pub unsafe extern "C" fn df_color_preset_apply(scene: *const c_char, name: *const c_char,
                                                config_json: *const c_char) -> *mut c_char {
-    out(arg(scene).zip(arg(name)).zip(arg(config_json)).and_then(|((s, n), c)| apply_preset(s, n, c)))
+    guard("df_color_preset_apply", || {
+        out(arg(scene).zip(arg(name)).zip(arg(config_json)).and_then(|((s, n), c)| apply_preset(s, n, c)))
+    })
 }
 
 /// The sky at a place and moment (`unix_time`, seconds since 1970): the sun's height above the
@@ -78,15 +85,17 @@ pub unsafe extern "C" fn df_color_preset_apply(scene: *const c_char, name: *cons
 #[no_mangle]
 pub unsafe extern "C" fn df_sky_at(latitude: f64, longitude: f64, unix_time: f64, sun_elevation: *mut f64,
                                    moon_phase: *mut f64) {
-    use deepfield_core::astronomy;
-    let home = astronomy::point(latitude, longitude);
-    let up = home.dot(astronomy::sun(unix_time)).clamp(-1.0, 1.0).asin().to_degrees();
-    if !sun_elevation.is_null() {
-        *sun_elevation = up;
-    }
-    if !moon_phase.is_null() {
-        *moon_phase = astronomy::moon_phase(unix_time);
-    }
+    guard("df_sky_at", || {
+        use deepfield_core::astronomy;
+        let home = astronomy::point(latitude, longitude);
+        let up = home.dot(astronomy::sun(unix_time)).clamp(-1.0, 1.0).asin().to_degrees();
+        if !sun_elevation.is_null() {
+            *sun_elevation = up;
+        }
+        if !moon_phase.is_null() {
+            *moon_phase = astronomy::moon_phase(unix_time);
+        }
+    })
 }
 
 /// How a scene bends light (`scene` is a SceneKind raw value): 0 not at all, 1 a black hole's
@@ -96,16 +105,18 @@ pub unsafe extern "C" fn df_sky_at(latitude: f64, longitude: f64, unix_time: f64
 /// `scene` is NULL or a NUL-terminated string that lives for the call.
 #[no_mangle]
 pub unsafe extern "C" fn df_scene_lensing(scene: *const c_char) -> f32 {
-    arg(scene).and_then(SceneKind::from_raw).map_or(0.0, SceneKind::lensing)
+    guard_or("df_scene_lensing", 0.0, || arg(scene).and_then(SceneKind::from_raw).map_or(0.0, SceneKind::lensing))
 }
 
 /// # Safety
 /// `s` is NULL or a string this library returned, freed once.
 #[no_mangle]
 pub unsafe extern "C" fn df_string_free(s: *mut c_char) {
-    if !s.is_null() {
-        drop(CString::from_raw(s));
-    }
+    guard("df_string_free", || {
+        if !s.is_null() {
+            drop(CString::from_raw(s));
+        }
+    })
 }
 
 fn normalize(json: &str) -> Option<String> {

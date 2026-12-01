@@ -9,6 +9,7 @@ use deepfield_core::config::WallpaperConfig;
 use deepfield_core::presets::UserPreset;
 use serde_json::{json, Map, Value};
 
+use crate::guard::guard;
 use crate::presets::preset_value;
 use crate::{arg, out};
 
@@ -28,11 +29,13 @@ fn output(o: Output) -> Value {
 /// Both are NUL-terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn df_cli_route(args_json: *const c_char, version: *const c_char) -> *mut c_char {
-    let (Some(list), Some(version)) = (strings(args_json), arg(version)) else { return std::ptr::null_mut() };
-    out(Some(match cli::route(&list, Platform::Mac, version, None) {
-        Route::Done(o) => output(o),
-        Route::Run { name, service } => json!({ "run": name, "service": service }),
-    }.to_string()))
+    guard("df_cli_route", || {
+        let (Some(list), Some(version)) = (strings(args_json), arg(version)) else { return std::ptr::null_mut() };
+        out(Some(match cli::route(&list, Platform::Mac, version, None) {
+            Route::Done(o) => output(o),
+            Route::Run { name, service } => json!({ "run": name, "service": service }),
+        }.to_string()))
+    })
 }
 
 /// Whether `name` is one of the commands.
@@ -41,7 +44,7 @@ pub unsafe extern "C" fn df_cli_route(args_json: *const c_char, version: *const 
 /// `name` is a NUL-terminated string.
 #[no_mangle]
 pub unsafe extern "C" fn df_cli_is_command(name: *const c_char) -> bool {
-    arg(name).is_some_and(cli::commands::is_command)
+    guard("df_cli_is_command", || arg(name).is_some_and(cli::commands::is_command))
 }
 
 /// One command's options: {"positional": [...], "options": {name: last value}, "all": {name:
@@ -52,15 +55,17 @@ pub unsafe extern "C" fn df_cli_is_command(name: *const c_char) -> bool {
 /// All three are NUL-terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn df_cli_parse(args_json: *const c_char, values_json: *const c_char, flags_json: *const c_char) -> *mut c_char {
-    let (Some(list), Some(values), Some(flags)) = (strings(args_json), strings(values_json), strings(flags_json)) else {
-        return std::ptr::null_mut();
-    };
-    let values: Vec<&str> = values.iter().map(String::as_str).collect();
-    let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
-    out(Some(match ParsedArgs::new(&list, &values, &flags) {
-        Ok(a) => json!({ "positional": a.positional, "options": a.options, "all": a.all, "flags": a.flags }),
-        Err(e) => json!({ "error": e }),
-    }.to_string()))
+    guard("df_cli_parse", || {
+        let (Some(list), Some(values), Some(flags)) = (strings(args_json), strings(values_json), strings(flags_json)) else {
+            return std::ptr::null_mut();
+        };
+        let values: Vec<&str> = values.iter().map(String::as_str).collect();
+        let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
+        out(Some(match ParsedArgs::new(&list, &values, &flags) {
+            Ok(a) => json!({ "positional": a.positional, "options": a.options, "all": a.all, "flags": a.flags }),
+            Err(e) => json!({ "error": e }),
+        }.to_string()))
+    })
 }
 
 /// {} when `text`, the value given for `option`, is a number (`whole`: a whole one), or the error
@@ -71,12 +76,14 @@ pub unsafe extern "C" fn df_cli_parse(args_json: *const c_char, values_json: *co
 /// Both are NUL-terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn df_cli_number(option: *const c_char, text: *const c_char, whole: bool) -> *mut c_char {
-    let (Some(option), Some(text)) = (arg(option), arg(text)) else { return std::ptr::null_mut() };
-    let r = if whole { args::whole_number(option, text).map(|_| ()) } else { args::number(option, text).map(|_| ()) };
-    out(Some(match r {
-        Ok(()) => json!({}),
-        Err(e) => json!({ "error": e }),
-    }.to_string()))
+    guard("df_cli_number", || {
+        let (Some(option), Some(text)) = (arg(option), arg(text)) else { return std::ptr::null_mut() };
+        let r = if whole { args::whole_number(option, text).map(|_| ()) } else { args::number(option, text).map(|_| ()) };
+        out(Some(match r {
+            Ok(()) => json!({}),
+            Err(e) => json!({ "error": e }),
+        }.to_string()))
+    })
 }
 
 /// The saved presets, or None when any of them doesn't read: a list handed back after `preset
@@ -100,27 +107,29 @@ fn text<'a>(v: &'a Value, key: &str) -> &'a str {
 /// Both are NUL-terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn df_cli_render_plan(args_json: *const c_char, context_json: *const c_char) -> *mut c_char {
-    let (Some(list), Some(ctx)) = (strings(args_json), arg(context_json).and_then(|t| serde_json::from_str::<Value>(t).ok())) else {
-        return std::ptr::null_mut();
-    };
-    let display = ctx.get("display").and_then(Value::as_array);
-    let size = |i: usize| display.and_then(|d| d.get(i)).and_then(Value::as_u64).unwrap_or(0) as u32;
-    let Some(saved) = presets(ctx.get("presets")) else { return std::ptr::null_mut() };
-    let (cwd, home) = (PathBuf::from(text(&ctx, "cwd")), PathBuf::from(text(&ctx, "home")));
-    let host = render::Host { platform: Platform::Mac, cwd: &cwd, home: &home, display: (size(0), size(1)), presets: &saved };
-    let base = ctx.get("base").and_then(|b| serde_json::from_value::<WallpaperConfig>(b.clone()).ok());
-    let (notes, plan) = render::plan(&list, &host, || base.unwrap_or_default());
-    out(Some(match plan {
-        Ok(p) => json!({ "notes": notes, "plan": {
-            "out": p.out.to_string_lossy(), "ext": p.ext,
-            "output": match p.output { render::Output::Still => "still", render::Output::Frames => "frames", render::Output::Video => "video" },
-            "config": p.config, "demo": p.demo.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<Map<String, Value>>(),
-            "width": p.width, "height": p.height, "time": p.time, "events": p.events, "smooth": p.smooth, "quiet": p.quiet,
-            "open": p.open, "codec": p.codec, "bitrate": p.bitrate,
-            "motion": p.motion.map(|m| json!({ "fps": m.fps, "duration": m.duration, "speed": m.speed, "blend": m.blend })),
-        } }),
-        Err(e) => json!({ "notes": notes, "error": e }),
-    }.to_string()))
+    guard("df_cli_render_plan", || {
+        let (Some(list), Some(ctx)) = (strings(args_json), arg(context_json).and_then(|t| serde_json::from_str::<Value>(t).ok())) else {
+            return std::ptr::null_mut();
+        };
+        let display = ctx.get("display").and_then(Value::as_array);
+        let size = |i: usize| display.and_then(|d| d.get(i)).and_then(Value::as_u64).unwrap_or(0) as u32;
+        let Some(saved) = presets(ctx.get("presets")) else { return std::ptr::null_mut() };
+        let (cwd, home) = (PathBuf::from(text(&ctx, "cwd")), PathBuf::from(text(&ctx, "home")));
+        let host = render::Host { platform: Platform::Mac, cwd: &cwd, home: &home, display: (size(0), size(1)), presets: &saved };
+        let base = ctx.get("base").and_then(|b| serde_json::from_value::<WallpaperConfig>(b.clone()).ok());
+        let (notes, plan) = render::plan(&list, &host, || base.unwrap_or_default());
+        out(Some(match plan {
+            Ok(p) => json!({ "notes": notes, "plan": {
+                "out": p.out.to_string_lossy(), "ext": p.ext,
+                "output": match p.output { render::Output::Still => "still", render::Output::Frames => "frames", render::Output::Video => "video" },
+                "config": p.config, "demo": p.demo.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<Map<String, Value>>(),
+                "width": p.width, "height": p.height, "time": p.time, "events": p.events, "smooth": p.smooth, "quiet": p.quiet,
+                "open": p.open, "codec": p.codec, "bitrate": p.bitrate,
+                "motion": p.motion.map(|m| json!({ "fps": m.fps, "duration": m.duration, "speed": m.speed, "blend": m.blend })),
+            } }),
+            Err(e) => json!({ "notes": notes, "error": e }),
+        }.to_string()))
+    })
 }
 
 /// One of the config, preset and event verbs (`status`, `get`, `set`, `scene`, `reset`, `keys`,
@@ -134,49 +143,51 @@ pub unsafe extern "C" fn df_cli_render_plan(args_json: *const c_char, context_js
 /// All three are NUL-terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn df_cli_service(name: *const c_char, args_json: *const c_char, context_json: *const c_char) -> *mut c_char {
-    let (Some(name), Some(list), Some(ctx)) =
-        (arg(name), strings(args_json), arg(context_json).and_then(|t| serde_json::from_str::<Value>(t).ok()))
-    else {
-        return std::ptr::null_mut();
-    };
-    let (Some(config), Some(saved)) =
-        (ctx.get("config").and_then(|c| serde_json::from_value::<WallpaperConfig>(c.clone()).ok()), presets(ctx.get("presets")))
-    else {
-        return std::ptr::null_mut();
-    };
-    let status = ctx.get("status").filter(|s| s.is_object()).map(|s| service::Status {
-        version: text(s, "version").to_string(),
-        wallpaper: s.get("wallpaper").and_then(Value::as_bool).unwrap_or(false),
-        paused: s.get("paused").and_then(Value::as_bool),
-        schedule_enabled: s.get("scheduleEnabled").and_then(Value::as_bool).unwrap_or(false),
-        schedule_rotating: s.get("scheduleRotating").and_then(Value::as_bool).unwrap_or(false),
-        schedule_entries: s.get("scheduleEntries").and_then(Value::as_u64).unwrap_or(0) as usize,
-        next_change: s.get("nextChange").and_then(Value::as_array).and_then(|n| Some((n.first()?.as_str()?.to_string(), n.get(1)?.as_str()?.to_string()))),
-        focus_filter: s.get("focusFilter").and_then(Value::as_bool),
-        login: None,
-    });
-    let (cwd, home) = (PathBuf::from(text(&ctx, "cwd")), PathBuf::from(text(&ctx, "home")));
-    let context = service::Context {
-        platform: Platform::Mac,
-        running: ctx.get("running").and_then(Value::as_bool).unwrap_or(false),
-        config,
-        presets: saved,
-        cwd: &cwd,
-        home: &home,
-        status,
-    };
-    let (o, effects) = service::run(name, &list, &context);
-    let mut r = output(o);
-    if let Some(c) = effects.commit {
-        r["commit"] = json!({ "config": c.config, "fade": c.fade, "style": c.style.raw() });
-    }
-    if let Some(list) = effects.presets {
-        r["presets"] = json!(list);
-    }
-    if let Some(e) = effects.event {
-        r["event"] = json!({ "id": e.id, "note": e.note });
-    }
-    out(Some(r.to_string()))
+    guard("df_cli_service", || {
+        let (Some(name), Some(list), Some(ctx)) =
+            (arg(name), strings(args_json), arg(context_json).and_then(|t| serde_json::from_str::<Value>(t).ok()))
+        else {
+            return std::ptr::null_mut();
+        };
+        let (Some(config), Some(saved)) =
+            (ctx.get("config").and_then(|c| serde_json::from_value::<WallpaperConfig>(c.clone()).ok()), presets(ctx.get("presets")))
+        else {
+            return std::ptr::null_mut();
+        };
+        let status = ctx.get("status").filter(|s| s.is_object()).map(|s| service::Status {
+            version: text(s, "version").to_string(),
+            wallpaper: s.get("wallpaper").and_then(Value::as_bool).unwrap_or(false),
+            paused: s.get("paused").and_then(Value::as_bool),
+            schedule_enabled: s.get("scheduleEnabled").and_then(Value::as_bool).unwrap_or(false),
+            schedule_rotating: s.get("scheduleRotating").and_then(Value::as_bool).unwrap_or(false),
+            schedule_entries: s.get("scheduleEntries").and_then(Value::as_u64).unwrap_or(0) as usize,
+            next_change: s.get("nextChange").and_then(Value::as_array).and_then(|n| Some((n.first()?.as_str()?.to_string(), n.get(1)?.as_str()?.to_string()))),
+            focus_filter: s.get("focusFilter").and_then(Value::as_bool),
+            login: None,
+        });
+        let (cwd, home) = (PathBuf::from(text(&ctx, "cwd")), PathBuf::from(text(&ctx, "home")));
+        let context = service::Context {
+            platform: Platform::Mac,
+            running: ctx.get("running").and_then(Value::as_bool).unwrap_or(false),
+            config,
+            presets: saved,
+            cwd: &cwd,
+            home: &home,
+            status,
+        };
+        let (o, effects) = service::run(name, &list, &context);
+        let mut r = output(o);
+        if let Some(c) = effects.commit {
+            r["commit"] = json!({ "config": c.config, "fade": c.fade, "style": c.style.raw() });
+        }
+        if let Some(list) = effects.presets {
+            r["presets"] = json!(list);
+        }
+        if let Some(e) = effects.event {
+            r["event"] = json!({ "id": e.id, "note": e.note });
+        }
+        out(Some(r.to_string()))
+    })
 }
 
 #[cfg(test)]

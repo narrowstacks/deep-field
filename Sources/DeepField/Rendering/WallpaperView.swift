@@ -345,14 +345,17 @@ final class WallpaperView: NSView {
         let r = Renderer.shared
         guard let drawable = metalLayer.nextDrawable(), let cb = r.queue.makeCommandBuffer() else { return }
         let now = r.elapsed
+        // a frame the core failed with nothing to fall back on draws nothing: the screen keeps
+        // what it showed rather than an unwritten drawable
         if let f = fade, let progress = fadeProgress(f, now: now), let (a, b) = fadeTargets(for: drawable.texture) {
-            r.encodeFrame(cb, target: a, baked: f.baked, elapsed: now, config: f.config, events: events)
-            r.encodeFrame(cb, target: b, baked: baked, elapsed: now, config: config, events: events)
+            guard r.encodeFrame(cb, target: a, baked: f.baked, elapsed: now, config: f.config, events: events),
+                  r.encodeFrame(cb, target: b, baked: baked, elapsed: now, config: config, events: events) else { return }
             r.encodeTransition(cb, target: drawable.texture, from: a, to: b, progress: progress, seed: f.seed,
                                style: f.style, fromConfig: f.config, toConfig: config)
         } else {
             fade = nil
-            r.encodeFrame(cb, target: drawable.texture, baked: baked, elapsed: now, config: config, events: events)
+            guard r.encodeFrame(cb, target: drawable.texture, baked: baked, elapsed: now, config: config,
+                                events: events) else { return }
         }
         cb.present(drawable)
         cb.commit()

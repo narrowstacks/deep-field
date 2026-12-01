@@ -27,6 +27,11 @@ bind the same bytes and add only what depends on their own GPU resources. `--che
 the config to the core and back, names any key the two models disagree on, and checks the
 color presets and event calls through it (CI runs it).
 
+A panic that leaves an `extern "C"` function aborts the app, so every export's body is one
+`guard("df_name", || ...)` call (`ffi/src/guard.rs`): a panic comes back as the call's failure
+value (NULL, an empty buffer, -1, NaN, false) and is logged through `df_set_log` to the system
+log. A test fails for an export without it. A frame the core fails redraws the last one.
+
 ## Code layout
 
 The shaders are plain Metal in `shaders/metal`, one file per area. `Rendering/ShaderSource.swift`

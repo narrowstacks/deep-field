@@ -19,6 +19,7 @@ use crate::config::{SceneKind, WallpaperConfig};
 use crate::config_store::dir;
 use crate::customization::visible_settings;
 use crate::presets::{new_id, UserPreset};
+use crate::store::{write_atomic, Watcher};
 use crate::transition::TransitionStyle;
 
 /// Times here count seconds from 2001-01-01 UTC, as Swift's `Date` encodes, so a schedule saved
@@ -456,14 +457,9 @@ impl ScheduleState {
         ScheduleState { last_slot, last_look }
     }
 
-    pub fn save_to(&self, path: &Path) {
-        let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
-        if let Ok(text) = serde_json::to_string_pretty(self) {
-            let tmp = path.with_extension("json.tmp");
-            if std::fs::write(&tmp, text).is_ok() {
-                let _ = std::fs::rename(&tmp, path);
-            }
-        }
+    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
+        let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+        write_atomic(path, &text)
     }
 
     /// The look left by the last switch, if it was this slot's (an older one is never compared).
@@ -576,12 +572,16 @@ fn changed_by_hand(target: &ScheduleTarget, config: &WallpaperConfig, presets: &
 /// schedule.json, re-read when another program changes it.
 pub struct ScheduleStore {
     pub schedule: WallpaperSchedule,
-    path: PathBuf,
-    modified: Option<SystemTime>,
+    watch: Watcher,
 }
 
-fn mtime(p: &Path) -> Option<SystemTime> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+/// None when there is no file.
+fn parse(text: std::io::Result<String>) -> Result<Option<WallpaperSchedule>, String> {
+    match text {
+        Ok(t) => WallpaperSchedule::decode(&t).map(Some).ok_or_else(|| "it isn't a valid schedule".to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 impl ScheduleStore {
@@ -590,19 +590,15 @@ impl ScheduleStore {
     }
 
     pub fn at(path: PathBuf) -> ScheduleStore {
-        let modified = mtime(&path);
-        let schedule = std::fs::read_to_string(&path).ok().and_then(|t| WallpaperSchedule::decode(&t)).unwrap_or_default();
-        ScheduleStore { schedule, path, modified }
+        let mut watch = Watcher::new(path);
+        let schedule = watch.read(parse).ok().flatten().flatten().unwrap_or_default();
+        ScheduleStore { schedule, watch }
     }
 
-    /// The schedule before the change, when another program changed it.
+    /// The schedule before the change, when another program changed it. A file that doesn't
+    /// read keeps the schedule as it was and is read again next time.
     pub fn reload_if_changed(&mut self) -> Option<WallpaperSchedule> {
-        let m = mtime(&self.path);
-        if m == self.modified {
-            return None;
-        }
-        self.modified = m;
-        let new = std::fs::read_to_string(&self.path).ok().and_then(|t| WallpaperSchedule::decode(&t))?;
+        let new = self.watch.read(parse).ok().flatten().flatten()?;
         if new == self.schedule {
             return None;
         }
@@ -617,14 +613,13 @@ impl ScheduleStore {
             return None;
         }
         let old = std::mem::replace(&mut self.schedule, new);
-        let _ = std::fs::create_dir_all(self.path.parent().unwrap_or(Path::new(".")));
-        if let Ok(text) = serde_json::to_string_pretty(&self.schedule) {
-            let tmp = self.path.with_extension("json.tmp");
-            if std::fs::write(&tmp, text).is_ok() {
-                let _ = std::fs::rename(&tmp, &self.path);
-            }
+        let written = serde_json::to_string_pretty(&self.schedule)
+            .map_err(std::io::Error::other)
+            .and_then(|text| write_atomic(self.watch.path(), &text));
+        match written {
+            Ok(()) => self.watch.mark_seen(),
+            Err(e) => eprintln!("deepfield: couldn't save {}: {e}", self.watch.path().display()),
         }
-        self.modified = mtime(&self.path);
         Some(old)
     }
 }

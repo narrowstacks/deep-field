@@ -1,0 +1,475 @@
+//! Keeping the wallpaper alive through GPU trouble: what to do when a surface gives no frame,
+//! how long to wait between attempts to make the GPU device again, and a record of the device's
+//! errors and loss in place of wgpu's default handler, which panics on the first error.
+//!
+//! No platform code: the decisions are here, and the host (the Windows wallpaper today) acts on
+//! them with its windows and surfaces.
+
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// What a host does when `Surface::get_current_texture` fails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceAction {
+    /// Draw nothing this frame and try again at the next.
+    Skip,
+    /// Configure the surface again (a new swap chain), then try at the next frame.
+    Reconfigure,
+    /// Make the window and its surface again: reconfiguring hasn't helped.
+    RebuildSurface,
+    /// The GPU itself failed: make the device, the renderer and every surface again.
+    RebuildRenderer,
+}
+
+/// Failures in a row on one surface before it is made again. A timeout blocks for up to a second
+/// in wgpu, so this also bounds how long a stuck swap chain stalls the loop.
+pub const SURFACE_RETRIES: u32 = 3;
+
+/// One surface's failures in a row, so a fix that doesn't take moves on to a bigger one.
+#[derive(Debug, Default)]
+pub struct SurfaceRecovery {
+    failures: u32,
+}
+
+impl SurfaceRecovery {
+    /// A frame was acquired: the surface is healthy again.
+    pub fn acquired(&mut self) {
+        self.failures = 0;
+    }
+
+    /// Timeout (the GPU busy, or the window briefly unable to show) waits a frame; Outdated and
+    /// Lost (a resize, a display or mode change) need a new swap chain; out of memory is the
+    /// device's problem, not the surface's.
+    pub fn failed(&mut self, e: &wgpu::SurfaceError) -> SurfaceAction {
+        if matches!(e, wgpu::SurfaceError::OutOfMemory) {
+            self.failures = 0;
+            return SurfaceAction::RebuildRenderer;
+        }
+        self.failures += 1;
+        if self.failures > SURFACE_RETRIES {
+            self.failures = 0;
+            return SurfaceAction::RebuildSurface;
+        }
+        match e {
+            wgpu::SurfaceError::Timeout => SurfaceAction::Skip,
+            _ => SurfaceAction::Reconfigure,
+        }
+    }
+}
+
+/// Exponential backoff for an attempt that may keep failing (making the GPU device again while a
+/// driver installs, finding the desktop window while Explorer starts), with a cap on the wait and
+/// on the number of attempts, so a failure that never clears doesn't recompile every shader
+/// forever.
+#[derive(Debug)]
+pub struct Backoff {
+    failures: u32,
+    next: Option<Instant>,
+    first: Duration,
+    max: Duration,
+    limit: u32,
+}
+
+impl Backoff {
+    pub fn new(first: Duration, max: Duration, limit: u32) -> Backoff {
+        Backoff { failures: 0, next: None, first, max, limit }
+    }
+
+    /// Whether an attempt may be made now.
+    pub fn due(&self, now: Instant) -> bool {
+        !self.gave_up() && self.next.is_none_or(|t| now >= t)
+    }
+
+    /// An attempt failed: the next waits twice as long as the last, up to the cap.
+    pub fn failed(&mut self, now: Instant) {
+        self.failures = self.failures.saturating_add(1);
+        self.next = Some(now + self.delay());
+    }
+
+    /// Success, or a fresh reason to try (a display change, Explorer back): start over.
+    pub fn reset(&mut self) {
+        self.failures = 0;
+        self.next = None;
+    }
+
+    pub fn gave_up(&self) -> bool {
+        self.failures >= self.limit
+    }
+
+    pub fn failures(&self) -> u32 {
+        self.failures
+    }
+
+    /// The wait after the latest failure.
+    pub fn delay(&self) -> Duration {
+        let doublings = self.failures.saturating_sub(1).min(31);
+        self.first.saturating_mul(1u32 << doublings).min(self.max)
+    }
+}
+
+/// What a host's loop does this pass to get its frames showing again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Nothing to fix.
+    Idle,
+    /// Make the windows and surfaces: there are none, or one's window is gone.
+    BuildScreens,
+    /// The GPU is down: drop the screens (the desktop picture shows) and make a new renderer now.
+    RemakeRenderer,
+    /// The GPU is down and the next attempt isn't due: no screens meanwhile.
+    Wait,
+    /// The GPU is down and attempts have stopped. Returned once, to report it; then `Wait`.
+    GiveUp,
+}
+
+/// Attempts at a new renderer, with no frame shown between them, before giving up.
+pub const RENDERER_ATTEMPTS: u32 = 10;
+
+/// The host loop's recovery decisions: when to make the renderer or the screens again, with
+/// backoff on both. The renderer's attempts back off from a second to a minute and stop after
+/// `RENDERER_ATTEMPTS` without a frame shown, so a failure that never clears doesn't recompile
+/// every shader forever; the screens' (finding the desktop window while Explorer starts) back off
+/// to 10 seconds and never stop, since looking is cheap.
+#[derive(Debug)]
+pub struct Recovery {
+    gpu_failed: bool,
+    renderer: Backoff,
+    screens: Backoff,
+    gave_up_reported: bool,
+}
+
+impl Default for Recovery {
+    fn default() -> Recovery {
+        Recovery {
+            gpu_failed: false,
+            renderer: Backoff::new(Duration::from_secs(1), Duration::from_secs(60), RENDERER_ATTEMPTS),
+            screens: Backoff::new(Duration::from_secs(1), Duration::from_secs(10), u32::MAX),
+            gave_up_reported: false,
+        }
+    }
+}
+
+impl Recovery {
+    /// A frame or a screen failed in a way only a new renderer fixes (a panic, out of memory).
+    pub fn gpu_failed(&mut self) {
+        self.gpu_failed = true;
+    }
+
+    /// `lost`: the renderer's device is lost. `want_screens`: the wallpaper should show.
+    /// `screens_ok`: there are screens and all their windows exist.
+    pub fn step(&mut self, now: Instant, lost: bool, want_screens: bool, screens_ok: bool) -> Step {
+        if self.gpu_failed || lost {
+            if self.renderer.due(now) {
+                self.renderer.failed(now);
+                return Step::RemakeRenderer;
+            }
+            if self.renderer.gave_up() && !self.gave_up_reported {
+                self.gave_up_reported = true;
+                return Step::GiveUp;
+            }
+            return Step::Wait;
+        }
+        if want_screens && !screens_ok && self.screens.due(now) {
+            // counted until a frame shows, so screens that are made but never present back off too
+            self.screens.failed(now);
+            return Step::BuildScreens;
+        }
+        Step::Idle
+    }
+
+    /// A new renderer was made. It counts as an attempt until a frame shows on it; with no
+    /// screens wanted there will be no frame, so the count starts over now.
+    pub fn remade(&mut self, want_screens: bool) {
+        self.gpu_failed = false;
+        if !want_screens {
+            self.renderer.reset();
+        }
+    }
+
+    /// A frame was presented: everything works, and later failures start counting from zero.
+    pub fn presented(&mut self) {
+        self.fresh_start();
+    }
+
+    /// A new reason to try (displays changed, Explorer restarted, Show on Desktop toggled):
+    /// attempts start over, also after giving up.
+    pub fn fresh_start(&mut self) {
+        self.renderer.reset();
+        self.screens.reset();
+        self.gave_up_reported = false;
+    }
+
+    /// How long until the next renderer attempt, for the log.
+    pub fn renderer_delay(&self) -> Duration {
+        self.renderer.delay()
+    }
+}
+
+/// The first errors are printed; after that only counted, since a broken pipeline fails every
+/// frame.
+const LOGGED_ERRORS: u32 = 10;
+
+/// A device's errors and whether it was lost, filled in by the handlers `watch` installs. wgpu's
+/// default error handler panics, which would end the wallpaper on a driver reset.
+#[derive(Debug, Default)]
+pub struct GpuHealth {
+    lost: AtomicBool,
+    errors: AtomicU32,
+    first_error: Mutex<Option<String>>,
+}
+
+impl GpuHealth {
+    /// Installs the uncaptured-error and device-lost handlers on `device`.
+    pub fn watch(device: &wgpu::Device) -> Arc<GpuHealth> {
+        let health = Arc::new(GpuHealth::default());
+        let h = health.clone();
+        device.on_uncaptured_error(Box::new(move |e| h.error(e.to_string())));
+        let h = health.clone();
+        device.set_device_lost_callback(move |reason, message| h.device_lost(reason, &message));
+        health
+    }
+
+    /// The device was lost (a driver update or reset, the adapter disabled or removed). Every
+    /// call on it fails from here on, and some in wgpu panic; make a new one.
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
+    }
+
+    /// The first error the device reported, if any.
+    pub fn first_error(&self) -> Option<String> {
+        self.first_error.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    pub fn error_count(&self) -> u32 {
+        self.errors.load(Ordering::Relaxed)
+    }
+
+    fn error(&self, message: String) {
+        let n = self.errors.fetch_add(1, Ordering::Relaxed);
+        // after a loss every call fails; the loss itself was reported
+        if !self.is_lost() && n < LOGGED_ERRORS {
+            eprintln!("deepfield: GPU error: {message}");
+        }
+        if n == 0 {
+            *self.first_error.lock().unwrap_or_else(|p| p.into_inner()) = Some(message);
+        }
+    }
+
+    fn device_lost(&self, reason: wgpu::DeviceLostReason, message: &str) {
+        // wgpu also calls it when the device is dropped or the callback replaced, which are not losses
+        if matches!(reason, wgpu::DeviceLostReason::Dropped | wgpu::DeviceLostReason::ReplacedCallback) {
+            return;
+        }
+        if !self.lost.swap(true, Ordering::AcqRel) {
+            eprintln!("deepfield: GPU device lost ({reason:?}): {message}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wgpu::SurfaceError;
+
+    #[test]
+    fn timeouts_skip_then_rebuild_the_surface() {
+        let mut s = SurfaceRecovery::default();
+        for _ in 0..SURFACE_RETRIES {
+            assert_eq!(s.failed(&SurfaceError::Timeout), SurfaceAction::Skip);
+        }
+        assert_eq!(s.failed(&SurfaceError::Timeout), SurfaceAction::RebuildSurface);
+        // and it starts counting again for the new surface
+        assert_eq!(s.failed(&SurfaceError::Timeout), SurfaceAction::Skip);
+    }
+
+    #[test]
+    fn lost_and_outdated_reconfigure_until_it_stops_helping() {
+        let mut s = SurfaceRecovery::default();
+        assert_eq!(s.failed(&SurfaceError::Outdated), SurfaceAction::Reconfigure);
+        assert_eq!(s.failed(&SurfaceError::Lost), SurfaceAction::Reconfigure);
+        assert_eq!(s.failed(&SurfaceError::Timeout), SurfaceAction::Skip);
+        assert_eq!(s.failed(&SurfaceError::Lost), SurfaceAction::RebuildSurface);
+    }
+
+    #[test]
+    fn a_frame_clears_the_count() {
+        let mut s = SurfaceRecovery::default();
+        for _ in 0..10 {
+            assert_eq!(s.failed(&SurfaceError::Lost), SurfaceAction::Reconfigure);
+            assert_eq!(s.failed(&SurfaceError::Outdated), SurfaceAction::Reconfigure);
+            s.acquired();
+        }
+    }
+
+    #[test]
+    fn out_of_memory_rebuilds_the_device_at_once() {
+        let mut s = SurfaceRecovery::default();
+        assert_eq!(s.failed(&SurfaceError::OutOfMemory), SurfaceAction::RebuildRenderer);
+    }
+
+    #[test]
+    fn backoff_doubles_up_to_the_cap_then_gives_up() {
+        let t0 = Instant::now();
+        let mut b = Backoff::new(Duration::from_secs(1), Duration::from_secs(60), 9);
+        assert!(b.due(t0));
+        let mut waits = Vec::new();
+        let mut now = t0;
+        while !b.gave_up() {
+            b.failed(now);
+            waits.push(b.delay().as_secs());
+            assert!(!b.due(now));
+            assert!(b.gave_up() || !b.due(now + b.delay() - Duration::from_millis(1)));
+            now += b.delay();
+            assert_eq!(b.due(now), !b.gave_up());
+        }
+        assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60, 60]);
+        b.reset();
+        assert!(b.due(now));
+        assert_eq!(b.failures(), 0);
+    }
+
+    #[test]
+    fn backoff_delay_does_not_overflow() {
+        let mut b = Backoff::new(Duration::from_secs(1), Duration::from_secs(60), u32::MAX);
+        for _ in 0..100 {
+            b.failed(Instant::now());
+        }
+        assert_eq!(b.delay(), Duration::from_secs(60));
+    }
+
+    /// Steps until a remake is due again, failing each attempt; returns how many remakes ran.
+    fn fail_remakes(rc: &mut Recovery, now: &mut Instant) -> u32 {
+        let mut n = 0;
+        for _ in 0..10_000 {
+            match rc.step(*now, false, true, false) {
+                Step::RemakeRenderer => n += 1,
+                Step::Wait => *now += Duration::from_secs(1),
+                Step::GiveUp => return n,
+                s => panic!("unexpected {s:?}"),
+            }
+        }
+        panic!("never gave up");
+    }
+
+    #[test]
+    fn healthy_loop_builds_missing_screens_with_backoff() {
+        let t = Instant::now();
+        let mut rc = Recovery::default();
+        assert_eq!(rc.step(t, false, false, false), Step::Idle);
+        assert_eq!(rc.step(t, false, true, true), Step::Idle);
+        assert_eq!(rc.step(t, false, true, false), Step::BuildScreens);
+        // the desktop window isn't back yet: wait a second, then two, ...
+        assert_eq!(rc.step(t, false, true, false), Step::Idle);
+        assert_eq!(rc.step(t + Duration::from_secs(1), false, true, false), Step::BuildScreens);
+        assert_eq!(rc.step(t + Duration::from_secs(2), false, true, false), Step::Idle);
+        assert_eq!(rc.step(t + Duration::from_secs(3), false, true, false), Step::BuildScreens);
+        // a frame shows; a window lost later is replaced at once
+        rc.presented();
+        assert_eq!(rc.step(t + Duration::from_secs(3), false, true, false), Step::BuildScreens);
+    }
+
+    #[test]
+    fn screens_keep_being_looked_for() {
+        let mut now = Instant::now();
+        let mut rc = Recovery::default();
+        let mut builds = 0;
+        for _ in 0..600 {
+            if rc.step(now, false, true, false) == Step::BuildScreens {
+                builds += 1;
+            }
+            now += Duration::from_secs(1);
+        }
+        // backed off to every 10 s, never stopped
+        assert!((55..=70).contains(&builds), "{builds}");
+    }
+
+    #[test]
+    fn lost_device_remakes_the_renderer_before_any_screen() {
+        let t = Instant::now();
+        let mut rc = Recovery::default();
+        assert_eq!(rc.step(t, true, true, false), Step::RemakeRenderer);
+        assert_eq!(rc.step(t, true, true, false), Step::Wait);
+        rc.remade(true);
+        assert_eq!(rc.step(t, false, true, false), Step::BuildScreens);
+    }
+
+    #[test]
+    fn failing_remakes_give_up_once_until_a_fresh_start() {
+        let mut now = Instant::now();
+        let mut rc = Recovery::default();
+        rc.gpu_failed();
+        assert_eq!(fail_remakes(&mut rc, &mut now), RENDERER_ATTEMPTS);
+        for _ in 0..100 {
+            assert_eq!(rc.step(now, false, true, false), Step::Wait);
+            now += Duration::from_secs(60);
+        }
+        rc.fresh_start();
+        assert_eq!(rc.step(now, false, true, false), Step::RemakeRenderer);
+    }
+
+    #[test]
+    fn a_last_attempt_that_works_is_not_reported_as_giving_up() {
+        let mut now = Instant::now();
+        let mut rc = Recovery::default();
+        rc.gpu_failed();
+        for i in 0..RENDERER_ATTEMPTS {
+            loop {
+                match rc.step(now, false, true, false) {
+                    Step::RemakeRenderer => break,
+                    Step::Wait => now += Duration::from_secs(1),
+                    s => panic!("attempt {i}: unexpected {s:?}"),
+                }
+            }
+        }
+        // the tenth worked
+        rc.remade(true);
+        assert_eq!(rc.step(now, false, true, false), Step::BuildScreens);
+        // but its frames fail too, with no frame shown: now it gives up, once
+        rc.gpu_failed();
+        assert_eq!(rc.step(now, false, true, false), Step::GiveUp);
+        assert_eq!(rc.step(now, false, true, false), Step::Wait);
+    }
+
+    #[test]
+    fn a_remake_with_no_screens_wanted_starts_the_count_over() {
+        let mut now = Instant::now();
+        let mut rc = Recovery::default();
+        rc.gpu_failed();
+        for _ in 0..RENDERER_ATTEMPTS - 1 {
+            loop {
+                match rc.step(now, false, false, false) {
+                    Step::RemakeRenderer => break,
+                    _ => now += Duration::from_secs(1),
+                }
+            }
+        }
+        rc.remade(false);
+        assert_eq!(rc.step(now, false, false, false), Step::Idle);
+        rc.gpu_failed();
+        assert_eq!(rc.step(now, false, false, false), Step::RemakeRenderer);
+    }
+
+    #[test]
+    fn dropping_the_device_is_not_a_loss() {
+        let h = GpuHealth::default();
+        h.device_lost(wgpu::DeviceLostReason::Dropped, "dropped");
+        h.device_lost(wgpu::DeviceLostReason::ReplacedCallback, "replaced");
+        assert!(!h.is_lost());
+        h.device_lost(wgpu::DeviceLostReason::Unknown, "driver reset");
+        assert!(h.is_lost());
+        h.device_lost(wgpu::DeviceLostReason::Destroyed, "again");
+        assert!(h.is_lost());
+    }
+
+    #[test]
+    fn errors_are_counted_and_the_first_kept() {
+        let h = GpuHealth::default();
+        assert_eq!(h.first_error(), None);
+        for i in 0..20 {
+            h.error(format!("error {i}"));
+        }
+        assert_eq!(h.error_count(), 20);
+        assert_eq!(h.first_error().as_deref(), Some("error 0"));
+    }
+}

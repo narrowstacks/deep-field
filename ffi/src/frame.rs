@@ -9,6 +9,8 @@ use deepfield_core::config::WallpaperConfig;
 use deepfield_core::events::{DemoMap, EventSchedule};
 use deepfield_core::frame::{self, Bake, Frame};
 
+use crate::guard::guard;
+
 /// Bytes the caller copies out; valid until the handle they came from is freed.
 #[repr(C)]
 pub struct DFBytes {
@@ -40,17 +42,19 @@ unsafe fn free<T>(p: *mut T) {
 /// `json` is NULL or a NUL-terminated string that lives for the call.
 #[no_mangle]
 pub unsafe extern "C" fn df_config_new(json: *const c_char) -> *mut WallpaperConfig {
-    match crate::arg(json).and_then(|j| serde_json::from_str::<WallpaperConfig>(j).ok()) {
-        Some(c) => boxed(c),
-        None => std::ptr::null_mut(),
-    }
+    guard("df_config_new", || {
+        match crate::arg(json).and_then(|j| serde_json::from_str::<WallpaperConfig>(j).ok()) {
+            Some(c) => boxed(c),
+            None => std::ptr::null_mut(),
+        }
+    })
 }
 
 /// # Safety
 /// `c` is NULL or came from `df_config_new`, freed once.
 #[no_mangle]
 pub unsafe extern "C" fn df_config_free(c: *mut WallpaperConfig) {
-    free(c)
+    guard("df_config_free", || free(c))
 }
 
 /// Whether a bake for this config traces the orbit shells, so the app can tell when a bake it
@@ -60,63 +64,65 @@ pub unsafe extern "C" fn df_config_free(c: *mut WallpaperConfig) {
 /// `c` came from `df_config_new` and is live.
 #[no_mangle]
 pub unsafe extern "C" fn df_config_needs_shells(c: *const WallpaperConfig) -> bool {
-    deepfield_core::scene_params::needs_shells(&*c)
+    guard("df_config_needs_shells", || deepfield_core::scene_params::needs_shells(&*c))
 }
 
 #[no_mangle]
 pub extern "C" fn df_events_new(seed: u64, enabled: bool) -> *mut EventSchedule {
-    let mut e = EventSchedule::new(seed);
-    e.enabled = enabled;
-    boxed(e)
+    guard("df_events_new", || {
+        let mut e = EventSchedule::new(seed);
+        e.enabled = enabled;
+        boxed(e)
+    })
 }
 
 /// # Safety
 /// `e` is NULL or came from `df_events_new`, freed once.
 #[no_mangle]
 pub unsafe extern "C" fn df_events_free(e: *mut EventSchedule) {
-    free(e)
+    guard("df_events_free", || free(e))
 }
 
 /// Dev (`--earth-timelapse`, `deepfield render`): Live Earth's clock runs `rate` Earth seconds per
 /// second of the scene's from its moment; 0 is real time. Process-wide, like the Swift setting.
 #[no_mangle]
 pub extern "C" fn df_set_earth_time_lapse(rate: f64) {
-    deepfield_core::scenes::live_earth::set_time_lapse(rate)
+    guard("df_set_earth_time_lapse", || deepfield_core::scenes::live_earth::set_time_lapse(rate))
 }
 
 /// # Safety
 /// `c` came from `df_config_new` and is live.
 #[no_mangle]
 pub unsafe extern "C" fn df_bake(c: *const WallpaperConfig, width: u32, height: u32) -> *mut Bake {
-    boxed(frame::bake(&*c, width.max(1), height.max(1)))
+    guard("df_bake", || boxed(frame::bake(&*c, width.max(1), height.max(1))))
 }
 
 /// # Safety
 /// `b` came from `df_bake` and is live.
 #[no_mangle]
 pub unsafe extern "C" fn df_bake_params(b: *const Bake) -> DFBytes {
-    bytes(std::slice::from_ref(&(*b).params))
+    guard("df_bake_params", || bytes(std::slice::from_ref(&(*b).params)))
 }
 
 /// # Safety
 /// `b` came from `df_bake` and is live.
 #[no_mangle]
 pub unsafe extern "C" fn df_bake_scene(b: *const Bake) -> DFBytes {
-    bytes(std::slice::from_ref(&(*b).scene))
+    guard("df_bake_scene", || bytes(std::slice::from_ref(&(*b).scene)))
 }
 
 /// # Safety
 /// `b` came from `df_bake` and is live.
 #[no_mangle]
 pub unsafe extern "C" fn df_bake_shells(b: *const Bake) -> bool {
-    (*b).shells
+    guard("df_bake_shells", || (*b).shells)
 }
 
 /// # Safety
 /// `b` is NULL or came from `df_bake`, freed once.
 #[no_mangle]
 pub unsafe extern "C" fn df_bake_free(b: *mut Bake) {
-    free(b)
+    guard("df_bake_free", || free(b))
 }
 
 /// The frame at `elapsed` over `bake`. `demo_ids` and `demo_starts` (`demo_count` each, or NULL)
@@ -129,17 +135,19 @@ pub unsafe extern "C" fn df_frame(c: *const WallpaperConfig, elapsed: f64, width
                                   bake: *const Bake, events: *const EventSchedule, demo_ids: *const u64,
                                   demo_starts: *const f64, demo_count: usize, orbit_time: f64,
                                   bloom_on: bool) -> *mut Frame {
-    let demo: DemoMap = if demo_count == 0 || demo_ids.is_null() || demo_starts.is_null() {
-        DemoMap::new()
-    } else {
-        let ids = std::slice::from_raw_parts(demo_ids, demo_count);
-        let starts = std::slice::from_raw_parts(demo_starts, demo_count);
-        ids.iter().copied().zip(starts.iter().copied()).collect()
-    };
-    let bake = &*bake;
-    let orbit = (orbit_time >= 0.0).then_some(orbit_time);
-    boxed(frame::frame(&*c, elapsed, width.max(1), height.max(1), &bake.camera, bake.shells, &*events, &demo,
-                       orbit, bloom_on))
+    guard("df_frame", || {
+        let demo: DemoMap = if demo_count == 0 || demo_ids.is_null() || demo_starts.is_null() {
+            DemoMap::new()
+        } else {
+            let ids = std::slice::from_raw_parts(demo_ids, demo_count);
+            let starts = std::slice::from_raw_parts(demo_starts, demo_count);
+            ids.iter().copied().zip(starts.iter().copied()).collect()
+        };
+        let bake = &*bake;
+        let orbit = (orbit_time >= 0.0).then_some(orbit_time);
+        boxed(frame::frame(&*c, elapsed, width.max(1), height.max(1), &bake.camera, bake.shells, &*events, &demo,
+                           orbit, bloom_on))
+    })
 }
 
 /// Which of a frame's buffers `df_frame_buffer` returns; the lists may be empty.
@@ -163,26 +171,28 @@ pub enum DFFrameBuffer {
 /// `f` came from `df_frame` and is live.
 #[no_mangle]
 pub unsafe extern "C" fn df_frame_buffer(f: *const Frame, which: DFFrameBuffer) -> DFBytes {
-    let f = &*f;
-    match which {
-        DFFrameBuffer::Frame => bytes(std::slice::from_ref(&f.frame)),
-        DFFrameBuffer::Palette => bytes(std::slice::from_ref(&f.palette)),
-        DFFrameBuffer::Events => bytes(std::slice::from_ref(&f.events)),
-        DFFrameBuffer::Galaxy => bytes(std::slice::from_ref(&f.galaxy)),
-        DFFrameBuffer::Scene => bytes(std::slice::from_ref(&f.scene)),
-        DFFrameBuffer::Planets => bytes(&f.planets),
-        DFFrameBuffer::Stars => bytes(&f.stars),
-        DFFrameBuffer::Lights => bytes(&f.lights),
-        DFFrameBuffer::SkyPlanets => bytes(&f.sky_planets),
-        DFFrameBuffer::Labels => bytes(&f.labels),
-    }
+    guard("df_frame_buffer", || {
+        let f = &*f;
+        match which {
+            DFFrameBuffer::Frame => bytes(std::slice::from_ref(&f.frame)),
+            DFFrameBuffer::Palette => bytes(std::slice::from_ref(&f.palette)),
+            DFFrameBuffer::Events => bytes(std::slice::from_ref(&f.events)),
+            DFFrameBuffer::Galaxy => bytes(std::slice::from_ref(&f.galaxy)),
+            DFFrameBuffer::Scene => bytes(std::slice::from_ref(&f.scene)),
+            DFFrameBuffer::Planets => bytes(&f.planets),
+            DFFrameBuffer::Stars => bytes(&f.stars),
+            DFFrameBuffer::Lights => bytes(&f.lights),
+            DFFrameBuffer::SkyPlanets => bytes(&f.sky_planets),
+            DFFrameBuffer::Labels => bytes(&f.labels),
+        }
+    })
 }
 
 /// # Safety
 /// `f` is NULL or came from `df_frame`, freed once.
 #[no_mangle]
 pub unsafe extern "C" fn df_frame_free(f: *mut Frame) {
-    free(f)
+    guard("df_frame_free", || free(f))
 }
 
 #[cfg(test)]

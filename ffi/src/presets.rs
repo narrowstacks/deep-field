@@ -8,6 +8,7 @@ use deepfield_core::config::WallpaperConfig;
 use deepfield_core::presets::UserPreset;
 use serde_json::{Map, Value};
 
+use crate::guard::guard;
 use crate::{arg, out};
 
 /// A preset the app holds in memory, read as is: its config through serde, not the saved-config
@@ -38,8 +39,10 @@ pub(crate) fn live_config(json: *const c_char) -> Option<WallpaperConfig> {
 /// Both are NUL-terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn df_preset_apply(preset: *const c_char, current: *const c_char) -> *mut c_char {
-    let (Some(p), Some(c)) = (live_preset(preset), live_config(current)) else { return std::ptr::null_mut() };
-    out(serde_json::to_string(&p.applied(&c)).ok())
+    guard("df_preset_apply", || {
+        let (Some(p), Some(c)) = (live_preset(preset), live_config(current)) else { return std::ptr::null_mut() };
+        out(serde_json::to_string(&p.applied(&c)).ok())
+    })
 }
 
 /// Whether `current` is `preset`'s look: 1 yes, 0 no, -1 if either doesn't parse.
@@ -48,10 +51,12 @@ pub unsafe extern "C" fn df_preset_apply(preset: *const c_char, current: *const 
 /// Both are NUL-terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn df_preset_matches(preset: *const c_char, current: *const c_char) -> i32 {
-    match (live_preset(preset), live_config(current)) {
-        (Some(p), Some(c)) => p.matches(&c) as i32,
-        _ => -1,
-    }
+    guard("df_preset_matches", || {
+        match (live_preset(preset), live_config(current)) {
+            (Some(p), Some(c)) => p.matches(&c) as i32,
+            _ => -1,
+        }
+    })
 }
 
 /// A `.deepfield` file for `preset`. Without `include_place` it holds the default place.
@@ -60,7 +65,7 @@ pub unsafe extern "C" fn df_preset_matches(preset: *const c_char, current: *cons
 /// `preset` is a NUL-terminated string.
 #[no_mangle]
 pub unsafe extern "C" fn df_preset_file(preset: *const c_char, include_place: bool) -> *mut c_char {
-    out(live_preset(preset).map(|p| p.file_data(include_place)))
+    guard("df_preset_file", || out(live_preset(preset).map(|p| p.file_data(include_place))))
 }
 
 /// A preset read from a saved list entry or a `.deepfield` file's JSON object, through the
@@ -71,6 +76,8 @@ pub unsafe extern "C" fn df_preset_file(preset: *const c_char, include_place: bo
 /// `json` is a NUL-terminated string.
 #[no_mangle]
 pub unsafe extern "C" fn df_preset_read(json: *const c_char) -> *mut c_char {
-    let dict: Option<Map<String, Value>> = arg(json).and_then(|j| serde_json::from_str(j).ok());
-    out(dict.and_then(|d| UserPreset::from_json(&d)).and_then(|p| serde_json::to_string(&p).ok()))
+    guard("df_preset_read", || {
+        let dict: Option<Map<String, Value>> = arg(json).and_then(|j| serde_json::from_str(j).ok());
+        out(dict.and_then(|d| UserPreset::from_json(&d)).and_then(|p| serde_json::to_string(&p).ok()))
+    })
 }

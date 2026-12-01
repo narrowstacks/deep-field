@@ -174,8 +174,9 @@ final class Renderer {
             }
             bytes += textures[i].allocatedSize
         }
-        guard let pipeline = bakePipelines[c.scene], let enc = cb.makeComputeCommandEncoder() else { return nil }
-        let core = CoreBake(CoreConfig.for(c), width: w, height: h)
+        // the core's half first: an encoder left open by a failed bake would fail Metal's checks
+        guard let pipeline = bakePipelines[c.scene], let core = CoreBake(CoreConfig.for(c), width: w, height: h),
+              let enc = cb.makeComputeCommandEncoder() else { return nil }
         let shells = core.shells
         var p = core.params
         enc.setComputePipelineState(pipeline)
@@ -208,15 +209,18 @@ final class Renderer {
     /// and the final tone map and dither (`imageFragment`) follow; with it off (the default) the
     /// scene pass finishes the image itself and nothing else runs.
     /// `demo` holds the events started by hand (Show Me, `--demo`): event kind id to start time.
+    /// False when nothing was drawn to `target`, so the caller mustn't show or sample it.
+    @discardableResult
     func encodeFrame(_ cb: MTLCommandBuffer, target: MTLTexture, baked: Baked, elapsed: Double,
                      config c: WallpaperConfig, events: EventSchedule, orbitTime: Double? = nil,
-                     demo: [UInt64: Double] = ConfigStore.shared.demoEvents) {
+                     demo: [UInt64: Double] = ConfigStore.shared.demoEvents) -> Bool {
         let bloomAmount = c.bloom + c.scene.extraBloom
         let bloom = bloomAmount > 0 ? bloomResources(for: c.scene, width: target.width, height: target.height) : nil
 
-        let built = Core.frame(CoreConfig.for(c), elapsed: elapsed, width: target.width, height: target.height,
-                               bake: baked.core, events: events.core, demo: demo, orbitTime: orbitTime,
-                               bloomOn: bloom != nil)
+        // nil only when the core failed this view's first frame; nothing to draw until it doesn't
+        guard let built = Core.frame(CoreConfig.for(c), elapsed: elapsed, width: target.width, height: target.height,
+                                     bake: baked.core, events: events.core, demo: demo, orbitTime: orbitTime,
+                                     bloomOn: bloom != nil) else { return false }
         var f = built.frame, palette = built.palette, ev = built.events, galaxy = built.galaxy
         var sceneParams = built.scene
         var planets = built.planets, stars = built.stars, lights = built.lights
@@ -233,7 +237,7 @@ final class Renderer {
         rp.colorAttachments[0].texture = bloom?.targets.hdr ?? target
         rp.colorAttachments[0].loadAction = .dontCare
         rp.colorAttachments[0].storeAction = .store
-        guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return }
+        guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return false }
         enc.setRenderPipelineState(bloom?.scene ?? framePipelines[c.scene]!)
         enc.setFragmentTextures(baked.textures, range: 0..<baked.textures.count)
         if c.scene == .auroraOrbit {
@@ -271,6 +275,7 @@ final class Renderer {
         enc.endEncoding()
         if let bloom { encodeBloom(cb, bloom.targets, target: target, frame: &f) }
         if !labels.isEmpty { encodeLabels(cb, target: target, labels: labels) }
+        return true
     }
 
     /// Draws labels over the finished frame in `target`: solid letters and a soft shadow blended
