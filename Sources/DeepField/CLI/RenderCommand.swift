@@ -18,20 +18,45 @@ enum RenderCommand {
                        flags: ["--defaults", "--smooth", "--no-events", "--open", "--quiet", "--loop"])
     }
 
-    /// What to render, worked out by the core (`core/src/cli/render.rs`, shared with Windows).
-    struct Plan {
+    /// What to render, worked out by the core (`core/src/cli/render.rs`, shared with Windows). It
+    /// crosses as JSON read by JSONDecoder, which keeps every digit of a number.
+    struct Plan: Decodable {
+        struct Motion: Decodable {
+            var fps: Int
+            var duration, speed, blend: Double
+        }
         var out: String
         var ext: String
         /// "still", "frames" or "video"
         var output: String
         var config: WallpaperConfig
-        var demo: [UInt64: Double]
+        /// event kind id (as text) to start time
+        var demo: [String: Double]
         var width, height: Int
         var time: Double
         var events, smooth, quiet, open: Bool
-        var motion: (fps: Int, duration: Double, speed: Double, blend: Double)?
+        /// nil for a still
+        var motion: Motion?
         var codec: String?
+        /// bits per second
         var bitrate: Double?
+
+        var demoStarts: [UInt64: Double] {
+            Dictionary(uniqueKeysWithValues: demo.compactMap { k, v in UInt64(k).map { ($0, v) } })
+        }
+    }
+
+    private struct Context: Encodable {
+        var cwd, home: String
+        var display: [Int]
+        var presets: [UserPreset]
+        var base: WallpaperConfig?
+    }
+
+    private struct Answer: Decodable {
+        var notes: [String]?
+        var error: String?
+        var plan: Plan?
     }
 
     /// The plan for `argv`, and notes about clamped values (which come back even when it fails).
@@ -39,38 +64,24 @@ enum RenderCommand {
     static func plan(_ argv: [String], cwd: String, display: [Int]? = nil,
                      base: () -> WallpaperConfig) -> (notes: [String], plan: Result<Plan, CLIError>) {
         let defaults = (try? arguments(argv))?.has("--defaults") ?? true
-        var context: [String: Any] = ["cwd": cwd, "home": NSHomeDirectory(), "display": display ?? mainDisplay()]
-        if !defaults, let c = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(base())) { context["base"] = c }
-        if let p = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(PresetStore.shared.presets)) { context["presets"] = p }
-        guard let args = CLICore.list(argv), let ctx = try? JSONSerialization.data(withJSONObject: context),
-              let r = CLICore.object(CLICore.take(df_cli_render_plan(args, String(decoding: ctx, as: UTF8.self)))) else {
+        let context = Context(cwd: cwd, home: NSHomeDirectory(), display: display ?? mainDisplay(),
+                              presets: PresetStore.shared.presets, base: defaults ? nil : base())
+        guard let args = CLICore.list(argv), let ctx = try? JSONEncoder().encode(context),
+              let text = CLICore.take(df_cli_render_plan(args, String(decoding: ctx, as: UTF8.self))),
+              let r = try? JSONDecoder().decode(Answer.self, from: Data(text.utf8)) else {
             return ([], .failure(CLIError("the command line couldn't be read")))
         }
-        let notes = r["notes"] as? [String] ?? []
-        if let e = r["error"] as? String { return (notes, .failure(CLIError(e))) }
-        guard let p = r["plan"] as? [String: Any], let cj = p["config"],
-              let cd = try? JSONSerialization.data(withJSONObject: cj),
-              let config = try? JSONDecoder().decode(WallpaperConfig.self, from: cd) else {
-            return (notes, .failure(CLIError("the command line couldn't be read")))
-        }
-        var demo: [UInt64: Double] = [:]
-        for (k, v) in p["demo"] as? [String: Double] ?? [:] { if let id = UInt64(k) { demo[id] = v } }
-        let m = p["motion"] as? [String: Any]
-        return (notes, .success(Plan(
-            out: p["out"] as? String ?? "", ext: p["ext"] as? String ?? "", output: p["output"] as? String ?? "",
-            config: config, demo: demo, width: p["width"] as? Int ?? 0, height: p["height"] as? Int ?? 0,
-            time: p["time"] as? Double ?? 0, events: p["events"] as? Bool ?? true, smooth: p["smooth"] as? Bool ?? false,
-            quiet: p["quiet"] as? Bool ?? false, open: p["open"] as? Bool ?? false,
-            motion: m.map { (fps: $0["fps"] as? Int ?? 24, duration: $0["duration"] as? Double ?? 10,
-                             speed: $0["speed"] as? Double ?? 1, blend: $0["blend"] as? Double ?? 0) },
-            codec: p["codec"] as? String, bitrate: p["bitrate"] as? Double)))
+        let notes = r.notes ?? []
+        if let e = r.error { return (notes, .failure(CLIError(e))) }
+        guard let p = r.plan else { return (notes, .failure(CLIError("the command line couldn't be read"))) }
+        return (notes, .success(p))
     }
 
     static func run(_ argv: [String], cwd: String) throws -> Int32 {
         let (notes, result) = plan(argv, cwd: cwd, base: savedConfig)
         notes.forEach { CLI.stderr($0) }
         let p = try result.get()
-        if !p.demo.isEmpty { ConfigStore.shared.demoEvents.merge(p.demo) { _, new in new } }
+        if !p.demo.isEmpty { ConfigStore.shared.demoEvents.merge(p.demoStarts) { _, new in new } }
         LiveEarthFeeds.shared.allowNetwork = false
         HistoricalClouds.shared.blocking = true   // a past moment waits for that day's clouds
         let size = (width: p.width, height: p.height)

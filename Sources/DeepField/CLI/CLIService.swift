@@ -69,60 +69,45 @@ struct CLIService {
 
     /// The verbs the core runs (`core/src/cli/service.rs`, shared with Windows): `status`, `get`,
     /// `set`, `scene`, `reset`, `keys`, `scenes`, `presets`, `preset`, `events` and `event`. It
-    /// works on what this side tells it and says what to change, which is done here.
+    /// works on what this side tells it and says what to change, which is done here. Both ways cross
+    /// as JSON through JSONEncoder and JSONDecoder, which keep every digit of a number.
     private func core(_ name: String, _ args: [String]) throws {
-        var context: [String: Any] = ["running": inApp, "cwd": cwd, "home": NSHomeDirectory()]
-        context["config"] = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(store.config))
-        context["presets"] = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(PresetStore.shared.presets))
-        if name == "status" { context["status"] = status() }
-        guard let list = CLICore.list(args), let ctx = try? JSONSerialization.data(withJSONObject: context),
-              let r = CLICore.object(CLICore.take(df_cli_service(name, list, String(decoding: ctx, as: UTF8.self)))) else {
+        let context = ServiceContext(running: inApp, config: store.config, presets: PresetStore.shared.presets, cwd: cwd,
+                                     home: NSHomeDirectory(), status: name == "status" ? status() : nil)
+        guard let list = CLICore.list(args), let ctx = try? JSONEncoder().encode(context),
+              let text = CLICore.take(df_cli_service(name, list, String(decoding: ctx, as: UTF8.self))),
+              let r = try? JSONDecoder().decode(ServiceAnswer.self, from: Data(text.utf8)) else {
             throw CLIError("the command line couldn't be read")
         }
-        o.out += r["out"] as? String ?? ""
-        o.err += r["err"] as? String ?? ""
-        if let code = r["code"] as? Int, code != 0 { o.code = Int32(code) }
-        if let c = r["commit"] as? [String: Any] {
-            guard let cj = c["config"], let cd = try? JSONSerialization.data(withJSONObject: cj),
-                  let new = try? JSONDecoder().decode(WallpaperConfig.self, from: cd) else { throw CLIError("the settings couldn't be read") }
-            let fade = c["fade"] as? Double ?? 0
-            if inApp && fade > 0 {
-                store.transition(to: new, seconds: fade, style: TransitionStyle(rawValue: c["style"] as? String ?? "") ?? .dissolve)
+        o.out += r.out
+        o.err += r.err
+        if r.code != 0 { o.code = r.code }
+        if let c = r.commit {
+            if inApp && c.fade > 0 {
+                store.transition(to: c.config, seconds: c.fade, style: TransitionStyle(rawValue: c.style) ?? .dissolve)
             } else {
-                store.config = new
+                store.config = c.config
                 if !inApp { store.flush() }
             }
         }
-        if let p = r["presets"] {
-            guard let pd = try? JSONSerialization.data(withJSONObject: p),
-                  let list = try? JSONDecoder().decode([UserPreset].self, from: pd) else { throw CLIError("the presets couldn't be read") }
-            PresetStore.shared.replace(list)
-        }
-        if let e = r["event"] as? [String: Any], let id = e["id"] as? UInt64,
-           let kind = EventSchedule.named.first(where: { $0.kind.id == id })?.kind {
+        if let list = r.presets { PresetStore.shared.replace(list) }
+        if let e = r.event, let kind = EventSchedule.named.first(where: { $0.kind.id == e.id })?.kind {
             if let reason = store.hiddenReason(kind) { throw CLIError(reason) }
-            if let note = e["note"] as? String { o.warn(note) }
+            if let note = e.note { o.warn(note) }
             store.demo(kind)
         }
     }
 
     /// What `status` shows that only the app knows.
-    private func status() -> [String: Any] {
+    private func status() -> ServiceStatus {
         let schedule = ScheduleStore.shared.schedule
-        var info: [String: Any] = [
-            "version": CLI.version,
-            "wallpaper": Settings.wallpaperEnabled,
-            "scheduleEnabled": schedule.enabled,
-            "scheduleRotating": schedule.mode == .rotate,
-            "scheduleEntries": schedule.entries.count,
-            "focusFilter": UserDefaults.standard.data(forKey: "focusRestoreConfig") != nil,
-        ]
-        if let d = delegate { info["paused"] = d.animationPaused }
-        if schedule.enabled, let next = schedule.slot(at: Date())?.next {
-            info["nextChange"] = [ISO8601DateFormatter().string(from: next),
-                                  DateFormatter.localizedString(from: next, dateStyle: .none, timeStyle: .short)]
-        }
-        return info
+        let next = schedule.enabled ? schedule.slot(at: Date())?.next : nil
+        return ServiceStatus(
+            version: CLI.version, wallpaper: Settings.wallpaperEnabled, paused: delegate?.animationPaused,
+            scheduleEnabled: schedule.enabled, scheduleRotating: schedule.mode == .rotate, scheduleEntries: schedule.entries.count,
+            nextChange: next.map { [ISO8601DateFormatter().string(from: $0),
+                                    DateFormatter.localizedString(from: $0, dateStyle: .none, timeStyle: .short)] },
+            focusFilter: UserDefaults.standard.data(forKey: "focusRestoreConfig") != nil)
     }
 
     // MARK: app state
@@ -205,4 +190,42 @@ struct CLIService {
         // after the reply is on its way
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { NSApp.terminate(nil) }
     }
+}
+
+// MARK: crossing to the core
+
+private struct ServiceStatus: Encodable {
+    var version: String
+    var wallpaper: Bool
+    var paused: Bool?
+    var scheduleEnabled, scheduleRotating: Bool
+    var scheduleEntries: Int
+    /// ISO 8601, then local time for people
+    var nextChange: [String]?
+    var focusFilter: Bool
+}
+
+private struct ServiceContext: Encodable {
+    var running: Bool
+    var config: WallpaperConfig
+    var presets: [UserPreset]
+    var cwd, home: String
+    var status: ServiceStatus?
+}
+
+private struct ServiceAnswer: Decodable {
+    struct Commit: Decodable {
+        var config: WallpaperConfig
+        var fade: Double
+        var style: String
+    }
+    struct Event: Decodable {
+        var id: UInt64
+        var note: String?
+    }
+    var out, err: String
+    var code: Int32
+    var commit: Commit?
+    var presets: [UserPreset]?
+    var event: Event?
 }
