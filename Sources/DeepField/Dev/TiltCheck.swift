@@ -78,7 +78,7 @@ enum TiltCheck {
             c.scene = kind
             t.scene = kind
             t.tilt = 20
-            let bake = { (c: WallpaperConfig) in withUnsafeBytes(of: CoreBake(CoreConfig.for(c), width: 1600, height: 1000).params) { Data($0) } }
+            let bake = { (c: WallpaperConfig) in withUnsafeBytes(of: CoreBake(CoreConfig.for(c), width: 1600, height: 1000)!.params) { Data($0) } }
             expect(t.bakeKey == c.bakeKey && bake(t) == bake(c), "a tilt moved \(kind)")
         }
 

@@ -41,12 +41,14 @@ enum FrameCapture {
             guard let fromBaked = r.encodeBake(cb, width: w, height: h, config: dissolve.from),
                   let a = r.makeTexture(.bgra8Unorm, w, h, usage: usage),
                   let b = r.makeTexture(.bgra8Unorm, w, h, usage: usage) else { return nil }
-            r.encodeFrame(cb, target: a, baked: fromBaked, elapsed: time, config: dissolve.from, events: events, demo: demo)
-            r.encodeFrame(cb, target: b, baked: baked, elapsed: time, config: config, events: events, demo: demo)
+            guard r.encodeFrame(cb, target: a, baked: fromBaked, elapsed: time, config: dissolve.from, events: events, demo: demo),
+                  r.encodeFrame(cb, target: b, baked: baked, elapsed: time, config: config, events: events, demo: demo)
+            else { return nil }
             r.encodeTransition(cb, target: target, from: a, to: b, progress: dissolve.progress, seed: 1,
                                style: dissolve.style, fromConfig: dissolve.from, toConfig: config)
         } else {
-            r.encodeFrame(cb, target: target, baked: baked, elapsed: time, config: config, events: events, demo: demo)
+            guard r.encodeFrame(cb, target: target, baked: baked, elapsed: time, config: config, events: events, demo: demo)
+            else { return nil }
         }
         guard let blit = cb.makeBlitCommandEncoder() else { return nil }
         blit.copy(from: target, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
@@ -110,10 +112,10 @@ enum FrameCapture {
         func frame(time: Double, orbitTime: Double) -> CGImage? {
             let r = Renderer.shared
             let cb: MTLCommandBuffer? = onMain {
-                guard let cb = r.queue.makeCommandBuffer() else { return nil }
-                r.encodeFrame(cb, target: target, baked: baked, elapsed: time, config: config, events: events,
-                              orbitTime: orbitTime)
-                guard let blit = cb.makeBlitCommandEncoder() else { return nil }
+                guard let cb = r.queue.makeCommandBuffer(),
+                      r.encodeFrame(cb, target: target, baked: baked, elapsed: time, config: config, events: events,
+                                    orbitTime: orbitTime),
+                      let blit = cb.makeBlitCommandEncoder() else { return nil }
                 blit.copy(from: target, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
                           sourceSize: MTLSize(width: width, height: height, depth: 1),
                           to: buffer, destinationOffset: 0, destinationBytesPerRow: width * 4,

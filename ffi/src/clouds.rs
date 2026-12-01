@@ -10,6 +10,7 @@ use deepfield_core::cloud_history as ch;
 use glam::DVec3;
 use serde_json::json;
 
+use crate::guard::{guard, guard_or};
 use crate::{arg, out};
 
 /// Bytes the caller owns, freed with df_buffer_free; empty (NULL, 0) for none.
@@ -34,26 +35,30 @@ fn buffer(v: Option<Vec<u8>>) -> DFBuffer {
 /// `b` came from this library and is freed once.
 #[no_mangle]
 pub unsafe extern "C" fn df_buffer_free(b: DFBuffer) {
-    if !b.data.is_null() {
-        drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(b.data, b.size)));
-    }
+    guard("df_buffer_free", || {
+        if !b.data.is_null() {
+            drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(b.data, b.size)));
+        }
+    })
 }
 
 /// The live feed at `feed` (0 clouds, 1 aurora) as JSON {"url", "file_name", "fallback_name",
 /// "refresh_seconds"}; NULL for another index.
 #[no_mangle]
 pub extern "C" fn df_live_earth_feed(feed: i32) -> *mut c_char {
-    out(deepfield_core::live_earth_feeds::Feed::from_index(feed).map(|f| {
-        json!({ "url": f.url(), "file_name": f.file_name(), "fallback_name": f.fallback_name(),
-                "refresh_seconds": f.refresh_seconds() })
-        .to_string()
-    }))
+    guard("df_live_earth_feed", || {
+        out(deepfield_core::live_earth_feeds::Feed::from_index(feed).map(|f| {
+            json!({ "url": f.url(), "file_name": f.file_name(), "fallback_name": f.fallback_name(),
+                    "refresh_seconds": f.refresh_seconds() })
+            .to_string()
+        }))
+    })
 }
 
 /// The star map's width; it's half as tall.
 #[no_mangle]
 pub extern "C" fn df_star_map_width() -> usize {
-    deepfield_core::star_map::STAR_MAP_WIDTH
+    guard_or("df_star_map_width", deepfield_core::star_map::STAR_MAP_WIDTH, || deepfield_core::star_map::STAR_MAP_WIDTH)
 }
 
 /// The star catalog (Resources/Earth/stars.bin) as the RGBA star map, 4096x2048; empty if it's
@@ -63,10 +68,12 @@ pub extern "C" fn df_star_map_width() -> usize {
 /// `data` holds `size` bytes.
 #[no_mangle]
 pub unsafe extern "C" fn df_star_map(data: *const u8, size: usize) -> DFBuffer {
-    if data.is_null() {
-        return buffer(None);
-    }
-    buffer(deepfield_core::star_map::star_pixels(std::slice::from_raw_parts(data, size)))
+    guard("df_star_map", || {
+        if data.is_null() {
+            return buffer(None);
+        }
+        buffer(deepfield_core::star_map::star_pixels(std::slice::from_raw_parts(data, size)))
+    })
 }
 
 /// NOAA's OVATION aurora JSON as the 360x181 gray grid the shader reads; empty if it isn't one.
@@ -75,38 +82,44 @@ pub unsafe extern "C" fn df_star_map(data: *const u8, size: usize) -> DFBuffer {
 /// `data` holds `size` bytes.
 #[no_mangle]
 pub unsafe extern "C" fn df_aurora_grid(data: *const u8, size: usize) -> DFBuffer {
-    if data.is_null() {
-        return buffer(None);
-    }
-    buffer(deepfield_core::live_earth_feeds::aurora_grid(std::slice::from_raw_parts(data, size)))
+    guard("df_aurora_grid", || {
+        if data.is_null() {
+            return buffer(None);
+        }
+        buffer(deepfield_core::live_earth_feeds::aurora_grid(std::slice::from_raw_parts(data, size)))
+    })
 }
 
 /// The source for a moment (Unix seconds) seen from above the unit vector `home` at `distance`
 /// Earth radii: 0 GIBS, 1 GridSat, -1 none (too recent; the live map stands in).
 #[no_mangle]
 pub extern "C" fn df_clouds_source(date: f64, home_x: f64, home_y: f64, home_z: f64, distance: f64, now: f64) -> i32 {
-    match ch::source(date, DVec3::new(home_x, home_y, home_z), distance, now) {
-        Some(ch::Source::Gibs) => 0,
-        Some(ch::Source::Gridsat) => 1,
-        None => -1,
-    }
+    guard("df_clouds_source", || {
+        match ch::source(date, DVec3::new(home_x, home_y, home_z), distance, now) {
+            Some(ch::Source::Gibs) => 0,
+            Some(ch::Source::Gridsat) => 1,
+            None => -1,
+        }
+    })
 }
 
 #[no_mangle]
 pub extern "C" fn df_clouds_gridsat_url(t: f64) -> *mut c_char {
-    out(Some(ch::gridsat_url(t)))
+    guard("df_clouds_gridsat_url", || out(Some(ch::gridsat_url(t))))
 }
 
 /// Where the frame at `t` from `source` (0 GIBS, 1 GridSat) is cached, relative to the history
 /// folder: its map (`map` true) or its flow to the next frame. NULL for another source.
 #[no_mangle]
 pub extern "C" fn df_clouds_file_name(source: i32, t: f64, map: bool) -> *mut c_char {
-    let source = match source {
-        0 => ch::Source::Gibs,
-        1 => ch::Source::Gridsat,
-        _ => return std::ptr::null_mut(),
-    };
-    out(Some(ch::file_name(source, t, map)))
+    guard("df_clouds_file_name", || {
+        let source = match source {
+            0 => ch::Source::Gibs,
+            1 => ch::Source::Gridsat,
+            _ => return std::ptr::null_mut(),
+        };
+        out(Some(ch::file_name(source, t, map)))
+    })
 }
 
 /// GridSat's frame at `t`, downloaded from df_clouds_gridsat_url, as the stored gray map.
@@ -115,24 +128,30 @@ pub extern "C" fn df_clouds_file_name(source: i32, t: f64, map: bool) -> *mut c_
 /// `data` holds `size` bytes.
 #[no_mangle]
 pub unsafe extern "C" fn df_clouds_gridsat_map(data: *const u8, size: usize, t: f64) -> DFBuffer {
-    if data.is_null() {
-        return buffer(None);
-    }
-    let bytes = std::slice::from_raw_parts(data, size);
-    buffer(ch::gridsat_cover(bytes, t).map(ch::finish_map))
+    guard("df_clouds_gridsat_map", || {
+        if data.is_null() {
+            return buffer(None);
+        }
+        let bytes = std::slice::from_raw_parts(data, size);
+        buffer(ch::gridsat_cover(bytes, t).map(ch::finish_map))
+    })
 }
 
 /// The GIBS frames at `t`, as JSON [[url, subsatellite longitude]].
 #[no_mangle]
 pub extern "C" fn df_clouds_gibs_urls(t: f64) -> *mut c_char {
-    let list: Vec<_> = ch::gibs_urls(t).into_iter().map(|(u, lon)| json!([u, lon])).collect();
-    out(serde_json::to_string(&list).ok())
+    guard("df_clouds_gibs_urls", || {
+        let list: Vec<_> = ch::gibs_urls(t).into_iter().map(|(u, lon)| json!([u, lon])).collect();
+        out(serde_json::to_string(&list).ok())
+    })
 }
 
 #[no_mangle]
 pub extern "C" fn df_clouds_colormap_url() -> *const c_char {
-    static URL: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
-    URL.get_or_init(|| std::ffi::CString::new(ch::GIBS_COLORMAP_URL).unwrap()).as_ptr()
+    guard("df_clouds_colormap_url", || {
+        static URL: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
+        URL.get_or_init(|| std::ffi::CString::new(ch::GIBS_COLORMAP_URL).unwrap()).as_ptr()
+    })
 }
 
 pub struct Colormap(HashMap<u32, f32>);
@@ -143,19 +162,23 @@ pub struct Colormap(HashMap<u32, f32>);
 /// `xml` is a NUL-terminated string.
 #[no_mangle]
 pub unsafe extern "C" fn df_clouds_colormap_new(xml: *const c_char) -> *mut Colormap {
-    match arg(xml).map(ch::parse_colormap) {
-        Some(m) if m.len() > 100 => Box::into_raw(Box::new(Colormap(m))),
-        _ => std::ptr::null_mut(),
-    }
+    guard("df_clouds_colormap_new", || {
+        match arg(xml).map(ch::parse_colormap) {
+            Some(m) if m.len() > 100 => Box::into_raw(Box::new(Colormap(m))),
+            _ => std::ptr::null_mut(),
+        }
+    })
 }
 
 /// # Safety
 /// `c` is NULL or came from df_clouds_colormap_new, freed once.
 #[no_mangle]
 pub unsafe extern "C" fn df_clouds_colormap_free(c: *mut Colormap) {
-    if !c.is_null() {
-        drop(Box::from_raw(c));
-    }
+    guard("df_clouds_colormap_free", || {
+        if !c.is_null() {
+            drop(Box::from_raw(c));
+        }
+    })
 }
 
 /// The satellites' frames at `t` that downloaded (each RGBA, map size, with its subsatellite
@@ -166,14 +189,16 @@ pub unsafe extern "C" fn df_clouds_colormap_free(c: *mut Colormap) {
 #[no_mangle]
 pub unsafe extern "C" fn df_clouds_gibs_map(cmap: *const Colormap, t: f64, count: usize, lons: *const f64,
                                             frames: *const *const u8) -> DFBuffer {
-    if cmap.is_null() || count == 0 || lons.is_null() || frames.is_null() {
-        return buffer(None);
-    }
-    let size = ch::MAP_WIDTH * ch::MAP_HEIGHT * 4;
-    let lons = std::slice::from_raw_parts(lons, count);
-    let ptrs = std::slice::from_raw_parts(frames, count);
-    let list: Vec<(f64, &[u8])> = lons.iter().zip(ptrs).map(|(&l, &p)| (l, std::slice::from_raw_parts(p, size))).collect();
-    buffer(ch::gibs_cover(&list, &(*cmap).0, t).map(ch::finish_map))
+    guard("df_clouds_gibs_map", || {
+        if cmap.is_null() || count == 0 || lons.is_null() || frames.is_null() {
+            return buffer(None);
+        }
+        let size = ch::MAP_WIDTH * ch::MAP_HEIGHT * 4;
+        let lons = std::slice::from_raw_parts(lons, count);
+        let ptrs = std::slice::from_raw_parts(frames, count);
+        let list: Vec<(f64, &[u8])> = lons.iter().zip(ptrs).map(|(&l, &p)| (l, std::slice::from_raw_parts(p, size))).collect();
+        buffer(ch::gibs_cover(&list, &(*cmap).0, t).map(ch::finish_map))
+    })
 }
 
 /// The motion from gray map `a` to `b` (both map size), as the stored flow: float32 pairs,
@@ -183,12 +208,14 @@ pub unsafe extern "C" fn df_clouds_gibs_map(cmap: *const Colormap, t: f64, count
 /// `a` and `b` each hold a map's bytes.
 #[no_mangle]
 pub unsafe extern "C" fn df_clouds_flow(a: *const u8, b: *const u8) -> DFBuffer {
-    if a.is_null() || b.is_null() {
-        return buffer(None);
-    }
-    let n = ch::MAP_WIDTH * ch::MAP_HEIGHT;
-    let flow = ch::optical_flow(std::slice::from_raw_parts(a, n), std::slice::from_raw_parts(b, n));
-    buffer(Some(flow.iter().flat_map(|v| v.to_le_bytes()).collect()))
+    guard("df_clouds_flow", || {
+        if a.is_null() || b.is_null() {
+            return buffer(None);
+        }
+        let n = ch::MAP_WIDTH * ch::MAP_HEIGHT;
+        let flow = ch::optical_flow(std::slice::from_raw_parts(a, n), std::slice::from_raw_parts(b, n));
+        buffer(Some(flow.iter().flat_map(|v| v.to_le_bytes()).collect()))
+    })
 }
 
 #[cfg(test)]

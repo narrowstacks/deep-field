@@ -4,6 +4,10 @@
 //
 // Strings passed in are UTF-8 and borrowed for the call. A string returned is the caller's, freed
 // with df_string_free; NULL means the input couldn't be read.
+//
+// A panic inside the core never reaches the caller: the call logs it (see df_set_log) and
+// returns its failure value instead: NULL, an empty buffer, false, -1 where -1 already means
+// "couldn't answer", NaN for a double, or the fallback a function's comment names.
 
 #ifndef DEEPFIELD_CORE_H
 #define DEEPFIELD_CORE_H
@@ -18,6 +22,13 @@ extern "C" {
 
 /// The core's version, for the dev command line. Static; don't free it.
 const char *df_core_version(void);
+
+/// Where the core's panic messages go: `log` gets each one, borrowed for the call, on the
+/// calling thread. NULL (the default) writes them to stderr. Each line names the function and
+/// file:line; a site that keeps panicking is logged at its 1st, 10th, 100th... time.
+void df_set_log(void (*log)(const char *message));
+/// Panics inside the core and returns NULL, for --check-core to prove panics stay contained.
+char *df_panic_for_test(void);
 
 /// Reads a config as the core loads a saved one (missing keys take their defaults, a bad value
 /// falls back alone) and writes it back out: what the core makes of the Mac's config.
@@ -43,7 +54,8 @@ char *df_color_preset_apply(const char *scene, const char *name, const char *con
 
 void df_string_free(char *s);
 
-/// How a scene bends light (a SceneKind raw value): 0 not at all, 1 black hole, 2 wormhole.
+/// How a scene bends light (a SceneKind raw value): 0 not at all (or unknown, or after a
+/// panic), 1 black hole, 2 wormhole.
 float df_scene_lensing(const char *scene);
 
 /// The sun's height in degrees at a place and moment (seconds since 1970), and the lit fraction
@@ -79,6 +91,7 @@ char *df_live_earth_feed(int32_t feed);
 
 /// The star catalog (stars.bin) as the RGBA star map, df_star_map_width() wide and half as tall.
 DFBuffer df_star_map(const uint8_t *data, size_t size);
+/// A constant (4096), so it has no failure value of its own: a panic returns it too.
 size_t df_star_map_width(void);
 
 /// NOAA's OVATION aurora JSON as a 360x181 gray grid (longitude east by latitude 90 down to -90).
@@ -172,7 +185,9 @@ char *df_schedule_continued(const char *new_json, const char *old_json, double n
 char *df_schedule_status(const char *schedule_json, const char *config_json, const char *presets_json,
                          const char *last_slot, const char *last_look, bool focus_active, double now,
                          DFCalendar cal);
+/// Days from 1970-01-01 for a Gregorian date (0 after a panic).
 int64_t df_days_from_civil(int64_t year, int64_t month, int64_t day);
+/// The Gregorian date of a day from 1970-01-01. After a panic the outputs are left as they were.
 void df_civil_from_days(int64_t days, int64_t *year, int64_t *month, int64_t *day);
 
 // Per-scene settings (ffi/src/customization.rs). Configs are JSON, read as is; scenes are raw
@@ -218,16 +233,17 @@ char *df_transition_resolved(const char *style);
 
 /// The phone models, as JSON [{"key", "name", "width", "height"}].
 char *df_phone_models(void);
-/// A phone side clamped to the export's range (320 to 4096).
+/// A phone side clamped to the export's range (320 to 4096; 320 after a panic).
 int64_t df_phone_clamped_side(int64_t v);
-/// The phone export's automatic cell size for a desktop cell size.
+/// The phone export's automatic cell size for a desktop cell size (`desktop` after a panic).
 int64_t df_phone_auto_pixel_size(int64_t desktop);
 /// The phone export's plan for a config and MobileOptions JSON {"width", "height", "smooth",
 /// "pixelSize", "framing", "motionSpeed"}, as JSON {"config", "width", "height", "factor",
 /// "nearest", "stillTime", "loop": {"duration", "fps", "fade", "speed"}, "baseName"}.
 char *df_phone_plan(const char *config_json, const char *options_json);
 /// Moves 4-byte pixels `a` (rows `width` wide, color first) towards `b` by `weight`, in place:
-/// cell by cell along a Bayer threshold when `cells`, else a cross-fade.
+/// cell by cell along a Bayer threshold when `cells`, else a cross-fade. After a panic `a` may
+/// be partly moved.
 void df_phone_dissolve(uint8_t *a, const uint8_t *b, size_t len, uint32_t width, double weight, bool cells);
 /// What the lock screen still depends on, as a config's JSON: equal looks need no new still.
 char *df_lock_still_look(const char *config_json);

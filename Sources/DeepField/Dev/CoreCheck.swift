@@ -1,3 +1,4 @@
+import CDeepFieldCore
 import Foundation
 
 /// `--check-core`: hands configs to the Rust core and back, so the two config models can't drift
@@ -45,6 +46,13 @@ enum CoreCheck {
         failures += events()
         failures += liveEarthFeeds()
         failures += catalog()
+
+        // a panic in the core comes back as the call's failure value, logged, in the library the
+        // app links (an abort here would mean unwinding is off in its build)
+        let logged = Core.panicsLogged
+        if df_panic_for_test() != nil || Core.panicsLogged != logged + 1 {
+            failures.append("a panic in the core wasn't contained and logged")
+        }
 
         for f in failures { print("FAIL \(f)") }
         print(failures.isEmpty ? "core OK" : "\(failures.count) failures")
