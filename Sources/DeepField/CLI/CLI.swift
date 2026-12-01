@@ -34,7 +34,7 @@ enum CLI {
     /// Help, the version, completion scripts and unknown commands are the core's (shared with
     /// Windows); the rest run here or, for the service commands, in the app.
     static func run(_ args: [String]) -> Int32 {
-        guard let r = CLICore.object(CLICore.list(args).flatMap { CLICore.take(df_cli_route($0, version)) }) else {
+        guard let r = CLICore.object(CLICore.list(args).flatMap { CoreCall.text(df_cli_route($0, version)) }) else {
             stderr("deepfield: the command line couldn't be read")
             return 1
         }
@@ -76,7 +76,7 @@ enum CLI {
 
     /// `deepfield logs`: the core reads the log and prints it itself (with --follow, until stopped).
     private static func logs(_ args: [String]) -> Int32 {
-        let config = (try? JSONEncoder().encode(ConfigStore.shared.config)).map { String(decoding: $0, as: UTF8.self) }
+        let config = CoreCall.json(ConfigStore.shared.config)
         guard let list = CLICore.list(args) else { return 1 }
         return df_cli_logs(list, config)
     }
@@ -168,7 +168,7 @@ struct ParsedArgs {
     init(_ args: [String], values: Set<String> = [], flags allowed: Set<String> = []) throws {
         let lists = (CLICore.list(args), CLICore.list(values.sorted()), CLICore.list(allowed.sorted()))
         guard let a = lists.0, let v = lists.1, let f = lists.2 else { throw CLIError("the command line couldn't be read") }
-        let r = try CLICore.result(CLICore.take(df_cli_parse(a, v, f)))
+        let r = try CLICore.result(CoreCall.text(df_cli_parse(a, v, f)))
         positional = r["positional"] as? [String] ?? []
         options = r["options"] as? [String: String] ?? [:]
         allOptions = r["all"] as? [String: [String]] ?? [:]
@@ -197,19 +197,13 @@ struct ParsedArgs {
     /// The option's text, once the core has found it to be a number.
     private func checked(_ option: String, whole: Bool) throws -> String? {
         guard let s = options[option] else { return nil }
-        _ = try CLICore.result(CLICore.take(df_cli_number(option, s, whole)))
+        _ = try CLICore.result(CoreCall.text(df_cli_number(option, s, whole)))
         return s
     }
 }
 
-/// Calls into the core's command line, which crosses as JSON.
+/// The core's command line crosses as JSON; these read and write it (`CoreCall` frees the strings).
 enum CLICore {
-    static func take(_ s: UnsafeMutablePointer<CChar>?) -> String? {
-        guard let s else { return nil }
-        defer { df_string_free(s) }
-        return String(cString: s)
-    }
-
     static func list(_ items: [String]) -> String? {
         (try? JSONSerialization.data(withJSONObject: items)).map { String(decoding: $0, as: UTF8.self) }
     }

@@ -38,6 +38,25 @@ pub(crate) fn out(s: Option<String>) -> *mut c_char {
     s.and_then(|s| CString::new(s).ok()).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
+/// A config the app holds in memory, as JSON, read as is: `WallpaperConfig::decode` is for saved
+/// ones, and its migrations would rewrite a current color that happens to equal an old saved
+/// value. None for NULL or JSON that doesn't parse.
+///
+/// # Safety
+/// `json` is NULL or a NUL-terminated string that lives for the call.
+pub(crate) unsafe fn live_config(json: *const c_char) -> Option<WallpaperConfig> {
+    serde_json::from_str(arg(json)?).ok()
+}
+
+/// The config behind a `df_config_new` handle, or None for NULL. Queries take handles so the app
+/// encodes a config, and the core parses it, once per change rather than once per question.
+///
+/// # Safety
+/// `c` is NULL or came from `df_config_new` and is live for the call.
+pub(crate) unsafe fn config<'a>(c: *const WallpaperConfig) -> Option<&'a WallpaperConfig> {
+    c.as_ref()
+}
+
 #[no_mangle]
 pub extern "C" fn df_core_version() -> *const c_char {
     guard("df_core_version", || concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast())
@@ -63,19 +82,21 @@ pub unsafe extern "C" fn df_config_normalize_live(config_json: *const c_char) ->
 }
 
 /// # Safety
-/// Both are NULL or NUL-terminated strings that live for the call.
+/// `scene` is NULL or a NUL-terminated string that lives for the call; `config` is NULL or a live
+/// `df_config_new` handle.
 #[no_mangle]
-pub unsafe extern "C" fn df_color_presets(scene: *const c_char, config_json: *const c_char) -> *mut c_char {
-    guard("df_color_presets", || out(arg(scene).zip(arg(config_json)).and_then(|(s, c)| presets(s, c))))
+pub unsafe extern "C" fn df_color_presets(scene: *const c_char, config: *const WallpaperConfig) -> *mut c_char {
+    guard("df_color_presets", || out(arg(scene).zip(crate::config(config)).and_then(|(s, c)| presets(s, c))))
 }
 
 /// # Safety
-/// All three are NULL or NUL-terminated strings that live for the call.
+/// `scene` and `name` are NULL or NUL-terminated strings that live for the call; `config` is NULL
+/// or a live `df_config_new` handle.
 #[no_mangle]
 pub unsafe extern "C" fn df_color_preset_apply(scene: *const c_char, name: *const c_char,
-                                               config_json: *const c_char) -> *mut c_char {
+                                               config: *const WallpaperConfig) -> *mut c_char {
     guard("df_color_preset_apply", || {
-        out(arg(scene).zip(arg(name)).zip(arg(config_json)).and_then(|((s, n), c)| apply_preset(s, n, c)))
+        out(arg(scene).zip(arg(name)).zip(crate::config(config)).and_then(|((s, n), c)| apply_preset(s, n, c)))
     })
 }
 
@@ -126,25 +147,18 @@ fn normalize(json: &str) -> Option<String> {
     serde_json::to_string(&WallpaperConfig::decode(json)?).ok()
 }
 
-/// A config the app holds in memory, read as is: `WallpaperConfig::decode` is for saved ones, and
-/// its migrations would rewrite a current color that happens to equal an old saved value.
-fn live(json: &str) -> Option<WallpaperConfig> {
-    serde_json::from_str(json).ok()
-}
-
-fn presets(scene: &str, json: &str) -> Option<String> {
+fn presets(scene: &str, config: &WallpaperConfig) -> Option<String> {
     let scene = SceneKind::from_raw(scene)?;
-    let config = live(json)?;
     let list: Vec<_> = color_presets(scene)
         .iter()
-        .map(|p| json!({ "name": p.name, "swatches": p.swatches(), "matches": p.matches(&config) }))
+        .map(|p| json!({ "name": p.name, "swatches": p.swatches(), "matches": p.matches(config) }))
         .collect();
     serde_json::to_string(&list).ok()
 }
 
-fn apply_preset(scene: &str, name: &str, json: &str) -> Option<String> {
+fn apply_preset(scene: &str, name: &str, config: &WallpaperConfig) -> Option<String> {
     let scene = SceneKind::from_raw(scene)?;
-    let mut config = live(json)?;
+    let mut config = config.clone();
     color_presets(scene).iter().find(|p| p.name == name)?.apply(&mut config);
     serde_json::to_string(&config).ok()
 }
@@ -176,6 +190,32 @@ mod tests {
         assert!(v.as_object().unwrap().len() > 50, "defaults filled in");
     }
 
+    /// A `df_config_new` handle for a test, freed when dropped.
+    pub(crate) struct Handle(*mut WallpaperConfig);
+
+    impl Handle {
+        pub(crate) fn new(c: &WallpaperConfig) -> Self {
+            Handle::of_json(&serde_json::to_string(c).unwrap())
+        }
+
+        pub(crate) fn of_json(json: &str) -> Self {
+            let j = CString::new(json).unwrap();
+            let h = unsafe { crate::frame::df_config_new(j.as_ptr()) };
+            assert!(!h.is_null(), "the test config doesn't parse");
+            Handle(h)
+        }
+
+        pub(crate) fn ptr(&self) -> *const WallpaperConfig {
+            self.0
+        }
+    }
+
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            unsafe { crate::frame::df_config_free(self.0) }
+        }
+    }
+
     fn call(f: impl FnOnce() -> *mut c_char) -> Option<String> {
         let s = f();
         (!s.is_null()).then(|| {
@@ -188,20 +228,21 @@ mod tests {
     #[test]
     fn applying_a_preset_makes_it_the_one_that_matches() {
         let scene = CString::new("comet").unwrap();
-        let config = CString::new(serde_json::to_string(&WallpaperConfig::default()).unwrap()).unwrap();
-        let list = call(|| unsafe { df_color_presets(scene.as_ptr(), config.as_ptr()) }).unwrap();
+        let config = Handle::new(&WallpaperConfig::default());
+        let list = call(|| unsafe { df_color_presets(scene.as_ptr(), config.ptr()) }).unwrap();
         let list: serde_json::Value = serde_json::from_str(&list).unwrap();
         assert_eq!(list[0]["matches"], true, "a fresh config wears the default look");
         assert_eq!(list[1]["matches"], false);
         let name = CString::new(list[1]["name"].as_str().unwrap()).unwrap();
-        let applied = call(|| unsafe { df_color_preset_apply(scene.as_ptr(), name.as_ptr(), config.as_ptr()) }).unwrap();
-        let applied = CString::new(applied).unwrap();
-        let list = call(|| unsafe { df_color_presets(scene.as_ptr(), applied.as_ptr()) }).unwrap();
+        let applied = call(|| unsafe { df_color_preset_apply(scene.as_ptr(), name.as_ptr(), config.ptr()) }).unwrap();
+        let applied = Handle::of_json(&applied);
+        let list = call(|| unsafe { df_color_presets(scene.as_ptr(), applied.ptr()) }).unwrap();
         let list: serde_json::Value = serde_json::from_str(&list).unwrap();
         assert_eq!((list[0]["matches"].clone(), list[1]["matches"].clone()), (false.into(), true.into()));
 
         let unknown = CString::new("No such look").unwrap();
-        assert!(call(|| unsafe { df_color_preset_apply(scene.as_ptr(), unknown.as_ptr(), config.as_ptr()) }).is_none());
+        assert!(call(|| unsafe { df_color_preset_apply(scene.as_ptr(), unknown.as_ptr(), config.ptr()) }).is_none());
+        assert!(call(|| unsafe { df_color_presets(scene.as_ptr(), std::ptr::null()) }).is_none());
     }
 
     #[test]

@@ -2,7 +2,8 @@ import CDeepFieldCore
 import Foundation
 
 /// The Rust core (ffi/ in the repo), shared with the Windows port. Data crosses as JSON in the
-/// saved config's format; each call here wraps one function of `deepfield_core.h`.
+/// saved config's format, configs as `CoreConfig` handles, through `CoreCall`; each call here
+/// wraps one function of `deepfield_core.h`.
 enum Core {
     static var version: String { String(cString: df_core_version()) }
 
@@ -21,19 +22,19 @@ enum Core {
 
     /// The config as the core reads it: its saved JSON, loaded and written back out by Rust.
     static func normalized(_ configJSON: Data) -> Data? {
-        call(configJSON, df_config_normalize)
+        CoreCall.take(String(decoding: configJSON, as: UTF8.self).withCString { df_config_normalize($0) })
     }
 
     /// The same for a config held in memory with some values changed: no old-color migration.
     static func normalizedLive(_ configJSON: Data) -> Data? {
-        call(configJSON, df_config_normalize_live)
+        CoreCall.take(String(decoding: configJSON, as: UTF8.self).withCString { df_config_normalize_live($0) })
     }
 
     /// The default config, as saved JSON.
-    static func defaultConfig() -> Data { take(df_config_default()) ?? Data() }
+    static func defaultConfig() -> Data { CoreCall.take(df_config_default()) ?? Data() }
 
     /// The palette presets as the core lists them, JSON.
-    static func paletteJSON() -> Data { take(df_palette_presets()) ?? Data() }
+    static func paletteJSON() -> Data { CoreCall.take(df_palette_presets()) ?? Data() }
 
     /// The shared palette presets as picks, the default first.
     static let palettePresets: [(String, PaletteConfig)] = {
@@ -44,32 +45,7 @@ enum Core {
 
     /// Each star type's swatch color, by StarType raw value.
     static let starColors: [String: RGB] =
-        (try? JSONDecoder().decode([String: RGB].self, from: take(df_star_colors()) ?? Data())) ?? [:]
-
-    /// The scene's color presets for a config, as JSON (`ColorPreset`).
-    static func colorPresets(_ scene: String, _ configJSON: Data) -> Data? {
-        guard let config = String(data: configJSON, encoding: .utf8) else { return nil }
-        return scene.withCString { s in config.withCString { c in take(df_color_presets(s, c)) } }
-    }
-
-    /// The config with the scene's preset `name` applied; nil when there's no such preset.
-    static func applyColorPreset(_ scene: String, _ name: String, _ configJSON: Data) -> Data? {
-        guard let config = String(data: configJSON, encoding: .utf8) else { return nil }
-        return scene.withCString { s in name.withCString { n in config.withCString { c in take(df_color_preset_apply(s, n, c)) } } }
-    }
-
-    /// Passes `input` as a C string and takes ownership of the string the core returns.
-    private static func call(_ input: Data, _ f: (UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?) -> Data? {
-        guard let text = String(data: input, encoding: .utf8) else { return nil }
-        return text.withCString { take(f($0)) }
-    }
-
-    /// Copies out a string the core returned and frees it.
-    private static func take(_ out: UnsafeMutablePointer<CChar>?) -> Data? {
-        guard let out else { return nil }
-        defer { df_string_free(out) }
-        return Data(bytes: out, count: strlen(out))
-    }
+        CoreCall.decode([String: RGB].self, df_star_colors(), "star colors") ?? [:]
 }
 
 extension SceneKind {
@@ -77,17 +53,22 @@ extension SceneKind {
     var lensing: Float { rawValue.withCString { df_scene_lensing($0) } }
 }
 
-/// A config handed to the core for bakes and frames. The renderer asks for one each frame; the
-/// last few made are reused while the config stays the same (a transition draws two each frame).
+/// A config handed to the core, for bakes, frames and the settings' questions about it. The
+/// renderer asks for one each frame and the settings on each redraw; the last few made are reused
+/// while the config stays the same (a transition draws two each frame), so a config is encoded
+/// once per change.
 final class CoreConfig {
     let config: WallpaperConfig
-    fileprivate let handle: OpaquePointer
+    let handle: OpaquePointer
+    /// The core couldn't read `config`, so `handle` holds the default config, for drawing only.
+    let fallback: Bool
 
-    private init?(_ c: WallpaperConfig) {
-        guard let data = try? JSONEncoder().encode(c), let json = String(data: data, encoding: .utf8),
-              let h = json.withCString({ df_config_new($0) }) else { return nil }
-        config = c
+    /// `c` in the core, kept under `key` (normally `c` itself).
+    private init?(_ c: WallpaperConfig, key: WallpaperConfig? = nil) {
+        guard let json = CoreCall.json(c), let h = json.withCString({ df_config_new($0) }) else { return nil }
+        config = key ?? c
         handle = h
+        fallback = key != nil
     }
 
     deinit { df_config_free(handle) }
@@ -106,11 +87,27 @@ final class CoreConfig {
             recent.insert(hit, at: 0)
             return hit
         }
-        // the config is Codable with no failing values, so the core always reads it (--check-core)
-        guard let made = CoreConfig(c) else { fatalError("the core couldn't read the config") }
+        // The config is Codable with no failing values, so the core always reads it (--check-core).
+        // If it ever doesn't, the default look keeps the wallpaper drawing; stopping is only for a
+        // core that can't read even the default, when nothing can be drawn.
+        var made = CoreConfig(c)
+        if made == nil {
+            Log.error("the core couldn't read the config; drawing the default look")
+            made = CoreConfig(WallpaperConfig(), key: c)
+        }
+        guard let made else { fatalError("the core couldn't read the default config") }
         recent.insert(made, at: 0)
         if recent.count > 4 { recent.removeLast() }
         return made
+    }
+
+    /// Runs `body` with the core's handle for `c`, kept alive for the call: another thread can
+    /// push it out of the cache meanwhile. The handle is nil when the core couldn't read `c`, so a
+    /// question about it fails (and its caller keeps `c`) rather than answering for the default
+    /// config, whose answers would replace the user's settings.
+    static func with<R>(_ c: WallpaperConfig, _ body: (OpaquePointer?) -> R) -> R {
+        let made = self.for(c)
+        return withExtendedLifetime(made) { body(made.fallback ? nil : made.handle) }
     }
 }
 
@@ -158,7 +155,11 @@ final class CoreClock {
 
     /// `config`'s scene cutting in at `now`; nothing if the clock last restarted for that scene.
     func cut(now: Double, config: WallpaperConfig) {
-        if let handle { df_clock_cut(handle, now, CoreConfig.for(config).handle) }
+        guard let handle else { return }
+        // the drawn handle (the default look's, if the core couldn't read `config`), so the clock
+        // follows what's on screen
+        let c = CoreConfig.for(config)
+        withExtendedLifetime(c) { df_clock_cut(handle, now, c.handle) }
     }
 
     /// Transition `id` starting at `start`: the outgoing look's base and the incoming one's, the
@@ -166,8 +167,8 @@ final class CoreClock {
     func transition(id: Int, start: Double, to config: WallpaperConfig) -> (before: Double, after: Double) {
         guard let handle else { return (0, 0) }
         var before = 0.0
-        let after = df_clock_transition(handle, UInt64(bitPattern: Int64(id)), start, CoreConfig.for(config).handle,
-                                        &before)
+        let c = CoreConfig.for(config)   // the drawn handle, as in `cut`
+        let after = withExtendedLifetime(c) { df_clock_transition(handle, UInt64(bitPattern: Int64(id)), start, c.handle, &before) }
         return (before, after)
     }
 }
@@ -180,14 +181,20 @@ final class CoreBake {
     let shells: Bool
     /// The last frame built over this bake, drawn again if the core fails a frame.
     fileprivate var lastFrame: FrameBuffers?
+    fileprivate var frameFailureLogged = false
     fileprivate let lock = NSLock()
 
     /// nil if the core panicked making it.
     init?(_ c: CoreConfig, width: Int, height: Int) {
         guard let h = df_bake(c.handle, UInt32(max(width, 1)), UInt32(max(height, 1))) else { return nil }
+        guard let params: BakeParams = Core.value(df_bake_params(h)), let scene: SceneParamsGPU = Core.value(df_bake_scene(h)) else {
+            // an empty buffer means a panic, which the core has logged already
+            df_bake_free(h)
+            return nil
+        }
         handle = h
-        params = Core.value(df_bake_params(handle))
-        scene = Core.value(df_bake_scene(handle))
+        self.params = params
+        self.scene = scene
         shells = df_bake_shells(handle)
     }
 
@@ -197,12 +204,17 @@ final class CoreBake {
 extension Core {
     /// One buffer item, copied out of the core. The layouts are generated for both languages from
     /// shaders/gpu_layouts.def, so the fields always agree; Rust rounds each struct up to 16 bytes,
-    /// so the core's copy can end in up to 12 bytes of padding that Swift's leaves off.
-    static func value<T>(_ b: DFBytes) -> T {
+    /// so the core's copy can end in up to 12 bytes of padding that Swift's leaves off. nil when
+    /// empty, after a panic in the core, so the caller draws its last frame. Any other size is a
+    /// layout bug, which stops the app: drawing on would freeze the wallpaper without a word.
+    static func value<T>(_ b: DFBytes) -> T? {
+        guard b.size > 0, let data = b.data else { return nil }
         if b.size != coreStride(T.self) { fatalError("\(T.self): \(b.size) bytes from the core, \(coreStride(T.self)) expected") }
-        return b.data!.loadUnaligned(as: T.self)
+        return data.loadUnaligned(as: T.self)
     }
 
+    /// Empty after a panic, like a list with nothing in it; a size that isn't whole items is a
+    /// layout bug, as in `value`.
     static func list<T>(_ b: DFBytes) -> [T] {
         let stride = coreStride(T.self)
         if b.size % stride != 0 { fatalError("\(T.self): \(b.size) bytes from the core, not a multiple of \(stride)") }
@@ -221,24 +233,29 @@ extension Core {
         let ids = Array(demo.keys), starts = ids.map { demo[$0]! }
         let f = df_frame(c.handle, elapsed, clockBase, UInt32(max(width, 1)), UInt32(max(height, 1)), bake.handle, events.handle,
                          ids, starts, ids.count, orbitTime ?? -1, bloomOn)
-        let built = f.map(buffers)
+        let built = f.flatMap(buffers)
         if let f { df_frame_free(f) }
         bake.lock.lock()
         defer { bake.lock.unlock() }
-        if let built { bake.lastFrame = built }
+        if let built {
+            bake.lastFrame = built
+        } else if !bake.frameFailureLogged {
+            // once per bake: a failing frame repeats every frame
+            bake.frameFailureLogged = true
+            Log.error("the core failed a frame; drawing the last one")
+        }
         return built ?? bake.lastFrame
     }
 
-    private static func buffers(_ f: OpaquePointer) -> FrameBuffers {
-        FrameBuffers(frame: value(df_frame_buffer(f, DFFrameParams.rawValue)),
-                     palette: value(df_frame_buffer(f, DFFramePalette.rawValue)),
-                     events: value(df_frame_buffer(f, DFFrameEvents.rawValue)),
-                     galaxy: value(df_frame_buffer(f, DFFrameGalaxy.rawValue)),
-                     scene: value(df_frame_buffer(f, DFFrameScene.rawValue)),
-                     planets: list(df_frame_buffer(f, DFFramePlanets.rawValue)),
-                     stars: list(df_frame_buffer(f, DFFrameStars.rawValue)),
-                     lights: list(df_frame_buffer(f, DFFrameLights.rawValue)),
-                     skyPlanets: list(df_frame_buffer(f, DFFrameSkyPlanets.rawValue)),
-                     labels: list(df_frame_buffer(f, DFFrameLabels.rawValue)))
+    /// nil if a buffer came back empty.
+    private static func buffers(_ f: OpaquePointer) -> FrameBuffers? {
+        func one<T>(_ b: DFFrameBuffer) -> T? { value(df_frame_buffer(f, b.rawValue)) }
+        func many<T>(_ b: DFFrameBuffer) -> [T] { list(df_frame_buffer(f, b.rawValue)) }
+        guard let frame: FrameParams = one(DFFrameParams), let palette: PaletteGPU = one(DFFramePalette),
+              let events: EventsGPU = one(DFFrameEvents), let galaxy: GalaxyGPU = one(DFFrameGalaxy),
+              let scene: SceneParamsGPU = one(DFFrameScene) else { return nil }
+        return FrameBuffers(frame: frame, palette: palette, events: events, galaxy: galaxy, scene: scene,
+                            planets: many(DFFramePlanets), stars: many(DFFrameStars), lights: many(DFFrameLights),
+                            skyPlanets: many(DFFrameSkyPlanets), labels: many(DFFrameLabels))
     }
 }

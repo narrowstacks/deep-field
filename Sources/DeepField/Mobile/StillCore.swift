@@ -2,24 +2,14 @@ import CDeepFieldCore
 import Foundation
 
 /// The phone export's and the lock screen still's plans come from the Rust core
-/// (`core/src/phone.rs`, `core/src/still.rs`), which the Windows port shares. Configs and plans
-/// cross as JSON; rendering, encoding and setting the pictures stay here.
+/// (`core/src/phone.rs`, `core/src/still.rs`), which the Windows port shares. Configs go in as
+/// `CoreConfig` handles and plans come back as JSON; rendering, encoding and setting the pictures
+/// stay here.
 enum StillCore {
-    private static func json<T: Encodable>(_ v: T) -> String? {
-        (try? JSONEncoder().encode(v)).flatMap { String(data: $0, encoding: .utf8) }
-    }
-
-    private static func take<T: Decodable>(_ s: UnsafeMutablePointer<CChar>?) -> T? {
-        guard let s else { return nil }
-        defer { df_string_free(s) }
-        return try? JSONDecoder().decode(T.self, from: Data(bytes: s, count: strlen(s)))
-    }
-
+    /// A fixed list in the core that the Phone section and --device can't do without.
     static let phoneModels: [PhoneModel] = {
-        // a fixed list in the core: the Phone section and --device need it
-        guard let models: [PhoneModel] = take(df_phone_models()), !models.isEmpty else {
-            fatalError("the core's phone models didn't decode")
-        }
+        let models = CoreCall.required([PhoneModel].self, df_phone_models(), "phone models")
+        if models.isEmpty { fatalError("the core has no phone models") }
         return models
     }()
 
@@ -33,8 +23,9 @@ enum StillCore {
         // the core takes sides as unsigned and clamps them itself
         var o = o
         o.width = max(0, o.width); o.height = max(0, o.height)
-        guard let config = json(c), let options = json(o) else { return nil }
-        return take(config.withCString { c in options.withCString { df_phone_plan(c, $0) } })
+        guard let options = CoreCall.json(o) else { return nil }
+        let out = CoreConfig.with(c) { h in options.withCString { df_phone_plan(h, $0) } }
+        return CoreCall.decode(MobileExport.Plan.self, out, "phone export plan")
     }
 
     /// `a` (4-byte pixels in rows `width` wide) moved towards `b` by `weight`.
@@ -47,19 +38,18 @@ enum StillCore {
         }
     }
 
-    /// What the lock screen still depends on: equal looks need no new still.
+    /// What the lock screen still depends on: equal looks need no new still. The whole config if
+    /// the core couldn't answer, so a change still makes a new one.
     static func lockLook(_ c: WallpaperConfig) -> WallpaperConfig {
-        // the config is Codable with no failing values, so the core always reads it (--check-core)
-        guard let look: WallpaperConfig = json(c).flatMap({ j in take(j.withCString { df_lock_still_look($0) }) }) else {
-            fatalError("the core couldn't read the config")
-        }
-        return look
+        CoreCall.decode(WallpaperConfig.self, CoreConfig.with(c) { df_lock_still_look($0) }, "lock screen look") ?? c
     }
 
-    /// The moment the lock screen still shows.
+    /// The moment the lock screen still shows; 0 if the core couldn't answer.
     static func representativeTime(_ c: WallpaperConfig) -> Double {
-        guard let t = json(c).map({ j in j.withCString { df_lock_still_time($0) } }), !t.isNaN else {
-            fatalError("the core couldn't read the config")
+        let t = CoreConfig.with(c) { df_lock_still_time($0) }
+        guard !t.isNaN else {
+            Log.error("the core couldn't give the lock screen still's moment")
+            return 0
         }
         return t
     }
@@ -73,6 +63,7 @@ enum StillCore {
     }
 
     static func lockPlan(_ c: WallpaperConfig, width: Int, height: Int) -> LockPlan? {
-        json(c).flatMap { j in take(j.withCString { df_lock_still_plan($0, UInt32(width), UInt32(height)) }) }
+        let out = CoreConfig.with(c) { df_lock_still_plan($0, UInt32(width), UInt32(height)) }
+        return CoreCall.decode(LockPlan.self, out, "lock screen still plan")
     }
 }

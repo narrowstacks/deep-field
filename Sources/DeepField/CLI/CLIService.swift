@@ -75,7 +75,7 @@ struct CLIService {
         let context = ServiceContext(running: inApp, config: store.config, presets: PresetStore.shared.presets, cwd: cwd,
                                      home: NSHomeDirectory(), status: name == "status" ? status() : nil)
         guard let list = CLICore.list(args), let ctx = try? JSONEncoder().encode(context),
-              let text = CLICore.take(df_cli_service(name, list, String(decoding: ctx, as: UTF8.self))),
+              let text = CoreCall.text(df_cli_service(name, list, String(decoding: ctx, as: UTF8.self))),
               let r = try? JSONDecoder().decode(ServiceAnswer.self, from: Data(text.utf8)) else {
             throw CLIError("the command line couldn't be read")
         }

@@ -15,7 +15,8 @@ enum ConfigKeys {
     static func names(_ c: WallpaperConfig, all: Bool) -> [String] {
         // the config is Codable with no failing values, so the core always reads it (--check-core)
         guard let list = call(c, { df_keys_names($0, all) }).flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String] }) else {
-            fatalError("the core couldn't read the config")
+            Log.error("the core couldn't list the keys")
+            return []
         }
         return list
     }
@@ -26,7 +27,7 @@ enum ConfigKeys {
 
     /// A number for people: whole numbers without a decimal point.
     static func number(_ x: Double) -> String {
-        take(df_keys_number(x)).map { String(decoding: $0, as: UTF8.self) } ?? "\(x)"
+        CoreCall.text(df_keys_number(x)) ?? "\(x)"
     }
 
     /// `config` with `KEY=VALUE` arguments applied, and notes on values that were clamped. `scene`
@@ -42,20 +43,14 @@ enum ConfigKeys {
         (try? JSONSerialization.data(withJSONObject: v, options: [.fragmentsAllowed])).map { String(decoding: $0, as: UTF8.self) }
     }
 
-    private static func take(_ s: UnsafeMutablePointer<CChar>?) -> Data? {
-        guard let s else { return nil }
-        defer { df_string_free(s) }
-        return Data(bytes: s, count: strlen(s))
-    }
-
     private static func text(_ v: Any, _ f: (UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?) -> String? {
         guard let j = jsonText(v) else { return nil }
-        return take(j.withCString(f)).map { String(decoding: $0, as: UTF8.self) }
+        return CoreCall.text(j.withCString(f))
     }
 
     private static func call(_ c: WallpaperConfig, _ f: (UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?) -> Data? {
-        guard let data = try? JSONEncoder().encode(c) else { return nil }
-        return take(String(decoding: data, as: UTF8.self).withCString(f))
+        guard let json = CoreCall.json(c) else { return nil }
+        return CoreCall.take(json.withCString(f))
     }
 
     private static func call(_ c: WallpaperConfig, _ list: [String],

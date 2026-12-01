@@ -89,13 +89,8 @@ struct UICatalog: Decodable {
         return s.lo...s.hi
     }
 
-    static let shared: UICatalog = {
-        guard let data = CoreText.take(df_ui_catalog(), "UI catalog"),
-              let c = try? JSONDecoder().decode(UICatalog.self, from: data) else {
-            fatalError("the core's UI catalog didn't decode")
-        }
-        return c
-    }()
+    /// Every settings window reads it, so without it the app can't run.
+    static let shared = CoreCall.required(UICatalog.self, df_ui_catalog(), "UI catalog")
 
     func scene(_ kind: SceneKind) -> Scene {
         guard let s = scenes[kind.rawValue] else { fatalError("the core's catalog has no scene \(kind.rawValue)") }
@@ -117,12 +112,13 @@ struct UICatalog: Decodable {
         list == "air" ? ConfigAnswers.for(c).air : ConfigAnswers.for(c).detection
     }
 
-    /// How slider `id`'s value reads beside it.
+    /// How slider `id`'s value reads beside it; the bare number if the core has no such slider.
     static func sliderText(_ id: String, _ value: Double) -> String {
-        guard let data = CoreText.take(id.withCString { df_slider_text($0, value) }, "slider text") else {
-            fatalError("the core has no slider \(id)")
+        guard let text = CoreCall.text(id.withCString { df_slider_text($0, value) }) else {
+            Log.error("the core has no slider \(id)")
+            return "\(value)"
         }
-        return String(decoding: data, as: UTF8.self)
+        return text
     }
 
     /// The ids of the sliders the config hides.
@@ -130,18 +126,16 @@ struct UICatalog: Decodable {
 
     /// `c` with the detection or air preset `name` applied; unchanged for a name not in the list.
     static func applyingNamedChoice(_ list: String, _ name: String, to c: WallpaperConfig) -> WallpaperConfig {
-        let out = list.withCString { l in name.withCString { n in CoreText.json(c).withCString { df_named_choice_apply(l, n, $0) } } }
-        guard out != nil else { return c }
-        return CoreText.decode(WallpaperConfig.self, out, "config with \(name)")
+        let out = CoreConfig.with(c) { h in list.withCString { l in name.withCString { df_named_choice_apply(l, $0, h) } } }
+        return CoreCall.decode(WallpaperConfig.self, out, "config with \(name)", nullIsAnswer: true) ?? c
     }
 }
 
 /// The core's answers about one config, each asked for once. The settings redraw often with the
-/// same config (and SwiftUI asks for each answer on every redraw), while encoding it for the core
-/// takes about 100 us, so the last config's answers are kept until it changes.
+/// same config (and SwiftUI asks for each answer on every redraw), so the last config's answers
+/// are kept until it changes; the config itself crosses as its `CoreConfig` handle.
 final class ConfigAnswers {
     let config: WallpaperConfig
-    private lazy var json = CoreText.json(config)
 
     private init(_ c: WallpaperConfig) { config = c }
 
@@ -161,14 +155,15 @@ final class ConfigAnswers {
     private struct Name: Decodable { let name: String? }
 
     private(set) lazy var note: String? =
-        CoreText.decode(Note.self, json.withCString { df_scene_note($0) }, "scene note").note
+        CoreCall.decode(Note.self, CoreConfig.with(config) { df_scene_note($0) }, "scene note")?.note
     private(set) lazy var detection: String? = choice("detection")
     private(set) lazy var air: String? = choice("air")
     private(set) lazy var hiddenSliders: Set<String> =
-        CoreText.decode(Set<String>.self, json.withCString { df_sliders_hidden($0) }, "hidden sliders")
+        CoreCall.decode(Set<String>.self, CoreConfig.with(config) { df_sliders_hidden($0) }, "hidden sliders") ?? []
 
     private func choice(_ list: String) -> String? {
-        CoreText.decode(Name.self, list.withCString { l in json.withCString { df_named_choice(l, $0) } }, "\(list) choice").name
+        let out = CoreConfig.with(config) { h in list.withCString { df_named_choice($0, h) } }
+        return CoreCall.decode(Name.self, out, "\(list) choice")?.name
     }
 }
 
@@ -179,27 +174,4 @@ protocol CatalogTitled: RawRepresentable where RawValue == String {
 
 extension CatalogTitled {
     var title: String { UICatalog.shared.title(Self.catalogKey, rawValue) }
-}
-
-/// Configs and text crossing to the core for the catalog's answers.
-enum CoreText {
-    static func json(_ c: WallpaperConfig) -> String {
-        guard let data = try? JSONEncoder().encode(c), let text = String(data: data, encoding: .utf8) else {
-            fatalError("the config couldn't be encoded for the core")
-        }
-        return text
-    }
-
-    static func take(_ s: UnsafeMutablePointer<CChar>?, _ what: String) -> Data? {
-        guard let s else { return nil }
-        defer { df_string_free(s) }
-        return Data(bytes: s, count: strlen(s))
-    }
-
-    static func decode<T: Decodable>(_ type: T.Type, _ s: UnsafeMutablePointer<CChar>?, _ what: String) -> T {
-        guard let data = take(s, what), let v = try? JSONDecoder().decode(type, from: data) else {
-            fatalError("the core couldn't give the \(what)")
-        }
-        return v
-    }
 }

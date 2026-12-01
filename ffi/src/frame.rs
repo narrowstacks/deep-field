@@ -54,12 +54,7 @@ unsafe fn free<T>(p: *mut T) {
 /// `json` is NULL or a NUL-terminated string that lives for the call.
 #[no_mangle]
 pub unsafe extern "C" fn df_config_new(json: *const c_char) -> *mut WallpaperConfig {
-    guard("df_config_new", || {
-        match crate::arg(json).and_then(|j| serde_json::from_str::<WallpaperConfig>(j).ok()) {
-            Some(c) => boxed(c),
-            None => std::ptr::null_mut(),
-        }
-    })
+    guard("df_config_new", || crate::live_config(json).map_or(std::ptr::null_mut(), boxed))
 }
 
 /// # Safety

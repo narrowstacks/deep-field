@@ -34,9 +34,10 @@ enum TransitionStyle: String, Codable, CaseIterable, Identifiable, CatalogTitled
 
     /// Random becomes one of the others, picked by the core when a transition starts.
     var resolved: TransitionStyle {
-        guard let raw = CoreText.take(rawValue.withCString { df_transition_resolved($0) }, "transition"),
-              let style = TransitionStyle(rawValue: String(decoding: raw, as: UTF8.self)) else {
-            fatalError("the core couldn't resolve the transition \(rawValue)")
+        guard let raw = CoreCall.text(rawValue.withCString { df_transition_resolved($0) }),
+              let style = TransitionStyle(rawValue: raw), style != .random else {
+            Log.error("the core couldn't resolve the transition \(rawValue)")
+            return self == .random ? .crossfade : self
         }
         return style
     }
