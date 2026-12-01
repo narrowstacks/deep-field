@@ -466,7 +466,7 @@ impl Renderer {
             transition_pipeline,
             mirrored,
             earth: EarthState::default(),
-            frames: Arc::new(FrameCompiler { device: device.clone(), module: frame_module, layout: pipeline_layout(&frame_layout), state: Mutex::new(HashMap::new()), done: Condvar::new() }),
+            frames: Arc::new(FrameCompiler { device: device.clone(), module: frame_module, layout: pipeline_layout(&frame_layout), state: Mutex::new(HashMap::new()), done: Condvar::new(), cancelled: Default::default() }),
             present_pipeline_layout: pipeline_layout(&present_layout),
             device,
             queue,
@@ -613,6 +613,10 @@ impl Renderer {
                 for _ in 0..threads {
                     // shader translation recurses deeply, past a default thread stack
                     let _ = std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, || loop {
+                        // a renderer dropped (one made again after a lost device) stops its warm-up
+                        if frames.cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                            break;
+                        }
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(k) = keys.get(i) else { break };
                         frames.get(*k);
@@ -1228,6 +1232,15 @@ struct FrameCompiler {
     /// None while a thread is compiling it
     state: Mutex<HashMap<FrameKey, Option<Arc<wgpu::RenderPipeline>>>>,
     done: Condvar,
+    /// set when the renderer is dropped, so its warm-up threads stop compiling for a device
+    /// nothing will draw with
+    cancelled: std::sync::atomic::AtomicBool,
+}
+
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        self.frames.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl FrameCompiler {

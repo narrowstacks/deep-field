@@ -77,6 +77,8 @@ enum Job {
     Busy,
     /// a rendered still to save and set, and whether to replace a picture the user chose
     Set { rgba: Vec<u8>, width: u32, height: u32, force: bool },
+    /// the render failed (the GPU was lost); tried again once the wallpaper has a new renderer
+    Failed,
     Restore,
 }
 
@@ -132,25 +134,36 @@ impl LockScreenStill {
     }
 
     /// Each second: Set Now from the Customize window, a render that has come due, and finished
-    /// work. `screen` is the primary display's size in pixels.
-    pub fn tick(&mut self, r: &Renderer, c: &WallpaperConfig, screen: (u32, u32)) {
+    /// work. `screen` is the primary display's size in pixels. False when the GPU failed while
+    /// rendering the still (wgpu panics on a lost device); the still stays due, for the renderer
+    /// the wallpaper makes next.
+    pub fn tick(&mut self, r: &Renderer, c: &WallpaperConfig, screen: (u32, u32)) -> bool {
         if std::fs::remove_file(request_path()).is_ok() && c.lock_screen_still {
             self.due = Some((Instant::now(), true));
         }
-        let Some((when, force)) = self.due else { return };
+        let Some((when, force)) = self.due else { return true };
         // a lost GPU renders nothing worth keeping: wait for the wallpaper to make a new one
         if Instant::now() < when || !c.lock_screen_still || r.is_lost() {
-            return;
+            return true;
         }
         self.due = None;
         let _ = self.jobs.send(Job::Busy);
         let (tw, th) = (screen.0.max(1), screen.1.max(1));
-        let rgba = render_still(r, c, (tw, th));
-        if r.is_lost() {
-            self.due = Some((Instant::now(), force));
-            return;
+        let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| render_still(r, c, (tw, th))));
+        match rendered {
+            Ok(rgba) if !r.is_lost() => {
+                let _ = self.jobs.send(Job::Set { rgba, width: tw, height: th, force });
+                true
+            }
+            _ => {
+                // not left showing as busy while it waits
+                let _ = self.jobs.send(Job::Failed);
+                // a lost device waits above until the new renderer; a render that fails on a
+                // working one isn't retried every second
+                self.due = Some((Instant::now() + Duration::from_secs(30), force));
+                false
+            }
         }
-        let _ = self.jobs.send(Job::Set { rgba, width: tw, height: th, force });
     }
 }
 
@@ -167,6 +180,12 @@ fn worker(jobs: Receiver<Job>) {
                 s
             }
             Job::Set { rgba, width, height, force } => set_still(&rgba, width, height, force),
+            Job::Failed => {
+                let mut s = LockState::load();
+                s.busy = false;
+                s.status = "Waiting for the graphics card; the still is made once it's back.".into();
+                s
+            }
             Job::Restore => {
                 let s = restore_original();
                 if s == LockState::load() {

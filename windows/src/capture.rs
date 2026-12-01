@@ -175,7 +175,8 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
     r.earth.feeds.allow_network.set(false);
     r.earth.feeds.use_cache.set(o.live_earth_cache);
     r.earth.history.blocking.set(true);
-    // GPU errors are logged rather than panicking, so a render that hit one fails here
+    // GPU errors are logged rather than panicking, so each output is checked before it's
+    // written, and anything else (the benchmark) fails here
     render(&r, &o, &c).and_then(|()| r.check())
 }
 
@@ -187,6 +188,7 @@ fn render(r: &Renderer, o: &Opts, c: &WallpaperConfig) -> Result<(), String> {
         let mut c = c.clone();
         c.lock_screen_smooth = smooth;
         let img = crate::lock_screen::render_still(r, &c, o.size);
+        r.check()?;
         write_png(path, o.size.0, o.size.1, &img)?;
         return Ok(());
     }
@@ -196,6 +198,7 @@ fn render(r: &Renderer, o: &Opts, c: &WallpaperConfig) -> Result<(), String> {
             crate::uniform_tap::start();
         }
         let img = snapshot(r, c, o.size, o.time, o.events, &o.demo, transition.as_ref());
+        r.check()?;
         write_png(path, o.size.0, o.size.1, &img)?;
         if let Some(u) = &o.uniforms {
             crate::uniform_tap::write(u)?;
@@ -321,6 +324,7 @@ fn mobile_export(r: &Renderer, c: &WallpaperConfig, o: &Opts, folder: &std::path
     std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let png = folder.join(format!("{name}.png"));
     let still = m::render_still(r, &plan);
+    r.check()?;
     write_png(&png.to_string_lossy(), plan.width, plan.height, &still)?;
     let (sw, sh) = plan.shaded();
     println!("{} ({}x{}, shaded {sw}x{sh}, cells {} px)", png.display(), plan.width, plan.height, plan.factor);
@@ -330,10 +334,18 @@ fn mobile_export(r: &Renderer, c: &WallpaperConfig, o: &Opts, folder: &std::path
     let t0 = std::time::Instant::now();
     let movie = folder.join(format!("{name}.mp4"));
     m::write_movie(r, &plan, &movie, 1, |_| {})?;
+    if let Err(e) = r.check() {
+        let _ = std::fs::remove_file(&movie);
+        return Err(e);
+    }
     println!("{} ({} frames, {} s at {}x, in {} ms)", movie.display(), plan.loop_.frames(), plan.loop_.duration,
              plan.loop_.speed, t0.elapsed().as_millis());
     let preview = folder.join(format!("{name} preview.mp4"));
     m::write_movie(r, &plan, &preview, 3, |_| {})?;
+    if let Err(e) = r.check() {
+        let _ = std::fs::remove_file(&preview);
+        return Err(e);
+    }
     println!("{}", preview.display());
     Ok(())
 }

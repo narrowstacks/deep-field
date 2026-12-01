@@ -31,7 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::config::WallpaperConfig;
 use crate::config_store::ConfigStore;
 use crate::events::EventSchedule;
-use crate::recovery::{Backoff, SurfaceAction, SurfaceRecovery};
+use crate::recovery::{Recovery, Step, SurfaceAction, SurfaceRecovery, RENDERER_ATTEMPTS};
 use crate::renderer::{Baked, Renderer};
 use crate::transition::TransitionStyle;
 use crate::presets::PresetStore;
@@ -183,12 +183,13 @@ impl Fade {
 
 /// One monitor's wallpaper: its window, swap chain, bake and frame target.
 pub struct Screen {
-    hwnd: HWND,
     /// the monitor's rectangle in virtual-screen pixels, for whether windows cover it
     monitor: RECT,
     /// Whether some of the monitor shows the desktop. Drawing stops while it's covered.
     uncovered: bool,
     surface: wgpu::Surface<'static>,
+    /// After `surface`, so the surface is dropped before the window it draws to is destroyed.
+    window: OwnedWindow,
     /// kept to configure the surface again when its swap chain is lost or outdated
     config: wgpu::SurfaceConfiguration,
     recovery: SurfaceRecovery,
@@ -220,6 +221,8 @@ impl Screen {
                 None,
             )
             .ok()?;
+            // destroyed if anything below fails or panics, rather than left over the monitor
+            let window = OwnedWindow(hwnd);
             if let Some(view) = host.below {
                 // just below the icons, above Explorer's own wallpaper layer
                 let _ = SetWindowPos(hwnd, view, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -252,14 +255,14 @@ impl Screen {
                 view_formats: vec![],
             };
             surface.configure(&r.device, &config);
-            Some(Screen { hwnd, monitor: rect, uncovered: true, surface, config, recovery: SurfaceRecovery::default(),
+            Some(Screen { monitor: rect, uncovered: true, surface, window, config, recovery: SurfaceRecovery::default(),
                           size: (w, h), cells: None, baked: None, fade: None })
         }
     }
 
     /// False once its window is gone: Explorer took it down with the desktop window it was in.
     fn alive(&self) -> bool {
-        unsafe { IsWindow(self.hwnd).as_bool() }
+        unsafe { IsWindow(self.window.0).as_bool() }
     }
 
     /// Draws a frame. Ok(true) when one was presented, Ok(false) when this frame is skipped (the
@@ -387,10 +390,14 @@ pub fn start_transition(screens: &mut [Screen], r: &Renderer, from: &WallpaperCo
     }
 }
 
-impl Drop for Screen {
+/// A window destroyed when dropped, including on an early return or a panic partway through
+/// making a screen, so no black window is left over a monitor.
+struct OwnedWindow(HWND);
+
+impl Drop for OwnedWindow {
     fn drop(&mut self) {
         unsafe {
-            let _ = DestroyWindow(self.hwnd);
+            let _ = DestroyWindow(self.0);
         }
     }
 }
@@ -405,8 +412,10 @@ enum Rebuild {
 }
 
 /// A window and surface per monitor, or none when the desktop window isn't there (Explorer not
-/// running or still starting) or the GPU is lost; the main loop tries again later.
-fn build_screens(r: &Renderer) -> Vec<Screen> {
+/// running or still starting) or the GPU is lost; the main loop tries again later. A panic
+/// (wgpu's, configuring a surface on a device lost meanwhile, or any other) is reported to
+/// `recovery` as a GPU failure, so it goes through the renderer's attempt limit.
+fn build_screens(r: &Renderer, recovery: &mut Recovery) -> Vec<Screen> {
     if r.is_lost() {
         return Vec::new();
     }
@@ -414,13 +423,19 @@ fn build_screens(r: &Renderer) -> Vec<Screen> {
         eprintln!("deepfield: could not find the desktop window behind the icons");
         return Vec::new();
     };
-    // configuring a surface panics if the device is lost meanwhile; the loop then sees is_lost
-    catch_unwind(AssertUnwindSafe(|| monitors().into_iter().filter_map(|m| Screen::new(r, &host, m)).collect()))
-        .unwrap_or_default()
+    // screens made before a panic drop as it unwinds, and each destroys its window
+    match catch_unwind(AssertUnwindSafe(|| monitors().into_iter().filter_map(|m| Screen::new(r, &host, m)).collect())) {
+        Ok(screens) => screens,
+        Err(_) => {
+            eprintln!("deepfield: making the wallpaper windows failed");
+            recovery.gpu_failed();
+            Vec::new()
+        }
+    }
 }
 
 /// A new renderer on the old one's clock, or why there's none yet (a driver still installing,
-/// the adapter disabled).
+/// the adapter disabled). The old renderer's shader warm-up stops when it is dropped.
 fn remake_renderer(old: &Renderer, store: &ConfigStore) -> Result<Renderer, String> {
     let mut r = catch_unwind(Renderer::new).unwrap_or_else(|_| Err("the GPU failed while starting".into()))?;
     r.set_clock_start(old.clock_start());
@@ -430,11 +445,13 @@ fn remake_renderer(old: &Renderer, store: &ConfigStore) -> Result<Renderer, Stri
 }
 
 /// Show on Desktop: a window per monitor, or none and the desktop picture back. The process
-/// keeps running either way, for the tray icon and the schedule.
-fn set_on_desktop(on: bool, screens: &mut Vec<Screen>, r: &Renderer) {
+/// keeps running either way, for the tray icon and the schedule. Either way is a fresh start
+/// for the recovery's attempt counts.
+fn set_on_desktop(on: bool, screens: &mut Vec<Screen>, r: &Renderer, recovery: &mut Recovery) {
+    recovery.fresh_start();
     if on {
         if screens.is_empty() {
-            *screens = build_screens(r);
+            *screens = build_screens(r, recovery);
         }
     } else if !screens.is_empty() {
         screens.clear();
@@ -527,7 +544,9 @@ pub fn run() -> Result<(), String> {
     let mut presets = crate::presets::PresetStore::load();
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
     let events = EventSchedule::new(seed);
-    let mut screens = if on_desktop { build_screens(&r) } else { Vec::new() };
+    // making the renderer or the screens again after Explorer restarts or the GPU fails
+    let mut recovery = Recovery::default();
+    let mut screens = if on_desktop { build_screens(&r, &mut recovery) } else { Vec::new() };
     tray.update_desktop(on_desktop);
     if first_launch {
         crate::tray::request_customize("welcome");
@@ -551,13 +570,6 @@ pub fn run() -> Result<(), String> {
     let mut fastest_display = display_rates().into_iter().max().unwrap_or(60);
     let mut last_cover_check = Instant::now() - COVER_CHECK;
     let mut desktop_was_hidden = false;
-    // A frame failed in a way only a new renderer fixes. Attempts back off from a second to a
-    // minute and stop after ten without a frame shown, so a failure that never clears doesn't
-    // recompile every shader forever; a display change or Explorer restarting starts over.
-    let mut gpu_failed = false;
-    let mut renderer_backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(60), 10);
-    // finding the desktop window again while Explorer starts, or after it's gone
-    let mut screens_backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(10), u32::MAX);
     // DEEPFIELD_TEST_GPU_LOSS=SECONDS destroys the GPU device once, that long after start, to
     // try the recovery without a driver reset
     let mut test_gpu_loss = std::env::var("DEEPFIELD_TEST_GPU_LOSS").ok().and_then(|s| s.parse::<f64>().ok())
@@ -573,10 +585,9 @@ pub fn run() -> Result<(), String> {
                 }
                 if msg.message == WM_DEEPFIELD_REBUILD {
                     screens.clear();
-                    screens_backoff.reset();
-                    renderer_backoff.reset();
+                    recovery.fresh_start();
                     if on_desktop {
-                        screens = build_screens(&r);
+                        screens = build_screens(&r, &mut recovery);
                     }
                     fastest_display = display_rates().into_iter().max().unwrap_or(60);
                     continue;
@@ -590,7 +601,7 @@ pub fn run() -> Result<(), String> {
                 TrayAction::ToggleWallpaper => {
                     on_desktop = !on_desktop;
                     crate::app_state::AppState::update(|s| s.wallpaper_enabled = on_desktop);
-                    set_on_desktop(on_desktop, &mut screens, &r);
+                    set_on_desktop(on_desktop, &mut screens, &r, &mut recovery);
                     tray.update_desktop(on_desktop);
                 }
                 TrayAction::Customize => crate::tray::open_customize(),
@@ -707,14 +718,14 @@ pub fn run() -> Result<(), String> {
             }
             // the lock screen still follows the look, a few seconds after it settles
             lock_screen.config_changed(&store.config);
-            if catch_unwind(AssertUnwindSafe(|| lock_screen.tick(&r, &store.config, primary_size()))).is_err() {
-                gpu_failed = true;
+            if !lock_screen.tick(&r, &store.config, primary_size()) {
+                recovery.gpu_failed();
             }
             // the welcome guide's Set as Wallpaper
             if let Some(s) = app_state.poll() {
                 if s.wallpaper_enabled != on_desktop {
                     on_desktop = s.wallpaper_enabled;
-                    set_on_desktop(on_desktop, &mut screens, &r);
+                    set_on_desktop(on_desktop, &mut screens, &r, &mut recovery);
                     tray.update_desktop(on_desktop);
                 }
             }
@@ -725,39 +736,38 @@ pub fn run() -> Result<(), String> {
             eprintln!("deepfield: destroying the GPU device (DEEPFIELD_TEST_GPU_LOSS)");
             r.device.destroy();
         }
-        // The GPU was lost or a frame failed past fixing: the desktop picture shows meanwhile,
-        // and a new renderer (and screens on it) is made when the backoff allows.
-        if gpu_failed || r.is_lost() {
-            if !screens.is_empty() {
+        // Explorer restarted (taking our windows with its own) and TaskbarCreated was missed, the
+        // desktop window wasn't there yet when last looked for, the GPU was lost, or a frame
+        // failed past fixing. While the GPU is down the desktop picture shows.
+        let screens_ok = !screens.is_empty() && screens.iter().all(|s| s.alive());
+        match recovery.step(Instant::now(), r.is_lost(), on_desktop, screens_ok) {
+            Step::Idle => {}
+            Step::BuildScreens => {
                 screens.clear();
-                restore_desktop();
+                screens = build_screens(&r, &mut recovery);
             }
-            let now = Instant::now();
-            if renderer_backoff.due(now) {
-                renderer_backoff.failed(now);
-                match remake_renderer(&r, &store) {
-                    Ok(fresh) => {
-                        r = fresh;
-                        gpu_failed = false;
-                        if on_desktop {
-                            screens = build_screens(&r);
+            step @ (Step::RemakeRenderer | Step::Wait | Step::GiveUp) => {
+                if !screens.is_empty() {
+                    screens.clear();
+                    restore_desktop();
+                }
+                if step == Step::GiveUp {
+                    eprintln!("deepfield: the GPU failed {RENDERER_ATTEMPTS} times in a row; showing the desktop \
+                               picture until the displays change, Explorer restarts or Show on Desktop is turned \
+                               off and on");
+                }
+                if step == Step::RemakeRenderer {
+                    match remake_renderer(&r, &store) {
+                        Ok(fresh) => {
+                            r = fresh;
+                            recovery.remade(on_desktop);
+                            if on_desktop {
+                                screens = build_screens(&r, &mut recovery);
+                            }
                         }
+                        Err(e) => eprintln!("deepfield: no GPU yet ({e}); trying again in {:?}", recovery.renderer_delay()),
                     }
-                    Err(e) => eprintln!("deepfield: no GPU yet ({e}); trying again in {:?}", renderer_backoff.delay()),
                 }
-                if renderer_backoff.gave_up() {
-                    eprintln!("deepfield: the GPU keeps failing; the wallpaper stops until the displays change or Explorer restarts");
-                }
-            }
-        } else if on_desktop && (screens.is_empty() || screens.iter().any(|s| !s.alive())) {
-            // Explorer restarted (taking our windows with its own) and TaskbarCreated was
-            // missed, or the desktop window wasn't there yet when last looked for
-            let now = Instant::now();
-            if screens_backoff.due(now) {
-                // counted until a frame shows, so screens that are made but never present back off too
-                screens_backoff.failed(now);
-                screens.clear();
-                screens = build_screens(&r);
             }
         }
 
@@ -800,10 +810,7 @@ pub fn run() -> Result<(), String> {
                     // waits until it shows again.
                     if !paused || s.end_fade() {
                         match s.draw_guarded(&r, &store, &events, elapsed, &demo) {
-                            Ok(true) => {
-                                renderer_backoff.reset();
-                                screens_backoff.reset();
-                            }
+                            Ok(true) => recovery.presented(),
                             Ok(false) => {}
                             Err(Rebuild::Renderer) => {
                                 rebuild = Some(Rebuild::Renderer);
@@ -814,7 +821,7 @@ pub fn run() -> Result<(), String> {
                     }
                 }
                 match rebuild {
-                    Some(Rebuild::Renderer) => gpu_failed = true,
+                    Some(Rebuild::Renderer) => recovery.gpu_failed(),
                     // made again at the next pass, through the same backoff as a missing desktop
                     Some(Rebuild::Screens) => screens.clear(),
                     None => {}

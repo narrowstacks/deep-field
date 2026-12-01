@@ -108,6 +108,104 @@ impl Backoff {
     }
 }
 
+/// What a host's loop does this pass to get its frames showing again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Nothing to fix.
+    Idle,
+    /// Make the windows and surfaces: there are none, or one's window is gone.
+    BuildScreens,
+    /// The GPU is down: drop the screens (the desktop picture shows) and make a new renderer now.
+    RemakeRenderer,
+    /// The GPU is down and the next attempt isn't due: no screens meanwhile.
+    Wait,
+    /// The GPU is down and attempts have stopped. Returned once, to report it; then `Wait`.
+    GiveUp,
+}
+
+/// Attempts at a new renderer, with no frame shown between them, before giving up.
+pub const RENDERER_ATTEMPTS: u32 = 10;
+
+/// The host loop's recovery decisions: when to make the renderer or the screens again, with
+/// backoff on both. The renderer's attempts back off from a second to a minute and stop after
+/// `RENDERER_ATTEMPTS` without a frame shown, so a failure that never clears doesn't recompile
+/// every shader forever; the screens' (finding the desktop window while Explorer starts) back off
+/// to 10 seconds and never stop, since looking is cheap.
+#[derive(Debug)]
+pub struct Recovery {
+    gpu_failed: bool,
+    renderer: Backoff,
+    screens: Backoff,
+    gave_up_reported: bool,
+}
+
+impl Default for Recovery {
+    fn default() -> Recovery {
+        Recovery {
+            gpu_failed: false,
+            renderer: Backoff::new(Duration::from_secs(1), Duration::from_secs(60), RENDERER_ATTEMPTS),
+            screens: Backoff::new(Duration::from_secs(1), Duration::from_secs(10), u32::MAX),
+            gave_up_reported: false,
+        }
+    }
+}
+
+impl Recovery {
+    /// A frame or a screen failed in a way only a new renderer fixes (a panic, out of memory).
+    pub fn gpu_failed(&mut self) {
+        self.gpu_failed = true;
+    }
+
+    /// `lost`: the renderer's device is lost. `want_screens`: the wallpaper should show.
+    /// `screens_ok`: there are screens and all their windows exist.
+    pub fn step(&mut self, now: Instant, lost: bool, want_screens: bool, screens_ok: bool) -> Step {
+        if self.gpu_failed || lost {
+            if self.renderer.due(now) {
+                self.renderer.failed(now);
+                return Step::RemakeRenderer;
+            }
+            if self.renderer.gave_up() && !self.gave_up_reported {
+                self.gave_up_reported = true;
+                return Step::GiveUp;
+            }
+            return Step::Wait;
+        }
+        if want_screens && !screens_ok && self.screens.due(now) {
+            // counted until a frame shows, so screens that are made but never present back off too
+            self.screens.failed(now);
+            return Step::BuildScreens;
+        }
+        Step::Idle
+    }
+
+    /// A new renderer was made. It counts as an attempt until a frame shows on it; with no
+    /// screens wanted there will be no frame, so the count starts over now.
+    pub fn remade(&mut self, want_screens: bool) {
+        self.gpu_failed = false;
+        if !want_screens {
+            self.renderer.reset();
+        }
+    }
+
+    /// A frame was presented: everything works, and later failures start counting from zero.
+    pub fn presented(&mut self) {
+        self.fresh_start();
+    }
+
+    /// A new reason to try (displays changed, Explorer restarted, Show on Desktop toggled):
+    /// attempts start over, also after giving up.
+    pub fn fresh_start(&mut self) {
+        self.renderer.reset();
+        self.screens.reset();
+        self.gave_up_reported = false;
+    }
+
+    /// How long until the next renderer attempt, for the log.
+    pub fn renderer_delay(&self) -> Duration {
+        self.renderer.delay()
+    }
+}
+
 /// The first errors are printed; after that only counted, since a broken pipeline fails every
 /// frame.
 const LOGGED_ERRORS: u32 = 10;
@@ -238,6 +336,118 @@ mod tests {
             b.failed(Instant::now());
         }
         assert_eq!(b.delay(), Duration::from_secs(60));
+    }
+
+    /// Steps until a remake is due again, failing each attempt; returns how many remakes ran.
+    fn fail_remakes(rc: &mut Recovery, now: &mut Instant) -> u32 {
+        let mut n = 0;
+        for _ in 0..10_000 {
+            match rc.step(*now, false, true, false) {
+                Step::RemakeRenderer => n += 1,
+                Step::Wait => *now += Duration::from_secs(1),
+                Step::GiveUp => return n,
+                s => panic!("unexpected {s:?}"),
+            }
+        }
+        panic!("never gave up");
+    }
+
+    #[test]
+    fn healthy_loop_builds_missing_screens_with_backoff() {
+        let t = Instant::now();
+        let mut rc = Recovery::default();
+        assert_eq!(rc.step(t, false, false, false), Step::Idle);
+        assert_eq!(rc.step(t, false, true, true), Step::Idle);
+        assert_eq!(rc.step(t, false, true, false), Step::BuildScreens);
+        // the desktop window isn't back yet: wait a second, then two, ...
+        assert_eq!(rc.step(t, false, true, false), Step::Idle);
+        assert_eq!(rc.step(t + Duration::from_secs(1), false, true, false), Step::BuildScreens);
+        assert_eq!(rc.step(t + Duration::from_secs(2), false, true, false), Step::Idle);
+        assert_eq!(rc.step(t + Duration::from_secs(3), false, true, false), Step::BuildScreens);
+        // a frame shows; a window lost later is replaced at once
+        rc.presented();
+        assert_eq!(rc.step(t + Duration::from_secs(3), false, true, false), Step::BuildScreens);
+    }
+
+    #[test]
+    fn screens_keep_being_looked_for() {
+        let mut now = Instant::now();
+        let mut rc = Recovery::default();
+        let mut builds = 0;
+        for _ in 0..600 {
+            if rc.step(now, false, true, false) == Step::BuildScreens {
+                builds += 1;
+            }
+            now += Duration::from_secs(1);
+        }
+        // backed off to every 10 s, never stopped
+        assert!((55..=70).contains(&builds), "{builds}");
+    }
+
+    #[test]
+    fn lost_device_remakes_the_renderer_before_any_screen() {
+        let t = Instant::now();
+        let mut rc = Recovery::default();
+        assert_eq!(rc.step(t, true, true, false), Step::RemakeRenderer);
+        assert_eq!(rc.step(t, true, true, false), Step::Wait);
+        rc.remade(true);
+        assert_eq!(rc.step(t, false, true, false), Step::BuildScreens);
+    }
+
+    #[test]
+    fn failing_remakes_give_up_once_until_a_fresh_start() {
+        let mut now = Instant::now();
+        let mut rc = Recovery::default();
+        rc.gpu_failed();
+        assert_eq!(fail_remakes(&mut rc, &mut now), RENDERER_ATTEMPTS);
+        for _ in 0..100 {
+            assert_eq!(rc.step(now, false, true, false), Step::Wait);
+            now += Duration::from_secs(60);
+        }
+        rc.fresh_start();
+        assert_eq!(rc.step(now, false, true, false), Step::RemakeRenderer);
+    }
+
+    #[test]
+    fn a_last_attempt_that_works_is_not_reported_as_giving_up() {
+        let mut now = Instant::now();
+        let mut rc = Recovery::default();
+        rc.gpu_failed();
+        for i in 0..RENDERER_ATTEMPTS {
+            loop {
+                match rc.step(now, false, true, false) {
+                    Step::RemakeRenderer => break,
+                    Step::Wait => now += Duration::from_secs(1),
+                    s => panic!("attempt {i}: unexpected {s:?}"),
+                }
+            }
+        }
+        // the tenth worked
+        rc.remade(true);
+        assert_eq!(rc.step(now, false, true, false), Step::BuildScreens);
+        // but its frames fail too, with no frame shown: now it gives up, once
+        rc.gpu_failed();
+        assert_eq!(rc.step(now, false, true, false), Step::GiveUp);
+        assert_eq!(rc.step(now, false, true, false), Step::Wait);
+    }
+
+    #[test]
+    fn a_remake_with_no_screens_wanted_starts_the_count_over() {
+        let mut now = Instant::now();
+        let mut rc = Recovery::default();
+        rc.gpu_failed();
+        for _ in 0..RENDERER_ATTEMPTS - 1 {
+            loop {
+                match rc.step(now, false, false, false) {
+                    Step::RemakeRenderer => break,
+                    _ => now += Duration::from_secs(1),
+                }
+            }
+        }
+        rc.remade(false);
+        assert_eq!(rc.step(now, false, false, false), Step::Idle);
+        rc.gpu_failed();
+        assert_eq!(rc.step(now, false, false, false), Step::RemakeRenderer);
     }
 
     #[test]
