@@ -41,7 +41,7 @@ mod tests {
 
     #[test]
     fn real_bodies_fit_with_margin() {
-        assert!(GRIDSAT_MAX_BYTES > 3 * 1000 * 2572 * 4);
-        assert!(CLOUDS_MAX_BYTES > 8 * 500_000 && AURORA_MAX_BYTES > 8 * 1_000_000);
+        const _: () = assert!(GRIDSAT_MAX_BYTES > 3 * 1000 * 2572 * 4);
+        const _: () = assert!(CLOUDS_MAX_BYTES > 8 * 500_000 && AURORA_MAX_BYTES > 8 * 1_000_000);
     }
 }

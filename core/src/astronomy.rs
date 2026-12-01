@@ -204,8 +204,8 @@ mod tests {
     #[test]
     fn j2000_turn_is_a_rotation() {
         let r = earth_fixed_to_j2000(1_794_853_800.0);
-        for i in 0..3 {
-            assert!((r[i].length() - 1.0).abs() < 1e-12);
+        for axis in &r {
+            assert!((axis.length() - 1.0).abs() < 1e-12);
         }
         assert!(r[0].dot(r[1]).abs() < 1e-12);
     }

@@ -145,10 +145,10 @@ impl LiveEarthFeeds {
                 deepfield_core::log_warn!("the new Live Earth {} map is too big for this GPU, keeping the old one", feed.name());
             }
         }
-        let stale = st.fetched.and_then(|f| f.elapsed().ok()).map_or(true, |age| age > Duration::from_secs(feed.refresh_seconds()));
+        let stale = st.fetched.and_then(|f| f.elapsed().ok()).is_none_or(|age| age > Duration::from_secs(feed.refresh_seconds()));
         // after a failure, wait a while before trying again
         let wait = Duration::from_secs(if st.failed { 600 } else { 60 });
-        let retry_ok = st.last_attempt.map_or(true, |t| t.elapsed() > wait);
+        let retry_ok = st.last_attempt.is_none_or(|t| t.elapsed() > wait);
         if self.allow_network.get() && stale && retry_ok && !st.in_flight {
             st.in_flight = true;
             st.last_attempt = Some(Instant::now());

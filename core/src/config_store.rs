@@ -186,10 +186,18 @@ impl std::fmt::Display for Unreadable {
 
 /// Through the saved-config loader, the one the Mac loads its saves with too: keys missing from
 /// older saves take their defaults, and one bad value falls back alone instead of resetting
-/// everything. None when there is no file.
+/// everything. A saved scene the app doesn't list (the parked Nebula) becomes Black Hole, as the
+/// Mac does on load. None when there is no file.
 fn parse(text: io::Result<String>) -> Result<Option<WallpaperConfig>, Unreadable> {
     match text {
-        Ok(t) => WallpaperConfig::decode(&t).map(Some).ok_or(Unreadable::Invalid),
+        Ok(t) => WallpaperConfig::decode(&t)
+            .map(|mut c| {
+                if !c.scene.is_listed() {
+                    c.scene = crate::config::SceneKind::BlackHole;
+                }
+                Some(c)
+            })
+            .ok_or(Unreadable::Invalid),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(Unreadable::Io(e.to_string())),
     }
@@ -477,6 +485,24 @@ mod tests {
         bad.insert("bloom".into(), serde_json::json!("lots"));
         assert!(b.patch(&bad).is_err());
         assert_eq!(WallpaperConfig::decode(&std::fs::read_to_string(&path).unwrap()).unwrap(), saved);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_saved_unlisted_scene_loads_as_black_hole() {
+        let dir = temp_dir("config-unlisted");
+        let path = dir.join("config.json");
+        let mut c = WallpaperConfig::default();
+        c.scene = SceneKind::Nebula;
+        std::fs::write(&path, serde_json::to_string_pretty(&c).unwrap()).unwrap();
+        let mut store = ConfigStore::at(path.clone());
+        assert_eq!(store.config.scene, SceneKind::BlackHole);
+        // a reload reads it the same way
+        c.fps += 1;
+        std::fs::write(&path, serde_json::to_string_pretty(&c).unwrap()).unwrap();
+        set_mtime(&path, std::time::SystemTime::now() + Duration::from_secs(5));
+        assert_eq!(store.reload_if_changed(), Ok(true));
+        assert_eq!(store.config.scene, SceneKind::BlackHole);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

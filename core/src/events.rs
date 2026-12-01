@@ -2,7 +2,6 @@
 //! Time is split into fixed slots per event kind; each slot rolls a seeded random number to
 //! decide whether an event happens in it, when, and where. No state, so any moment can be
 //! evaluated directly (snapshots use seed 1).
-#![allow(dead_code)]
 
 use std::collections::HashMap;
 use std::f64::consts::PI;
@@ -142,9 +141,6 @@ pub struct EventSchedule {
     pub seed: u64,
     /// Off stops the shared sky events only (`--no-events`); scene events still fire.
     pub enabled: bool,
-    /// Demo starts `gpu` uses (Swift reads ConfigStore.shared.demoEvents); `gpu_with_demo` takes
-    /// them explicitly instead.
-    pub demo: DemoMap,
     /// Where the current sky events appear. Finding a spot can take a dozen geodesic traces
     /// around a black hole, but it's fixed for an event's lifetime, so it's worked out once.
     placements: Mutex<Placements>,
@@ -166,9 +162,7 @@ struct Placements {
 
 impl Clone for EventSchedule {
     fn clone(&self) -> Self {
-        let mut e = EventSchedule::with_enabled(self.seed, self.enabled);
-        e.demo = self.demo.clone();
-        e
+        EventSchedule::with_enabled(self.seed, self.enabled)
     }
 }
 
@@ -184,7 +178,7 @@ impl EventSchedule {
     }
 
     pub fn with_enabled(seed: u64, enabled: bool) -> Self {
-        EventSchedule { seed, enabled, demo: DemoMap::new(), placements: Mutex::new(Placements::default()) }
+        EventSchedule { seed, enabled, placements: Mutex::new(Placements::default()) }
     }
 
     /// If an event of this kind is running at time t: its age in seconds and a generator for its
@@ -364,11 +358,8 @@ impl EventSchedule {
         dirs
     }
 
-    /// The shared sky events (and the wormhole's own) for the frame at `t`, with `self.demo`.
-    pub fn gpu(&self, t: f64, c: &WallpaperConfig, cam: &Camera, height_pixels: u32) -> EventsGpu {
-        self.gpu_with_demo(t, c, cam, height_pixels, &self.demo)
-    }
-
+    /// The shared sky events (and the wormhole's own) for the frame at `t`; a demo start
+    /// overrides the schedule for its kind.
     pub fn gpu_with_demo(&self, t: f64, c: &WallpaperConfig, cam: &Camera, height_pixels: u32, demo: &DemoMap) -> EventsGpu {
         let mut e = EventsGpu::default();
         if !self.enabled {

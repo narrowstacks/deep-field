@@ -21,6 +21,7 @@ fn time(name: &str, n: u32, mut f: impl FnMut()) {
 
 #[test]
 #[ignore]
+#[allow(clippy::field_reassign_with_default)]
 fn settings_timings() {
     let mut c = WallpaperConfig::default();
     c.gas_wind = 2.0;

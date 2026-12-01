@@ -648,9 +648,9 @@ pub fn run() -> Result<(), String> {
             }
             // nothing is drawn that nobody can see: not on a covered screen, and nowhere while
             // the displays sleep, the session is locked or another user has the console
-            drawing = !hidden && store.config.scene.is_ported() && screens.iter().any(|s| s.pane.wants_frame(paused));
+            drawing = !hidden && screens.iter().any(|s| s.pane.wants_frame(paused));
             if !drawing {
-                next = now + idle_wait(hidden || !store.config.scene.is_ported(), paused, screens.len());
+                next = now + idle_wait(hidden, paused, screens.len());
             } else {
                 next = next_frame(next, now, frame_interval(store.config.fps, fastest_display, power_saving()));
                 // Show Me in the Customize window: a stat of demo.json a frame is cheap next to a frame

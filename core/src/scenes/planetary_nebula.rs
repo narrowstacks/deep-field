@@ -9,8 +9,7 @@ use crate::gpu_types::SceneParamsGpu;
 use crate::math::{normalize, smoothstep, v3w, v4w};
 use crate::palette::level;
 
-#[allow(unused_variables)]
-pub fn build(c: &WallpaperConfig, t: f64, cam: &Camera, width: u32, height: u32,
+pub fn build(c: &WallpaperConfig, t: f64, cam: &Camera, _width: u32, _height: u32,
              events: &EventSchedule, demo: &DemoMap) -> SceneParamsGpu {
     let mut p = SceneParamsGpu::default();
     // the barrel's axis: tipped away from our line of sight toward the upper right

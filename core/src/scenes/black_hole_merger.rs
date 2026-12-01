@@ -25,17 +25,6 @@ pub fn model_shader_index(m: BlackHoleMergerModel) -> f32 {
     }
 }
 
-/// BlackHoleMergerModel.title.
-#[allow(dead_code)]
-pub fn model_title(m: BlackHoleMergerModel) -> &'static str {
-    match m {
-        BlackHoleMergerModel::Stellar => "Stellar",
-        BlackHoleMergerModel::AgnDisk => "Stellar, in a quasar's disk",
-        BlackHoleMergerModel::Intermediate => "Intermediate, in a cluster",
-        BlackHoleMergerModel::Supermassive => "Supermassive, with a gas disk",
-    }
-}
-
 /// The pair's chirp for mass ratio q, with the heavier hole's mass M setting the scale. With
 /// eta the symmetric mass ratio, the phase left before the merger goes as eta^(-3/8) tau^(5/8)
 /// and the separation as M (eta tau)^(1/4), so an unequal pair is tighter and winds through

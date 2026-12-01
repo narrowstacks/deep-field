@@ -270,7 +270,7 @@ Run `cargo test --workspace` to test all four.
    `render-wgpu/wgsl/README.md`).
 2. Its builder is in `core/src/scenes/<scene>.rs`, which the Mac uses too (the dispatch in
    `core/src/scene_params.rs` calls it).
-3. Check its fragment entry in `Renderer::fragment_name` and mark it in `SceneKind::is_ported`.
+3. Check its fragment entry in `Renderer::fragment_name`.
 4. Render a snapshot at the gallery's moment and settings (the `SCENES` list in
    `Design/Brand/media.py`; `--size 960x600`, pixel size 3) and compare it with
    `docs/media/gallery/<scene>.png`.

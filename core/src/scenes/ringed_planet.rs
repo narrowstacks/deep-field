@@ -20,8 +20,9 @@ struct Moon {
     tip: f64,
 }
 
-#[allow(unused_variables)]
-pub fn build(c: &WallpaperConfig, t: f64, clock: ShaderClock, cam: &Camera, width: u32, height: u32,
+// the one signature every scene builder shares in the dispatch
+#[allow(clippy::too_many_arguments)]
+pub fn build(c: &WallpaperConfig, t: f64, clock: ShaderClock, cam: &Camera, _width: u32, _height: u32,
              events: &EventSchedule, demo: &DemoMap) -> SceneParamsGpu {
     let mut p = SceneParamsGpu::default();
     let to_cam = -cam.center();

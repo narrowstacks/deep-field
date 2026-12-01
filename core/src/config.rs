@@ -2,7 +2,6 @@
 //! fields (Config/WallpaperConfig.swift, Options.swift, SceneKind.swift, StarType.swift,
 //! PulsarOptions.swift) but takes every default from here. The JSON keys and enum raw values
 //! match the Swift Codable output, so a config saved by one app reads in the other.
-#![allow(dead_code)]
 
 use std::collections::BTreeMap;
 
@@ -190,14 +189,6 @@ impl SceneKind {
     pub fn has_planets(self) -> bool {
         use SceneKind::*;
         matches!(self, BlackHole | Wormhole | Binary | Trinary)
-    }
-
-    /// Scenes the Windows port draws so far.
-    pub fn is_ported(self) -> bool {
-        use SceneKind::*;
-        matches!(self, BlackHole | Wormhole | Binary | Trinary | GasGiant | PlanetaryNebula | RingedPlanet | Galaxy | Quasar
-            | TidalDisruption | StellarSurface | Comet | Pulsar | NeutronMerger | BlackHoleMerger | Eclipse
-            | ProtoplanetaryDisk | DysonSwarm | RoguePlanet | AuroraOrbit | LiveEarth)
     }
 
     /// How a scene bends light: 0 not at all, 1 black hole (with a shadow), 2 wormhole.
@@ -522,7 +513,7 @@ pub fn whole<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
         }
         fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<i64, E> {
             // 2^63 itself doesn't fit, so the bound is exclusive
-            if v.fract() == 0.0 && v >= -9.223_372_036_854_775_808e18 && v < 9.223_372_036_854_775_808e18 {
+            if v.fract() == 0.0 && (-9.223_372_036_854_776e18..9.223_372_036_854_776e18).contains(&v) {
                 Ok(v as i64)
             } else {
                 Err(E::custom("not a whole number"))
@@ -1084,7 +1075,7 @@ impl WallpaperConfig {
     pub fn normalize_tilts(&mut self) {
         let (shared, scene) = (self.shared_tilt, self.scene.raw());
         self.scene_tilt.retain(|name, v| {
-            *v != shared && name != scene && SceneKind::from_raw(name).map_or(true, |k| k.has_tilt())
+            *v != shared && name != scene && SceneKind::from_raw(name).is_none_or(|k| k.has_tilt())
         });
         if !self.scene.has_tilt() {
             self.tilt = self.shared_tilt;
