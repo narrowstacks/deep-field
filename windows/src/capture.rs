@@ -190,11 +190,15 @@ fn render(r: &Renderer, o: &Opts, c: &WallpaperConfig) -> Result<(), String> {
     if let (Some(path), Some(smooth)) = (&o.snapshot, o.lock_screen) {
         let mut c = c.clone();
         c.lock_screen_smooth = smooth;
+        let factor = crate::lock_screen::StillPlan::new(&c, o.size.0, o.size.1).factor;
+        r.check_size(o.size.0.div_ceil(factor), o.size.1.div_ceil(factor))?;
         let img = crate::lock_screen::render_still(r, &c, o.size);
         r.check()?;
         write_png(path, o.size.0, o.size.1, &img)?;
         return Ok(());
     }
+    let px = c.pixel_size.max(1) as u32;
+    r.check_size(o.size.0.div_ceil(px), o.size.1.div_ceil(px))?;
     if let Some(path) = &o.snapshot {
         let transition = o.transition_from.as_deref().map(|s| transition_from(s, c)).transpose()?;
         if o.uniforms.is_some() {
@@ -300,6 +304,18 @@ fn benchmark(r: &Renderer, c: &WallpaperConfig, size: (u32, u32), frames: u32) -
     Ok(())
 }
 
+/// Deletes a movie that hit a GPU error, saying so when that fails: Media Foundation may still
+/// hold the file just after its writer is dropped, and a bad movie left behind looks like a
+/// finished one.
+pub fn remove_spoiled(path: &std::path::Path) {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            eprintln!("deepfield: couldn't delete the unfinished {}: {e}", path.display());
+        }
+        _ => {}
+    }
+}
+
 /// `--mobile-export OUTDIR` (MobileExportCommand.swift): the Phone section's exports without the
 /// UI. Always writes the portrait still as `<name>.png` (deterministic for a given config and
 /// device). With `--live` it also writes the loop, `<name>.mp4`, standing in for the Mac's Live
@@ -323,13 +339,14 @@ fn mobile_export(r: &Renderer, c: &WallpaperConfig, o: &Opts, folder: &std::path
     opts.framing.shift = o.shift;
     opts.motion_speed = o.speed;
     let plan = m::plan(c, &opts);
+    let (sw, sh) = plan.shaded();
+    r.check_size(sw, sh)?;
     let name = m::base_name(&plan);
     std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let png = folder.join(format!("{name}.png"));
     let still = m::render_still(r, &plan);
     r.check()?;
     write_png(&png.to_string_lossy(), plan.width, plan.height, &still)?;
-    let (sw, sh) = plan.shaded();
     println!("{} ({}x{}, shaded {sw}x{sh}, cells {} px)", png.display(), plan.width, plan.height, plan.factor);
     if !o.live {
         return Ok(());
@@ -338,7 +355,7 @@ fn mobile_export(r: &Renderer, c: &WallpaperConfig, o: &Opts, folder: &std::path
     let movie = folder.join(format!("{name}.mp4"));
     m::write_movie(r, &plan, &movie, 1, |_| {})?;
     if let Err(e) = r.check() {
-        let _ = std::fs::remove_file(&movie);
+        remove_spoiled(&movie);
         return Err(e);
     }
     println!("{} ({} frames, {} s at {}x, in {} ms)", movie.display(), plan.loop_.frames(), plan.loop_.duration,
@@ -346,7 +363,7 @@ fn mobile_export(r: &Renderer, c: &WallpaperConfig, o: &Opts, folder: &std::path
     let preview = folder.join(format!("{name} preview.mp4"));
     m::write_movie(r, &plan, &preview, 3, |_| {})?;
     if let Err(e) = r.check() {
-        let _ = std::fs::remove_file(&preview);
+        remove_spoiled(&preview);
         return Err(e);
     }
     println!("{}", preview.display());

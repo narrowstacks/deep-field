@@ -277,6 +277,14 @@ impl Screen {
             return Err(Rebuild::Renderer);
         }
         let c = &store.config;
+        // A scene pipeline that failed would draw black, and a presented black frame looks
+        // healthy to the recovery. Keep the last frame instead and try a new renderer, whose
+        // empty pipeline cache tries again; after RENDERER_ATTEMPTS the desktop picture shows.
+        let fading = self.fade.as_ref().map(|f| &f.config);
+        if let Err(e) = r.scene_pipeline(c).and_then(|()| fading.map_or(Ok(()), |f| r.scene_pipeline(f))) {
+            eprintln!("deepfield: {e}");
+            return Err(Rebuild::Renderer);
+        }
         let px = c.pixel_size.max(1) as u32;
         let (cw, ch) = (self.size.0.div_ceil(px), self.size.1.div_ceil(px));
         if self.cells.as_ref().map(|t| (t.width(), t.height())) != Some((cw, ch)) {
@@ -469,15 +477,21 @@ fn remake_renderer(old: &Renderer, store: &ConfigStore) -> Result<Renderer, Stri
 
 /// Show on Desktop: a window per monitor, or none and the desktop picture back. The process
 /// keeps running either way, for the tray icon and the schedule. Either way is a fresh start
-/// for the recovery's attempt counts.
-fn set_on_desktop(on: bool, screens: &mut Vec<Screen>, r: &Renderer, recovery: &mut Recovery) {
+/// for the recovery's attempt counts. Turned on, the loop's recovery step makes the windows, so
+/// none are made while a GPU failure waits for a new renderer.
+fn set_on_desktop(on: bool, screens: &mut Vec<Screen>, recovery: &mut Recovery) {
     recovery.fresh_start();
-    if on {
-        if screens.is_empty() {
-            *screens = build_screens(r, recovery);
-        }
-    } else if !screens.is_empty() {
-        screens.clear();
+    if !on {
+        take_down(screens, recovery);
+    }
+}
+
+/// Drops the screens and, if a frame was drawn since it was last done, sets the desktop picture
+/// again, which Explorer otherwise keeps covered by that frame. Also when the screens are
+/// already gone: a display change drops them without restoring, expecting new ones.
+fn take_down(screens: &mut Vec<Screen>, recovery: &mut Recovery) {
+    screens.clear();
+    if recovery.take_restore() {
         restore_desktop();
     }
 }
@@ -614,11 +628,9 @@ pub fn run() -> Result<(), String> {
                     break 'run;
                 }
                 if msg.message == WM_DEEPFIELD_REBUILD {
+                    // made again by the recovery step below, unless a GPU failure is pending
                     screens.clear();
                     recovery.fresh_start();
-                    if on_desktop {
-                        screens = build_screens(&r, &mut recovery);
-                    }
                     fastest_display = display_rates().into_iter().max().unwrap_or(60);
                     continue;
                 }
@@ -631,7 +643,7 @@ pub fn run() -> Result<(), String> {
                 TrayAction::ToggleWallpaper => {
                     on_desktop = !on_desktop;
                     crate::app_state::AppState::update(|s| s.wallpaper_enabled = on_desktop);
-                    set_on_desktop(on_desktop, &mut screens, &r, &mut recovery);
+                    set_on_desktop(on_desktop, &mut screens, &mut recovery);
                     tray.update_desktop(on_desktop);
                 }
                 TrayAction::Customize => crate::tray::open_customize(),
@@ -760,7 +772,8 @@ pub fn run() -> Result<(), String> {
             if location.tick(&mut store.config) {
                 save_config(&tray, &mut store);
             }
-            // the lock screen still follows the look, a few seconds after it settles
+            // the lock screen still follows the look, a few seconds after it settles; only a lost
+            // GPU, not a failed still, takes the wallpaper down
             lock_screen.config_changed(&store.config);
             if !lock_screen.tick(&r, &store.config, primary_size()) {
                 recovery.gpu_failed();
@@ -769,7 +782,7 @@ pub fn run() -> Result<(), String> {
             if let Some(s) = app_state.poll() {
                 if s.wallpaper_enabled != on_desktop {
                     on_desktop = s.wallpaper_enabled;
-                    set_on_desktop(on_desktop, &mut screens, &r, &mut recovery);
+                    set_on_desktop(on_desktop, &mut screens, &mut recovery);
                     tray.update_desktop(on_desktop);
                 }
             }
@@ -791,10 +804,7 @@ pub fn run() -> Result<(), String> {
                 screens = build_screens(&r, &mut recovery);
             }
             step @ (Step::RemakeRenderer | Step::Wait | Step::GiveUp) => {
-                if !screens.is_empty() {
-                    screens.clear();
-                    restore_desktop();
-                }
+                take_down(&mut screens, &mut recovery);
                 if step == Step::GiveUp {
                     eprintln!("deepfield: the GPU failed {RENDERER_ATTEMPTS} times in a row; showing the desktop \
                                picture until the displays change, Explorer restarts or Show on Desktop is turned \

@@ -51,6 +51,9 @@ pub fn run(argv: &[String]) -> Result<(), String> {
     let size = (p.width, p.height);
 
     let r = Renderer::new()?;
+    // before the textures are made, and before an existing movie at the path is deleted
+    let px = p.config.pixel_size.max(1) as u32;
+    r.check_size(size.0.div_ceil(px), size.1.div_ceil(px))?;
     // never fetched, so renders come out the same; a past moment waits for that day's clouds
     r.earth.feeds.allow_network.set(false);
     r.earth.history.blocking.set(true);
@@ -96,7 +99,7 @@ pub fn run(argv: &[String]) -> Result<(), String> {
         if let Err(e) = r.check() {
             drop(sink);
             if !matches!(format, Format::Frames) {
-                let _ = std::fs::remove_file(&p.out);
+                crate::capture::remove_spoiled(&p.out);
             }
             return Err(e);
         }

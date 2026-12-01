@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use crate::config::WallpaperConfig;
+use crate::recovery::{StillRetries, StillRetry, STILL_RETRY};
 use crate::renderer::Renderer;
 
 const LEFT_ALONE: &str = "Not updated: you chose another lock screen picture. Use Set Now to replace it.";
@@ -77,8 +78,8 @@ enum Job {
     Busy,
     /// a rendered still to save and set, and whether to replace a picture the user chose
     Set { rgba: Vec<u8>, width: u32, height: u32, force: bool },
-    /// the render failed (the GPU was lost); tried again once the wallpaper has a new renderer
-    Failed,
+    /// the render failed, with the status to show
+    Failed(&'static str),
     Restore,
 }
 
@@ -87,6 +88,7 @@ pub struct LockScreenStill {
     was_enabled: bool,
     last_look: WallpaperConfig,
     due: Option<(Instant, bool)>,
+    retries: StillRetries,
     jobs: Sender<Job>,
 }
 
@@ -99,7 +101,8 @@ impl LockScreenStill {
             .name("lock screen".into())
             .spawn(move || worker(job_rx))
             .expect("lock screen thread");
-        let mut s = LockScreenStill { was_enabled: c.lock_screen_still, last_look: look(c), due: None, jobs };
+        let mut s = LockScreenStill { was_enabled: c.lock_screen_still, last_look: look(c), due: None,
+                                     retries: StillRetries::default(), jobs };
         // catch up with changes made while the wallpaper wasn't running (a new build, a new look)
         if s.was_enabled {
             s.due = Some((Instant::now() + Duration::from_secs(2), false));
@@ -113,6 +116,7 @@ impl LockScreenStill {
     pub fn config_changed(&mut self, c: &WallpaperConfig) {
         if c.lock_screen_still != self.was_enabled {
             self.was_enabled = c.lock_screen_still;
+            self.retries.reset();
             self.last_look = look(c);
             if self.was_enabled {
                 self.due = Some((Instant::now(), true));
@@ -124,6 +128,7 @@ impl LockScreenStill {
         let l = look(c);
         if self.was_enabled && l != self.last_look {
             self.last_look = l;
+            self.retries.reset();
             self.due = Some((Instant::now() + Duration::from_secs(3), false));
         }
     }
@@ -134,12 +139,14 @@ impl LockScreenStill {
     }
 
     /// Each second: Set Now from the Customize window, a render that has come due, and finished
-    /// work. `screen` is the primary display's size in pixels. False when the GPU failed while
-    /// rendering the still (wgpu panics on a lost device); the still stays due, for the renderer
-    /// the wallpaper makes next.
+    /// work. `screen` is the primary display's size in pixels. False when rendering the still
+    /// failed because the GPU was lost (wgpu panics on a lost device); the still stays due, for
+    /// the renderer the wallpaper makes next. A render that fails on a working GPU is a bug in
+    /// the render, not the GPU's: it's tried a few more times, leaving the wallpaper alone.
     pub fn tick(&mut self, r: &Renderer, c: &WallpaperConfig, screen: (u32, u32)) -> bool {
         if std::fs::remove_file(request_path()).is_ok() && c.lock_screen_still {
             self.due = Some((Instant::now(), true));
+            self.retries.reset();
         }
         let Some((when, force)) = self.due else { return true };
         // a lost GPU renders nothing worth keeping: wait for the wallpaper to make a new one
@@ -149,19 +156,33 @@ impl LockScreenStill {
         self.due = None;
         let _ = self.jobs.send(Job::Busy);
         let (tw, th) = (screen.0.max(1), screen.1.max(1));
-        let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| render_still(r, c, (tw, th))));
-        match rendered {
-            Ok(rgba) if !r.is_lost() => {
-                let _ = self.jobs.send(Job::Set { rgba, width: tw, height: th, force });
+        // a GPU error during the render (logged, not a panic: a missing pipeline draws black)
+        // spoils the still too
+        let errors = r.error_count();
+        let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| render_still(r, c, (tw, th))))
+            .ok()
+            .filter(|_| r.error_count() == errors);
+        if let Some(rgba) = rendered {
+            self.retries.reset();
+            let _ = self.jobs.send(Job::Set { rgba, width: tw, height: th, force });
+            return true;
+        }
+        // each case also clears the busy status
+        match self.retries.failed(r.is_lost()) {
+            StillRetry::NewRenderer => {
+                // waits above until the new renderer
+                self.due = Some((Instant::now(), force));
+                let _ = self.jobs.send(Job::Failed("Waiting for the graphics card; the still is made once it's back."));
+                false
+            }
+            StillRetry::Later => {
+                self.due = Some((Instant::now() + STILL_RETRY, force));
+                let _ = self.jobs.send(Job::Failed("Couldn't make the still; trying again shortly."));
                 true
             }
-            _ => {
-                // not left showing as busy while it waits
-                let _ = self.jobs.send(Job::Failed);
-                // a lost device waits above until the new renderer; a render that fails on a
-                // working one isn't retried every second
-                self.due = Some((Instant::now() + Duration::from_secs(30), force));
-                false
+            StillRetry::GiveUp => {
+                let _ = self.jobs.send(Job::Failed("Couldn't make the still. Change the look or use Set Now to try again."));
+                true
             }
         }
     }
@@ -180,10 +201,10 @@ fn worker(jobs: Receiver<Job>) {
                 s
             }
             Job::Set { rgba, width, height, force } => set_still(&rgba, width, height, force),
-            Job::Failed => {
+            Job::Failed(status) => {
                 let mut s = LockState::load();
                 s.busy = false;
-                s.status = "Waiting for the graphics card; the still is made once it's back.".into();
+                s.status = status.into();
                 s
             }
             Job::Restore => {

@@ -137,6 +137,9 @@ pub struct Recovery {
     renderer: Backoff,
     screens: Backoff,
     gave_up_reported: bool,
+    /// A frame was presented since the desktop picture was last set again. Explorer keeps the
+    /// last frame drawn behind the icons until then, also after the windows are gone.
+    drawn: bool,
 }
 
 impl Default for Recovery {
@@ -146,6 +149,7 @@ impl Default for Recovery {
             renderer: Backoff::new(Duration::from_secs(1), Duration::from_secs(60), RENDERER_ATTEMPTS),
             screens: Backoff::new(Duration::from_secs(1), Duration::from_secs(10), u32::MAX),
             gave_up_reported: false,
+            drawn: false,
         }
     }
 }
@@ -189,7 +193,16 @@ impl Recovery {
 
     /// A frame was presented: everything works, and later failures start counting from zero.
     pub fn presented(&mut self) {
+        self.drawn = true;
         self.fresh_start();
+    }
+
+    /// The screens were taken down for good (the GPU failed, Show on Desktop turned off): whether
+    /// the desktop picture must be set again to replace the last frame drawn. True once after
+    /// frames were presented, however the screens went (a display change drops them without
+    /// restoring).
+    pub fn take_restore(&mut self) -> bool {
+        std::mem::take(&mut self.drawn)
     }
 
     /// A new reason to try (displays changed, Explorer restarted, Show on Desktop toggled):
@@ -203,6 +216,54 @@ impl Recovery {
     /// How long until the next renderer attempt, for the log.
     pub fn renderer_delay(&self) -> Duration {
         self.renderer.delay()
+    }
+}
+
+/// Failed renders of the lock screen still on a working GPU before it stops trying until the look
+/// or the setting changes. A render that fails there is a bug, not a passing state, and retrying
+/// it forever would redo a full-screen render every `STILL_RETRY`.
+pub const STILL_ATTEMPTS: u32 = 3;
+
+/// The wait before rendering the still again after it failed on a working GPU.
+pub const STILL_RETRY: Duration = Duration::from_secs(30);
+
+/// What a host does after a one-off render for the wallpaper process (the lock screen still)
+/// failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StillRetry {
+    /// The GPU was lost: report it (`Recovery::gpu_failed`) and render again on the new renderer.
+    NewRenderer,
+    /// The GPU works, so the render itself failed: try again after `STILL_RETRY`, without
+    /// touching the renderer or the wallpaper.
+    Later,
+    /// It failed `STILL_ATTEMPTS` times on a working GPU: stop until something changes.
+    GiveUp,
+}
+
+/// Failures in a row of the lock screen still, for `StillRetry`.
+#[derive(Debug, Default)]
+pub struct StillRetries {
+    failures: u32,
+}
+
+impl StillRetries {
+    /// A render failed; `lost` is whether the renderer's device is lost. Losses aren't counted
+    /// here: the renderer's own attempts (`Recovery`) limit those.
+    pub fn failed(&mut self, lost: bool) -> StillRetry {
+        if lost {
+            return StillRetry::NewRenderer;
+        }
+        self.failures += 1;
+        if self.failures >= STILL_ATTEMPTS {
+            self.failures = 0;
+            return StillRetry::GiveUp;
+        }
+        StillRetry::Later
+    }
+
+    /// A render worked, or there is a new reason to try (a new look, Set Now).
+    pub fn reset(&mut self) {
+        self.failures = 0;
     }
 }
 
@@ -245,7 +306,7 @@ impl GpuHealth {
         self.errors.load(Ordering::Relaxed)
     }
 
-    fn error(&self, message: String) {
+    pub(crate) fn error(&self, message: String) {
         let n = self.errors.fetch_add(1, Ordering::Relaxed);
         // after a loss every call fails; the loss itself was reported
         if !self.is_lost() && n < LOGGED_ERRORS {
@@ -448,6 +509,92 @@ mod tests {
         assert_eq!(rc.step(now, false, false, false), Step::Idle);
         rc.gpu_failed();
         assert_eq!(rc.step(now, false, false, false), Step::RemakeRenderer);
+    }
+
+    #[test]
+    fn the_desktop_is_restored_once_per_frame_drawn() {
+        let t = Instant::now();
+        let mut rc = Recovery::default();
+        // nothing drawn yet: Explorer still shows its own picture
+        assert!(!rc.take_restore());
+        rc.presented();
+        // a display change drops the screens without restoring, and making them again panics
+        rc.fresh_start();
+        assert_eq!(rc.step(t, false, true, false), Step::BuildScreens);
+        rc.gpu_failed();
+        assert_eq!(rc.step(t, false, true, false), Step::RemakeRenderer);
+        // the screens were already gone, but the last frame is still behind the icons
+        assert!(rc.take_restore());
+        assert!(!rc.take_restore());
+        assert_eq!(rc.step(t, false, true, false), Step::Wait);
+        assert!(!rc.take_restore());
+    }
+
+    #[test]
+    fn a_pipeline_that_keeps_failing_ends_on_the_desktop_picture() {
+        let mut now = Instant::now();
+        let mut rc = Recovery::default();
+        rc.presented();
+        // each renderer's scene pipeline fails, so its frames are never presented
+        let mut remakes = 0;
+        let mut restored = 0;
+        rc.gpu_failed();
+        loop {
+            match rc.step(now, false, true, true) {
+                Step::RemakeRenderer => {
+                    remakes += 1;
+                    restored += rc.take_restore() as u32;
+                    rc.remade(true);
+                    assert_eq!(rc.step(now, false, true, false), Step::BuildScreens);
+                    // the screens' first frame finds the pipeline failed again
+                    rc.gpu_failed();
+                }
+                Step::Wait => now += Duration::from_secs(1),
+                Step::GiveUp => break,
+                s => panic!("unexpected {s:?}"),
+            }
+        }
+        assert_eq!(remakes, RENDERER_ATTEMPTS);
+        // the frame shown before the failure is replaced by the desktop picture, once
+        assert_eq!(restored, 1);
+        assert_eq!(rc.step(now + Duration::from_secs(3600), false, true, true), Step::Wait);
+    }
+
+    #[test]
+    fn no_screens_are_made_while_a_gpu_failure_is_pending() {
+        let t = Instant::now();
+        let mut rc = Recovery::default();
+        rc.gpu_failed();
+        // a display change or Show on Desktop turned on meanwhile starts the counts over, but the
+        // renderer comes first, so no window flashes up only to be dropped with it
+        rc.fresh_start();
+        assert_eq!(rc.step(t, false, true, false), Step::RemakeRenderer);
+        for i in 1..5 {
+            assert_eq!(rc.step(t + Duration::from_millis(100 * i), false, true, false), Step::Wait);
+        }
+        rc.remade(true);
+        assert_eq!(rc.step(t, false, true, false), Step::BuildScreens);
+    }
+
+    #[test]
+    fn a_still_failing_on_a_working_gpu_leaves_the_renderer_alone_and_stops() {
+        let mut s = StillRetries::default();
+        // a lost device is the renderer's to fix, however often
+        for _ in 0..10 {
+            assert_eq!(s.failed(true), StillRetry::NewRenderer);
+        }
+        for _ in 1..STILL_ATTEMPTS {
+            assert_eq!(s.failed(false), StillRetry::Later);
+        }
+        assert_eq!(s.failed(false), StillRetry::GiveUp);
+        // a new look tries again, with the full count
+        s.reset();
+        assert_eq!(s.failed(false), StillRetry::Later);
+        s.reset();
+        for _ in 1..STILL_ATTEMPTS {
+            assert_eq!(s.failed(false), StillRetry::Later);
+        }
+        assert_eq!(s.failed(false), StillRetry::GiveUp);
     }
 
     #[test]
