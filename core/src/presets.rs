@@ -174,6 +174,11 @@ fn parse(text: std::io::Result<String>) -> Result<Loaded, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Loaded { presets: Vec::new(), unread: Vec::new() }),
         Err(e) => return Err(e.to_string()),
     };
+    // a file with nothing in it (a crash between creating and writing, or emptied by hand) holds
+    // no presets to lose
+    if text.trim().is_empty() {
+        return Ok(Loaded { presets: Vec::new(), unread: Vec::new() });
+    }
     match serde_json::from_str::<Value>(&text).map_err(|e| e.to_string())? {
         Value::Array(a) => {
             let (mut presets, mut unread) = (Vec::new(), Vec::new());
@@ -215,14 +220,16 @@ impl PresetStore {
     pub fn reload_if_changed(&mut self) -> bool {
         match self.watch.read(parse) {
             Ok(Some(l)) => {
-                let changed = l.presets != self.presets || l.unread != self.unread;
+                // the menus show the problem line, so a file that reads again is a change too
+                let changed = l.presets != self.presets || l.unread != self.unread || self.blocked.is_some();
                 self.adopt(l);
                 changed
             }
             Ok(None) => false,
             Err(e) => {
+                let changed = self.blocked.as_ref() != Some(&e);
                 self.blocked = Some(e);
-                false
+                changed
             }
         }
     }
@@ -231,13 +238,19 @@ impl PresetStore {
     /// at all; None when all is well.
     pub fn problem(&self) -> Option<String> {
         if let Some(e) = &self.blocked {
-            return Some(format!("presets.json doesn't read ({e}); presets aren't saved until it does"));
+            return Some(format!("{} doesn't read ({e}); presets aren't saved until it does", self.watch.path().display()));
         }
         match self.unread.len() {
             0 => None,
-            1 => Some("1 preset in presets.json can't be read by this version; it is kept as it is".into()),
-            n => Some(format!("{n} presets in presets.json can't be read by this version; they are kept as they are")),
+            1 => Some(format!("1 preset in {} can't be read by this version; it is kept as it is", self.watch.path().display())),
+            n => Some(format!("{n} presets in {} can't be read by this version; they are kept as they are", self.watch.path().display())),
         }
+    }
+
+    /// Whether an entry this build can't read is called `name` (it may still have a readable
+    /// name), so a new or renamed preset doesn't take it.
+    fn unread_named(&self, name: &str) -> bool {
+        self.unread.iter().any(|(_, v)| v.get("name").and_then(Value::as_str).is_some_and(|n| same_name(n, name)))
     }
 
     /// Whether a save may go ahead. When the file didn't read earlier it is read again first,
@@ -281,6 +294,9 @@ impl PresetStore {
         self.writable()?;
         let trimmed = name.trim();
         let mut p = UserPreset::new(if trimmed.is_empty() { "Untitled" } else { trimmed }, config.clone());
+        if self.unread_named(&p.name) {
+            return Err(format!("a preset called \u{201C}{}\u{201D} is saved but this version can't read it, so it isn't replaced", p.name));
+        }
         p.includes_place = include_place.unwrap_or(false);
         if let Some(i) = self.presets.iter().position(|q| same_name(&q.name, &p.name)) {
             p.id = self.presets[i].id.clone();
@@ -294,7 +310,17 @@ impl PresetStore {
     }
 
     /// Every preset at once, for the command line (deepfield_core::cli::service works out the list).
+    ///
+    /// Refused while the file hasn't read since this store was made or last reloaded, without
+    /// reading it again: `list` was worked out from `presets`, which is empty then, and would
+    /// replace everything the file really holds.
     pub fn replace(&mut self, list: Vec<UserPreset>) -> Result<(), String> {
+        if let Some(e) = &self.blocked {
+            return Err(format!(
+                "{} didn't read ({e}), so the preset list isn't saved over it; try again",
+                self.watch.path().display()
+            ));
+        }
         self.writable()?;
         self.presets = list;
         self.save()
@@ -320,7 +346,7 @@ impl PresetStore {
     pub fn rename(&mut self, id: &str, name: &str) -> Result<bool, String> {
         self.writable()?;
         let trimmed = name.trim();
-        if trimmed.is_empty() || self.named(trimmed).is_some_and(|o| o.id != id) {
+        if trimmed.is_empty() || self.named(trimmed).is_some_and(|o| o.id != id) || self.unread_named(trimmed) {
             return Ok(false);
         }
         let Some(p) = self.presets.iter_mut().find(|p| p.id == id) else { return Ok(false) };
@@ -342,7 +368,7 @@ impl PresetStore {
     pub fn unused_name(&self, base: &str) -> String {
         let mut name = base.to_string();
         let mut n = 2;
-        while self.named(&name).is_some() {
+        while self.named(&name).is_some() || self.unread_named(&name) {
             name = format!("{base} {n}");
             n += 1;
         }
@@ -485,8 +511,11 @@ mod tests {
         let t = SystemTime::now() + std::time::Duration::from_secs(5);
         std::fs::write(&path, format!("{}x", &good[..good.len() - 1])).unwrap();
         crate::store::tests::set_mtime(&path, t);
-        assert!(!s.reload_if_changed());
+        // the problem line appears in the menus, so that counts as a change; the list stands
+        assert!(s.reload_if_changed());
         assert_eq!(s.presets.len(), 1);
+        assert!(s.problem().is_some());
+        assert!(!s.reload_if_changed());
         std::fs::write(&path, &good).unwrap();
         crate::store::tests::set_mtime(&path, t);
         assert!(s.reload_if_changed());
@@ -540,7 +569,7 @@ mod tests {
     fn a_file_that_does_not_read_is_never_saved_over() {
         let dir = crate::store::tests::temp_dir("presets-corrupt");
         let path = dir.join("presets.json");
-        for bad in ["[{\"id\": \"A\", \"name\": ", "{\"not\": \"a list\"}", ""] {
+        for bad in ["[{\"id\": \"A\", \"name\": ", "{\"not\": \"a list\"}"] {
             std::fs::write(&path, bad).unwrap();
             let mut s = PresetStore::at(path.clone());
             assert!(s.presets.is_empty() && s.problem().is_some());
@@ -556,6 +585,61 @@ mod tests {
         std::fs::write(&path, "[]").unwrap();
         s.save_current("Night", &WallpaperConfig::default(), None).unwrap();
         assert_eq!(PresetStore::at(path).presets.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_empty_file_is_an_empty_list() {
+        let dir = crate::store::tests::temp_dir("presets-empty");
+        let path = dir.join("presets.json");
+        for text in ["", " \n"] {
+            std::fs::write(&path, text).unwrap();
+            let mut s = PresetStore::at(path.clone());
+            assert!(s.problem().is_none());
+            s.save_current("Night", &WallpaperConfig::default(), None).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_list_worked_out_from_a_failed_read_is_never_written() {
+        // the command line's sequence: the store is made while the file is locked, the new list
+        // is built from its empty one, and by the time it is saved the file reads fine
+        let dir = crate::store::tests::temp_dir("presets-stale");
+        let path = dir.join("presets.json");
+        let c = WallpaperConfig::default();
+        let mut real = PresetStore::at(path.clone());
+        for n in ["A", "B", "C"] {
+            real.save_current(n, &c, None).unwrap();
+        }
+        let good = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, "[").unwrap();
+        let mut cli = PresetStore::at(path.clone());
+        assert!(cli.presets.is_empty());
+        std::fs::write(&path, &good).unwrap();
+        let mut list = cli.presets.clone();
+        list.push(UserPreset::new("Night", c.clone()));
+        assert!(cli.replace(list).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), good);
+        // a reload sees the file read again and says the menus have changed
+        assert!(cli.reload_if_changed());
+        assert_eq!(cli.presets.len(), 3);
+        cli.save_current("Night", &c, None).unwrap();
+        assert_eq!(PresetStore::at(path).presets.len(), 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn names_in_unread_entries_are_taken() {
+        let dir = crate::store::tests::temp_dir("presets-names");
+        let path = dir.join("presets.json");
+        list_with_a_stranger(&path);
+        let mut s = PresetStore::at(path.clone());
+        assert_eq!(s.unused_name("from the future"), "from the future 2");
+        assert!(s.save_current("From the Future", &WallpaperConfig::default(), None).is_err());
+        let a = s.presets[0].id.clone();
+        assert!(!s.rename(&a, "From the future").unwrap());
+        assert!(s.problem().unwrap().contains("presets.json"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

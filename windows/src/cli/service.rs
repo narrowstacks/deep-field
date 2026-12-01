@@ -96,12 +96,14 @@ impl Service {
             status: (name == "status").then(|| self.status()),
         };
         let (o, effects) = core::run(name, args, &ctx);
-        print!("{}", o.out);
-        eprint!("{}", o.err);
         let Effects { commit, presets, event } = effects;
+        // saved before it is reported, so "Saved" is never printed for a list that wasn't
         if let Some(list) = presets {
             store.replace(list)?;
-        } else if name.starts_with("preset") {
+        }
+        print!("{}", o.out);
+        eprint!("{}", o.err);
+        if name.starts_with("preset") {
             if let Some(p) = store.problem() {
                 warn(&format!("note: {p}"));
             }

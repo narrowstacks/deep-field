@@ -252,7 +252,7 @@ impl Settings {
                         if let Err(e) = result {
                             this.flash(format!("Couldn't rename the preset: {e}"));
                         } else if !ok {
-                            problem.set(Some(if this.presets.named(&name).is_none() {
+                            problem.set(Some(if name.trim().is_empty() {
                                 "Enter a name for the preset."
                             } else {
                                 "Another preset already has that name."
@@ -344,7 +344,7 @@ impl Settings {
         for path in &paths {
             match self.presets.import_file(path) {
                 Ok(p) => last = Some(p),
-                Err(_) => failed.push(path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned())),
+                Err(e) => failed.push((path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()), e)),
             }
         }
         if paths.len() == 1 {
@@ -353,7 +353,9 @@ impl Settings {
             }
         }
         if !failed.is_empty() {
-            self.flash(format!("Couldn't import {}: not a Deep Field preset", failed.join(", ")));
+            let names: Vec<_> = failed.iter().map(|f| f.0.as_str()).collect();
+            // the first reason: a file that isn't a preset, or a list that can't be saved
+            self.flash(format!("Couldn't import {}: {}", names.join(", "), failed[0].1));
         }
         cx.notify();
     }
