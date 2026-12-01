@@ -44,7 +44,7 @@ deepfield-core = { path = "../core", features = ["system-calendar"] }
 
 [target.'cfg(windows)'.dependencies]
 tray-icon = "0.19"
-windows = { version = "0.58", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Dwm",
