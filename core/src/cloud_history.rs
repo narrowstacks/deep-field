@@ -404,7 +404,7 @@ pub fn gibs_cover(frames: &[(f64, &[u8])], cmap: &HashMap<u32, f32>, t: f64) -> 
 
 /// The entries `rgb="R,G,B" ... value="[lo,hi)"` of a GIBS colormap, each color mapped to the
 /// middle of its interval (an open end parses as infinity, so that entry's value is infinite and
-/// the caller skips it). Matches the Swift regex
+/// the caller skips it). Reads the same entries as the regex
 /// `rgb="(\d+),(\d+),(\d+)"[^>]*?value="[\(\[]([-+0-9.INF]+),([-+0-9.INF]+)[\)\]]"`.
 pub fn parse_colormap(xml: &str) -> HashMap<u32, f32> {
     let mut map = HashMap::new();

@@ -147,9 +147,10 @@ jobs:
           V=$(tr -d '[:space:]' < VERSION)
           test -n "$(scripts/release/notes.sh "$V")" || { echo "CHANGELOG.md has no section for $V" >&2; exit 1; }
 
-      # Parity: the Mac app and the Windows port share the Rust core but each keep their own
-      # renderer and config model; render every scene with both and compare what they hand the
-      # GPU, so a change made on one side only fails here (scripts/parity/compare.py). Skipped
+      # Parity: the Mac app and the Windows port share the Rust core, but the Mac reaches it
+      # through its Swift config model and its own Metal renderer; render every scene with both and
+      # compare what they hand the GPU, so a change made on one side only fails here
+      # (scripts/parity/compare.py). Skipped
       # when a pull request touches only docs or the website.
       - name: Build the port
         if: needs.changes.outputs.parity == 'true'

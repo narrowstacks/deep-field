@@ -1,6 +1,6 @@
 // ---------- per-frame: galaxy ----------
 
-// Mirrors GalaxyModel in Galaxy.swift: flat rotation curve with a dark matter halo,
+// Mirrors `velocity` in core/src/scenes/galaxy.rs: flat rotation curve with a dark matter halo,
 // falling (Keplerian) curve from visible mass alone.
 static float galaxyVelocity(float r, bool darkMatter) {
     if (darkMatter) return 1.0 - exp(-r / 0.12);
@@ -112,7 +112,7 @@ static float3 galaxyScene(FRAME_ARGS, float T)
     }
 
     // satellites: a compact dwarf elliptical close in and a diffuse dwarf further out, each on its
-    // own orbit at the speed the rotation curve gives there (see GalaxyModel)
+    // own orbit at the speed the rotation curve gives there (see galaxyVelocity)
     float3 satFront = float3(0.0), satBack = float3(0.0);
     float tSat0 = 0.0, tSat1 = 0.0;
     if (type != 3) {

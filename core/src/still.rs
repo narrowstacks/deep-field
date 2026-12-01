@@ -44,7 +44,7 @@ pub fn representative_time(c: &WallpaperConfig) -> f64 {
         // both stars clear of each other
         SceneKind::Binary => 0.72 * c.star_orbit_minutes * 60.0,
         SceneKind::Trinary => 0.33 * c.star_orbit_minutes * 60.0,
-        // star close-up: between eruptions
+        // every other scene, the star close-up between eruptions included
         _ => 130.0,
     }
 }

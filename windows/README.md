@@ -257,7 +257,7 @@ Run `cargo test --workspace` to test all four.
   lookups that Metal packs into 16-bit normalized textures are float textures here, since WebGPU
   can't write those formats from a compute shader.
 - `core/src/config.rs`, `camera.rs`, `planets.rs`, `star_system.rs`, `events.rs`, `palette.rs`
-  and `scene_params.rs` are ports of the Swift scene model, with the same numbers and hashing.
+  and `scene_params.rs` are the scene model both apps run (the Mac reaches it through `ffi/`).
 - `windows/src/wallpaper.rs` hosts a child window per monitor behind the icons. Explorer splits off a
   WorkerW window when Progman gets message 0x052C; before Windows 11 24H2 that WorkerW is
   top-level and the wallpaper is parented to it, and from 24H2 on it's a child of Progman and

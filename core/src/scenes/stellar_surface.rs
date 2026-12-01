@@ -11,8 +11,7 @@ use crate::gpu_types::SceneParamsGpu;
 use crate::math::{smoothstep, Rng};
 
 /// The stretch of limb that's on screen, as a middle angle and half span (radians), so limb
-/// features and events land where they can be seen at any zoom and framing
-/// (SceneParams.visibleLimb).
+/// features and events land where they can be seen at any zoom and framing.
 pub fn visible_limb(center: DVec2, radius: f64, half_width: f64, half_height: f64) -> (f64, f64) {
     let n = 180usize;
     let on_screen: Vec<bool> = (0..n).map(|i| {
@@ -89,7 +88,7 @@ pub fn build(c: &WallpaperConfig, t: f64, cam: &Camera, _width: u32, _height: u3
         best
     };
 
-    // Slots: see the star close-up section of stars.wgsl. Progress is age / duration.
+    // Slots: see the star close-up section of shaders/metal/stars.metal. Progress is age / duration.
     let rate = c.star_flares.rate();
     if let Some((age, mut rng)) = events.active(events::STELLAR_FLARE, rate, t, demo) {
         let ang = limb_angle(&mut rng);

@@ -21,7 +21,7 @@
 constant int PD_GAPS = 7;
 
 // An accretion outburst's light curve a seconds in: a soft-edged pulse (so the echo it sends
-// across the disk has no hard front), then a long faint tail. Mirrors SceneParams.protoOutburst.
+// across the disk has no hard front), then a long faint tail. Mirrors `proto_outburst` in core/src/scenes/protoplanetary_disk.rs.
 static float pdOutburst(float a) {
     return a <= 0.0 ? 0.0 : exp(-sq((a - 9.0) / 5.0)) + 0.12 * smoothstep(0.0, 12.0, a) * exp(-a / 45.0);
 }
