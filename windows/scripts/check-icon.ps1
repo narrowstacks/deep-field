@@ -1,7 +1,7 @@
 # Fails unless each program given carries a loadable app icon (resource 1, windows/assets/icon.rs).
 # Windows falls back to its generic program icon without a word when the load fails, so a broken
 # .ico or a resource that never got linked only shows on screen. Loads it the ways the programs do:
-# 16 and 32 px (the tray, the window's WM_SETICON) and the default size shared (GPUI's window class).
+# 16 and 32 px (the tray's small-icon size) and the default size shared (GPUI's window class).
 #
 #   pwsh windows\scripts\check-icon.ps1 target\ci\deepfield.exe target\ci\deepfield-wallpaper.exe
 
