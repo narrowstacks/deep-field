@@ -24,7 +24,8 @@ extern "C" {
 const char *df_core_version(void);
 
 /// Where the core's panic messages go: `log` gets each one, borrowed for the call, on the
-/// calling thread. NULL (the default) writes them to stderr. Only the first 20 are logged.
+/// calling thread. NULL (the default) writes them to stderr. Each line names the function and
+/// file:line; a site that keeps panicking is logged at its 1st, 10th, 100th... time.
 void df_set_log(void (*log)(const char *message));
 /// Panics inside the core and returns NULL, for --check-core to prove panics stay contained.
 char *df_panic_for_test(void);
@@ -90,6 +91,7 @@ char *df_live_earth_feed(int32_t feed);
 
 /// The star catalog (stars.bin) as the RGBA star map, df_star_map_width() wide and half as tall.
 DFBuffer df_star_map(const uint8_t *data, size_t size);
+/// A constant (4096), so it has no failure value of its own: a panic returns it too.
 size_t df_star_map_width(void);
 
 /// NOAA's OVATION aurora JSON as a 360x181 gray grid (longitude east by latitude 90 down to -90).
@@ -185,6 +187,7 @@ char *df_schedule_status(const char *schedule_json, const char *config_json, con
                          DFCalendar cal);
 /// Days from 1970-01-01 for a Gregorian date (0 after a panic).
 int64_t df_days_from_civil(int64_t year, int64_t month, int64_t day);
+/// The Gregorian date of a day from 1970-01-01. After a panic the outputs are left as they were.
 void df_civil_from_days(int64_t days, int64_t *year, int64_t *month, int64_t *day);
 
 // Per-scene settings (ffi/src/customization.rs). Configs are JSON, read as is; scenes are raw
@@ -239,7 +242,8 @@ int64_t df_phone_auto_pixel_size(int64_t desktop);
 /// "nearest", "stillTime", "loop": {"duration", "fps", "fade", "speed"}, "baseName"}.
 char *df_phone_plan(const char *config_json, const char *options_json);
 /// Moves 4-byte pixels `a` (rows `width` wide, color first) towards `b` by `weight`, in place:
-/// cell by cell along a Bayer threshold when `cells`, else a cross-fade.
+/// cell by cell along a Bayer threshold when `cells`, else a cross-fade. After a panic `a` may
+/// be partly moved.
 void df_phone_dissolve(uint8_t *a, const uint8_t *b, size_t len, uint32_t width, double weight, bool cells);
 /// What the lock screen still depends on, as a config's JSON: equal looks need no new still.
 char *df_lock_still_look(const char *config_json);

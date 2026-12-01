@@ -6,7 +6,8 @@ import Foundation
 enum Core {
     static var version: String { String(cString: df_core_version()) }
 
-    /// Panics the core caught and logged (it logs the first 20), for `--check-core`.
+    /// Panic lines the core logged (a site that repeats is logged at its 1st, 10th, 100th...
+    /// time), for `--check-core`.
     private(set) static var panicsLogged = 0
 
     /// Sends the core's panic messages to the system log. A call that panicked returns its failure

@@ -258,7 +258,14 @@ impl EventSchedule {
             disk_size: c.disk_size, aspect: cam.aspect,
         };
         let covered = sky_cover::covers(c.scene);
-        let mut cache = self.placements.lock().unwrap();
+        // A panic while placing (caught at the C boundary) poisons the lock; it would then fail
+        // every later frame of this view, so start the cache over instead.
+        let mut cache = self.placements.lock().unwrap_or_else(|poisoned| {
+            self.placements.clear_poison();
+            let mut cache = poisoned.into_inner();
+            *cache = Placements::default();
+            cache
+        });
         let same_config = cache.config.as_ref() == Some(c);
         if let Some(hit) = cache.entries.get(&k.id) {
             if hit.key == key && (!covered || same_config) {
@@ -541,6 +548,24 @@ mod tests {
         assert_eq!(bytemuck::bytes_of(&a), bytemuck::bytes_of(&b));
         assert_eq!(bytemuck::bytes_of(&a), bytemuck::bytes_of(&fresh));
         assert!(a.sn_dir[3] > 0.0 && a.comet_head[3] > 0.0);
+    }
+
+    #[test]
+    fn a_poisoned_placement_cache_starts_over() {
+        let mut c = WallpaperConfig::default();
+        c.supernovae = crate::config::Frequency::Often;
+        let cam = Camera::new(&c, 1720.0 / 720.0);
+        let demo: DemoMap = [(SUPERNOVA.id, 100.0), (COMET.id, 100.0)].into_iter().collect();
+        let s = EventSchedule::new(1);
+        let before = s.gpu_with_demo(130.0, &c, &cam, 720, &demo);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _held = s.placements.lock().unwrap();
+            panic!("a panic while placing");
+        }));
+        assert!(s.placements.is_poisoned());
+        let after = s.gpu_with_demo(130.0, &c, &cam, 720, &demo);
+        assert!(!s.placements.is_poisoned());
+        assert_eq!(bytemuck::bytes_of(&before), bytemuck::bytes_of(&after));
     }
 
     #[test]

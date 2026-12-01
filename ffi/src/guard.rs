@@ -8,9 +8,9 @@
 
 use std::any::Any;
 use std::ffi::{c_char, CString};
+use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
 
 use crate::clouds::DFBuffer;
 use crate::frame::DFBytes;
@@ -79,38 +79,97 @@ pub(crate) fn guard<R: Failure>(name: &'static str, body: impl FnOnce() -> R) ->
 /// lock or a half-made change, and later calls on them fail the same way, which is what we want
 /// over an abort.
 pub(crate) fn guard_or<R>(name: &'static str, failure: R, body: impl FnOnce() -> R) -> R {
-    match catch_unwind(AssertUnwindSafe(body)) {
+    install_hook();
+    DEPTH.with(|d| d.set(d.get() + 1));
+    let result = catch_unwind(AssertUnwindSafe(body));
+    DEPTH.with(|d| d.set(d.get() - 1));
+    match result {
         Ok(r) => r,
         Err(payload) => {
-            report(name, payload.as_ref());
+            let at = WHERE.with(|w| w.take()).unwrap_or_else(|| "?".into());
+            report(name, &at, payload.as_ref());
             failure
         }
     }
 }
 
+thread_local! {
+    /// How many guards this thread is inside, so the hook knows a panic will be caught.
+    static DEPTH: Cell<usize> = const { Cell::new(0) };
+    /// Where the last caught panic happened (file:line), for `report`.
+    static WHERE: Cell<Option<String>> = const { Cell::new(None) };
+}
+
+/// Rust's default hook prints every panic to stderr, which a panicking frame would do every
+/// frame. Inside a guard this one only notes where it happened, for the one logged line; any
+/// other panic goes to the hook that was there before.
+fn install_hook() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if DEPTH.with(Cell::get) > 0 {
+                let at = info.location().map(|l| format!("{}:{}", l.file(), l.line()));
+                WHERE.with(|w| w.set(at));
+            } else {
+                previous(info);
+            }
+        }));
+    });
+}
+
 type LogFn = extern "C" fn(message: *const c_char);
 
 static LOG: Mutex<Option<LogFn>> = Mutex::new(None);
-static PANICS: AtomicUsize = AtomicUsize::new(0);
+static SEEN: Mutex<Seen> = Mutex::new(Seen::new());
 
-/// A frame that panics does so every frame; the first few say all there is to say.
-const LOGGED_PANICS: usize = 20;
+/// How often each panic site has been hit. A frame that panics does so every frame, so a site is
+/// logged the first time and then at its 10th, 100th, 1000th... hit, which shows it repeating
+/// without flooding the log.
+struct Seen {
+    sites: Vec<(String, u64)>,
+}
 
-fn report(name: &str, payload: &(dyn Any + Send)) {
-    let n = PANICS.fetch_add(1, Ordering::Relaxed);
-    if n >= LOGGED_PANICS {
-        return;
+/// Beyond this many distinct sites new ones aren't logged; one bug can only make so many.
+const MAX_SITES: usize = 64;
+
+impl Seen {
+    const fn new() -> Self {
+        Seen { sites: Vec::new() }
     }
+
+    /// The hit count to log for `site`, or None to stay quiet.
+    fn hit(&mut self, site: &str) -> Option<u64> {
+        let n = if let Some((_, n)) = self.sites.iter_mut().find(|(s, _)| s == site) {
+            *n += 1;
+            *n
+        } else if self.sites.len() < MAX_SITES {
+            self.sites.push((site.to_string(), 1));
+            1
+        } else {
+            return None;
+        };
+        let mut p = n;
+        while p % 10 == 0 {
+            p /= 10;
+        }
+        (p == 1).then_some(n)
+    }
+}
+
+fn report(name: &str, at: &str, payload: &(dyn Any + Send)) {
+    let site = format!("{name} at {at}");
+    // locks still hold their data after a panic elsewhere; logging must not panic in turn
+    let Some(n) = SEEN.lock().unwrap_or_else(|e| e.into_inner()).hit(&site) else { return };
     let what = payload
         .downcast_ref::<&str>()
         .copied()
         .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
         .unwrap_or("(no message)");
-    let mut line = format!("core panic in {name}: {what}");
-    if n + 1 == LOGGED_PANICS {
-        line.push_str(" (further panics aren't logged)");
+    let mut line = format!("core panic in {site}: {what}");
+    if n > 1 {
+        line.push_str(&format!(" ({n} times)"));
     }
-    // a poisoned lock still holds the callback; logging must not panic in turn
     let log = *LOG.lock().unwrap_or_else(|e| e.into_inner());
     match (log, CString::new(line.replace('\0', " "))) {
         (Some(f), Ok(c)) => f(c.as_ptr()),
@@ -152,9 +211,23 @@ mod tests {
         df_set_log(None);
         let logged = LOGGED.lock().unwrap();
         assert!(
-            logged.iter().any(|l| l.contains("df_panic_for_test") && l.contains("panicked on purpose")),
+            logged.iter().any(|l| l.starts_with("core panic in df_panic_for_test at ffi/src/guard.rs:")
+                && l.contains("panicked on purpose")),
             "{logged:?}"
         );
+    }
+
+    #[test]
+    fn a_repeating_panic_is_logged_at_powers_of_ten() {
+        let mut seen = Seen::new();
+        let logged: Vec<u64> = (0..1000).filter_map(|_| seen.hit("df_frame at a.rs:1")).collect();
+        assert_eq!(logged, [1, 10, 100, 1000]);
+        assert_eq!(seen.hit("df_bake at b.rs:2"), Some(1), "another site is logged on its own");
+        for i in 0..MAX_SITES {
+            seen.hit(&format!("site {i}"));
+        }
+        assert_eq!(seen.hit("one too many"), None);
+        assert_eq!(seen.hit("df_frame at a.rs:1"), None, "1001st hit");
     }
 
     #[test]
