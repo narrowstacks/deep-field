@@ -31,3 +31,16 @@ lto = false
 [profile.dist]
 inherits = "release"
 lto = "thin"
+
+# CI's Windows build and tests (.github/workflows/windows.yml): our crates are rebuilt on every run,
+# so they get a quick opt-level 1, while the dependencies, restored from the cache, keep opt-level 3
+# so the frame rendered on WARP stays fast. Assertions and overflow checks stay off, as in release.
+[profile.ci]
+inherits = "release"
+opt-level = 1
+codegen-units = 16
+incremental = false
+debug = false
+
+[profile.ci.package."*"]
+opt-level = 3
