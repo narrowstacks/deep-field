@@ -1,6 +1,7 @@
 // The C interface to deepfield-core (ffi/src/lib.rs), for the Mac app. Written by hand: the
 // surface is small, and data crosses it as JSON in the saved config's format, so it stays the
-// contract it already is between the apps.
+// contract it already is between the apps. A test (ffi/src/header_check.rs) checks every
+// declaration against the Rust export: names, argument names, types and struct fields.
 //
 // Strings passed in are UTF-8 and borrowed for the call. A string returned is the caller's, freed
 // with df_string_free; NULL means the input couldn't be read.
@@ -236,7 +237,7 @@ typedef struct {
 } DFCalendar;
 
 /// The entry due at `date` as JSON {"entry", "key", "next"}, or "null" for none.
-char *df_schedule_slot(const char *schedule_json, double date, DFCalendar cal);
+char *df_schedule_slot(const char *json, double date, DFCalendar cal);
 /// `new` as it runs when it replaces `old` at `now` (a running rotation keeps its entry).
 char *df_schedule_continued(const char *new_json, const char *old_json, double now);
 /// The Schedule section's status line. `presets_json` is an array of presets; `last_slot` and
@@ -328,7 +329,7 @@ typedef struct {
 } DFBytes;
 
 /// A config held in memory, as saved-format JSON read as is (no migrations); NULL if it doesn't parse.
-DFConfig *df_config_new(const char *config_json);
+DFConfig *df_config_new(const char *json);
 void df_config_free(DFConfig *c);
 /// Whether a bake for this config traces the orbit shells (lensed scenes with planets); false for NULL.
 bool df_config_needs_shells(const DFConfig *c);
