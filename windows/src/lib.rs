@@ -11,7 +11,7 @@ pub use deepfield_core::{
     astronomy, camera, catalog, color_presets, config, config_store, customization, demo, events, frame, gpu_types, math, palette,
     planets, presets, scene_params, scenes, sky_cover, sky_planets, sliders, star_system, store, transition, tweaks,
 };
-pub use deepfield_render::{blue_noise, earth_maps, historical_clouds, live_earth_feeds, recovery, renderer, shader, uniform_tap};
+pub use deepfield_render::{blue_noise, earth_maps, historical_clouds, live_earth_feeds, recovery, renderer, shader, uniform_tap, view};
 
 pub mod app_state;
 pub mod capture;
