@@ -1,5 +1,8 @@
+#if os(macOS)
 import AppKit
+#endif
 import Combine
+import Foundation
 
 /// Runs the schedule: works out which entry is due, switches to it with a transition, and sets a
 /// timer for the next switch. Each switch happens once, when its slot begins (see
@@ -19,10 +22,12 @@ final class Scheduler: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
+        #if os(macOS)
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.evaluate()
         }
+        #endif
         for name in [Notification.Name.NSSystemClockDidChange, .NSSystemTimeZoneDidChange, .NSCalendarDayChanged] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 self?.evaluate()
