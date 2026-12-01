@@ -571,8 +571,7 @@ macro_rules! config_struct {
             fn default() -> Self { WallpaperConfig { $($field: $def),* } }
         }
         impl WallpaperConfig {
-            /// The allowed values of a choice setting, by its saved key (`ConfigKeys.choices` on
-            /// the Mac, which finds them by reflection).
+            /// The allowed values of a choice setting, by its saved key.
             pub fn choices(key: &str) -> Option<Vec<&'static str>> {
                 #[allow(unused_imports)]
                 use $crate::config::{EnumChoices, NoChoices};

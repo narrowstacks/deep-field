@@ -70,10 +70,10 @@ enum CustomizationCheck {
             expect(WallpaperConfig.decode(Data("{\"homeLongitude\": \(x)}".utf8))?.homeLongitude == kept, "longitude \(x) loaded wrong")
         }
         expect(WallpaperConfig.keptLongitude(-360).sign == .plus, "longitude -360 reads -0")
-        let placing = try? ConfigKeys.apply([.init(key: "homeLatitude", raw: "95"), .init(key: "homeLongitude", raw: "200")], to: d)
+        let placing = try? ConfigKeys.apply(["homeLatitude=95", "homeLongitude=200"], to: d)
         expect(placing?.config.homeLatitude == 90 && placing?.config.homeLongitude == -160 && placing?.warnings.count == 2, "the command line's place")
         // a color equal to an old tuned light (the comet dust's) is kept, not migrated as a save's is
-        let dust = try? ConfigKeys.apply([.init(key: "cometDustColor", raw: #"{"r":1.0,"g":0.85,"b":0.6}"#)], to: d)
+        let dust = try? ConfigKeys.apply([#"cometDustColor={"r":1.0,"g":0.85,"b":0.6}"#], to: d)
         expect(dust?.config.cometDustColor == RGB(1, 0.85, 0.6) && dust?.warnings.isEmpty == true, "the command line rewrote a color")
 
         // presets carry Live Earth's place only when asked, and files never follow the Mac
@@ -196,7 +196,7 @@ enum CustomizationCheck {
         for (saved, loaded) in [(20, 20), (165, 165), (600, 600), (0, 1), (5000, FrameRate.limit)] {
             expect(WallpaperConfig.decode(Data("{\"fps\": \(saved)}".utf8))?.fps == loaded, "a saved \(saved) fps loaded wrong")
         }
-        expect((try? ConfigKeys.apply([.init(key: "fps", raw: "165")], to: d))?.config.fps == 165, "the command line can't set 165 fps")
+        expect((try? ConfigKeys.apply(["fps=165"], to: d))?.config.fps == 165, "the command line can't set 165 fps")
 
         // frames drawn in a second when the display link ticks at `hz` with some jitter
         func drawn(_ fps: Double, hz: Double) -> Int {

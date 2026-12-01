@@ -35,9 +35,27 @@ enum TiltCheck {
         (try? JSONSerialization.data(withJSONObject: dict)).flatMap(WallpaperConfig.decode)
     }
 
+    /// The config's saved JSON as a dictionary.
+    private static func object(_ c: WallpaperConfig) -> [String: Any] {
+        (try? JSONEncoder().encode(c)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+    }
+
+    private static func value(at path: [String], in dict: [String: Any]) -> Any? {
+        var current: Any? = dict
+        for p in path { current = (current as? [String: Any])?[p] }
+        return current
+    }
+
+    private static func setting(_ value: Any, at path: [String], in dict: [String: Any]) -> [String: Any] {
+        var d = dict
+        guard let first = path.first else { return d }
+        d[first] = path.count == 1 ? value : setting(value, at: Array(path.dropFirst()), in: d[first] as? [String: Any] ?? [:])
+        return d
+    }
+
     /// A save by a version with one shared tilt.
     static func oldSave(_ scene: SceneKind, tilt: Double) -> [String: Any] {
-        var dict = ConfigKeys.object(WallpaperConfig())
+        var dict = object(WallpaperConfig())
         dict["sceneTilt"] = nil
         dict["sharedTilt"] = nil
         dict["scene"] = scene.rawValue
@@ -125,7 +143,7 @@ enum TiltCheck {
         for active in all {
             let c = distinct(load(oldSave(.galaxy, tilt: 20)) ?? d, active: active)
             expect(saved(c) == c && saved(c).map(shown) == shown(c), "\(active): tilts didn't round trip")
-            let dict = ConfigKeys.object(c)
+            let dict = object(c)
             expect(dict["tilt"] as? Double == (active.hasTilt ? c.cameraTilt : 20), "\(active): an older version would show \(dict["tilt"] ?? "nothing")")
             // the older version saves what it knows, then this one loads it
             let back = load(oldSave(active, tilt: dict["tilt"] as? Double ?? 0)) ?? d
@@ -133,7 +151,7 @@ enum TiltCheck {
         }
 
         // damaged and hand-edited saves
-        var stale = ConfigKeys.object(there)
+        var stale = object(there)
         stale["sceneTilt"] = ["blackHole": 9, "quasar": 20, "eclipse": WallpaperConfig.defaultTilt]
         expect(load(stale) == d, "meaningless parked tilts made equal settings unequal")
         var bad = oldSave(.comet, tilt: 20)
@@ -141,7 +159,7 @@ enum TiltCheck {
         bad["sceneTilt"] = 3
         expect(load(bad).map { c in tilted.allSatisfy { shown(c, $0) == 20 } } == true, "damaged tilts lost the one that loads")
         // a newer version's scene, which loads as the default scene with that scene's own tilt
-        var newer = ConfigKeys.object(distinct(d, active: .comet))
+        var newer = object(distinct(d, active: .comet))
         let cometTilt = newer["tilt"] as? Double, shownBefore = shown(distinct(d, active: .comet))
         newer["scene"] = "aNewerScene"
         var parked = newer["sceneTilt"] as? [String: Double] ?? [:]
@@ -199,16 +217,16 @@ enum TiltCheck {
         let noon = Date(timeIntervalSince1970: 1_790_000_000)
         for kind in SceneKind.listed {
             var reached: Set<SceneKind> = []
-            let before = ConfigKeys.object(d), old = d.stillSettings(SceneKind.listed, at: noon)
+            let before = object(d), old = d.stillSettings(SceneKind.listed, at: noon)
             for key in WallpaperConfig.sceneKeys(kind) where key != "tilt" {
                 let path = key.split(separator: ".").map(String.init)
-                let value = ConfigKeys.value(at: path, in: before)
+                let value = value(at: path, in: before)
                 let changed: Any
-                if ConfigKeys.isColor(value) { changed = ["r": 0.25, "g": 0.5, "b": 0.125] }
-                else if ConfigKeys.isBool(value) { changed = !(value as? Bool ?? false) }
+                if let rgb = value as? [String: Any], rgb.count == 3, rgb["r"] != nil { changed = ["r": 0.25, "g": 0.5, "b": 0.125] }
+                else if let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() { changed = !n.boolValue }
                 else if let n = value as? Double { changed = n + 1 }
                 else { continue }
-                let c = load(ConfigKeys.setting(changed, at: path, in: before)) ?? d
+                let c = load(setting(changed, at: path, in: before)) ?? d
                 let new = c.stillSettings(SceneKind.listed, at: noon)
                 for other in SceneKind.listed where other != kind && old[other] != new[other] { reached.insert(other) }
             }
@@ -223,7 +241,7 @@ enum TiltCheck {
 
         // the command line acts on the current scene, or the one named in the same command
         func set(_ list: [String], on c: WallpaperConfig) -> (config: WallpaperConfig, warnings: [String])? {
-            (try? ConfigKeys.assignments(list)).flatMap { try? ConfigKeys.apply($0, to: c, listedScenesOnly: false) }
+            try? ConfigKeys.apply(list, to: c, listedScenesOnly: false)
         }
         for active in all {
             let c = distinct(d, active: active), before = shown(c)
@@ -240,7 +258,7 @@ enum TiltCheck {
             expect(set(["bloom=0.5"], on: c).map { shown($0.config) } == before, "another setting on \(active) moved a tilt")
         }
         expect(set(["sceneTilt.comet=3"], on: d) == nil && set(["sharedTilt=3"], on: d) == nil, "parked tilts can be set")
-        expect(!ConfigKeys.allPaths(distinct(d, active: .comet)).contains { $0.hasPrefix("sceneTilt") || $0 == "sharedTilt" }, "parked tilts are listed")
+        expect(!ConfigKeys.names(distinct(d, active: .comet), all: true).contains { $0.hasPrefix("sceneTilt") || $0 == "sharedTilt" }, "parked tilts are listed")
 
         // only the active scene's tilt is part of its look, its bake and its lock screen still
         for active in all {

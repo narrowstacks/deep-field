@@ -186,10 +186,11 @@ Commands that read or change state (`CLIService`) are sent as JSON to the runnin
 `CFMessagePort` (`CLIServer`, started at launch) and run on its main thread, so changes show at
 once and `--fade` can use the schedule's transitions. When nothing answers, the same code runs
 in the command's own process on the saved settings, and commands that need the live wallpaper
-(pause, event) fail. `ConfigKeys` maps `KEY=VALUE` onto the saved format: values are parsed as
-the type the key already holds (hex for colors), decoded by the lenient decoder, and a value it
-rejects is an error. `scene` goes through the scene switch, so a scene's own image settings come
-with it. `render` runs offscreen in the command's process (`RenderCommand`) and writes stills
+(pause, event) fail. `ConfigKeys` maps `KEY=VALUE` onto the saved format through the core
+(`core/src/keys.rs`, which the Windows command shares): values are parsed as the type the key
+already holds (hex for colors), read by the lenient loader without the saved settings'
+migrations, and a value it rejects is an error. `scene` goes through the scene switch, so a
+scene's own image settings come with it. `render` runs offscreen in the command's process (`RenderCommand`) and writes stills
 through ImageIO, videos through AVFoundation, GIFs and PNG sequences; Live Earth's clock follows
 the scene's in videos, so `--speed` time-lapses its day.
 
