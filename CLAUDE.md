@@ -24,6 +24,8 @@ dev command line; read it before touching rendering or adding a scene.
   `render-wgpu/wgsl/README.md`). `cargo run --features check -- --check` in `shaders/msl2wgsl`
   checks that a shader change translates and validates (CI runs it too). When a change alters the
   WGSL, run `DEEPFIELD_BLESS=1 cargo test --test golden` there and commit the golden files.
+  When a change to a scene's physics, events or config alters what it hands the GPU, run
+  `DEEPFIELD_BLESS=1 cargo test -p deepfield-core golden` and commit `core/src/golden_frames/`.
 - Both apps render from the Rust core's scene physics, camera and events (`core/src/`;
   `core/src/frame.rs` fills every buffer the GPU reads), so write them once, in Rust. The config
   is still modeled on both sides (Swift's `WallpaperConfig` and `core/src/config.rs`), but its

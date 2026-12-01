@@ -39,3 +39,5 @@ pub mod still;
 pub mod system_calendar;
 pub mod transition;
 pub mod tweaks;
+#[cfg(test)]
+mod golden_frames;

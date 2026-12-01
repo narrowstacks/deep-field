@@ -2,3 +2,5 @@
 core/src/cli/golden/** text eol=lf
 # The translator's expected WGSL is compared byte for byte too.
 shaders/msl2wgsl/tests/golden/** text eol=lf
+# The core's golden frame buffers and event starts, which a bless rewrites.
+core/src/golden_frames/** text eol=lf
