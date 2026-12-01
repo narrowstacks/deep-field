@@ -57,6 +57,11 @@ jobs:
             $release = & $shell -NoProfile -File windows/scripts/dev.ps1 -DryRun 2>&1 | Out-String
             if ($LASTEXITCODE) { Fail "${shell}: dev.ps1 -DryRun failed ($LASTEXITCODE)" $release }
             if ($release -notmatch 'cargo build --release') { Fail "${shell}: the release build lacks --release" $release }
+            # -DevShaders reaches both builds (the wallpaper's and the Customize window's), and only with the switch
+            if ($release.Contains('--features deepfield/dev-shaders')) { Fail "${shell}: the plain dry run enables dev-shaders" $release }
+            $dev = & $shell -NoProfile -File windows/scripts/dev.ps1 -DryRun -DevShaders 2>&1 | Out-String
+            if ($LASTEXITCODE) { Fail "${shell}: dev.ps1 -DryRun -DevShaders failed ($LASTEXITCODE)" $dev }
+            if (([regex]::Matches($dev, [regex]::Escape('--features deepfield/dev-shaders'))).Count -ne 2) { Fail "${shell}: -DevShaders is missing from a build" $dev }
             $debug = & $shell -NoProfile -File windows/scripts/dev.ps1 -DryRun -DebugBuild -Test -Run 2>&1 | Out-String
             if ($LASTEXITCODE) { Fail "${shell}: dev.ps1 -DryRun -DebugBuild -Test -Run failed ($LASTEXITCODE)" $debug }
             if ($debug -notmatch 'cargo build' -or $debug -match '--release') { Fail "${shell}: the debug build has --release or no build" $debug }

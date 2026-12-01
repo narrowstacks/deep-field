@@ -29,7 +29,7 @@ $profileName = if ($DebugBuild) { 'debug' } else { 'release' }
 # @(if ...) gives an empty array, not $null, which cargo would receive as an empty argument
 $profileArgs = @(if (-not $DebugBuild) { '--release' })
 
-# Releases carry no shader translator; with this the wallpaper does, so shader edits show up without a rebuild
+# Releases carry no shader translator; with this the wallpaper and the Customize window's preview do, so shader edits show up without a rebuild
 $featureArgs = @(if ($DevShaders) { '--features', 'deepfield/dev-shaders' })
 
 function Step($text) { Write-Host "==> $text" -ForegroundColor Cyan }
@@ -47,7 +47,7 @@ function Invoke-Checked {
 Step "Building deepfield and deepfield-wallpaper ($profileName)"
 Invoke-Checked cargo (@('build') + $profileArgs + $featureArgs) $repo
 Step "Building deepfield-settings ($profileName)"
-Invoke-Checked cargo (@('build') + $profileArgs) $settings
+Invoke-Checked cargo (@('build') + $profileArgs + $featureArgs) $settings
 
 if ($Test) {
     Step 'Testing the root workspace'
