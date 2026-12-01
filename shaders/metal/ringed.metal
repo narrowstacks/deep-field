@@ -17,7 +17,7 @@ constant float RG_FLAT = 0.9;          // polar over equatorial radius
 constant float RG_STORM_LAT = 0.52;    // sine of the storm band's latitude
 
 // The bands' drift: the whole cloud deck turns, and alternating jets run faster or slower.
-// Mirrored on the CPU (SceneParams.ringedPlanet), which places the storm.
+// Mirrored on the CPU (core/src/scenes/ringed_planet.rs), which places the storm.
 static float rgDrift(float lat, float T, float wind) {
     return T * wind * (0.0025 + 0.004 * cos(lat * 19.0));
 }

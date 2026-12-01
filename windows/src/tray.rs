@@ -289,7 +289,7 @@ pub fn close_customize() {
     };
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE};
 
-    // the window's title is one of these two (see settings/src/system.rs)
+    // the window's title is one of these two (see settings/src/platform.rs)
     for title in ["Customize Deep Field", "Welcome to Deep Field"] {
         let Ok(hwnd) = (unsafe { FindWindowW(PCWSTR::null(), &HSTRING::from(title)) }) else { continue };
         let mut pid = 0u32;

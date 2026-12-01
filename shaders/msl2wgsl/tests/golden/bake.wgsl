@@ -300,7 +300,7 @@ fn accel(p: vec3<f32>, h2: f32) -> vec3<f32> {
     return -1.5 * h2 * p / (r2 * r2 * sqrt(r2));
 }
 
-// bake.metal:63
+// bake.metal:64
 fn tdeStreamRadius(s: f32, drds: ptr<function, f32>) -> f32 {
     let r0 = T.c.x;
     let r1 = T.c.y;
@@ -313,7 +313,7 @@ fn tdeStreamRadius(s: f32, drds: ptr<function, f32>) -> f32 {
     return r1 * (1.0 - 0.07 * (s - 1.0));
 }
 
-// bake.metal:76
+// bake.metal:77
 fn tdeStream(p: vec3<f32>, sOut: ptr<function, f32>, uOut: ptr<function, f32>) -> f32 {
     let rp = length(p.xz);
     var rel = atan2(p.z, p.x) - T.b.z;
@@ -345,7 +345,7 @@ fn tdeStream(p: vec3<f32>, sOut: ptr<function, f32>, uOut: ptr<function, f32>) -
     return best;
 }
 
-// bake.metal:100
+// bake.metal:101
 fn tdeJet(p: vec3<f32>, jetLen: f32) -> f32 {
     let ay = abs(p.y);
     let wj = 0.16 + 0.035 * ay;
@@ -355,7 +355,7 @@ fn tdeJet(p: vec3<f32>, jetLen: f32) -> f32 {
     return d * smoothstep(1.2, 2.6, ay) * exp(-ay / jetLen);
 }
 
-// bake.metal:111
+// bake.metal:112
 fn tdeStarHit(o: vec3<f32>, d: vec3<f32>, len: f32, nOut: ptr<function, vec3<f32>>, mu: ptr<function, f32>) -> f32 {
     let C = T.a.xyz;
     let ax = normalize(-C);
@@ -396,7 +396,7 @@ fn tdeStarHit(o: vec3<f32>, d: vec3<f32>, len: f32, nOut: ptr<function, vec3<f32
     return bestT;
 }
 
-// bake.metal:147
+// bake.metal:148
 @compute @workgroup_size(8, 8)
 fn bakeBlackHole(@builtin(global_invocation_id) gid3: vec3<u32>) {
     let gid = gid3.xy;
@@ -551,7 +551,7 @@ fn bakeBlackHole(@builtin(global_invocation_id) gid3: vec3<u32>) {
     }
 }
 
-// bake.metal:280
+// bake.metal:281
 @compute @workgroup_size(8, 8)
 fn bakeWormhole(@builtin(global_invocation_id) gid3: vec3<u32>) {
     let gid = gid3.xy;
@@ -624,7 +624,7 @@ fn bakeWormhole(@builtin(global_invocation_id) gid3: vec3<u32>) {
     textureStore(infoTex, vec2<i32>(gid), vec4<f32>(select(1.0, -1.0, far) * (B / b0 + 0.001)));
 }
 
-// bake.metal:341
+// bake.metal:342
 @compute @workgroup_size(8, 8)
 fn bakeFlat(@builtin(global_invocation_id) gid3: vec3<u32>) {
     let gid = gid3.xy;

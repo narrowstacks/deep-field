@@ -16,7 +16,7 @@ pub fn build(_c: &WallpaperConfig, _t: f64, _cam: &Camera, _width: u32, _height:
 
 /// Circular speed at radius r (fraction of the visible radius), peak normalized to about 1.
 /// With a dark matter halo the curve rises and stays flat; without one it falls off like a
-/// Kepler orbit past the visible mass (GalaxyModel.velocity, mirrored by the shader).
+/// Kepler orbit past the visible mass (the shader mirrors this curve).
 pub fn velocity(r: f64, dark_matter: bool) -> f64 {
     if dark_matter {
         return 1.0 - (-r / 0.12).exp();

@@ -163,7 +163,7 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     era * 146097 + doe - 719468
 }
 
-/// The day of the year in UTC, 1 on January 1 (Calendar.ordinality(of: .day, in: .year)).
+/// The day of the year in UTC, 1 on January 1 (proleptic Gregorian).
 pub fn day_of_year(t: f64) -> f64 {
     let (y, m, d, ..) = civil(t);
     (days_from_civil(y, m, d) - days_from_civil(y, 1, 1) + 1) as f64

@@ -168,7 +168,8 @@ pub fn needs_shells(c: &WallpaperConfig) -> bool {
     c.scene.lensing() > 0.0 && c.scene.has_planets() && c.planet_count > 0
 }
 
-/// The star meets black hole disk's fixed outer radius (TDEGeometry.diskOuter).
+/// The star meets black hole disk's fixed outer radius (the tidal disruption bake and the
+/// shader share it).
 pub const TDE_DISK_OUTER: f64 = 13.0;
 
 /// `BakeParams` as Renderer.encodeBake fills it.

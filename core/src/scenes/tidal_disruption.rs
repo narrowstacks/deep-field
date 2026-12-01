@@ -14,7 +14,7 @@ use crate::math::v3w;
 use crate::palette::{level, palette_gpu, rgb};
 use crate::scene_params::TDE_DISK_OUTER;
 
-/// TDEGeometry: the star and stream geometry, fixed for a given config (it feeds the bake).
+/// The star and stream geometry, fixed for a given config (it feeds the bake).
 struct TdeGeometry {
     /// Star center (in the disk plane) and its radius across the stretch.
     center: DVec3,
@@ -99,7 +99,7 @@ pub fn build(c: &WallpaperConfig, _t: f64, _cam: &Camera, _width: u32, _height: 
     p
 }
 
-/// SceneParams.tidalDisruptionBake: the bake kernel's `T` uniforms.
+/// The bake kernel's `T` uniforms.
 pub fn bake_params(c: &WallpaperConfig) -> SceneParamsGpu {
     TdeGeometry::new(c).bake()
 }

@@ -61,15 +61,22 @@ Deep Field for Windows: developer flags (`deepfield help` lists the commands)
       [--transition-from SCENE:PROGRESS[:STYLE]]
                                  a frame partway (0 to 1) through a schedule transition from SCENE
       [--no-events] [--demo NAME:START,...]
+      [--lock-screen | --lock-screen-smooth]
+                                 the lock screen still as it would be set (smooth style with the second)
       [--uniforms OUT.json]      also the buffers the frame bound, for scripts/parity/compare.py
       [--live-earth-cache]       Live Earth: the last fetched clouds and aurora, not the bundled ones
       [--earth-timelapse N]      Live Earth: its clock runs N times as fast from its moment
+  deepfield --mobile-export OUTDIR
+                                 the Phone section's exports: the portrait still as a PNG
+      [--device KEY|WxH] [--live] [--smooth] [--phone-pixel N] [--zoom Z] [--shift S] [--speed X]
+                                 --live also writes the loop and its preview as MP4
   deepfield --fetch-live-earth   fetch Live Earth's cloud map and aurora forecast into the cache
   deepfield --prefetch-history SECONDS --config FILE
                                  fetch real past clouds for a frozen Live Earth moment and after it
   deepfield --benchmark          time frames of a scene  [--scene KIND] [--size WxH] [--frames N]
-  deepfield --list-scenes        scene kinds (ported ones marked)
+  deepfield --list-scenes        scene kinds and titles
   deepfield --check-shaders      validate the WGSL
+  deepfield --quit               stop the running wallpaper (the older spelling of `deepfield quit`)
 ";
 
 /// The developer flags (`deepfield help dev`).
