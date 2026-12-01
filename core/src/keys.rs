@@ -564,8 +564,24 @@ pub fn apply(list: &[Assignment], config: &WallpaperConfig, listed_only: bool)
     let after = object(&decoded);
     let mut warnings = Vec::new();
     for (a, v) in wanted {
-        let got = value_at(&split(&a.key), &after);
+        let path = split(&a.key);
+        let got = value_at(&path, &after);
+        // the Customize window's range, and what the saved settings keep past it
+        let limits = match path[..] {
+            [key] => crate::sliders::range(key).map(|r| (r.ui, r.allowed)).or_else(|| {
+                crate::sliders::STEPPERS.iter().find(|s| s.key == key)
+                    .map(|s| ((s.lo as f64, s.hi as f64), (s.lo as f64, s.max as f64)))
+            }),
+            _ => None,
+        };
+        let tilt_ignored = a.key == "tilt" && !decoded.scene.has_tilt();
         if same(&v, got) {
+            if let (Some((ui, _)), Some(x)) = (limits, v.as_f64()) {
+                if (x < ui.0 || x > ui.1) && !tilt_ignored {
+                    warnings.push(format!("{} is {}, outside the Customize window's {} to {}", a.key, number(x),
+                                          number(ui.0), number(ui.1)));
+                }
+            }
             continue;
         }
         if v.is_string() || is_color(&v) || v.is_boolean() || got.is_none() {
@@ -575,11 +591,15 @@ pub fn apply(list: &[Assignment], config: &WallpaperConfig, listed_only: bool)
             }
             return Err(msg);
         }
-        if a.key == "tilt" && !decoded.scene.has_tilt() {
+        if tilt_ignored {
             warnings.push(format!("{} has no tilt, so it wasn't changed", decoded.scene.title()));
             continue;
         }
-        warnings.push(format!("{} was changed to {}", a.key, got.map(display).unwrap_or("?".into())));
+        let mut msg = format!("{} was changed to {}", a.key, got.map(display).unwrap_or("?".into()));
+        if let Some((_, (lo, hi))) = limits {
+            msg += &format!(" (it takes {} to {})", number(lo), number(hi));
+        }
+        warnings.push(msg);
     }
     Ok((decoded, warnings))
 }
@@ -710,8 +730,26 @@ mod tests {
         assert!(set(&c, &["sceneImage={}"]).is_err());
         assert!(set(&c, &[".=1"]).is_err());
         let (_, w) = set(&c, &["bloom=99"]).unwrap();
-        assert_eq!(w.len(), 1, "{w:?}");
+        assert_eq!(w, ["bloom was changed to 3 (it takes 0 to 3)"]);
         assert_eq!(set(&c, &["bloom=0x1p-2"]).unwrap().0.bloom, 0.25);
+    }
+
+    #[test]
+    fn numbers_past_the_sliders_are_kept_with_a_warning_up_to_a_margin() {
+        let c = WallpaperConfig::default();
+        let (n, w) = set(&c, &["diskSize=20", "diskSpeed=2"]).unwrap();
+        assert_eq!(n.disk_size, 20.0);
+        assert_eq!(w, ["diskSize is 20, outside the Customize window's 8 to 18"]);
+        let (n, w) = set(&c, &["diskSize=1e300"]).unwrap();
+        assert_eq!(n.disk_size, 28.0);
+        assert_eq!(w, ["diskSize was changed to 28 (it takes 4 to 28)"]);
+        let (n, w) = set(&c, &["galaxyArms=6", "dysonRings=40"]).unwrap();
+        assert_eq!((n.galaxy_arms, n.dyson_rings), (6, 20));
+        assert_eq!(w, ["galaxyArms is 6, outside the Customize window's 1 to 4",
+                       "dysonRings was changed to 20 (it takes 3 to 20)"]);
+        // a scene without a tilt says so rather than warning about the range
+        let (_, w) = set(&c, &["scene=liveEarth", "tilt=40"]).unwrap();
+        assert_eq!(w, ["Live Earth has no tilt, so it wasn't changed"]);
     }
 
     #[test]

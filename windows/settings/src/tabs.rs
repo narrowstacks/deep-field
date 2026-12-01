@@ -313,7 +313,7 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             s.slider_row(slider!("protoView", proto_view), w, cx),
             s.slider_row(slider!("protoSlant", proto_slant), w, cx),
             s.slider_row(slider!("protoSize", proto_size), w, cx),
-            s.stepper_row("protoGaps", format!("Gaps: {}", c.proto_gaps), c.proto_gaps, 1, 7, |c, v| c.proto_gaps = v,
+            s.stepper_row("protoGaps", format!("Gaps: {}", c.proto_gaps), c.proto_gaps, |c, v| c.proto_gaps = v,
                 Some("Each gap is cleared by a forming planet orbiting inside it"), cx),
             s.slider_row(slider!("protoGapWidth", proto_gap_width), w, cx),
             s.slider_row(slider!("protoFlaring", proto_flaring), w, cx),
@@ -364,7 +364,7 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
         DysonSwarm => vec![
             star_picker(s, "dysonStar", "Star", c.dyson_star, |c, v| c.dyson_star = v, cx),
             s.slider_row(slider!("dysonDensity", dyson_density), w, cx),
-            s.stepper_row("dysonRings", format!("Rings: {}", c.dyson_rings), c.dyson_rings, 3, 20, |c, v| c.dyson_rings = v, None, cx),
+            s.stepper_row("dysonRings", format!("Rings: {}", c.dyson_rings), c.dyson_rings, |c, v| c.dyson_rings = v, None, cx),
             s.slider_row(slider!("dysonOrbitSpeed", dyson_orbit_speed), w, cx),
             s.slider_row(slider!("dysonGlint", dyson_glint), w, cx),
         ],
@@ -406,7 +406,7 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
         Galaxy => {
             let mut r = vec![pick!(s, cx, "Type", galaxy_type, GalaxyType, GalaxyType::title)];
             if matches!(c.galaxy_type, GalaxyType::Spiral | GalaxyType::Barred) {
-                r.push(s.stepper_row("galaxyArms", format!("Spiral arms: {}", c.galaxy_arms), c.galaxy_arms, 1, 4,
+                r.push(s.stepper_row("galaxyArms", format!("Spiral arms: {}", c.galaxy_arms), c.galaxy_arms,
                     |c, v| c.galaxy_arms = v, None, cx));
             }
             s.push_slider(&mut r, slider!("galaxyPitch", galaxy_pitch), w, cx);
@@ -443,7 +443,7 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
                 s.slider_row(slider!("ringedSun", ringed_sun), w, cx),
                 s.slider_row(slider!("ringedSunHeight", ringed_sun_height), w, cx),
             ];
-            let mut moons = vec![s.stepper_row("ringedMoons", format!("Moons: {}", c.ringed_moon_count), c.ringed_moon_count, 0, 3,
+            let mut moons = vec![s.stepper_row("ringedMoonCount", format!("Moons: {}", c.ringed_moon_count), c.ringed_moon_count,
                 |c, v| c.ringed_moon_count = v, None, cx)];
             s.push_slider(&mut moons, slider!("ringedMoonSize", ringed_moon_size), w, cx);
             s.push_slider(&mut moons, slider!("ringedMoonSpeed", ringed_moon_speed), w, cx);
@@ -771,7 +771,7 @@ fn events_group(s: &mut Settings, c: &WallpaperConfig, cx: &mut Context<Settings
 
 fn planet_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Context<Settings>) -> Rows {
     vec![
-        s.stepper_row("planetCount", format!("Planets: {}", c.planet_count), c.planet_count, 0, 6, |c, v| c.planet_count = v, None, cx),
+        s.stepper_row("planetCount", format!("Planets: {}", c.planet_count), c.planet_count, |c, v| c.planet_count = v, None, cx),
         s.slider_row(slider!("planetSize", planet_size), w, cx),
         s.slider_row(slider!("planetOrbitMinutes", planet_orbit_minutes), w, cx),
         s.buttons_row("Arrangement", vec![(

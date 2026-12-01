@@ -346,6 +346,7 @@ pub fn json() -> Value {
         "tweaks": tweaks,
         "transitions": transitions,
         "sliders": sliders::json(),
+        "steppers": sliders::steppers_json(),
     })
 }
 

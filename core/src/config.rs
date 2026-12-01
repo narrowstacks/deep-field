@@ -588,6 +588,13 @@ macro_rules! config_struct {
                 )*
                 None
             }
+
+            /// Every field of type `T`, by its Rust name, in declaration order.
+            pub(crate) fn fields_of<T: 'static>(&mut self) -> Vec<(&'static str, &mut T)> {
+                let all: Vec<(&'static str, &mut dyn std::any::Any)> =
+                    vec![$((stringify!($field), &mut self.$field as &mut dyn std::any::Any)),*];
+                all.into_iter().filter_map(|(k, v)| v.downcast_mut::<T>().map(|x| (k, x))).collect()
+            }
         }
     };
 }
@@ -992,6 +999,25 @@ pub const BLACK_POINT_RANGE: (f64, f64) = (0.0, 0.3);
 pub const BLOOM_RANGE: (f64, f64) = (0.0, 3.0);
 pub const BLOOM_RADIUS_RANGE: (f64, f64) = (0.005, 0.12);
 
+/// The range `sanitized` keeps the number setting `key` in: its slider's, widened by a margin
+/// for the command line (`sliders::range`), or none for the settings in `UNCLAMPED`.
+pub fn number_limits(key: &str) -> Option<(f64, f64)> {
+    match key {
+        // every scene's tilt, parked while another scene shows
+        "sharedTilt" => number_limits("tilt"),
+        // set from the cycle length only; a period of 0 would divide by zero
+        "tdeCycleMinutes" => Some((0.05, f64::MAX)),
+        _ => crate::sliders::range(key).map(|r| r.allowed),
+    }
+}
+
+/// Number settings with no slider and no clamp, and why. NaN still goes to the default.
+pub const UNCLAMPED: [(&str, &str); 3] = [
+    ("gasCenterX", "no slider; any finite value only moves the planet across the screen"),
+    ("gasCenterY", "no slider; any finite value only moves the planet across the screen"),
+    ("earthFrozenTime", "a date in seconds since 1970; any finite one draws"),
+];
+
 impl WallpaperConfig {
     /// Camera elevation for the current scene; the galaxy and tidal disruption have their own, and
     /// scenes that don't offer a tilt stay at the default.
@@ -1192,37 +1218,33 @@ impl WallpaperConfig {
         decoded(&merged).map(loaded)
     }
 
-    /// Clamps values the renderer would choke on (zero periods, missing stars, a zero pixel size).
+    /// Clamps every number to what it may hold (`number_limits`, the steppers' ranges) and fills
+    /// in what the renderer would choke on (NaN, missing stars, a zero pixel size).
     pub fn sanitized(&self) -> WallpaperConfig {
-        let d = WallpaperConfig::default();
+        let mut d = WallpaperConfig::default();
         let mut c = self.clone();
-        fn positive(v: &mut f64, d: f64, lo: f64) {
-            if !(*v >= lo) {
-                *v = if v.is_nan() { d } else { lo };
-            }
-        }
-        fn clamp(v: &mut f64, d: f64, lo: f64, hi: f64) {
-            *v = if v.is_nan() { d } else { v.max(lo).min(hi) };
-        }
         c.pixel_size = c.pixel_size.clamp(1, 16);
         c.levels = c.levels.clamp(2, 256);
         c.fps = c.fps.clamp(1, FPS_LIMIT);
-        c.planet_count = c.planet_count.clamp(0, 6);
-        c.ringed_moon_count = c.ringed_moon_count.clamp(0, 3);
-        c.proto_gaps = c.proto_gaps.clamp(1, 7);
-        positive(&mut c.star_orbit_minutes, d.star_orbit_minutes, 0.05);
-        positive(&mut c.planet_orbit_minutes, d.planet_orbit_minutes, 0.05);
-        positive(&mut c.galaxy_rotation_minutes, d.galaxy_rotation_minutes, 0.05);
-        positive(&mut c.tde_cycle_minutes, d.tde_cycle_minutes, 0.05);
-        positive(&mut c.pulsar_period, d.pulsar_period, 0.05);
-        positive(&mut c.nebula_flow, d.nebula_flow, 0.05);
-        positive(&mut c.planet_size, d.planet_size, 0.05);
-        positive(&mut c.galaxy_size, d.galaxy_size, 0.05);
-        positive(&mut c.ringed_ring_width, d.ringed_ring_width, 0.05);
-        positive(&mut c.ringed_bands, d.ringed_bands, 0.05);
-        positive(&mut c.ringed_moon_speed, d.ringed_moon_speed, 0.05);
-        positive(&mut c.merger_cycle_minutes, d.merger_cycle_minutes, 0.05);
-        positive(&mut c.bbh_cycle_minutes, d.bbh_cycle_minutes, 0.05);
+        for (name, v) in c.fields_of::<i64>() {
+            if let Some(s) = crate::sliders::STEPPERS.iter().find(|s| s.key == camel_case(name)) {
+                *v = (*v).clamp(s.lo, s.max);
+            }
+        }
+        // wrapped first, as going around keeps the place where clamping would move it
+        c.home_longitude = kept_longitude(c.home_longitude);
+        for ((name, v), (_, default)) in c.fields_of::<f64>().into_iter().zip(d.fields_of::<f64>()) {
+            *v = match number_limits(&camel_case(name)) {
+                _ if v.is_nan() => *default,
+                Some((lo, hi)) => v.clamp(lo, hi),
+                None if v.is_finite() => *v,
+                None => *default,
+            };
+        }
+        let (lo, hi) = number_limits("tilt").expect("tilt has a slider");
+        for v in c.scene_tilt.values_mut() {
+            *v = if v.is_nan() { c.shared_tilt } else { v.clamp(lo, hi) };
+        }
         if c.binary_stars.len() < 2 {
             let n = c.binary_stars.len();
             c.binary_stars.extend_from_slice(&d.binary_stars[n..]);
@@ -1231,24 +1253,6 @@ impl WallpaperConfig {
             let n = c.trinary_stars.len();
             c.trinary_stars.extend_from_slice(&d.trinary_stars[n..]);
         }
-        if c.galaxy_arms < 1 {
-            c.galaxy_arms = 1;
-        }
-        clamp(&mut c.star_zoom, d.star_zoom, STAR_ZOOM_RANGE.0, STAR_ZOOM_RANGE.1);
-        clamp(&mut c.star_center_x, d.star_center_x, -1.0, 1.0);
-        clamp(&mut c.star_limb_y, d.star_limb_y, -0.9, 1.0);
-        clamp(&mut c.home_latitude, d.home_latitude, -90.0, 90.0);
-        c.home_longitude = kept_longitude(c.home_longitude);
-        clamp(&mut c.home_longitude, d.home_longitude, -180.0, 180.0); // only NaN is left
-        clamp(&mut c.earth_distance, d.earth_distance, 1.3, 20.0);
-        clamp(&mut c.brightness, d.brightness, EXPOSURE_RANGE.0, EXPOSURE_RANGE.1);
-        clamp(&mut c.contrast, d.contrast, CONTRAST_RANGE.0, CONTRAST_RANGE.1);
-        clamp(&mut c.black_point, d.black_point, BLACK_POINT_RANGE.0, BLACK_POINT_RANGE.1);
-        clamp(&mut c.highlights, d.highlights, 0.0, 1.0);
-        clamp(&mut c.vignette, d.vignette, 0.0, 1.0);
-        clamp(&mut c.bloom, d.bloom, BLOOM_RANGE.0, BLOOM_RANGE.1);
-        clamp(&mut c.bloom_radius, d.bloom_radius, BLOOM_RADIUS_RANGE.0, BLOOM_RADIUS_RANGE.1);
-        clamp(&mut c.bloom_threshold, d.bloom_threshold, 0.0, 1.0);
         // the parked image settings become the flat ones on a scene switch, so they need it too
         for v in c.scene_image.values_mut() {
             *v = v.sanitized();
@@ -1485,7 +1489,7 @@ mod tests {
         assert_eq!(there, d, "a tilt set and put back still reads as a change");
         // upgrade: one shared tilt becomes every scene's, whichever scene is active
         for &active in all {
-            for tilt in [DEFAULT_TILT, 20.0, 1.0 / 3.0, 40.0] {
+            for tilt in [DEFAULT_TILT, 20.0, 10.0 / 3.0, 40.0] {
                 let c = load(&old_save(active, tilt));
                 for &k in all {
                     let mut old = d.clone();

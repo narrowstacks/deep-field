@@ -6,7 +6,7 @@ struct PlanetsGroup: View {
     @ObservedObject var store: ConfigStore
 
     var body: some View {
-        Stepper("Planets: \(store.config.planetCount)", value: $store.config.planetCount, in: 0...6)
+        Stepper("Planets: \(store.config.planetCount)", value: $store.config.planetCount, in: UICatalog.shared.stepper("planetCount"))
         SliderRow("planetSize", value: $store.config.planetSize)
         SliderRow("planetOrbitMinutes", value: $store.config.planetOrbitMinutes)
         LabeledContent("Arrangement") {
