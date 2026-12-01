@@ -38,13 +38,16 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          # a new branch or a force push has no usable base: run everything
-          files=$(git diff --name-only "$BASE" "$GITHUB_SHA" 2>/dev/null || echo ci.yml)
+          # Pushes to main run everything: with cancel-in-progress a cancelled run's changes
+          # would otherwise never be checked. So does a pull request whose diff can't be taken.
+          all() { printf 'rust=true\nshaders=true\nparity=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
+          [[ "$GITHUB_EVENT_NAME" == pull_request ]] || all
+          files=$(git diff --name-only "$BASE" "$GITHUB_SHA") || all
           echo "$files"
           any() { grep -Eq "$1" <<<"$files" && echo true || echo false; }
           {
             # the Rust workspace; shaders/ is read by render-wgpu/build.rs
-            echo "rust=$(any '^(core|render-wgpu|windows|ffi|shaders)/|^Cargo\.(toml|lock)$|^\.github/workflows/ci\.yml$')"
+            echo "rust=$(any '^(core|render-wgpu|windows|ffi|shaders)/|^(Cargo\.(toml|lock)|VERSION|rust-toolchain\.toml|clippy\.toml|rustfmt\.toml)$|^\.cargo/|^\.github/workflows/ci\.yml$')"
             # the translator and the generated layouts (generate_layouts.py writes into the Swift and the core)
             echo "shaders=$(any '^(shaders|render-wgpu)/|^Sources/DeepField/Rendering/GPULayouts\.swift$|^core/src/gpu_types\.rs$|^\.github/workflows/ci\.yml$')"
             # the parity job needs both apps: anything but docs and the website
@@ -174,6 +177,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
 
       - name: The buffer layouts match their definition
         # shaders/gpu_layouts.def is written into the Metal, Swift and Rust by generate_layouts.py
