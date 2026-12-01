@@ -413,6 +413,8 @@ mod tests {
         move |name| pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| OsString::from(*v))
     }
 
+    // the Unix conventions need absolute `/` paths, which Windows doesn't count as absolute
+    #[cfg(not(windows))]
     #[test]
     fn xdg_folders_win_when_set_and_home_stands_in_when_not() {
         let set = [("XDG_CONFIG_HOME", "/x/cfg"), ("XDG_CACHE_HOME", "/x/cache"), ("HOME", "/home/a")];
@@ -440,13 +442,18 @@ mod tests {
     }
 
     #[test]
-    fn windows_and_mac_folders() {
+    fn windows_folders() {
         let roaming = "C:\\Users\\a\\AppData\\Roaming";
         let win = [("APPDATA", roaming), ("LOCALAPPDATA", "C:\\L"), ("HOME", "/ignored")];
         let expected = PathBuf::from(roaming).join("DeepField");
         assert_eq!(resolve_dir(Os::Windows, vars(&win)), Some(expected.clone()));
         // unchanged on Windows: the cache stays beside the settings
         assert_eq!(resolve_cache_dir(Os::Windows, vars(&win)), Some(expected));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn mac_folders() {
         let mac = [("HOME", "/Users/a"), ("XDG_CONFIG_HOME", "/ignored")];
         assert_eq!(resolve_dir(Os::Mac, vars(&mac)), Some(PathBuf::from("/Users/a/Library/Application Support/DeepField")));
         assert_eq!(resolve_cache_dir(Os::Mac, vars(&mac)), Some(PathBuf::from("/Users/a/Library/Caches/DeepField")));
