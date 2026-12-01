@@ -64,6 +64,9 @@ jobs:
           cargo test --profile ci --locked --workspace --lib
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+      - name: Check the app icon
+        run: .\windows\scripts\check-icon.ps1 target\ci\deepfield.exe target\ci\deepfield-wallpaper.exe
+
       - name: Render a frame
         # hosted runners have no GPU; Direct3D 12 falls back to WARP, its software rasterizer
         run: |
@@ -97,6 +100,10 @@ jobs:
       - name: Build the Customize window
         if: github.event_name != 'pull_request'
         run: cargo build --release --locked
+
+      - name: Check the app icon
+        if: github.event_name != 'pull_request'
+        run: ..\scripts\check-icon.ps1 target\release\deepfield-settings.exe
 
       # Runs the helpers that don't need the window (supervise.rs). Not on pull requests, which
       # only type-check this crate; after the build so it reuses the release artifacts.
