@@ -145,7 +145,7 @@ fn worker(rx: Receiver<Job>, out: Sender<Output>) {
                 let mut enc = r.device.create_command_encoder(&Default::default());
                 // the same moment the wallpaper's own clock would be near, kept moving
                 let time = 300.0 + start.elapsed().as_secs_f64();
-                demos.poll();
+                demos.poll(time);
                 let demo = demos.demo(time);
                 r.encode_frame(&mut enc, t, baked.as_ref().unwrap(), time, &p.config, &events, &demo);
                 r.queue.submit([enc.finish()]);

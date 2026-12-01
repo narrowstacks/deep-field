@@ -630,7 +630,7 @@ pub fn run() -> Result<(), String> {
                 fps = fps.min(12);
             }
             // Show Me in the Customize window: a stat of demo.json a frame is cheap next to a frame
-            demos.poll();
+            demos.poll(r.elapsed());
             let demo = demos.demo(r.elapsed());
             let interval = Duration::from_secs_f64(1.0 / fps as f64);
             next += interval;
