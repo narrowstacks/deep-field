@@ -57,7 +57,7 @@ pub fn script(shell: &str, p: Platform) -> Option<String> {
         return None;
     }
     let completion = shells(p).join(" ");
-    let codecs = if win { "h264 hevc" } else { "h264 hevc prores" };
+    let codecs = if p == Platform::Mac { "h264 hevc prores" } else { "h264 hevc" };
     let text = match shell.as_str() {
         "powershell" => return Some(POWERSHELL.trim().to_string()),
         "zsh" => ZSH

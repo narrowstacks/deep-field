@@ -41,7 +41,7 @@ _deepfield() {
       case $words[CURRENT-1] in
         --scene) compadd -- ${(f)"$(deepfield scenes --names 2>/dev/null)"} ;;
         --preset) compadd -- ${(f)"$(deepfield presets --names 2>/dev/null)"}; _files -g '*.deepfield' ;;
-        --codec) compadd -- h264 hevc prores ;;
+        --codec) compadd -- h264 hevc ;;
         *)
           if [[ $PREFIX == -* ]]; then
             compadd -- --scene --preset --defaults --config --smooth --no-events --demo --size --scale \

@@ -103,25 +103,27 @@ fn missing(os: Os, what: &str) -> String {
     format!("no {what} folder: {vars} isn't set to a folder")
 }
 
-/// For callers that can't fail. With no folder to be had it's one under the temporary folder
-/// (said once on stderr), never the current directory, where a run from a terminal would scatter
-/// settings and caches into whatever project it was started in.
-fn or_temp(r: Result<PathBuf, String>, leaf: &str) -> PathBuf {
-    r.unwrap_or_else(|why| {
-        static SAID: std::sync::Once = std::sync::Once::new();
-        let fallback = std::env::temp_dir().join(leaf);
-        SAID.call_once(|| eprintln!("deepfield: {why}; using {} instead", fallback.display()));
-        fallback
+/// Where a folder that can't be had points: a path nothing can be created under, so a save
+/// fails and says so. A temporary folder would be a guessable path another user could create
+/// first, and the current directory would scatter files into whatever project a terminal is in.
+fn unusable() -> PathBuf {
+    PathBuf::from(if cfg!(windows) { "\\\\.\\NUL\\DeepField" } else { "/dev/null/deepfield" })
+}
+
+/// For callers that can't fail. Callers that can report an error use `try_dir`.
+pub fn dir() -> PathBuf {
+    try_dir().unwrap_or_else(|why| {
+        eprintln!("deepfield: {why}; settings won't be saved");
+        unusable()
     })
 }
 
-pub fn dir() -> PathBuf {
-    or_temp(try_dir(), "DeepField-settings")
-}
-
-/// See `resolve_cache_dir`.
+/// See `resolve_cache_dir`; like `dir`, `unusable` when there is none.
 pub fn cache_dir() -> PathBuf {
-    or_temp(try_cache_dir(), "DeepField-cache")
+    try_cache_dir().unwrap_or_else(|why| {
+        eprintln!("deepfield: {why}; downloads won't be cached");
+        unusable()
+    })
 }
 
 /// Why config.json didn't read.
@@ -154,8 +156,20 @@ fn parse(text: io::Result<String>) -> Result<Option<WallpaperConfig>, Unreadable
 }
 
 impl ConfigStore {
+    /// Without a settings folder the store holds the defaults, says why in `unreadable` (for the
+    /// tray and the command line to show), and refuses to save.
     pub fn load() -> ConfigStore {
-        Self::at(dir().join("config.json"))
+        match try_dir() {
+            Ok(d) => Self::at(d.join("config.json")),
+            Err(why) => ConfigStore {
+                config: WallpaperConfig::default(),
+                unreadable: Some(why.clone()),
+                kept_copy: None,
+                watch: Watcher::new(unusable().join("config.json")),
+                keep_aside: false,
+                blocked: Some(why),
+            },
+        }
     }
 
     pub fn at(path: PathBuf) -> ConfigStore {
@@ -197,7 +211,13 @@ impl ConfigStore {
     /// The saved settings, or the defaults, without writing anything (for the command line,
     /// which shouldn't create the file just by looking).
     pub fn saved() -> WallpaperConfig {
-        let path = dir().join("config.json");
+        let path = match try_dir() {
+            Ok(d) => d.join("config.json"),
+            Err(why) => {
+                eprintln!("deepfield: {why}; using the defaults");
+                return WallpaperConfig::default();
+            }
+        };
         let read = parse(std::fs::read_to_string(&path)).unwrap_or_else(|e| {
             eprintln!("deepfield: {} doesn't read ({e}); using the defaults", path.display());
             None

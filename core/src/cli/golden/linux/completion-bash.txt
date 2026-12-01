@@ -6,7 +6,7 @@ _deepfield() {
   fi
   case $prev in
     --scene) COMPREPLY=($(compgen -W "$(deepfield scenes --names 2>/dev/null)" -- "$cur")); return ;;
-    --codec) COMPREPLY=($(compgen -W "h264 hevc prores" -- "$cur")); return ;;
+    --codec) COMPREPLY=($(compgen -W "h264 hevc" -- "$cur")); return ;;
     --section) COMPREPLY=($(compgen -W "scene sky image system phone schedule" -- "$cur")); return ;;
   esac
   case ${COMP_WORDS[1]} in
