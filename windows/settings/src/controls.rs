@@ -260,7 +260,9 @@ pub struct Swatch {
 }
 
 impl Settings {
-    /// A slider the config can't hide.
+    /// A slider the config can't hide. One it can goes through `push_slider` instead; the core's
+    /// test `the_apps_name_real_sliders` checks every call site, so this only guards new code in
+    /// debug builds.
     pub fn slider_row(&mut self, s: BoundSlider, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         debug_assert!(s.spec.shows.is_none(), "{} can be hidden; add it with push_slider", s.spec.id);
         let value = (s.get)(self.config());

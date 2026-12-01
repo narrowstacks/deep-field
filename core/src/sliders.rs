@@ -343,6 +343,51 @@ mod tests {
         assert_eq!(spec("homeLatitude").text(-33.86), "33.9\u{b0} S");
     }
 
+    /// Every slider id the Mac's `SliderRow("id", ...)` and the Windows `slider!("id", ...)` and
+    /// `sliders::spec("id")` name is one here, and a slider the config can hide goes through
+    /// Windows' `push_slider`, not `slider_row`, which would show it regardless.
+    #[test]
+    fn the_apps_name_real_sliders() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let sources = |dir: &str, ext: &str| -> Vec<(String, String)> {
+            let mut out = Vec::new();
+            for e in std::fs::read_dir(root.join(dir)).unwrap_or_else(|_| panic!("no {dir}")) {
+                let p = e.unwrap().path();
+                if p.extension().is_some_and(|x| x == ext) {
+                    out.push((p.display().to_string(), std::fs::read_to_string(&p).unwrap()));
+                }
+            }
+            out
+        };
+        let ids = |text: &str, marker: &str| -> Vec<String> {
+            text.match_indices(marker).map(|(i, _)| {
+                let rest = &text[i + marker.len()..];
+                rest[..rest.find('"').unwrap()].to_string()
+            }).collect()
+        };
+        let mut named = std::collections::HashSet::new();
+        for (path, text) in sources("Sources/DeepField/UI", "swift") {
+            for id in ids(&text, "SliderRow(\"") {
+                assert!(SLIDERS.iter().any(|s| s.id == id), "{path}: SliderRow(\"{id}\") isn't a slider");
+                named.insert(id);
+            }
+        }
+        for (path, text) in sources("windows/settings/src", "rs") {
+            for marker in ["slider!(\"", "sliders::spec(\""] {
+                for id in ids(&text, marker) {
+                    assert!(SLIDERS.iter().any(|s| s.id == id), "{path}: {marker}{id}\") isn't a slider");
+                    named.insert(id);
+                }
+            }
+            for id in ids(&text, "slider_row(slider!(\"") {
+                assert!(spec(&id).shows.is_none(), "{path}: {id} can be hidden, so it needs push_slider");
+            }
+        }
+        for s in SLIDERS {
+            assert!(named.contains(s.id), "no app shows the slider {}", s.id);
+        }
+    }
+
     #[test]
     fn conditions_follow_the_config() {
         let mut c = WallpaperConfig::default();

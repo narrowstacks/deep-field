@@ -111,9 +111,7 @@ struct UICatalog: Decodable {
     }
 
     /// The ids of the sliders the config hides.
-    static func hiddenSliders(_ c: WallpaperConfig) -> Set<String> {
-        CoreText.decode(Set<String>.self, CoreText.json(c).withCString { df_sliders_hidden($0) }, "hidden sliders")
-    }
+    static func hiddenSliders(_ c: WallpaperConfig) -> Set<String> { ConfigAnswers.for(c).hiddenSliders }
 
     /// `c` with the detection or air preset `name` applied; unchanged for a name not in the list.
     static func applyingNamedChoice(_ list: String, _ name: String, to c: WallpaperConfig) -> WallpaperConfig {
@@ -151,6 +149,8 @@ final class ConfigAnswers {
         CoreText.decode(Note.self, json.withCString { df_scene_note($0) }, "scene note").note
     private(set) lazy var detection: String? = choice("detection")
     private(set) lazy var air: String? = choice("air")
+    private(set) lazy var hiddenSliders: Set<String> =
+        CoreText.decode(Set<String>.self, json.withCString { df_sliders_hidden($0) }, "hidden sliders")
 
     private func choice(_ list: String) -> String? {
         CoreText.decode(Name.self, list.withCString { l in json.withCString { df_named_choice(l, $0) } }, "\(list) choice").name
