@@ -151,18 +151,40 @@ pub fn named<'a>(list: &'a [UserPreset], name: &str) -> Option<&'a UserPreset> {
 /// tray menu and the Customize window see each other's edits.
 pub struct PresetStore {
     pub presets: Vec<UserPreset>,
+    /// Entries this build can't read (a newer version's, say), as the JSON they were, with their
+    /// place in the file. Every save writes them back as they were.
+    unread: Vec<(usize, Value)>,
+    /// Why the file couldn't be read as a list at all (locked, not JSON, not a list). Its contents
+    /// are unknown and may be someone's whole collection, so nothing is saved over it.
+    blocked: Option<String>,
     watch: Watcher,
 }
 
-/// The list, one entry at a time so a bad entry is dropped alone; none when there is no file.
-fn parse(text: std::io::Result<String>) -> Result<Vec<UserPreset>, String> {
+/// What a read of presets.json found.
+struct Loaded {
+    presets: Vec<UserPreset>,
+    unread: Vec<(usize, Value)>,
+}
+
+/// The list, one entry at a time so an entry that doesn't read is set aside alone; empty when
+/// there is no file. Err when the file isn't a list at all.
+fn parse(text: std::io::Result<String>) -> Result<Loaded, String> {
     let text = match text {
         Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Loaded { presets: Vec::new(), unread: Vec::new() }),
         Err(e) => return Err(e.to_string()),
     };
     match serde_json::from_str::<Value>(&text).map_err(|e| e.to_string())? {
-        Value::Array(a) => Ok(a.iter().filter_map(|v| v.as_object().and_then(UserPreset::from_json)).collect()),
+        Value::Array(a) => {
+            let (mut presets, mut unread) = (Vec::new(), Vec::new());
+            for (i, v) in a.into_iter().enumerate() {
+                match v.as_object().and_then(UserPreset::from_json) {
+                    Some(p) => presets.push(p),
+                    None => unread.push((i, v)),
+                }
+            }
+            Ok(Loaded { presets, unread })
+        }
         _ => Err("it isn't a list of presets".into()),
     }
 }
@@ -173,36 +195,90 @@ impl PresetStore {
     }
 
     pub fn at(path: PathBuf) -> PresetStore {
-        let mut watch = Watcher::new(path);
-        let presets = watch.read(parse).ok().flatten().unwrap_or_default();
-        PresetStore { presets, watch }
+        let mut s = PresetStore { presets: Vec::new(), unread: Vec::new(), blocked: None, watch: Watcher::new(path) };
+        match s.watch.read(parse) {
+            Ok(Some(l)) => s.adopt(l),
+            Ok(None) => {}
+            Err(e) => s.blocked = Some(e),
+        }
+        s
+    }
+
+    fn adopt(&mut self, l: Loaded) {
+        self.presets = l.presets;
+        self.unread = l.unread;
+        self.blocked = None;
     }
 
     /// Picks up changes another program made; true when the list changed. A file that doesn't
-    /// read keeps the list as it was and is read again next time.
+    /// read keeps the list as it was (and stops saves over it) and is read again next time.
     pub fn reload_if_changed(&mut self) -> bool {
         match self.watch.read(parse) {
-            Ok(Some(list)) if list != self.presets => {
-                self.presets = list;
-                true
+            Ok(Some(l)) => {
+                let changed = l.presets != self.presets || l.unread != self.unread;
+                self.adopt(l);
+                changed
             }
-            _ => false,
+            Ok(None) => false,
+            Err(e) => {
+                self.blocked = Some(e);
+                false
+            }
         }
     }
 
-    fn save(&mut self) {
-        let written = serde_json::to_string_pretty(&self.presets)
-            .map_err(std::io::Error::other)
-            .and_then(|text| write_atomic(self.watch.path(), &text));
-        match written {
-            Ok(()) => self.watch.mark_seen(),
-            Err(e) => eprintln!("deepfield: couldn't save {}: {e}", self.watch.path().display()),
+    /// What to tell the user when the file holds entries this build can't read or doesn't read
+    /// at all; None when all is well.
+    pub fn problem(&self) -> Option<String> {
+        if let Some(e) = &self.blocked {
+            return Some(format!("presets.json doesn't read ({e}); presets aren't saved until it does"));
         }
+        match self.unread.len() {
+            0 => None,
+            1 => Some("1 preset in presets.json can't be read by this version; it is kept as it is".into()),
+            n => Some(format!("{n} presets in presets.json can't be read by this version; they are kept as they are")),
+        }
+    }
+
+    /// Whether a save may go ahead. When the file didn't read earlier it is read again first,
+    /// since a transient failure (a lock, a half-finished write) may be over.
+    fn writable(&mut self) -> Result<(), String> {
+        if self.blocked.is_some() {
+            match parse(std::fs::read_to_string(self.watch.path())) {
+                Ok(l) => self.adopt(l),
+                Err(e) => self.blocked = Some(e),
+            }
+        }
+        match &self.blocked {
+            None => Ok(()),
+            Some(e) => Err(format!(
+                "{} doesn't read ({e}), so presets aren't saved over it; fix or move it and try again",
+                self.watch.path().display()
+            )),
+        }
+    }
+
+    /// Writes the list, with the unread entries back where they were. The list in memory only
+    /// changes after `writable` agreed, so a refused save leaves the file and the list alone.
+    fn save(&mut self) -> Result<(), String> {
+        self.writable()?;
+        let mut entries: Vec<Value> =
+            self.presets.iter().map(|p| serde_json::to_value(p).map_err(|e| e.to_string())).collect::<Result<_, _>>()?;
+        // each unread entry at its old place, or at the end if the list is shorter now
+        for (i, v) in &self.unread {
+            entries.insert((*i).min(entries.len()), v.clone());
+        }
+        let path = self.watch.path().clone();
+        let text = serde_json::to_string_pretty(&entries).map_err(|e| e.to_string())?;
+        write_atomic(&path, &text).map_err(|e| format!("couldn't save {}: {e}", path.display()))?;
+        self.watch.mark_seen();
+        Ok(())
     }
 
     /// Saves `config` under `name`, replacing a preset of the same name (which keeps its place
     /// option unless `include_place` is given).
-    pub fn save_current(&mut self, name: &str, config: &WallpaperConfig, include_place: Option<bool>) -> UserPreset {
+    pub fn save_current(&mut self, name: &str, config: &WallpaperConfig, include_place: Option<bool>) -> Result<UserPreset, String> {
+        self.writable()?;
         let trimmed = name.trim();
         let mut p = UserPreset::new(if trimmed.is_empty() { "Untitled" } else { trimmed }, config.clone());
         p.includes_place = include_place.unwrap_or(false);
@@ -213,39 +289,44 @@ impl PresetStore {
         } else {
             self.presets.push(p.clone());
         }
-        self.save();
-        p
+        self.save()?;
+        Ok(p)
     }
 
     /// Every preset at once, for the command line (deepfield_core::cli::service works out the list).
-    pub fn replace(&mut self, list: Vec<UserPreset>) {
+    pub fn replace(&mut self, list: Vec<UserPreset>) -> Result<(), String> {
+        self.writable()?;
         self.presets = list;
-        self.save();
+        self.save()
     }
 
     /// The preset keeps the place it was saved with either way, so this can be switched back.
-    pub fn set_includes_place(&mut self, id: &str, on: bool) {
+    pub fn set_includes_place(&mut self, id: &str, on: bool) -> Result<(), String> {
+        self.writable()?;
         if let Some(p) = self.presets.iter_mut().find(|p| p.id == id) {
             p.includes_place = on;
-            self.save();
+            self.save()?;
         }
+        Ok(())
     }
 
-    pub fn delete(&mut self, id: &str) {
+    pub fn delete(&mut self, id: &str) -> Result<(), String> {
+        self.writable()?;
         self.presets.retain(|p| p.id != id);
-        self.save();
+        self.save()
     }
 
-    /// False, changing nothing, when the name is empty or another preset has it.
-    pub fn rename(&mut self, id: &str, name: &str) -> bool {
+    /// Ok(false), changing nothing, when the name is empty or another preset has it.
+    pub fn rename(&mut self, id: &str, name: &str) -> Result<bool, String> {
+        self.writable()?;
         let trimmed = name.trim();
         if trimmed.is_empty() || self.named(trimmed).is_some_and(|o| o.id != id) {
-            return false;
+            return Ok(false);
         }
-        let Some(p) = self.presets.iter_mut().find(|p| p.id == id) else { return false };
+        let Some(p) = self.presets.iter_mut().find(|p| p.id == id) else { return Ok(false) };
         p.name = trimmed.to_string();
-        self.save();
-        true
+        self.save()?;
+        Ok(true)
     }
 
     /// The preset called `name`, ignoring case and surrounding space.
@@ -275,11 +356,12 @@ impl PresetStore {
 
     /// Reads a `.deepfield` file and adds it (a name already in use gets a number).
     pub fn import_file(&mut self, path: &Path) -> Result<UserPreset, String> {
+        self.writable()?;
         let mut p = read_file(path)?;
         p.id = new_id();
         p.name = self.unused_name(&p.name);
         self.presets.push(p.clone());
-        self.save();
+        self.save()?;
         Ok(p)
     }
 }
@@ -308,9 +390,9 @@ mod tests {
         assert!(named(&list, " spaced").is_none());
         let dir = std::env::temp_dir().join(format!("deepfield-presets-{}", std::process::id()));
         let mut store = PresetStore::at(dir.join("presets.json"));
-        store.replace(list.clone());
+        store.replace(list.clone()).unwrap();
         assert_eq!(store.named("strasse").map(|p| p.id.as_str()), Some(list[0].id.as_str()));
-        let saved = store.save_current("STRASSE", &WallpaperConfig::default(), None);
+        let saved = store.save_current("STRASSE", &WallpaperConfig::default(), None).unwrap();
         assert_eq!((saved.id.as_str(), store.presets.len()), (list[0].id.as_str(), 2));
         let mut c = WallpaperConfig::default();
         assert!(crate::keys::apply_preset(" straße ", &dir.join("none"), &list, &mut c).is_ok());
@@ -373,19 +455,19 @@ mod tests {
         let path = std::env::temp_dir().join(format!("deepfield-presets-{}.json", new_id()));
         let mut s = PresetStore::at(path.clone());
         let c = WallpaperConfig::default();
-        let a = s.save_current("  Night ", &c, Some(true));
+        let a = s.save_current("  Night ", &c, Some(true)).unwrap();
         assert_eq!(a.name, "Night");
         // the same name, any case, replaces it and keeps its id and place option
-        let b = s.save_current("night", &c, None);
+        let b = s.save_current("night", &c, None).unwrap();
         assert_eq!((s.presets.len(), b.id.clone(), b.includes_place), (1, a.id.clone(), true));
         assert_eq!(s.unused_name("Night"), "Night 2");
-        s.save_current("Day", &c, None);
-        assert!(!s.rename(&a.id, "DAY") && !s.rename(&a.id, " ") && s.rename(&a.id, "Dusk"));
+        s.save_current("Day", &c, None).unwrap();
+        assert!(!s.rename(&a.id, "DAY").unwrap() && !s.rename(&a.id, " ").unwrap() && s.rename(&a.id, "Dusk").unwrap());
         // a second store sees it all
         let other = PresetStore::at(path.clone());
         assert_eq!(other.presets, s.presets);
         assert_eq!(other.current(&c).map(|p| p.name.as_str()), Some("Dusk"));
-        s.delete(&a.id);
+        s.delete(&a.id).unwrap();
         assert_eq!(PresetStore::at(path.clone()).presets.len(), 1);
         let _ = std::fs::remove_file(path);
     }
@@ -395,9 +477,9 @@ mod tests {
         let dir = crate::store::tests::temp_dir("presets-reload");
         let path = dir.join("presets.json");
         let mut s = PresetStore::at(path.clone());
-        s.save_current("Night", &WallpaperConfig::default(), None);
+        s.save_current("Night", &WallpaperConfig::default(), None).unwrap();
         let mut other = PresetStore::at(path.clone());
-        other.save_current("Day", &WallpaperConfig::default(), None);
+        other.save_current("Day", &WallpaperConfig::default(), None).unwrap();
         let good = std::fs::read_to_string(&path).unwrap();
         // caught partway through a write, then the whole file, both at the same time
         let t = SystemTime::now() + std::time::Duration::from_secs(5);
@@ -409,6 +491,71 @@ mod tests {
         crate::store::tests::set_mtime(&path, t);
         assert!(s.reload_if_changed());
         assert_eq!(s.presets, other.presets);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A saved list with a good preset, an entry this build can't read (a newer version's shape,
+    /// with fields it has never heard of) and another good preset.
+    fn list_with_a_stranger(path: &Path) -> (String, Value) {
+        let good = |n: &str| serde_json::to_value(UserPreset::new(n, WallpaperConfig::default())).unwrap();
+        let stranger = serde_json::json!({ "id": "X", "name": "From the future", "kind": "v9", "layers": [1, 2, 3], "config": "sealed" });
+        let list = Value::Array(vec![good("A"), stranger.clone(), good("B")]);
+        let text = serde_json::to_string_pretty(&list).unwrap();
+        std::fs::write(path, &text).unwrap();
+        (text, stranger)
+    }
+
+    fn entries(path: &Path) -> Vec<Value> {
+        serde_json::from_str::<Vec<Value>>(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn an_entry_that_does_not_read_survives_every_change() {
+        let dir = crate::store::tests::temp_dir("presets-unread");
+        let path = dir.join("presets.json");
+        let (_, stranger) = list_with_a_stranger(&path);
+        let mut s = PresetStore::at(path.clone());
+        assert_eq!(s.presets.len(), 2);
+        assert!(s.problem().unwrap().contains("1 preset"));
+        let c = WallpaperConfig::default();
+        let a = s.presets[0].id.clone();
+        s.save_current("New", &c, None).unwrap();
+        assert!(entries(&path).contains(&stranger));
+        s.set_includes_place(&a, true).unwrap();
+        assert!(entries(&path).contains(&stranger));
+        assert!(s.rename(&a, "Renamed").unwrap());
+        s.delete(&s.presets[1].id.clone()).unwrap();
+        // in its old place, between what was first and second
+        let e = entries(&path);
+        assert_eq!((e.len(), &e[1]), (3, &stranger));
+        // a fresh store reads the same, and the stranger is still reported
+        let again = PresetStore::at(path.clone());
+        assert_eq!((again.presets.len(), again.problem().is_some()), (2, true));
+        s.replace(Vec::new()).unwrap();
+        assert_eq!(entries(&path), vec![stranger]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_that_does_not_read_is_never_saved_over() {
+        let dir = crate::store::tests::temp_dir("presets-corrupt");
+        let path = dir.join("presets.json");
+        for bad in ["[{\"id\": \"A\", \"name\": ", "{\"not\": \"a list\"}", ""] {
+            std::fs::write(&path, bad).unwrap();
+            let mut s = PresetStore::at(path.clone());
+            assert!(s.presets.is_empty() && s.problem().is_some());
+            let c = WallpaperConfig::default();
+            assert!(s.save_current("Night", &c, None).unwrap_err().contains("presets.json"));
+            assert!(s.replace(vec![UserPreset::new("x", c.clone())]).is_err());
+            assert!(s.delete("none").is_err() && s.rename("none", "y").is_err() && s.set_includes_place("none", true).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+            assert!(s.presets.is_empty(), "a refused save left the list changed");
+        }
+        // fixed by hand (or the failure was only for a moment): the next save works
+        let mut s = PresetStore::at(path.clone());
+        std::fs::write(&path, "[]").unwrap();
+        s.save_current("Night", &WallpaperConfig::default(), None).unwrap();
+        assert_eq!(PresetStore::at(path).presets.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

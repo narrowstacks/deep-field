@@ -100,7 +100,11 @@ impl Service {
         eprint!("{}", o.err);
         let Effects { commit, presets, event } = effects;
         if let Some(list) = presets {
-            store.replace(list);
+            store.replace(list)?;
+        } else if name.starts_with("preset") {
+            if let Some(p) = store.problem() {
+                warn(&format!("note: {p}"));
+            }
         }
         if let Some(c) = commit {
             self.commit(c.config, c.fade, c.style.raw())?;
