@@ -1,9 +1,8 @@
-import DeepFieldKit
 import Foundation
 
 /// Part of `--check-customization`: each scene keeps its own tilt, through scene switches, saves
 /// old and new, presets, resets and the command line.
-enum TiltCheck {
+package enum TiltCheck {
     private static let all = SceneKind.allCases, tilted = all.filter(\.hasTilt)
 
     /// What `kind` shows, switched to on a copy as thumbnails and exports do.
@@ -55,7 +54,7 @@ enum TiltCheck {
     }
 
     /// A save by a version with one shared tilt.
-    static func oldSave(_ scene: SceneKind, tilt: Double) -> [String: Any] {
+    package static func oldSave(_ scene: SceneKind, tilt: Double) -> [String: Any] {
         var dict = object(WallpaperConfig())
         dict["sceneTilt"] = nil
         dict["sharedTilt"] = nil
@@ -64,7 +63,7 @@ enum TiltCheck {
         return dict
     }
 
-    static func failures() -> [String] {
+    package static func failures() -> [String] {
         var failures: [String] = []
         func expect(_ ok: Bool, _ what: String) { if !ok { failures.append(what) } }
         let d = WallpaperConfig()
@@ -272,7 +271,7 @@ enum TiltCheck {
                 let own = kind == active
                 expect(c.visibleSettings.isEqual(other.visibleSettings) != own, "\(active)'s look, after \(kind)'s tilt")
                 expect((c.bakeKey == other.bakeKey) != own, "\(active)'s bake, after \(kind)'s tilt")
-                expect((LockScreenStill.look(c) == LockScreenStill.look(other)) != own, "\(active)'s lock screen still, after \(kind)'s tilt")
+                expect((StillCore.lockLook(c) == StillCore.lockLook(other)) != own, "\(active)'s lock screen still, after \(kind)'s tilt")
                 let a = c.stillSettings(all, at: noon), b = other.stillSettings(all, at: noon)
                 expect(all.filter { a[$0] != b[$0] } == [kind], "thumbnails due on \(active) after \(kind)'s tilt")
             }
@@ -280,7 +279,7 @@ enum TiltCheck {
                 // a different upgrade is the same picture here
                 guard let old = load(oldSave(active, tilt: 20)), let other = load(oldSave(active, tilt: 3)) else { continue }
                 expect(old.visibleSettings.isEqual(other.visibleSettings) && old.bakeKey == other.bakeKey
-                       && LockScreenStill.look(old) == LockScreenStill.look(other), "\(active) depends on the shared tilt")
+                       && StillCore.lockLook(old) == StillCore.lockLook(other), "\(active) depends on the shared tilt")
             }
         }
         var disrupted = d

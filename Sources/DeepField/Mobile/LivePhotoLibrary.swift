@@ -1,4 +1,5 @@
 import AVFoundation
+import DeepFieldKit
 import ImageIO
 import Photos
 

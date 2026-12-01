@@ -1,5 +1,4 @@
 import CDeepFieldCore
-import DeepFieldKit
 import Foundation
 import ImageIO
 import Metal
@@ -15,10 +14,10 @@ import UniformTypeIdentifiers
 ///   weather satellites, refreshed every 3 hours (centered on 0 degrees, like our maps)
 /// - aurora: NOAA SWPC's OVATION model, the chance of aurora overhead on a 1 degree grid for the
 ///   next half hour or so, refreshed every few minutes
-final class LiveEarthFeeds {
-    static let shared = LiveEarthFeeds()
+package final class LiveEarthFeeds {
+    package static let shared = LiveEarthFeeds()
 
-    enum Feed: Int32, CaseIterable {
+    package enum Feed: Int32, CaseIterable {
         case clouds, aurora
 
         /// The feed's source and files, from the core (deepfield_core::live_earth_feeds) so both
@@ -56,10 +55,10 @@ final class LiveEarthFeeds {
     private let lock = NSLock()
     private var states: [Feed: State] = [:]
     /// Off for command-line renders, so a snapshot never reaches the network.
-    var allowNetwork = true
+    package var allowNetwork = true
     /// Off for command-line renders too (unless `--live-earth-cache`), so they read the bundled
     /// maps and come out the same every time.
-    var useCache = true
+    package var useCache = true
 
     private init() {}
 
@@ -102,7 +101,7 @@ final class LiveEarthFeeds {
 
     /// When the feed's data was fetched (nil: the bundled copy, or never loaded), and whether the
     /// last attempt to update it failed.
-    func status(_ feed: Feed) -> (fetched: Date?, failed: Bool) {
+    package func status(_ feed: Feed) -> (fetched: Date?, failed: Bool) {
         lock.lock()
         defer { lock.unlock() }
         let st = states[feed]
@@ -168,7 +167,7 @@ final class LiveEarthFeeds {
 
     /// NOAA's OVATION JSON as a 360x181 grid: column i is longitude i degrees east, row j latitude
     /// 90 - j, value the percent chance of aurora overhead scaled to 0...255 (the core parses it).
-    static func auroraGrid(_ data: Data) -> [UInt8]? {
+    package static func auroraGrid(_ data: Data) -> [UInt8]? {
         let b = data.withUnsafeBytes { df_aurora_grid($0.bindMemory(to: UInt8.self).baseAddress, data.count) }
         defer { df_buffer_free(b) }
         guard let p = b.data, b.size == 360 * 181 else { return nil }
@@ -176,7 +175,7 @@ final class LiveEarthFeeds {
     }
 
     /// `--fetch-live-earth`: fetch both feeds now and wait, so the cache is fresh.
-    func fetchNow(_ device: MTLDevice, _ queue: MTLCommandQueue) -> Bool {
+    package func fetchNow(_ device: MTLDevice, _ queue: MTLCommandQueue) -> Bool {
         let group = DispatchGroup()
         for feed in Feed.allCases {
             group.enter()

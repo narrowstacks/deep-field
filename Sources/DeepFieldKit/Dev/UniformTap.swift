@@ -5,13 +5,15 @@ import simd
 /// (`--snapshot out.png --uniforms out.json`), as plain floats per element, with field names from
 /// the Swift structs. The Windows port writes the same file, and `scripts/parity/compare.py`
 /// diffs the two, so a change to the scene physics made on one side only shows up.
-final class UniformTap {
+package final class UniformTap {
     /// Set only by the dev command; the renderer's `record` calls do nothing otherwise.
-    static var shared: UniformTap?
+    package static var shared: UniformTap?
 
     private var buffers: [String: [[Float]]] = [:]
     private var names: [String: [String]] = [:]
     private let lock = NSLock()
+
+    package init() {}
 
     static func record<T>(_ key: String, _ value: T) { record(key, [value]) }
 
@@ -49,7 +51,7 @@ final class UniformTap {
         return out
     }
 
-    func write(to path: String) throws {
+    package func write(to path: String) throws {
         lock.lock()
         defer { lock.unlock() }
         let json: [String: Any] = ["names": names, "buffers": buffers.mapValues { $0.map { $0.map(Double.init) } }]

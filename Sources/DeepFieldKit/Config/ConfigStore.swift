@@ -1,16 +1,15 @@
 import Combine
-import DeepFieldKit
 import Foundation
 
 /// Holds the live config, persists it, and tells every view when it changes.
-final class ConfigStore: ObservableObject {
-    static let shared = ConfigStore()
-    static let changed = Notification.Name("DeepFieldConfigChanged")
+package final class ConfigStore: ObservableObject {
+    package static let shared = ConfigStore()
+    package static let changed = Notification.Name("DeepFieldConfigChanged")
 
     private let key = "config"
     private var saveWork: DispatchWorkItem?
 
-    @Published var config: WallpaperConfig {
+    @Published package var config: WallpaperConfig {
         didSet {
             guard config != oldValue else { return }
             NotificationCenter.default.post(name: Self.changed, object: nil)
@@ -20,17 +19,17 @@ final class ConfigStore: ObservableObject {
 
     /// A change that transitions in over `duration` seconds instead of cutting (the schedule's
     /// switches). Views compare `id` to tell a new transition from one they've already started.
-    struct Transition {
-        let id: Int
-        let from: WallpaperConfig
-        let start: Double      // Renderer.elapsed when it began
-        let duration: Double
-        let style: TransitionStyle   // never .random; that's resolved when it starts
+    package struct Transition {
+        package let id: Int
+        package let from: WallpaperConfig
+        package let start: Double      // Renderer.elapsed when it began
+        package let duration: Double
+        package let style: TransitionStyle   // never .random; that's resolved when it starts
     }
-    private(set) var transition: Transition?
+    package private(set) var transition: Transition?
 
     /// Switches to `new`, transitioning from the current look over `seconds` (0 cuts straight over).
-    func transition(to new: WallpaperConfig, seconds: Double, style: TransitionStyle = .dissolve) {
+    package func transition(to new: WallpaperConfig, seconds: Double, style: TransitionStyle = .dissolve) {
         guard new != config else { return }
         if seconds > 0 {
             transition = Transition(id: (transition?.id ?? 0) + 1, from: config,
@@ -40,7 +39,7 @@ final class ConfigStore: ObservableObject {
     }
 
     /// Transient "show me now" requests from the customize window: event kind id -> start time.
-    @Published var demoEvents: [UInt64: Double] = [:]
+    @Published package var demoEvents: [UInt64: Double] = [:]
 
     private init() {
         let d = UserDefaults.standard
@@ -68,14 +67,14 @@ final class ConfigStore: ObservableObject {
     }
 
     /// Writes a pending save now (at quit, so the last change isn't lost).
-    func flush() {
+    package func flush() {
         guard let work = saveWork, !work.isCancelled else { return }
         work.cancel()
         save()
     }
 
     /// Off for dev captures, so they can switch scenes without touching the saved settings.
-    var persists = true
+    package var persists = true
 
     private func save() {
         saveWork = nil
@@ -86,11 +85,11 @@ final class ConfigStore: ObservableObject {
 
     /// Why a sky event started now couldn't be seen on any display with these width / height
     /// aspects, or nil if it could.
-    func hiddenReason(_ kind: EventSchedule.Kind, aspects: [Double]) -> String? {
+    package func hiddenReason(_ kind: EventSchedule.Kind, aspects: [Double]) -> String? {
         EventSchedule.hiddenReason(kind, config: config, aspects: aspects, at: Renderer.shared.elapsed)
     }
 
-    func demo(_ kind: EventSchedule.Kind) {
+    package func demo(_ kind: EventSchedule.Kind) {
         demoEvents[kind.id] = Renderer.shared.elapsed
     }
 }

@@ -2,15 +2,15 @@ import Combine
 import Foundation
 
 /// The schedule, kept in UserDefaults apart from the look, so presets never carry it.
-final class ScheduleStore: ObservableObject {
-    static let shared = ScheduleStore()
+package final class ScheduleStore: ObservableObject {
+    package static let shared = ScheduleStore()
     private let key = "schedule"
 
     @Published private var current: WallpaperSchedule
 
     /// Computed, so an edit is continued from the old schedule before it's stored, rather than by
     /// a second assignment that would set off another change.
-    var schedule: WallpaperSchedule {
+    package var schedule: WallpaperSchedule {
         get { current }
         set {
             let old = current, new = newValue.continued(from: old, at: Date())
