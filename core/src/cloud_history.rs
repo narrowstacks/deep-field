@@ -12,9 +12,10 @@
 //! matching) and the shader carries each frame's clouds along it toward the other, so they drift
 //! the way they really moved.
 //!
-//! This is the part with no network, files or GPU: which source a moment uses, where its data
-//! is, and turning the downloaded bytes into maps and flows. Each app downloads, caches and
-//! uploads them itself (render-wgpu/src/historical_clouds.rs, and the Mac's
+//! This is the part with no network or GPU: which source a moment uses, where its data is,
+//! turning the downloaded bytes into maps and flows, and the cache's rules (what a whole file is,
+//! when a partial map is fetched again, the size cap). Each app downloads, caches and uploads
+//! them itself (render-wgpu/src/historical_clouds.rs, and the Mac's
 //! Rendering/HistoricalClouds.swift through ffi/).
 
 use std::collections::HashMap;
@@ -49,6 +50,112 @@ pub const MAP_WIDTH: usize = 2048;
 pub const MAP_HEIGHT: usize = 1024;
 pub const FLOW_WIDTH: usize = 512;
 pub const FLOW_HEIGHT: usize = 256;
+
+/// Where the note on a GIBS map made while some satellites didn't answer lives (see `Partial`),
+/// beside the map.
+pub fn partial_file_name(source: Source, t: f64) -> String {
+    format!("{}/{}.partial", source.raw(), t as i64)
+}
+
+/// The most the history folder may hold before the frames used longest ago are removed
+/// (`trim`). A frame is about 1.7 MB (its map, about 0.7 MB, and its 1 MB flow), so this holds
+/// about 300 frames: about two days of GIBS frames, or a month of GridSat's.
+pub const CACHE_MAX_BYTES: u64 = 512 << 20;
+
+/// Keeps the history folder `dir` under CACHE_MAX_BYTES, removing whole frames (map, flow and
+/// note) used longest ago first. Only frame files go: the colormap and anything else stay. Frames
+/// from `keep.0` to `keep.1` (Unix seconds) are kept whatever their age, so a prefetched span
+/// longer than the cap isn't trimmed away before it's rendered. Returns how many files went.
+pub fn trim(dir: &std::path::Path, keep: Option<(f64, f64)>) -> usize {
+    crate::store::trim_cache(dir, CACHE_MAX_BYTES, |path| {
+        let ext = path.extension().and_then(|e| e.to_str());
+        let t = path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.parse::<i64>().ok());
+        match (ext, t) {
+            (Some("png" | "flow" | "partial"), Some(t)) => !keep.is_some_and(|(a, b)| (a as i64..=b as i64).contains(&t)),
+            _ => false,
+        }
+    })
+}
+
+/// A GIBS map made from only the satellites that answered: which were missing (bit i for
+/// SATELLITES[i]) and how many times the map has been fetched. The partial picture shows at once
+/// and is fetched again an hour later, up to a few times, replacing it when more satellites
+/// answer; a gap still there after that is taken as a real gap in the record. A complete map has
+/// no note and is kept for good.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Partial {
+    pub missing: u32,
+    pub tries: u32,
+}
+
+pub const PARTIAL_RETRY_SECONDS: f64 = 3600.0;
+pub const PARTIAL_MAX_TRIES: u32 = 6;
+
+impl Partial {
+    /// The note as saved: the missing satellites' layers, one per line, then the tries.
+    pub fn to_text(self) -> String {
+        let mut s: String = SATELLITES.iter().enumerate()
+            .filter(|(i, _)| self.missing & (1 << i) != 0)
+            .map(|(_, (layer, _))| format!("missing {layer}\n"))
+            .collect();
+        s += &format!("tries {}\n", self.tries);
+        s
+    }
+
+    /// A saved note; None if it isn't one.
+    pub fn parse(text: &str) -> Option<Partial> {
+        let (mut missing, mut tries) = (0, None);
+        for line in text.lines() {
+            if let Some(layer) = line.strip_prefix("missing ") {
+                missing |= 1 << SATELLITES.iter().position(|(l, _)| *l == layer)?;
+            } else if let Some(n) = line.strip_prefix("tries ") {
+                tries = Some(n.parse().ok()?);
+            } else if !line.is_empty() {
+                return None;
+            }
+        }
+        (missing != 0).then_some(Partial { missing, tries: tries? })
+    }
+
+    /// Seconds until the map should be fetched again, given the note's age; None when it has
+    /// been tried enough.
+    pub fn retry_in(self, age_seconds: f64) -> Option<f64> {
+        (self.tries < PARTIAL_MAX_TRIES).then(|| (PARTIAL_RETRY_SECONDS - age_seconds).max(0.0))
+    }
+
+    /// What to do after fetching the map again, when `missing_now` satellites didn't answer
+    /// (None: none did): whether to replace the saved map with the new one, and the note to keep
+    /// (None: the map is complete, so remove it).
+    pub fn retried(self, missing_now: Option<u32>) -> (bool, Option<Partial>) {
+        let tries = self.tries + 1;
+        match missing_now {
+            Some(0) => (true, None),
+            Some(m) if m.count_ones() < self.missing.count_ones() => (true, Some(Partial { missing: m, tries })),
+            _ => (false, Some(Partial { tries, ..self })),
+        }
+    }
+}
+
+/// Whether a cached map's bytes are a whole map: a PNG of map size that ends with its closing
+/// chunk. A file cut short (by a crash mid-write in an older version, or a full disk) fails this
+/// and is made again rather than reused forever. Reads only the header and the end, no pixels.
+pub fn map_file_ok(bytes: &[u8]) -> bool {
+    const IEND: [u8; 12] = [0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82];
+    let be = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    bytes.len() > 33 + IEND.len()
+        && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        && &bytes[12..16] == b"IHDR"
+        && be(16) == MAP_WIDTH
+        && be(20) == MAP_HEIGHT
+        && bytes.ends_with(&IEND)
+}
+
+/// Whether a cached flow's bytes are a whole flow: FLOW_WIDTH x FLOW_HEIGHT pairs of finite
+/// little-endian float32.
+pub fn flow_file_ok(bytes: &[u8]) -> bool {
+    bytes.len() == FLOW_WIDTH * FLOW_HEIGHT * 8
+        && bytes.chunks_exact(4).all(|c| f32::from_le_bytes(c.try_into().unwrap()).is_finite())
+}
 
 // MARK: choosing a source
 
@@ -348,6 +455,14 @@ pub fn parse_colormap(xml: &str) -> HashMap<u32, f32> {
     map
 }
 
+/// The colormap in a downloaded or cached file, or None when it isn't one: the real colormap has
+/// a few hundred entries, so 100 or fewer means an error page or a cut-off file, which is neither
+/// cached nor kept.
+pub fn colormap(bytes: &[u8]) -> Option<HashMap<u32, f32>> {
+    let map = parse_colormap(std::str::from_utf8(bytes).ok()?);
+    (map.len() > 100).then_some(map)
+}
+
 // MARK: optical flow
 
 /// The motion from map a to map b, in texture coordinates per frame step, at flow size. Block
@@ -449,6 +564,105 @@ mod tests {
     fn cached_file_names() {
         assert_eq!(file_name(Source::Gibs, 1_790_000_400.0, true), "gibs/1790000400.png");
         assert_eq!(file_name(Source::Gridsat, 1_789_999_200.7, false), "gridsat/1789999200.flow");
+    }
+
+    /// A PNG's signature, header for `w` x `h`, some data and its closing chunk (CRCs not checked).
+    fn png_shell(w: u32, h: u32) -> Vec<u8> {
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        out.extend(13u32.to_be_bytes());
+        out.extend(b"IHDR");
+        out.extend(w.to_be_bytes());
+        out.extend(h.to_be_bytes());
+        out.extend([8, 0, 0, 0, 0, 0, 0, 0, 0]);
+        out.extend([0u8; 500]);
+        out.extend([0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82]);
+        out
+    }
+
+    #[test]
+    fn a_cut_short_or_wrong_sized_map_file_is_refused() {
+        let good = png_shell(MAP_WIDTH as u32, MAP_HEIGHT as u32);
+        assert!(map_file_ok(&good));
+        assert!(!map_file_ok(&good[..good.len() - 1]));
+        assert!(!map_file_ok(&good[..good.len() / 2]));
+        assert!(!map_file_ok(&good[..20]));
+        assert!(!map_file_ok(b""));
+        assert!(!map_file_ok(&png_shell(1024, 512)));
+        assert!(!map_file_ok(b"<html>Service Unavailable</html>"));
+    }
+
+    #[test]
+    fn a_flow_file_must_be_whole_and_finite() {
+        let mut flow = vec![0u8; FLOW_WIDTH * FLOW_HEIGHT * 8];
+        assert!(flow_file_ok(&flow));
+        assert!(!flow_file_ok(&flow[..flow.len() - 8]));
+        flow[400..404].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(!flow_file_ok(&flow));
+    }
+
+    #[test]
+    fn partial_notes() {
+        let p = Partial { missing: 0b101, tries: 2 };
+        let text = p.to_text();
+        assert!(text.contains("missing GOES-West") && text.contains("missing Himawari") && !text.contains("GOES-East"));
+        assert_eq!(Partial::parse(&text), Some(p));
+        assert_eq!(Partial::parse("tries 1\n"), None);
+        assert_eq!(Partial::parse("missing Meteosat\ntries 1\n"), None);
+        assert_eq!(Partial::parse("<html>"), None);
+        assert_eq!(partial_file_name(Source::Gibs, 1_790_000_400.0), "gibs/1790000400.partial");
+    }
+
+    #[test]
+    fn a_partial_map_is_retried_hourly_a_few_times() {
+        let p = Partial { missing: 0b010, tries: 1 };
+        assert_eq!(p.retry_in(0.0), Some(3600.0));
+        assert_eq!(p.retry_in(5000.0), Some(0.0));
+        assert_eq!(Partial { tries: PARTIAL_MAX_TRIES, ..p }.retry_in(1e9), None);
+        // complete: replace and drop the note
+        assert_eq!(p.retried(Some(0)), (true, None));
+        // still missing the same one, or nothing answered: keep the map, count the try
+        assert_eq!(p.retried(Some(0b010)), (false, Some(Partial { missing: 0b010, tries: 2 })));
+        assert_eq!(p.retried(None), (false, Some(Partial { missing: 0b010, tries: 2 })));
+        // a different one missing isn't better
+        assert_eq!(p.retried(Some(0b100)), (false, Some(Partial { missing: 0b010, tries: 2 })));
+        // fewer missing: replace
+        let two = Partial { missing: 0b011, tries: 1 };
+        assert_eq!(two.retried(Some(0b001)), (true, Some(Partial { missing: 0b001, tries: 2 })));
+    }
+
+    #[test]
+    fn trimming_keeps_the_colormap_and_a_requested_span() {
+        let dir = crate::store::tests::temp_dir("history-trim");
+        let gibs = dir.join("gibs");
+        std::fs::create_dir_all(&gibs).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(1_000_000);
+        let colormap = dir.join("band13-colormap.xml");
+        std::fs::write(&colormap, b"x").unwrap();
+        crate::store::tests::set_mtime(&colormap, old);
+        // 600 frames of 1 MB (sparse, so the test writes almost nothing): over the cap
+        for k in 0..600u64 {
+            let p = gibs.join(format!("{}.flow", 1000 + k * 600));
+            std::fs::File::create(&p).unwrap().set_len(1 << 20).unwrap();
+            crate::store::tests::set_mtime(&p, old + std::time::Duration::from_secs(k));
+        }
+        // keep the whole span: nothing goes
+        assert_eq!(trim(&dir, Some((1000.0, 1000.0 + 599.0 * 600.0))), 0);
+        // without it, the oldest 88 go (600 - 512)
+        assert_eq!(trim(&dir, None), 88);
+        assert!(colormap.exists());
+        assert!(!gibs.join("1000.flow").exists() && gibs.join(format!("{}.flow", 1000 + 88 * 600)).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn junk_is_not_a_colormap() {
+        assert!(colormap(b"<html>502 Bad Gateway</html>").is_none());
+        assert!(colormap(&[0xFF, 0xFE, 0x00]).is_none());
+        let entry = |k: u32| format!("<ColorMapEntry rgb=\"{},{},0\" value=\"[{k},{})\"/>\n", k / 256, k % 256, k + 1);
+        let few: String = (0..100).map(entry).collect();
+        assert!(colormap(few.as_bytes()).is_none());
+        let real: String = (0..300).map(entry).collect();
+        assert_eq!(colormap(real.as_bytes()).unwrap().len(), 300);
     }
 
     #[test]

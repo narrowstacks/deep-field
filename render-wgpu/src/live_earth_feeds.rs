@@ -189,9 +189,7 @@ fn store(feed: Feed, data: &[u8]) -> Option<PathBuf> {
             if img.width < 512 {
                 return None;
             }
-            let tmp = path.with_extension("tmp");
-            std::fs::write(&tmp, data).ok()?;
-            std::fs::rename(&tmp, &path).ok()?;
+            deepfield_core::store::write_atomic_bytes(&path, data).ok()?;
         }
         Feed::Aurora => {
             let grid = aurora_grid(data)?;
