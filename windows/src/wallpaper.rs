@@ -202,7 +202,7 @@ impl Screen {
             let surface = r
                 .instance
                 .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
-                    raw_display_handle: RawDisplayHandle::Windows(WindowsDisplayHandle::new()),
+                    raw_display_handle: Some(RawDisplayHandle::Windows(WindowsDisplayHandle::new())),
                     raw_window_handle: RawWindowHandle::Win32(handle),
                 })
                 .ok()?;
@@ -239,9 +239,9 @@ impl Screen {
         })
     }
 
-    /// `draw`, with a panic counted as a GPU failure: wgpu 23 panics rather than returning an
-    /// error when the device is lost partway through a frame (acquiring, presenting or
-    /// configuring a surface), and the renderer is made again either way.
+    /// `draw`, with a panic counted as a GPU failure: some wgpu calls panic rather than return
+    /// an error when the device is lost partway through a frame (acquiring, presenting or
+    /// configuring a surface, a readback), and the renderer is made again either way.
     fn draw_guarded(&mut self, r: &Renderer, store: &ConfigStore, events: &EventSchedule, elapsed: f64,
                     demo: &crate::events::DemoMap) -> Result<bool, Rebuild> {
         catch_unwind(AssertUnwindSafe(|| self.draw(r, store, events, elapsed, demo))).unwrap_or(Err(Rebuild::Renderer))

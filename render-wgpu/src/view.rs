@@ -138,6 +138,8 @@ impl View {
             desired_maximum_frame_latency: 2,
             alpha_mode: wgpu::CompositeAlphaMode::Auto,
             view_formats: vec![],
+            // the color space wgpu always chose before it could be picked
+            color_space: wgpu::SurfaceColorSpace::Auto,
         };
         surface.configure(&r.device, &config);
         Ok(View {
@@ -248,11 +250,12 @@ impl View {
         let frame = match &mut self.presenter {
             None => None,
             Some(p) => match p.surface.get_current_texture() {
-                Ok(f) => {
+                // a suboptimal frame still shows, as it did before wgpu reported it apart
+                wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => {
                     p.recovery.acquired();
                     Some(f)
                 }
-                Err(e) => {
+                e => {
                     return match p.recovery.failed(&e) {
                         SurfaceAction::Skip => Ok(false),
                         SurfaceAction::Reconfigure => {
@@ -298,7 +301,7 @@ impl View {
                 let present = self.present.get_or_insert_with(|| r.present_pass(cells));
                 r.encode_present(&mut enc, present, &view, p.config.format, self.size, px);
                 r.queue.submit([enc.finish()]);
-                frame.present();
+                r.queue.present(frame);
             }
             _ => {
                 r.queue.submit([enc.finish()]);

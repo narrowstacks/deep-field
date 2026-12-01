@@ -10,10 +10,10 @@ exclude = ["windows/settings", "shaders/msl2wgsl"]
 resolver = "2"
 
 [workspace.dependencies]
-wgpu = "23"
+wgpu = "30"
 pollster = "0.4"
 glam = { version = "0.29", features = ["serde"] }
-naga = { version = "23", features = ["wgsl-in"] }
+naga = { version = "30", features = ["wgsl-in"] }
 bytemuck = { version = "1", features = ["derive"] }
 png = "0.17"
 jpeg-decoder = { version = "0.3", default-features = false }
