@@ -47,6 +47,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Check that dev.ps1 parses and its parameters bind
+        run: |
+          $e=$null; [System.Management.Automation.Language.Parser]::ParseFile("$PWD/windows/scripts/dev.ps1",[ref]$null,[ref]$e)|Out-Null; if($e){throw ($e -join "`n")}; (Get-Command ./windows/scripts/dev.ps1).Parameters|Out-Null
+
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
