@@ -7,8 +7,9 @@ license-file = "../LICENSE"
 
 [dependencies]
 deepfield-core = { path = "../core" }
-# the shaders: translated from the Metal by build.rs, or at run time with DEEPFIELD_METAL
-msl2wgsl = { path = "../shaders/msl2wgsl" }
+# the translator at run time, for the dev-shaders feature only (build.rs translates the shaders
+# that ship, with its own build dependency below)
+msl2wgsl = { path = "../shaders/msl2wgsl", optional = true }
 wgpu.workspace = true
 pollster.workspace = true
 glam.workspace = true
@@ -20,6 +21,11 @@ jpeg-decoder.workspace = true
 ureq.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+# Off in release builds: lets DEEPFIELD_METAL and DEEPFIELD_SHADERS swap the shaders built into the
+# binary for fresh ones, so a shader edit shows up without a rebuild.
+[features]
+dev-shaders = ["dep:msl2wgsl"]
 
 [build-dependencies]
 msl2wgsl = { path = "../shaders/msl2wgsl" }

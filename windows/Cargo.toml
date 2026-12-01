@@ -34,6 +34,10 @@ serde_json.workspace = true
 gif = "0.13"
 raw-window-handle = "0.6"
 
+# DEEPFIELD_METAL and DEEPFIELD_SHADERS (windows/scripts/dev.ps1 -DevShaders); off in releases
+[features]
+dev-shaders = ["deepfield-render/dev-shaders"]
+
 # The scene logic, renderer and dev flags build on macOS and Linux too, so the CPU side can be
 # compared with the Mac app's there; the wallpaper, tray, command line and Win32 calls are Windows'.
 [target.'cfg(not(windows))'.dependencies]

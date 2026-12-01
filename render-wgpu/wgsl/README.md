@@ -44,9 +44,10 @@ bindings file and an entry in its layout in `render-wgpu/src/renderer.rs`.
   the WGSL fails that test until the expected files are rewritten with
   `DEEPFIELD_BLESS=1 cargo test --test golden`; commit them with the change, after reading the
   diff. CI runs the tests too.
-- From the repo root, `DEEPFIELD_METAL=shaders` translates the Metal when the program starts
-  instead of using the copy built in, and `DEEPFIELD_SHADERS=render-wgpu\wgsl` reads the
-  bindings files from this folder, so a shader edit shows up without a rebuild.
+- In a build with the `dev-shaders` feature (`windows\scripts\dev.ps1 -DevShaders`; releases
+  leave it out), from the repo root, `DEEPFIELD_METAL=shaders` translates the Metal when the
+  program starts instead of using the copy built in, and `DEEPFIELD_SHADERS=render-wgpu\wgsl`
+  reads the bindings files from this folder, so a shader edit shows up without a rebuild.
 
 A Metal mistake the translator can't make sense of stops the build with the `.metal` file and line.
 

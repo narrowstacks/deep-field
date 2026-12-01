@@ -206,9 +206,10 @@ model key or `WIDTHxHEIGHT`; `--smooth`, `--phone-pixel N`, `--zoom`, `--shift` 
 on the Mac); `--live` adds the loop as `<name>.mp4` and `<name> preview.mp4`, the loop three
 times. `cargo test --lib -- --ignored movie` writes a loop and decodes it back to check it.
 `--benchmark` reports GPU time per frame from timestamp queries; keep it under about 2 ms.
-`DEEPFIELD_METAL=shaders` translates the Metal shaders at startup instead of using the copy built
-in, and `DEEPFIELD_SHADERS=render-wgpu\wgsl` reads the bindings from that folder (both from the
-repo root), so shader edits show up without a rebuild. `DEEPFIELD_TRACE=1` prints startup progress, and
+In a build made with `windows\scripts\dev.ps1 -DevShaders` (the `dev-shaders` feature, left out of
+releases), `DEEPFIELD_METAL=shaders` translates the Metal shaders at startup instead of using the
+copy built in, and `DEEPFIELD_SHADERS=render-wgpu\wgsl` reads the bindings from that folder (both
+from the repo root), so shader edits show up without a rebuild. `DEEPFIELD_TRACE=1` prints startup progress, and
 `WGPU_BACKEND=vulkan` picks Vulkan instead of Direct3D 12 (at the time of writing NVIDIA's Vulkan
 driver crashed building a pipeline here).
 

@@ -44,10 +44,17 @@ pub const PRESENT: &[Part] = &[wgsl!("present.wgsl"), generated!("present")];
 pub const MODULES: [(&str, &[Part]); 7] = [("bake", BAKE), ("frame", FRAME), ("auroraLUT", AURORA_LUT), ("labels", LABELS),
                                            ("bloom", BLOOM), ("transition", TRANSITION), ("present", PRESENT)];
 
-/// Each part's source: the copy built into the binary, or while developing, fresh copies so a
-/// shader edit shows up without a rebuild. DEEPFIELD_SHADERS names a folder of bindings files
-/// (usually `render-wgpu/wgsl`); DEEPFIELD_METAL names the repo's `shaders` folder, translated on
-/// the spot.
+/// Each part's source: the copy built into the binary, or with the `dev-shaders` feature, fresh
+/// copies so a shader edit shows up without a rebuild. DEEPFIELD_SHADERS names a folder of
+/// bindings files (usually `render-wgpu/wgsl`); DEEPFIELD_METAL names the repo's `shaders` folder,
+/// translated on the spot. Release builds leave the feature off: they carry no translator and
+/// ignore both variables.
+#[cfg(not(feature = "dev-shaders"))]
+fn load(parts: &[Part]) -> Vec<(&'static str, String)> {
+    parts.iter().map(|(name, built_in)| (*name, built_in.to_string())).collect()
+}
+
+#[cfg(feature = "dev-shaders")]
 fn load(parts: &[Part]) -> Vec<(&'static str, String)> {
     let dir = std::env::var_os("DEEPFIELD_SHADERS").map(std::path::PathBuf::from);
     parts
@@ -63,6 +70,7 @@ fn load(parts: &[Part]) -> Vec<(&'static str, String)> {
 }
 
 /// With DEEPFIELD_METAL set, `module` translated from that folder's Metal (once per run).
+#[cfg(feature = "dev-shaders")]
 fn fresh_generated(module: &str) -> Option<String> {
     static CACHE: std::sync::OnceLock<Option<Vec<(&'static str, String)>>> = std::sync::OnceLock::new();
     let mods = CACHE.get_or_init(|| {

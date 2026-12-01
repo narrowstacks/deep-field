@@ -233,6 +233,10 @@ jobs:
           cargo build --release --locked
           cargo test --release --locked --workspace --lib
 
+      - name: The dev-shaders feature compiles
+        # release builds leave it off, so nothing else would notice it rotting
+        run: cargo check --locked -p deepfield-render --features dev-shaders
+
       - name: Render a frame
         # no GPU on hosted runners: Mesa's lavapipe is a software Vulkan driver
         run: |
