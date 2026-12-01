@@ -1,5 +1,5 @@
 //! Deep Field's Customize window for Windows, after the macOS app's (Sources/DeepField/UI).
-//! It edits %APPDATA%\DeepField\config.json, which the running wallpaper re-reads within a
+//! It edits config.json in %APPDATA%\DeepField, which the running wallpaper re-reads within a
 //! second, and previews the look with the deepfield library's renderer.
 #![windows_subsystem = "windows"]
 

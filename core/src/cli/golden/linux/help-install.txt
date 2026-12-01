@@ -1,0 +1,5 @@
+Put `deepfield` on your PATH.
+
+deepfield install
+
+Not supported on Linux yet: the package puts `deepfield` on your PATH.

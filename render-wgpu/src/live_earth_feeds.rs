@@ -1,6 +1,6 @@
 //! Live Earth's two live layers: the latest global cloud map and NOAA's aurora forecast (after
 //! Rendering/LiveEarthFeeds.swift). Each is fetched while the scene is showing and its layer is
-//! on, saved to %APPDATA%\DeepField\LiveEarth, and read back from there on later launches, so the
+//! on, saved to `LiveEarth` in the cache folder (`config_store::cache_dir()`), and read back from there on later launches, so the
 //! scene keeps its last clouds and aurora with no connection. Before the first fetch ever
 //! succeeds, a copy bundled in Resources\Earth stands in.
 //!
@@ -35,9 +35,10 @@ struct Shared {
     ready: Option<Image>,
 }
 
-/// The cache folder, %APPDATA%\DeepField\LiveEarth.
+/// The cache folder: LiveEarth in `cache_dir()` (%APPDATA%\DeepField\LiveEarth on Windows,
+/// $XDG_CACHE_HOME/deepfield/LiveEarth on Linux).
 pub fn directory() -> PathBuf {
-    crate::config_store::dir().join("LiveEarth")
+    crate::config_store::cache_dir().join("LiveEarth")
 }
 
 fn cache_path(feed: Feed) -> PathBuf {

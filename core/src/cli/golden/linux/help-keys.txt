@@ -1,0 +1,5 @@
+List settings with their values and types.
+
+deepfield keys [--scene NAME] [--all] [--names] [--json]
+
+Without --all: the scene's own settings plus the image settings.

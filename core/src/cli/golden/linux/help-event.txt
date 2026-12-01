@@ -1,0 +1,4 @@
+Trigger an event now.
+
+deepfield event NAME|ID
+  deepfield event supernova
