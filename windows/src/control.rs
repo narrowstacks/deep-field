@@ -29,6 +29,10 @@ pub const WM_DEEPFIELD_CONTROL: u32 = windows::Win32::UI::WindowsAndMessaging::W
 const IO_LIMIT: Duration = Duration::from_secs(5);
 /// How long a client waits for the wallpaper's loop before it hears "busy".
 const REPLY_WAIT: Duration = Duration::from_secs(30);
+/// The same for a settings change, which the Customize window sends from its UI thread: a loop
+/// held up (rebuilding the renderer, say) mustn't freeze the window. A change answered "busy" is
+/// never applied later (`Outbox::deliver`), so the sender keeps it pending and sends it again.
+pub const PATCH_WAIT: Duration = Duration::from_millis(1500);
 /// Clients whose requests go to the loop at once. Each one past this still gets a thread of its
 /// own, but only to read its request and answer "busy", within IO_LIMIT.
 const MAX_CLIENTS: usize = 16;
@@ -230,7 +234,8 @@ fn serve(file: File, outbox: &Outbox, thread: u32, crowded: bool) {
         }
         // the loop's own wait is bounded by REPLY_WAIT, and no pipe I/O happens meanwhile
         watchdog.pause();
-        let reply = outbox.deliver(req, REPLY_WAIT, || unsafe {
+        let wait = if matches!(req, Request::Patch { .. }) { PATCH_WAIT } else { REPLY_WAIT };
+        let reply = outbox.deliver(req, wait, || unsafe {
             let _ = PostThreadMessageW(thread, WM_DEEPFIELD_CONTROL, WPARAM(0), LPARAM(0));
         });
         watchdog.limit(IO_LIMIT);

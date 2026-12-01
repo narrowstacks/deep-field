@@ -248,9 +248,11 @@ impl Settings {
                 Some(Ok(reply)) => serde_json::from_value::<WallpaperConfig>(reply["config"].clone())
                     .map(|c| self.store.config = c)
                     .map_err(|e| format!("Deep Field gave an answer this window doesn't understand ({e})")),
+                // busy (it answers within PATCH_WAIT) or failed: the edits stay pending and are
+                // sent again after the backoff
                 Some(Err(e)) => Err(e),
                 // not running: this window writes the file itself
-                None => self.store.patch(&patch).map(|_| ()),
+                None => self.store.patch(&patch).map(|_| ()).map_err(|e| e.reason().to_string()),
             }
         };
         match sent {
@@ -391,10 +393,16 @@ impl Settings {
                     let outside = self.store.config != self.saved;
                     self.saved = self.store.config.clone();
                     // edits not saved yet stay, now on top of the file's version
-                    if let Some(Ok((c, _))) = pending.map(|p| apply_patch(&p, &self.store.config)) {
-                        self.store.config = c;
-                        self.save_error = None;
-                        self.save_backoff.reset();
+                    match pending.map(|p| apply_patch(&p, &self.store.config)) {
+                        Some(Ok((c, _))) => {
+                            self.store.config = c;
+                            self.save_error = None;
+                            self.save_backoff.reset();
+                        }
+                        // the file's version shows instead
+                        Some(Err(e)) => deepfield::log::write_str(deepfield::log::Level::Warn, "settings/app.rs",
+                            &format!("this window's unsaved changes don't apply to the settings changed outside it: {e}")),
+                        None => {}
                     }
                     if outside {
                         self.thumbs_due = Some(Instant::now());

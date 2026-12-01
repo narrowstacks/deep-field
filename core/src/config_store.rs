@@ -10,6 +10,24 @@ use crate::config::WallpaperConfig;
 use crate::keys::Patch;
 use crate::store::{write_atomic, Watcher};
 
+/// Why `ConfigStore::patch` saved nothing, each with the reason to put after "couldn't save the
+/// settings".
+#[derive(Clone, Debug, PartialEq)]
+pub enum PatchError {
+    /// A value in the patch doesn't read; the settings are as they were.
+    Rejected(String),
+    /// The file couldn't be written; the change stands in memory, as any failed save's does.
+    Unsaved(String),
+}
+
+impl PatchError {
+    pub fn reason(&self) -> &str {
+        match self {
+            PatchError::Rejected(e) | PatchError::Unsaved(e) => e,
+        }
+    }
+}
+
 pub struct ConfigStore {
     pub config: WallpaperConfig,
     /// Why the file didn't read when it was loaded (the defaults stand in), to tell the user.
@@ -301,15 +319,14 @@ impl ConfigStore {
     /// program changed it since, `patch` (`keys::patch_between`) goes on top, and the result is
     /// saved. While the wallpaper runs it does this for everyone (`Request::Patch`), so it is the
     /// only process writing; otherwise each writer does it itself. The warnings are `deepfield
-    /// set`'s, for values that were clamped. On an error (why it didn't apply or save, for the
-    /// caller to put after "couldn't save the settings") nothing is saved; a patch that doesn't
+    /// set`'s, for values that were clamped. On an error nothing is saved; a patch that doesn't
     /// apply leaves the config as the file had it.
-    pub fn patch(&mut self, patch: &Patch) -> Result<Vec<String>, String> {
+    pub fn patch(&mut self, patch: &Patch) -> Result<Vec<String>, PatchError> {
         // an unreadable file keeps the config as it was, and `save` says what happens to it
         let _ = self.reload_if_changed();
-        let (config, warnings) = crate::keys::apply_patch(patch, &self.config)?;
+        let (config, warnings) = crate::keys::apply_patch(patch, &self.config).map_err(PatchError::Rejected)?;
         self.config = config;
-        self.save().map_err(|e| e.to_string())?;
+        self.save().map_err(|e| PatchError::Unsaved(e.to_string()))?;
         Ok(warnings)
     }
 

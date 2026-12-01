@@ -28,7 +28,7 @@ use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CON
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::config::{SceneKind, WallpaperConfig};
-use crate::config_store::ConfigStore;
+use crate::config_store::{ConfigStore, PatchError};
 use crate::events::EventSchedule;
 use crate::recovery::{Recovery, Step, RENDERER_ATTEMPTS};
 use crate::renderer::Renderer;
@@ -615,7 +615,10 @@ pub fn run() -> Result<(), String> {
                 Request::Patch { patch, fade, style } => {
                     let before = store.config.clone();
                     let result = store.patch(&patch);
-                    report_save(&tray, &store, result.as_ref().map(|_| ()).map_err(String::clone));
+                    // a patch that doesn't apply is the sender's to report; a failed save is the tray's too
+                    if !matches!(result, Err(PatchError::Rejected(_))) {
+                        report_save(&tray, &store, result.as_ref().map(|_| ()).map_err(|e| e.reason().to_string()));
+                    }
                     match result {
                         Ok(warnings) => {
                             if fade > 0.0 {
@@ -625,7 +628,7 @@ pub fn run() -> Result<(), String> {
                             serde_json::json!({ "config": store.config, "warnings": warnings })
                         }
                         // the sender says it couldn't save, with this as the reason
-                        Err(e) => serde_json::json!({ "error": e }),
+                        Err(e) => serde_json::json!({ "error": e.reason() }),
                     }
                 }
                 Request::Pause { paused: p } => {
@@ -886,7 +889,7 @@ fn change_config(tray: &Tray, store: &mut ConfigStore, f: impl FnOnce(&mut Wallp
     f(&mut new);
     let patch = deepfield_core::keys::patch_between(&store.config, &new);
     if !patch.is_empty() {
-        let saved = store.patch(&patch).map(|_| ());
+        let saved = store.patch(&patch).map(|_| ()).map_err(|e| e.reason().to_string());
         report_save(tray, store, saved);
     }
 }
@@ -913,7 +916,7 @@ fn run_schedule(schedules: &ScheduleStore, state: &mut ScheduleState, store: &mu
         log_info!("schedule: switching to {}", sw.config.scene.raw());
         start_transition(screens, r, &store.config, sw.config.scene, sw.seconds, sw.style);
         let patch = deepfield_core::keys::patch_between(&store.config, &sw.config);
-        saved = Some(store.patch(&patch).map(|_| ()));
+        saved = Some(store.patch(&patch).map(|_| ()).map_err(|e| e.reason().to_string()));
     }
     if *state != before {
         if let Err(e) = state.save_to(&ScheduleState::path()) {

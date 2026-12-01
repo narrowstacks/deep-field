@@ -688,28 +688,18 @@ pub type Patch = Map<String, Value>;
 /// writers changing different colors both keep theirs. Per-scene storage comes too, since a
 /// preset or a Reset changes it without a scene switch; a stored value that's gone is null.
 pub fn patch_between(old: &WallpaperConfig, new: &WallpaperConfig) -> Patch {
-    // A scene switch also parks and restores tilts and image settings. Whatever it moves goes
-    // as the writer had it, even where that equals `old`, so the switch replayed on another copy
-    // ends the same.
+    // Compared with `old` after the scene switch alone: the receiver makes the switch itself,
+    // parking and restoring tilts and image settings from its own, maybe newer, storage, so only
+    // what the writer changed beyond the switch goes. The palette's colors are settings of
+    // their own, so the palette never goes whole.
     let mut switched = old.clone();
     switched.set_scene(new.scene);
     let mut out = Patch::new();
-    let mut whole_palette = false;
     for s in settings::all() {
-        if s.same(old, new) && s.same(old, &switched) {
+        if s.has_parts || (s.same(&switched, new) && (s.key != "scene" || old.scene == new.scene)) {
             continue;
         }
-        if s.has_parts {
-            // its colors follow as settings of their own; the palette goes whole only if none differs
-            whole_palette = true;
-        } else {
-            out.insert(s.key.clone(), s.saved(new).unwrap_or(Value::Null));
-        }
-    }
-    if whole_palette && !out.keys().any(|k| k.starts_with("palette.")) {
-        if let Some(p) = settings::find("palette").and_then(|s| s.saved(new)) {
-            out.insert("palette".into(), p);
-        }
+        out.insert(s.key.clone(), s.saved(new).unwrap_or(Value::Null));
     }
     out
 }
@@ -860,6 +850,40 @@ mod tests {
         assert!(c.bloom < 1e9 && w.len() == 1, "{w:?}");
         p.insert("scene".into(), serde_json::json!("nowhere"));
         assert!(apply_patch(&p, &old).is_err());
+    }
+
+    /// A scene switch replayed on a newer copy parks from that copy's storage: a tilt parked or
+    /// shown there since, and another scene's own image settings, stay.
+    #[test]
+    fn a_scene_switch_keeps_the_receivers_newer_parked_values() {
+        assert!(SceneKind::Comet.has_tilt() && SceneKind::BlackHole.has_tilt());
+        let mut old = WallpaperConfig::default();
+        old.set_scene(SceneKind::Comet);
+        old.tilt = 20.0;
+        old.set_scene(SceneKind::BlackHole);
+        old.tilt = 15.0;
+        // the writer switches back to the comet, and changes nothing else
+        let mut new = old.clone();
+        new.set_scene(SceneKind::Comet);
+        let p = patch_between(&old, &new);
+        assert_eq!(p.keys().collect::<Vec<_>>(), ["scene"], "{p:?}");
+        // meanwhile the receiver parked a newer comet tilt, gave the galaxy image settings of
+        // its own, and shows a new black hole tilt
+        let mut third = old.clone();
+        third.set_scene(SceneKind::Comet);
+        third.tilt = 33.0;
+        third.set_scene(SceneKind::Galaxy);
+        third.set_has_own_image(true);
+        third.bloom = 1.3;
+        third.set_scene(SceneKind::BlackHole);
+        third.tilt = 44.0;
+        let (got, _) = apply_patch(&p, &third).unwrap();
+        assert_eq!((got.scene, got.tilt), (SceneKind::Comet, 33.0), "the comet's newer parked tilt");
+        let mut back = got.clone();
+        back.set_scene(SceneKind::BlackHole);
+        assert_eq!(back.tilt, 44.0, "the tilt the receiver was showing, parked by its own switch");
+        back.set_scene(SceneKind::Galaxy);
+        assert_eq!(back.bloom, 1.3, "the galaxy's own image settings");
     }
 
     /// What one writer changed comes through the patch exactly, for any pair of saveable configs.

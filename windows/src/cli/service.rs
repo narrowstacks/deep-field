@@ -149,7 +149,7 @@ impl Service {
         if let Some(e) = &store.unreadable {
             warn(&store.unreadable_note(e));
         }
-        store.patch(&patch).map(|_| ()).map_err(|e| format!("couldn't save the settings: {e}"))
+        store.patch(&patch).map(|_| ()).map_err(|e| format!("couldn't save the settings: {}", e.reason()))
     }
 
     /// What `status` shows that only this side knows.
