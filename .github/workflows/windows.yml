@@ -94,6 +94,10 @@ jobs:
       - name: Check the Customize window
         run: cargo check --release --locked
 
+      # runs the helpers that don't need the window (supervise.rs)
+      - name: Test the Customize window
+        run: cargo test --release --locked
+
       - name: Build the Customize window
         if: github.event_name != 'pull_request'
         run: cargo build --release --locked

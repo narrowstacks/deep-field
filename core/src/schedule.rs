@@ -602,6 +602,8 @@ impl ScheduleStore {
     /// read keeps the schedule as it was and is read again next time.
     pub fn reload_if_changed(&mut self) -> Option<WallpaperSchedule> {
         let new = self.watch.read(parse).ok().flatten().flatten()?;
+        // the file reads and is what the wallpaper runs: a failed edit's error is stale
+        self.save_error = None;
         if new == self.schedule {
             return None;
         }

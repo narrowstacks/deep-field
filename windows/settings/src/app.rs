@@ -146,7 +146,10 @@ impl Settings {
             }
         })
         .detach();
-        cx.on_release(|this: &mut Settings, _| this.flush()).detach();
+        cx.on_release(|this: &mut Settings, _| {
+            this.flush_for_close();
+        })
+        .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let store = ConfigStore::load();
@@ -243,6 +246,21 @@ impl Settings {
                 self.save_error = Some(supervise::save_failure_text(&e.to_string(), self.save_backoff.delay()));
             }
         }
+    }
+
+    /// Writes pending changes as the window closes. False when they still can't be saved: the
+    /// user is told where, since closing would lose them without a word.
+    fn flush_for_close(&mut self) -> bool {
+        self.flush();
+        if !self.dirty {
+            return true;
+        }
+        let why = self.save_error.clone().unwrap_or_default();
+        deepfield::error_box(&format!(
+            "Your latest changes couldn't be saved to {}.\n\n{why}",
+            self.store.path().display()
+        ));
+        false
     }
 
     /// What the stage's caption says and whether it is a problem: a save that isn't working
@@ -344,11 +362,16 @@ impl Settings {
             match self.store.reload_if_changed() {
                 Ok(true) => {
                     // the file's version replaces the window's, pending edits included
+                    let lost = self.dirty;
                     self.dirty = false;
                     self.save_error = None;
                     self.save_backoff.reset();
                     self.thumbs_due = Some(Instant::now());
-                    self.flash("Settings changed outside this window");
+                    self.flash(if lost {
+                        "Settings changed outside this window; your unsaved changes were replaced by the file's"
+                    } else {
+                        "Settings changed outside this window"
+                    });
                     changed = true;
                 }
                 Ok(false) => {}
@@ -756,8 +779,10 @@ impl Render for Settings {
         let root = div()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CloseWindow, window, _| {
-                this.flush();
-                window.remove_window();
+                // a window that can't save stays open, with the reason in its caption
+                if this.flush_for_close() {
+                    window.remove_window();
+                }
             }))
             .size_full()
             .flex()
