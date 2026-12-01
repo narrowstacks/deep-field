@@ -4,7 +4,7 @@
 //! paused, its current settings, a settings change (from the command or the Customize window, so
 //! the wallpaper is the only process writing config.json), and quitting.
 //!
-//! The messages and their framing are `control_wire`'s; this is the pipe. It is per user and
+//! The messages and their framing are `deepfield_desktop::control`'s; this is the pipe. It is per user and
 //! session, open to its owner only, refuses remote clients, and can't be taken first by another
 //! process, since the wallpaper makes the first instance with FILE_FLAG_FIRST_PIPE_INSTANCE.
 
@@ -18,8 +18,8 @@ use serde_json::Value;
 use windows::core::HSTRING;
 use windows::Win32::Foundation::HANDLE;
 
-pub use crate::control_wire::{ok, Reply, Request};
-use crate::control_wire::{self as wire, Inbox, Outbox, Transport};
+pub use deepfield_desktop::control::{ok, Reply, Request};
+use deepfield_desktop::control::{self as wire, Inbox, Outbox, Transport};
 use crate::config::WallpaperConfig;
 
 /// The wallpaper's thread message that wakes its loop when a request comes in.

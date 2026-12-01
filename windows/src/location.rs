@@ -1,132 +1,10 @@
-//! This PC's location for Live Earth, when the place to keep in view follows it
-//! (`homeFromDevice`; App/LocationProvider.swift on the Mac). Asked of Windows' location service
-//! through WinRT's `Geolocator` once at launch, whenever the option is turned on, and when the
-//! Customize window's Update asks, and written into the settings. A city-level fix is plenty
-//! for a whole-Earth view, so the coordinates are rounded to about a kilometer.
-//!
-//! The wallpaper does the asking, since it runs all the time (as the Mac app does). The
-//! Customize window shows how it went from `location.json` and asks for an update with a
-//! request file, like the lock screen still.
+//! This PC's location for Live Earth: the provider is `deepfield_desktop::location`'s, and this
+//! module asks Windows' location service for the fix, through WinRT's `Geolocator`.
 
-use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver};
-
-use serde::{Deserialize, Serialize};
-
-use crate::config::WallpaperConfig;
-
-pub fn state_path() -> PathBuf {
-    crate::config_store::dir().join("location.json")
-}
-
-/// Written by the Customize window's Update; the wallpaper picks it up within a second.
-pub fn request_path() -> PathBuf {
-    crate::config_store::dir().join("location-request")
-}
+pub use deepfield_desktop::location::*;
 
 const ACCESS_OFF: &str = "Location access is off for Deep Field. Turn it on in Settings > Privacy & security > Location \
                           (Location services, and Let desktop apps access your location).";
-
-/// What the Customize window shows under the place.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct LocationState {
-    /// a request is in flight
-    pub updating: bool,
-    /// why the last request didn't give a location
-    pub problem: Option<String>,
-}
-
-impl LocationState {
-    pub fn load() -> LocationState {
-        std::fs::read(state_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
-    }
-
-    fn save(&self) {
-        let written = serde_json::to_string_pretty(self)
-            .map_err(std::io::Error::other)
-            .and_then(|json| crate::store::write_atomic(&state_path(), &json));
-        if let Err(e) = written {
-            log_warn!("couldn't save {}: {e}", state_path().display());
-        }
-    }
-}
-
-/// Asks for the location when the settings follow it, and applies the answers.
-pub struct LocationProvider {
-    following: bool,
-    state: LocationState,
-    answer: Option<Receiver<Result<(f64, f64), String>>>,
-}
-
-impl LocationProvider {
-    pub fn start() -> LocationProvider {
-        let p = LocationProvider { following: false, state: LocationState::default(), answer: None };
-        // nothing in flight from an earlier run
-        p.state.save();
-        p
-    }
-
-    /// Each second: starts a request when the settings newly follow the location or Update was
-    /// pressed, and puts a finished request's place into `c`. Returns true when `c` changed.
-    pub fn tick(&mut self, c: &mut WallpaperConfig) -> bool {
-        let follows = c.home_from_device;
-        let asked = std::fs::remove_file(request_path()).is_ok();
-        if follows && (!self.following || asked) && self.answer.is_none() {
-            self.request();
-        }
-        if !follows && self.following {
-            // nothing to wait for or report now, and a late answer is dropped
-            self.answer = None;
-            self.set_state(LocationState::default());
-        }
-        self.following = follows;
-
-        let Some(rx) = &self.answer else { return false };
-        let result = match rx.try_recv() {
-            Ok(r) => r,
-            Err(mpsc::TryRecvError::Empty) => return false,
-            // the request's thread ended without an answer (it panicked): a failed request, not
-            // one waited on forever
-            Err(mpsc::TryRecvError::Disconnected) => Err("the location request stopped without an answer".to_string()),
-        };
-        self.answer = None;
-        match result {
-            Ok((lat, lon)) => {
-                self.set_state(LocationState::default());
-                // rounded to about a kilometer: no need to store more than the view can show
-                let (lat, lon) = ((lat * 100.0).round() / 100.0, (lon * 100.0).round() / 100.0);
-                if follows && (c.home_latitude != lat || c.home_longitude != lon) {
-                    c.home_latitude = lat;
-                    c.home_longitude = lon;
-                    return true;
-                }
-                false
-            }
-            Err(problem) => {
-                log_warn!("no location: {problem}");
-                self.set_state(LocationState { updating: false, problem: Some(problem) });
-                false
-            }
-        }
-    }
-
-    fn request(&mut self) {
-        let (tx, rx) = mpsc::channel();
-        self.answer = Some(rx);
-        self.set_state(LocationState { updating: true, problem: None });
-        std::thread::spawn(move || {
-            let _ = tx.send(locate());
-        });
-    }
-
-    fn set_state(&mut self, s: LocationState) {
-        if s != self.state {
-            self.state = s;
-            self.state.save();
-        }
-    }
-}
 
 /// One fix from Windows' location service, as (latitude, longitude) in degrees. Blocks for up to
 /// half a minute; run it off the main thread.
@@ -176,33 +54,6 @@ pub fn locate() -> Result<(f64, f64), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    fn answered(result: Result<(f64, f64), String>) -> LocationProvider {
-        let (tx, rx) = mpsc::channel();
-        tx.send(result).unwrap();
-        LocationProvider { following: true, state: LocationState::default(), answer: Some(rx) }
-    }
-
-    #[test]
-    fn a_fix_is_rounded_into_the_settings() {
-        let mut c = WallpaperConfig { home_from_device: true, ..Default::default() };
-        assert!(answered(Ok((51.50735, -0.12776))).tick(&mut c));
-        assert_eq!((c.home_latitude, c.home_longitude), (51.51, -0.13));
-        // the same place again changes nothing
-        assert!(!answered(Ok((51.5101, -0.1349))).tick(&mut c));
-    }
-
-    #[test]
-    fn a_late_fix_after_turning_it_off_is_dropped() {
-        let mut c = WallpaperConfig { home_from_device: false, ..Default::default() };
-        let before = (c.home_latitude, c.home_longitude);
-        let mut p = answered(Ok((51.5, -0.1)));
-        assert!(!p.tick(&mut c));
-        assert!(p.answer.is_none());
-        assert_eq!((c.home_latitude, c.home_longitude), before);
-    }
-
     /// Asks Windows for this PC's location (it may prompt):
     /// `cargo test --lib -- --ignored --nocapture this_pc_location`
     #[test]

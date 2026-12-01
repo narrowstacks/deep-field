@@ -10,6 +10,7 @@ use crate::events::EventSchedule;
 use crate::renderer::Renderer;
 use crate::transition::TransitionStyle;
 
+pub use deepfield_desktop::render::remove_spoiled;
 pub use deepfield_render::capture::*;
 
 struct Opts {
@@ -308,18 +309,6 @@ fn benchmark(r: &Renderer, c: &WallpaperConfig, size: (u32, u32), frames: u32) -
     let (m, p) = stats(&mut wall);
     println!("  wall clock per frame (GPU drained each time): median {m:.2} ms, p95 {p:.2} ms");
     Ok(())
-}
-
-/// Deletes a movie that hit a GPU error, saying so when that fails: Media Foundation may still
-/// hold the file just after its writer is dropped, and a bad movie left behind looks like a
-/// finished one.
-pub fn remove_spoiled(path: &std::path::Path) {
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            eprintln!("deepfield: couldn't delete the unfinished {}: {e}", path.display());
-        }
-        _ => {}
-    }
 }
 
 /// `--mobile-export OUTDIR` (MobileExportCommand.swift): the Phone section's exports without the

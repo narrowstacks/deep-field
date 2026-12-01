@@ -10,7 +10,8 @@ extern crate deepfield_core;
 // The scene logic (deepfield-core) and the renderer (deepfield-render) are crates of their own;
 // their modules are re-exported here, so `deepfield::config` and `crate::config` read as before.
 // Where this crate adds Windows' side to one (app_state, schedule, lock_screen, mobile_export,
-// capture), its module re-exports the shared part first.
+// capture, location), its module re-exports the shared part first. The desktop shell's
+// platform-free half (control protocol, render command, location provider) is deepfield-desktop.
 pub use deepfield_core::{
     astronomy, camera, catalog, color_presets, config, config_store, customization, demo, diagnostics, events, frame, gpu_types, log, math,
     palette,
@@ -30,14 +31,14 @@ pub mod cli {
 }
 #[cfg(windows)]
 pub mod control;
-pub mod control_wire;
+/// The requests and their framing, under the name the Customize window knows them by.
+pub use deepfield_desktop::control as control_wire;
 #[cfg(windows)]
 pub mod location;
 pub mod lock_screen;
 #[cfg(windows)]
 pub mod login;
 pub mod mobile_export;
-pub mod path_list;
 pub mod schedule;
 #[cfg(windows)]
 pub mod tray;

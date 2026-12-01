@@ -1,7 +1,7 @@
 //! The command line's line to the running wallpaper, apart from how it travels: the requests, one
-//! JSON line each way, and the queue that hands each request to the wallpaper's loop. Kept free of
-//! Win32 so it is tested on every platform and can move to a shared crate as it is; `control`
-//! supplies the named pipe as a `Transport` and listens on it, and a Unix socket can do the same.
+//! JSON line each way, and the queue that hands each request to the wallpaper's loop. Each host
+//! supplies the connection as a `Transport` and listens on it: Windows' named pipe
+//! (`windows/src/control.rs`), and a Unix socket can do the same.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -239,12 +239,12 @@ mod tests {
 
     #[test]
     fn a_patch_goes_as_one_line_and_comes_back_whole() {
-        use crate::config::{SceneKind, WallpaperConfig};
+        use deepfield_core::config::{SceneKind, WallpaperConfig};
         let old = WallpaperConfig::default();
         let mut new = old.clone();
         new.set_scene(SceneKind::GasGiant);
         new.bloom = 0.7;
-        new.palette.core = crate::palette::Rgb { r: 0.25, g: 0.5, b: 1.0 };
+        new.palette.core = deepfield_core::palette::Rgb { r: 0.25, g: 0.5, b: 1.0 };
         let patch = deepfield_core::keys::patch_between(&old, &new);
         let body = serde_json::to_string(&Request::Patch { patch: patch.clone(), fade: 1.5, style: "warp".into() }).unwrap();
         assert!(!body.contains('\n'), "a line break would end the message early");

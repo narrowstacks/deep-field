@@ -1,0 +1,15 @@
+[package]
+name = "deepfield-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "Deep Field's desktop shell without the platform: the control protocol, the render command, the location and login helpers a Windows or Linux host builds on"
+license-file = "../LICENSE"
+
+[dependencies]
+deepfield-core = { path = "../core" }
+deepfield-render = { path = "../render-wgpu" }
+wgpu.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# `deepfield render` to an animated GIF
+gif = "0.13"

@@ -39,11 +39,11 @@ windows\scripts\dev.ps1 -Run      # build everything, restart the wallpaper (-De
 ```
 
 The repo has two Cargo workspaces, and building one never rebuilds the other: `Cargo.toml` at the
-repo root holds this crate, the scene logic (`core/`) and the renderer (`render-wgpu/`), and builds
-into the root's `target` folder; the Customize window (below) is `windows\settings`, with a
-`target` folder of its own. `dev.ps1` builds both with the same profile (release, or debug with
-`-DebugBuild`), prints each program's path and timestamp, and fails if either build does. To build just
-the root workspace:
+repo root holds this crate, the scene logic (`core/`), the renderer (`render-wgpu/`) and the
+desktop shell's platform-free half (`desktop/`), and builds into the root's `target` folder; the
+Customize window (below) is `windows\settings`, with a `target` folder of its own. `dev.ps1` builds
+both with the same profile (release, or debug with `-DebugBuild`), prints each program's path and
+timestamp, and fails if either build does. To build just the root workspace:
 
 ```powershell
 cargo build --release
@@ -173,17 +173,18 @@ deepfield render video loop.mp4 --duration 8 --loop
 deepfield completion powershell >> $PROFILE
 ```
 
-The commands work on the settings files, which the wallpaper and the Customize window watch.
-What only the running wallpaper knows or can do goes to it through a named pipe
-(`src/control.rs`): whether it's paused, its current settings, a change shown with a transition
-(`--fade`), and quitting. Only its owner can open the pipe, and its messages and framing
-(`src/control_wire.rs`) know nothing of pipes, so another transport can carry them. A
-settings change is sent to it as the keys that changed, so it shows at once, lands on whatever
-changed meanwhile, and the wallpaper is the one that saves it; when it isn't running, the command
-reads the file again, applies its change on top and saves it for the next launch, as on the Mac. `render` writes PNG, JPEG, TIFF and BMP stills (through WIC), H.264 or HEVC MP4 (Media
-Foundation), animated GIFs and PNG sequences; HEIC, QuickTime and ProRes need Apple's frameworks.
-`install` puts the program's folder on your user PATH (`--remove` takes it off), and
-`completion` prints PowerShell, bash, zsh or fish completion.
+The commands work on the settings files, which the wallpaper and the Customize window watch. What
+only the running wallpaper knows or can do goes to it through a named pipe (`src/control.rs`):
+whether it's paused, its current settings, a change shown with a transition (`--fade`), and
+quitting. Only its owner can open the pipe, and its messages and framing (`desktop/src/control.rs`
+at the repo root) know nothing of pipes, so another transport can carry them. A settings change is
+sent to it as the keys that changed, so it shows at once, lands on whatever changed meanwhile, and
+the wallpaper is the one that saves it; when it isn't running, the command reads the file again,
+applies its change on top and saves it for the next launch, as on the Mac. `render` writes PNG,
+JPEG, TIFF and BMP stills (through WIC), H.264 or HEVC MP4 (Media Foundation), animated GIFs and
+PNG sequences; HEIC, QuickTime and ProRes need Apple's frameworks. `install` puts the program's
+folder on your user PATH (`--remove` takes it off), and `completion` prints PowerShell, bash, zsh
+or fish completion.
 
 The developer flags are still there as the first argument (`deepfield help dev` lists them):
 
@@ -222,21 +223,27 @@ current one first: all of them are ready in about two seconds.
 
 ## How it fits together
 
-Three crates in one Cargo workspace (`Cargo.toml` at the repo root), so the parts with no Windows
+Four crates in one Cargo workspace (`Cargo.toml` at the repo root), so the parts with no Windows
 code can be shared with a Linux port:
 
-- `core/` at the repo root (`deepfield-core`): the scene logic, with no platform or GPU code. The config, presets
-  and schedule, events and sky cover, astronomy, and each scene's per-frame parameters, as the
-  buffers the shaders read.
-- `render-wgpu/` at the repo root (`deepfield-render`): the wgpu renderer, the translated shaders, offscreen
-  captures, the Earth maps and Live Earth's feeds, and the platform-free halves of the lock
-  screen still and the phone export.
-- `windows/src/` (`deepfield`, this folder): the Windows shell and the command line: the wallpaper windows, tray,
-  login item, location, updater, and the Win32 and WinRT halves of the schedule's calendar, the
-  lock screen and the MP4 export. It re-exports the other two crates' modules, so
-  `deepfield::config` reads as before; the Customize window (`settings/`) builds on it.
+- `core/` at the repo root (`deepfield-core`): the scene logic, with no platform or GPU code. The
+  config, presets and schedule, events and sky cover, astronomy, and each scene's per-frame
+  parameters, as the buffers the shaders read.
+- `render-wgpu/` at the repo root (`deepfield-render`): the wgpu renderer, the translated shaders,
+  offscreen captures, the Earth maps and Live Earth's feeds, and the platform-free halves of the
+  lock screen still and the phone export.
+- `desktop/` at the repo root (`deepfield-desktop`): the desktop shell without the platform, for
+  Windows and the Linux port to share: the command line's requests to the running wallpaper and
+  their framing over any transport, the `render` command's frames and encoders (behind an
+  `Mp4Writer` the platform supplies), the location provider, and finding the app's programs and
+  editing a PATH.
+- `windows/src/` (`deepfield`, this folder): the Windows shell and the command line: the wallpaper
+  windows, tray, login item, the location service, updater, the named pipe, and the Win32 and WinRT
+  halves of the schedule's calendar, the lock screen, still formats (WIC) and the MP4 writer (Media
+  Foundation). It re-exports the core and renderer's modules, so `deepfield::config` reads as
+  before; the Customize window (`settings/`) builds on it.
 
-Run `cargo test --workspace` to test all three.
+Run `cargo test --workspace` to test all four.
 
 - `render-wgpu/src/renderer.rs` follows `Rendering/Renderer.swift`: the one-time ray bake and sky
   pass (compute), the scene's fragment pass, bloom, and a present pass that scales the frame up
