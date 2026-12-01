@@ -4,9 +4,9 @@
 //! export added on one side only: both compile.
 //!
 //! This reads the header and every `#[no_mangle]` function and `#[repr(C)]` struct in `src/` as
-//! text and compares function names, argument counts, argument names (which catch swapped arguments of one type) and argument and return types (after mapping C's
-//! spellings to Rust's), struct fields in order and the `DFFrameBuffer` selector's order. It also
-//! pins the `repr(C)` structs' size, alignment and field offsets, which the C side relies on.
+//! text and compares function names, argument counts, argument names (which catch swapped
+//! arguments of one type) and argument and return types (after mapping C's spellings to Rust's),
+//! struct fields in order and the `DFFrameBuffer` selector's order. It also pins the `repr(C)` structs' size, alignment and field offsets, which the C side relies on.
 
 use std::collections::BTreeMap;
 
@@ -165,6 +165,7 @@ struct Sig {
 fn rust_exports(files: &[(String, String)], aliases: &Aliases) -> BTreeMap<String, Sig> {
     let marker = ["\n#[no", "_mangle]\n"].concat();
     let mut exports = BTreeMap::new();
+    let mut attributes = 0;
     for (file, text) in files {
         for (at, _) in text.match_indices(&marker) {
             let rest = &text[at + marker.len()..];
@@ -172,14 +173,26 @@ fn rust_exports(files: &[(String, String)], aliases: &Aliases) -> BTreeMap<Strin
             let open = fn_at + rest[fn_at..].find('(').unwrap();
             let name = rest[fn_at..open].to_string();
             let close = matching_paren(rest, open);
-            let params = split_top(&rest[open + 1..close]);
+            let params = split_top(&without_line_comments(&rest[open + 1..close]));
             let names = params.iter().map(|p| p.split(':').next().unwrap().trim().to_string()).collect();
             let args = params.iter().map(|p| show(&rust_ty(strip_name(p), aliases))).collect();
             let after = &rest[close + 1..rest.find('{').unwrap()];
             let ret = after.trim().strip_prefix("->").map_or("void".to_string(), |r| show(&rust_ty(r, aliases)));
             assert!(exports.insert(name.clone(), Sig { names, args, ret }).is_none(), "{name} is exported twice");
         }
+        // an export written another way (one line, indented, in a mod, #[unsafe(no_mangle)],
+        // #[export_name]) would be missed above and so pass unchecked
+        attributes += text
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("#[") && (l.contains("no_mangle") || l.contains("export_name")))
+            .count();
     }
+    assert_eq!(
+        attributes,
+        exports.len(),
+        "exports must use #[no_mangle] on its own line, so header_check can see them"
+    );
     exports
 }
 
@@ -201,8 +214,9 @@ fn braced(s: &str, from: usize) -> &str {
     panic!("unbalanced braces")
 }
 
-fn without_comment_lines(s: &str) -> String {
-    s.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
+/// `s` without `//` comments, whole-line or trailing.
+fn without_line_comments(s: &str) -> String {
+    s.lines().map(|l| l.find("//").map_or(l, |i| &l[..i])).collect::<Vec<_>>().join("\n")
 }
 
 /// Every `#[repr(C)]` struct's fields, in order, as (name, type).
@@ -214,11 +228,12 @@ fn rust_structs(files: &[(String, String)], aliases: &Aliases) -> BTreeMap<Strin
             let s = rest.find("pub struct ").expect("a repr(C) struct") + "pub struct ".len();
             let brace = s + rest[s..].find('{').unwrap();
             let name = rest[s..brace].trim().to_string();
-            let fields = split_top(&without_comment_lines(braced(rest, brace)))
+            let fields = split_top(&without_line_comments(braced(rest, brace)))
                 .iter()
                 .map(|f| {
                     let f = f.trim_start_matches("pub ");
-                    let (field, ty) = f.split_once(':').unwrap();
+                    let (field, ty) =
+                        f.split_once(':').unwrap_or_else(|| panic!("repr(C) struct {name}: no `name: type` in {f:?}"));
                     (field.trim().to_string(), show(&rust_ty(ty, aliases)))
                 })
                 .collect();
@@ -232,7 +247,7 @@ fn rust_structs(files: &[(String, String)], aliases: &Aliases) -> BTreeMap<Strin
 fn rust_frame_buffer(files: &[(String, String)]) -> Vec<String> {
     let (_, text) = files.iter().find(|(f, _)| f == "frame.rs").unwrap();
     let at = text.find("enum FrameBuffer {").unwrap() + "enum FrameBuffer ".len();
-    split_top(&without_comment_lines(braced(text, at)))
+    split_top(&without_line_comments(braced(text, at)))
 }
 
 // ---- the C side ----
@@ -415,7 +430,7 @@ fn header_declares_exactly_the_exports_with_the_same_signatures() {
     let aliases = rust_aliases(&files);
     let rust = rust_exports(&files, &aliases);
     let header = parse_header(HEADER);
-    assert!(header.functions.len() >= 88, "parsed only {} declarations", header.functions.len());
+    assert!(!rust.is_empty() && !header.functions.is_empty(), "found no exports or declarations");
 
     let only_rust: Vec<_> = rust.keys().filter(|n| !header.functions.contains_key(*n)).collect();
     let only_header: Vec<_> = header.functions.keys().filter(|n| !rust.contains_key(*n)).collect();
