@@ -1,0 +1,729 @@
+# Wormhole: the buffers frame() hands the GPU. Rewrite after a deliberate change with
+# DEEPFIELD_BLESS=1 cargo test -p deepfield-core golden_frames
+== defaults 1720x720 t=300
+counts planets=3 stars=0 lights=1 sky_planets=0 labels=0 shells=true
+bake.width 1720
+bake.height 720
+bake.cam_dist 24
+bake.cam_elev 0.1099557
+bake.tan_half_fov 0.2930233
+bake.disk_in 3
+bake.disk_out 15
+bake.roll -0.035
+bake.shell_r0 7.65
+bake.shell_r1 12.15
+bake.throat 3.5
+bake.star_density 1
+bake.lensing 2
+bake.galaxies 1
+bake.look_x -6.5
+bake.look_y 1.2
+bake.nebula_type 3
+bake.nebula_seed 1
+bake.shells 1
+frame.time 300
+frame.levels 5
+frame.disk_in 3
+frame.disk_out 15
+frame.exposure 1.15
+frame.disk_speed 1.6
+frame.flow_period 48
+frame.planet_count 3
+frame.shell_r0 7.65
+frame.shell_r1 12.15
+frame.saturation 1.35
+frame.scene 1
+frame.twinkle 1
+frame.pulsars 1
+frame.sky_brightness 1
+frame.pixel_angle 0.0008139535
+frame.light_count 1
+frame.ring_strength 1
+frame.nebula_type 3
+frame.screen_scale 1
+frame.twinkle_brightness 1
+frame.twinkle_speed 1
+frame.cam_pos 0 2.633623 -23.85506 0
+frame.cam_right 0.9648246 0 0.2628943 1720
+frame.cam_up -0.01521792 0.9983232 0.05584991 720
+frame.image 1 0 0 0
+frame.bloom 0.3 0.5 1 0.03
+frame.clock 57900 0 0 0
+palette.receding 1.002674 0.3629659 0.1073877 0
+palette.approaching 0.2498863 0.4994089 0.9985024 0
+palette.core 1.000061 0.7796031 0.4499215 0
+palette.ring 0.5995055 0.7488127 0.9988629 0
+palette.nebula_a 0.1 0.3 1 1
+palette.nebula_b 1 0.33 0.17 1
+palette.far_a 0.85 0.35 1 1
+palette.far_b 0.15 0.85 0.85 1
+palette.star_warm 1 0.72 0.45 1
+palette.star_cool 0.55 0.72 1 1
+palette.galaxy 1 0.85 0.7 1
+events.sn_dir 0 0 1 0
+events.comet_head 0 0 1 0
+events.comet_tail 0 0 1 0.001
+events.far_sn 0 0 1 0
+events.obj_dir 1 0 1 0
+events.throat 1195.318 417.1881 181.1028 0
+planet[0].center 11.28971 -2.008774 0.8702134 1
+planet[0].color_a 0.75 0.55 1 0.1852137
+planet[0].color_b 0.2 0.1 0.4 32.71056
+planet[0].misc 4.846112 9 0.6 2
+planet[1].center -1.951169 -2.941285 -6.04498 0
+planet[1].color_a 0.45 0.58 0.32 0.1533319
+planet[1].color_b 0.03 0.1 0.35 37.16693
+planet[1].misc 4.050512 12 1 16
+planet[2].center 11.30684 0.105409 2.096221 1
+planet[2].color_a 0.8 0.9 1 0.2771313
+planet[2].color_b 0.22 0.34 0.6 16.28679
+planet[2].misc 4.778349 3 0.8 9.8
+light[0].pos 0 0 0 0.7
+light[0].color 0.675 0.425 0.75 1
+== defaults 1720x720 t=10000000
+counts planets=3 stars=0 lights=1 sky_planets=0 labels=0 shells=true
+bake.width 1720
+bake.height 720
+bake.cam_dist 24
+bake.cam_elev 0.1099557
+bake.tan_half_fov 0.2930233
+bake.disk_in 3
+bake.disk_out 15
+bake.roll -0.035
+bake.shell_r0 7.65
+bake.shell_r1 12.15
+bake.throat 3.5
+bake.star_density 1
+bake.lensing 2
+bake.galaxies 1
+bake.look_x -6.5
+bake.look_y 1.2
+bake.nebula_type 3
+bake.nebula_seed 1
+bake.shells 1
+frame.time 16000
+frame.levels 5
+frame.disk_in 3
+frame.disk_out 15
+frame.exposure 1.15
+frame.disk_speed 1.6
+frame.flow_period 48
+frame.planet_count 3
+frame.shell_r0 7.65
+frame.shell_r1 12.15
+frame.saturation 1.35
+frame.scene 1
+frame.twinkle 1
+frame.pulsars 1
+frame.sky_brightness 1
+frame.pixel_angle 0.0008139535
+frame.light_count 1
+frame.ring_strength 1
+frame.nebula_type 3
+frame.screen_scale 1
+frame.twinkle_brightness 1
+frame.twinkle_speed 1
+frame.cam_pos 0 2.633623 -23.85506 0
+frame.cam_right 0.9648246 0 0.2628943 1720
+frame.cam_up -0.01521792 0.9983232 0.05584991 720
+frame.image 1 0 0 0
+frame.bloom 0.3 0.5 1 0.03
+frame.clock 73600 0 0 0
+palette.receding 1.002674 0.3629659 0.1073877 0
+palette.approaching 0.2498863 0.4994089 0.9985024 0
+palette.core 1.000061 0.7796031 0.4499215 0
+palette.ring 0.5995055 0.7488127 0.9988629 0
+palette.nebula_a 0.1 0.3 1 1
+palette.nebula_b 1 0.33 0.17 1
+palette.far_a 0.85 0.35 1 1
+palette.far_b 0.15 0.85 0.85 1
+palette.star_warm 1 0.72 0.45 1
+palette.star_cool 0.55 0.72 1 1
+palette.galaxy 1 0.85 0.7 1
+events.sn_dir 0 0 1 0
+events.comet_head 0 0 1 0
+events.comet_tail 0 0 1 0.001
+events.far_sn 0.4773622 0.5368876 -0.6956127 1.50351
+events.far_sn_params 0.0903236 0.3787062 0 0
+events.obj 1219.133 224.7747 1 4.32
+events.obj_dir -0.09345564 -0.9956235 3.770287 0
+events.throat 1195.318 417.1881 181.1028 0
+planet[0].center -10.72436 1.673866 -3.799519 1
+planet[0].color_a 0.75 0.55 1 0.1852137
+planet[0].color_b 0.2 0.1 0.4 32.71056
+planet[0].misc 2.659328 9 0.6 2
+planet[1].center -0.2490974 2.676487 6.463309 0
+planet[1].color_a 0.45 0.58 0.32 0.1533319
+planet[1].color_b 0.03 0.1 0.35 37.16693
+planet[1].misc 3.990984 12 1 16
+planet[2].center -10.38226 -0.6037369 -4.908591 1
+planet[2].color_a 0.8 0.9 1 0.2771313
+planet[2].color_b 0.22 0.34 0.6 16.28679
+planet[2].misc 5.852666 3 0.8 9.8
+light[0].pos 0 0 0 0.7
+light[0].color 0.675 0.425 0.75 1
+== low 1720x720 t=4321.5
+counts planets=0 stars=0 lights=1 sky_planets=0 labels=0 shells=false
+bake.width 1720
+bake.height 720
+bake.cam_dist 24
+bake.cam_elev 0.122173
+bake.tan_half_fov 0.2930233
+bake.disk_in 3
+bake.disk_out 15
+bake.roll -0.035
+bake.shell_r0 7.65
+bake.shell_r1 12.15
+bake.throat 2.5
+bake.star_density 1
+bake.lensing 2
+bake.galaxies 1
+bake.look_x -6.5
+bake.look_y 1.2
+bake.nebula_type 3
+bake.nebula_seed 1
+frame.time 4321.5
+frame.levels 5
+frame.disk_in 3
+frame.disk_out 15
+frame.exposure 1.15
+frame.disk_speed 1.6
+frame.flow_period 48
+frame.shell_r0 7.65
+frame.shell_r1 12.15
+frame.saturation 1.35
+frame.scene 1
+frame.twinkle 1
+frame.pulsars 1
+frame.sky_brightness 1
+frame.pixel_angle 0.0008139535
+frame.light_count 1
+frame.ring_strength 0.5
+frame.nebula_type 3
+frame.screen_scale 1
+frame.twinkle_brightness 1
+frame.twinkle_speed 1
+frame.cam_pos 0 2.924864 -23.82111 0
+frame.cam_right 0.9647295 0 0.2632431 1720
+frame.cam_up -0.01834419 0.997569 0.06722752 720
+frame.image 1 0 0 0
+frame.bloom 0.3 0.5 1 0.03
+frame.clock 61921.5 0 0 0
+palette.receding 1.002674 0.3629659 0.1073877 0
+palette.approaching 0.2498863 0.4994089 0.9985024 0
+palette.core 1.000061 0.7796031 0.4499215 0
+palette.ring 0.5995055 0.7488127 0.9988629 0
+palette.nebula_a 0.1 0.3 1 1
+palette.nebula_b 1 0.33 0.17 1
+palette.far_a 0.85 0.35 1 1
+palette.far_b 0.15 0.85 0.85 1
+palette.star_warm 1 0.72 0.45 1
+palette.star_cool 0.55 0.72 1 1
+palette.galaxy 1 0.85 0.7 1
+events.sn_dir 0 0 1 0
+events.comet_head 0 0 1 0
+events.comet_tail 0 0 1 0.001
+events.far_sn 0 0 1 0
+events.obj_dir 1 0 1 0
+events.throat 1195.335 418.2223 128.6762 0
+light[0].pos 0 0 0 0.7
+light[0].color 0.675 0.425 0.75 1
+== high phone 390x844 t=777.25
+counts planets=6 stars=0 lights=1 sky_planets=0 labels=0 shells=true
+bake.width 390
+bake.height 844
+bake.cam_dist 24
+bake.cam_elev 0.3525565
+bake.tan_half_fov 0.4568661
+bake.disk_in 3
+bake.disk_out 15
+bake.roll -0.035
+bake.shell_r0 7.65
+bake.shell_r1 12.15
+bake.throat 4.7
+bake.star_density 1
+bake.lensing 2
+bake.galaxies 1
+bake.look_x -2
+bake.look_y -2.305019
+bake.nebula_type 3
+bake.nebula_seed 1
+bake.shells 1
+frame.time 777.25
+frame.levels 5
+frame.disk_in 3
+frame.disk_out 15
+frame.exposure 1.15
+frame.disk_speed 1.6
+frame.flow_period 48
+frame.planet_count 6
+frame.shell_r0 7.65
+frame.shell_r1 12.15
+frame.saturation 1.35
+frame.scene 1
+frame.twinkle 1
+frame.pulsars 1
+frame.sky_brightness 1
+frame.pixel_angle 0.001082621
+frame.light_count 1
+frame.ring_strength 1.6
+frame.nebula_type 3
+frame.screen_scale 1
+frame.twinkle_brightness 1
+frame.twinkle_speed 1
+frame.cam_pos 0 8.287157 -22.52383 0
+frame.cam_right 0.9960809 0 0.08844684 390
+frame.cam_up -0.03751831 0.905573 0.4225281 844
+frame.image 1 0 0 0
+frame.bloom 0.3 0.5 1 0.03
+frame.clock 58377.25 0 0 0
+palette.receding 1.002674 0.3629659 0.1073877 0
+palette.approaching 0.2498863 0.4994089 0.9985024 0
+palette.core 1.000061 0.7796031 0.4499215 0
+palette.ring 0.5995055 0.7488127 0.9988629 0
+palette.nebula_a 0.1 0.3 1 1
+palette.nebula_b 1 0.33 0.17 1
+palette.far_a 0.85 0.35 1 1
+palette.far_b 0.15 0.85 0.85 1
+palette.star_warm 1 0.72 0.45 1
+palette.star_cool 0.55 0.72 1 1
+palette.galaxy 1 0.85 0.7 1
+events.sn_dir 0 0 1 0
+events.comet_head 0 0 1 0
+events.comet_tail 0 0 1 0.001
+events.far_sn -0.4490145 0.6128036 -0.6502752 0.8119997
+events.far_sn_params 0.0005567683 1 0 0
+events.obj_dir 1 0 1 0
+events.throat 269.4348 341.3531 184.4598 0
+planet[0].center 11.229 -1.94465 1.542055 1
+planet[0].color_a 0.75 0.55 1 0.311159
+planet[0].color_b 0.2 0.1 0.4 32.71056
+planet[0].misc 6.272284 9 0.6 0
+planet[1].center -1.119103 -2.875014 -6.283463 0
+planet[1].color_a 0.45 0.58 0.32 0.2575976
+planet[1].color_b 0.03 0.1 0.35 37.16693
+planet[1].misc 4.211017 12 1 16
+planet[2].center 11.16449 0.2194449 2.748831 1
+planet[2].color_a 0.8 0.9 1 0.4655806
+planet[2].color_b 0.22 0.34 0.6 16.28679
+planet[2].misc 6.096722 3 0.8 8
+planet[3].center -5.495582 1.570983 -4.041112 0
+planet[3].color_a 1 0.35 0.05 0.4038733
+planet[3].color_b 0.1 0.03 0.02 0.5244716
+planet[3].misc 4.616174 2 0.1 24
+planet[4].center 11.21859 0.4801982 2.482455 1
+planet[4].color_a 0.35 0.85 0.45 0.4351789
+planet[4].color_b 0.05 0.25 0.2 46.57121
+planet[4].misc 1.544876 5 0.7 16
+planet[5].center 2.08869 -0.947226 -6.613633 0
+planet[5].color_a 0.95 0.42 0.14 0.2752454
+planet[5].color_b 0.3 0.08 0.04 37.14266
+planet[5].misc 0.474203 7 0.25 0
+light[0].pos 0 0 0 0.7
+light[0].color 0.675 0.425 0.75 1
+== event farSupernova 1720x720 t=1048
+counts planets=3 stars=0 lights=1 sky_planets=0 labels=0 shells=true
+bake.width 1720
+bake.height 720
+bake.cam_dist 24
+bake.cam_elev 0.1099557
+bake.tan_half_fov 0.2930233
+bake.disk_in 3
+bake.disk_out 15
+bake.roll -0.035
+bake.shell_r0 7.65
+bake.shell_r1 12.15
+bake.throat 3.5
+bake.star_density 1
+bake.lensing 2
+bake.galaxies 1
+bake.look_x -6.5
+bake.look_y 1.2
+bake.nebula_type 3
+bake.nebula_seed 1
+bake.shells 1
+frame.time 1048
+frame.levels 5
+frame.disk_in 3
+frame.disk_out 15
+frame.exposure 1.15
+frame.disk_speed 1.6
+frame.flow_period 48
+frame.planet_count 3
+frame.shell_r0 7.65
+frame.shell_r1 12.15
+frame.saturation 1.35
+frame.scene 1
+frame.twinkle 1
+frame.pulsars 1
+frame.sky_brightness 1
+frame.pixel_angle 0.0008139535
+frame.light_count 1
+frame.ring_strength 1
+frame.nebula_type 3
+frame.screen_scale 1
+frame.twinkle_brightness 1
+frame.twinkle_speed 1
+frame.cam_pos 0 2.633623 -23.85506 0
+frame.cam_right 0.9648246 0 0.2628943 1720
+frame.cam_up -0.01521792 0.9983232 0.05584991 720
+frame.image 1 0 0 0
+frame.bloom 0.3 0.5 1 0.03
+frame.clock 58648 0 0 0
+palette.receding 1.002674 0.3629659 0.1073877 0
+palette.approaching 0.2498863 0.4994089 0.9985024 0
+palette.core 1.000061 0.7796031 0.4499215 0
+palette.ring 0.5995055 0.7488127 0.9988629 0
+palette.nebula_a 0.1 0.3 1 1
+palette.nebula_b 1 0.33 0.17 1
+palette.far_a 0.85 0.35 1 1
+palette.far_b 0.15 0.85 0.85 1
+palette.star_warm 1 0.72 0.45 1
+palette.star_cool 0.55 0.72 1 1
+palette.galaxy 1 0.85 0.7 1
+events.sn_dir 0 0 1 0
+events.comet_head 0 0 1 0
+events.comet_tail 0 0 1 0.001
+events.far_sn -0.5086545 -0.2555232 -0.8221791 0.9304391
+events.far_sn_params 0.01098938 0.8 0 0
+events.obj_dir 1 0 1 0
+events.throat 1195.318 417.1881 181.1028 0
+planet[0].center -4.912007 1.712205 10.25624 1
+planet[0].color_a 0.75 0.55 1 0.1852137
+planet[0].color_b 0.2 0.1 0.4 32.71056
+planet[0].misc 4.362714 9 0.6 2
+planet[1].center -4.405681 1.340329 5.271954 0
+planet[1].color_a 0.45 0.58 0.32 0.1533319
+planet[1].color_b 0.03 0.1 0.35 37.16693
+planet[1].misc 1.583419 12 1 16
+planet[2].center -6.201483 1.755684 9.524137 1
+planet[2].color_a 0.8 0.9 1 0.2771313
+planet[2].color_b 0.22 0.34 0.6 16.28679
+planet[2].misc 4.125997 3 0.8 9.8
+light[0].pos 0 0 0 0.7
+light[0].color 0.675 0.425 0.75 1
+== event throatFlare 1720x720 t=1009.6
+counts planets=3 stars=0 lights=1 sky_planets=0 labels=0 shells=true
+bake.width 1720
+bake.height 720
+bake.cam_dist 24
+bake.cam_elev 0.1099557
+bake.tan_half_fov 0.2930233
+bake.disk_in 3
+bake.disk_out 15
+bake.roll -0.035
+bake.shell_r0 7.65
+bake.shell_r1 12.15
+bake.throat 3.5
+bake.star_density 1
+bake.lensing 2
+bake.galaxies 1
+bake.look_x -6.5
+bake.look_y 1.2
+bake.nebula_type 3
+bake.nebula_seed 1
+bake.shells 1
+frame.time 1009.6
+frame.levels 5
+frame.disk_in 3
+frame.disk_out 15
+frame.exposure 1.15
+frame.disk_speed 1.6
+frame.flow_period 48
+frame.planet_count 3
+frame.shell_r0 7.65
+frame.shell_r1 12.15
+frame.saturation 1.35
+frame.scene 1
+frame.twinkle 1
+frame.pulsars 1
+frame.sky_brightness 1
+frame.pixel_angle 0.0008139535
+frame.light_count 1
+frame.ring_strength 1
+frame.nebula_type 3
+frame.screen_scale 1
+frame.twinkle_brightness 1
+frame.twinkle_speed 1
+frame.cam_pos 0 2.633623 -23.85506 0
+frame.cam_right 0.9648246 0 0.2628943 1720
+frame.cam_up -0.01521792 0.9983232 0.05584991 720
+frame.image 1 0 0 0
+frame.bloom 0.3 0.5 1 0.03
+frame.clock 58609.6 0 0 0
+palette.receding 1.002674 0.3629659 0.1073877 0
+palette.approaching 0.2498863 0.4994089 0.9985024 0
+palette.core 1.000061 0.7796031 0.4499215 0
+palette.ring 0.5995055 0.7488127 0.9988629 0
+palette.nebula_a 0.1 0.3 1 1
+palette.nebula_b 1 0.33 0.17 1
+palette.far_a 0.85 0.35 1 1
+palette.far_b 0.15 0.85 0.85 1
+palette.star_warm 1 0.72 0.45 1
+palette.star_cool 0.55 0.72 1 1
+palette.galaxy 1 0.85 0.7 1
+events.sn_dir 0 0 1 0
+events.comet_head 0 0 1 0
+events.comet_tail 0 0 1 0.001
+events.far_sn 0 0 1 0
+events.flare 0.05949348 1.356763 0.55 0
+events.obj 1278.996 489.8001 0.55 2.642768
+events.obj_dir -0.8286871 -0.5597122 1.268965 0
+events.throat 1195.318 417.1881 181.1028 0
+planet[0].center -3.864614 1.555942 10.71885 1
+planet[0].color_a 0.75 0.55 1 0.1852137
+planet[0].color_b 0.2 0.1 0.4 32.71056
+planet[0].misc 3.742412 9 0.6 2
+planet[1].center -3.196079 1.865481 5.941806 0
+planet[1].color_a 0.45 0.58 0.32 0.1533319
+planet[1].color_b 0.03 0.1 0.35 37.16693
+planet[1].misc 1.064953 12 1 16
+planet[2].center -5.198535 1.830153 10.09335 1
+planet[2].color_a 0.8 0.9 1 0.2771313
+planet[2].color_b 0.22 0.34 0.6 16.28679
+planet[2].misc 3.514368 3 0.8 9.8
+light[0].pos 0 0 0 0.7
+light[0].color 0.675 0.425 0.75 1
+== event infall 1720x720 t=1018
+counts planets=3 stars=0 lights=1 sky_planets=0 labels=0 shells=true
+bake.width 1720
+bake.height 720
+bake.cam_dist 24
+bake.cam_elev 0.1099557
+bake.tan_half_fov 0.2930233
+bake.disk_in 3
+bake.disk_out 15
+bake.roll -0.035
+bake.shell_r0 7.65
+bake.shell_r1 12.15
+bake.throat 3.5
+bake.star_density 1
+bake.lensing 2
+bake.galaxies 1
+bake.look_x -6.5
+bake.look_y 1.2
+bake.nebula_type 3
+bake.nebula_seed 1
+bake.shells 1
+frame.time 1018
+frame.levels 5
+frame.disk_in 3
+frame.disk_out 15
+frame.exposure 1.15
+frame.disk_speed 1.6
+frame.flow_period 48
+frame.planet_count 3
+frame.shell_r0 7.65
+frame.shell_r1 12.15
+frame.saturation 1.35
+frame.scene 1
+frame.twinkle 1
+frame.pulsars 1
+frame.sky_brightness 1
+frame.pixel_angle 0.0008139535
+frame.light_count 1
+frame.ring_strength 1
+frame.nebula_type 3
+frame.screen_scale 1
+frame.twinkle_brightness 1
+frame.twinkle_speed 1
+frame.cam_pos 0 2.633623 -23.85506 0
+frame.cam_right 0.9648246 0 0.2628943 1720
+frame.cam_up -0.01521792 0.9983232 0.05584991 720
+frame.image 1 0 0 0
+frame.bloom 0.3 0.5 1 0.03
+frame.clock 58618 0 0 0
+palette.receding 1.002674 0.3629659 0.1073877 0
+palette.approaching 0.2498863 0.4994089 0.9985024 0
+palette.core 1.000061 0.7796031 0.4499215 0
+palette.ring 0.5995055 0.7488127 0.9988629 0
+palette.nebula_a 0.1 0.3 1 1
+palette.nebula_b 1 0.33 0.17 1
+palette.far_a 0.85 0.35 1 1
+palette.far_b 0.15 0.85 0.85 1
+palette.star_warm 1 0.72 0.45 1
+palette.star_cool 0.55 0.72 1 1
+palette.galaxy 1 0.85 0.7 1
+events.sn_dir 0 0 1 0
+events.comet_head 0 0 1 0
+events.comet_tail 0 0 1 0.001
+events.far_sn 0 0 1 0
+events.obj 1566.044 699.4752 1 4.32
+events.obj_dir -0.9189089 -0.3944699 1 0
+events.throat 1195.318 417.1881 181.1028 0
+planet[0].center -4.09744 1.591524 10.62676 1
+planet[0].color_a 0.75 0.55 1 0.1852137
+planet[0].color_b 0.2 0.1 0.4 32.71056
+planet[0].misc 3.878103 9 0.6 2
+planet[1].center -3.474863 1.756958 5.817081 0
+planet[1].color_a 0.45 0.58 0.32 0.1533319
+planet[1].color_b 0.03 0.1 0.35 37.16693
+planet[1].misc 1.178368 12 1 16
+planet[2].center -5.422777 1.815418 9.977362 1
+planet[2].color_a 0.8 0.9 1 0.2771313
+planet[2].color_b 0.22 0.34 0.6 16.28679
+planet[2].misc 3.648162 3 0.8 9.8
+light[0].pos 0 0 0 0.7
+light[0].color 0.675 0.425 0.75 1
+== event emergence 1720x720 t=1018
+counts planets=3 stars=0 lights=1 sky_planets=0 labels=0 shells=true
+bake.width 1720
+bake.height 720
+bake.cam_dist 24
+bake.cam_elev 0.1099557
+bake.tan_half_fov 0.2930233
+bake.disk_in 3
+bake.disk_out 15
+bake.roll -0.035
+bake.shell_r0 7.65
+bake.shell_r1 12.15
+bake.throat 3.5
+bake.star_density 1
+bake.lensing 2
+bake.galaxies 1
+bake.look_x -6.5
+bake.look_y 1.2
+bake.nebula_type 3
+bake.nebula_seed 1
+bake.shells 1
+frame.time 1018
+frame.levels 5
+frame.disk_in 3
+frame.disk_out 15
+frame.exposure 1.15
+frame.disk_speed 1.6
+frame.flow_period 48
+frame.planet_count 3
+frame.shell_r0 7.65
+frame.shell_r1 12.15
+frame.saturation 1.35
+frame.scene 1
+frame.twinkle 1
+frame.pulsars 1
+frame.sky_brightness 1
+frame.pixel_angle 0.0008139535
+frame.light_count 1
+frame.ring_strength 1
+frame.nebula_type 3
+frame.screen_scale 1
+frame.twinkle_brightness 1
+frame.twinkle_speed 1
+frame.cam_pos 0 2.633623 -23.85506 0
+frame.cam_right 0.9648246 0 0.2628943 1720
+frame.cam_up -0.01521792 0.9983232 0.05584991 720
+frame.image 1 0 0 0
+frame.bloom 0.3 0.5 1 0.03
+frame.clock 58618 0 0 0
+palette.receding 1.002674 0.3629659 0.1073877 0
+palette.approaching 0.2498863 0.4994089 0.9985024 0
+palette.core 1.000061 0.7796031 0.4499215 0
+palette.ring 0.5995055 0.7488127 0.9988629 0
+palette.nebula_a 0.1 0.3 1 1
+palette.nebula_b 1 0.33 0.17 1
+palette.far_a 0.85 0.35 1 1
+palette.far_b 0.15 0.85 0.85 1
+palette.star_warm 1 0.72 0.45 1
+palette.star_cool 0.55 0.72 1 1
+palette.galaxy 1 0.85 0.7 1
+events.sn_dir 0 0 1 0
+events.comet_head 0 0 1 0
+events.comet_tail 0 0 1 0.001
+events.far_sn 0 0 1 0
+events.obj 1215.421 438.7157 0.4331504 1.296
+events.obj_dir -0.7116036 -0.7025811 1.00004 0
+events.throat 1195.318 417.1881 181.1028 0
+planet[0].center -4.09744 1.591524 10.62676 1
+planet[0].color_a 0.75 0.55 1 0.1852137
+planet[0].color_b 0.2 0.1 0.4 32.71056
+planet[0].misc 3.878103 9 0.6 2
+planet[1].center -3.474863 1.756958 5.817081 0
+planet[1].color_a 0.45 0.58 0.32 0.1533319
+planet[1].color_b 0.03 0.1 0.35 37.16693
+planet[1].misc 1.178368 12 1 16
+planet[2].center -5.422777 1.815418 9.977362 1
+planet[2].color_a 0.8 0.9 1 0.2771313
+planet[2].color_b 0.22 0.34 0.6 16.28679
+planet[2].misc 3.648162 3 0.8 9.8
+light[0].pos 0 0 0 0.7
+light[0].color 0.675 0.425 0.75 1
+== event supernova+comet 1720x720 t=1060
+counts planets=3 stars=0 lights=1 sky_planets=0 labels=0 shells=true
+bake.width 1720
+bake.height 720
+bake.cam_dist 24
+bake.cam_elev 0.1099557
+bake.tan_half_fov 0.2930233
+bake.disk_in 3
+bake.disk_out 15
+bake.roll -0.035
+bake.shell_r0 7.65
+bake.shell_r1 12.15
+bake.throat 3.5
+bake.star_density 1
+bake.lensing 2
+bake.galaxies 1
+bake.look_x -6.5
+bake.look_y 1.2
+bake.nebula_type 3
+bake.nebula_seed 1
+bake.shells 1
+frame.time 1060
+frame.levels 5
+frame.disk_in 3
+frame.disk_out 15
+frame.exposure 1.15
+frame.disk_speed 1.6
+frame.flow_period 48
+frame.planet_count 3
+frame.shell_r0 7.65
+frame.shell_r1 12.15
+frame.saturation 1.35
+frame.scene 1
+frame.twinkle 1
+frame.pulsars 1
+frame.sky_brightness 1
+frame.pixel_angle 0.0008139535
+frame.light_count 1
+frame.ring_strength 1
+frame.nebula_type 3
+frame.screen_scale 1
+frame.twinkle_brightness 1
+frame.twinkle_speed 1
+frame.cam_pos 0 2.633623 -23.85506 0
+frame.cam_right 0.9648246 0 0.2628943 1720
+frame.cam_up -0.01521792 0.9983232 0.05584991 720
+frame.image 1 0 0 0
+frame.bloom 0.3 0.5 1 0.03
+frame.clock 58660 0 0 0
+palette.receding 1.002674 0.3629659 0.1073877 0
+palette.approaching 0.2498863 0.4994089 0.9985024 0
+palette.core 1.000061 0.7796031 0.4499215 0
+palette.ring 0.5995055 0.7488127 0.9988629 0
+palette.nebula_a 0.1 0.3 1 1
+palette.nebula_b 1 0.33 0.17 1
+palette.far_a 0.85 0.35 1 1
+palette.far_b 0.15 0.85 0.85 1
+palette.star_warm 1 0.72 0.45 1
+palette.star_cool 0.55 0.72 1 1
+palette.galaxy 1 0.85 0.7 1
+events.sn_dir -0.6711307 -0.1624637 0.7233181 0.9016145
+events.sn_params 0.0007436256 0.01237209 0.092259 0.8571429
+events.comet_head -0.6508206 -0.1213797 0.7494662 0.5244836
+events.comet_tail -0.6790649 -0.1202626 0.72416 0.0008953488
+events.far_sn 0 0 1 0
+events.obj_dir 1 0 1 0
+events.throat 1195.318 417.1881 181.1028 0
+planet[0].center -5.229629 1.757561 10.09019 1
+planet[0].color_a 0.75 0.55 1 0.1852137
+planet[0].color_b 0.2 0.1 0.4 32.71056
+planet[0].misc 4.556559 9 0.6 2
+planet[1].center -4.745664 1.162762 5.01265 0
+planet[1].color_a 0.45 0.58 0.32 0.1533319
+planet[1].color_b 0.03 0.1 0.35 37.16693
+planet[1].misc 1.74544 12 1 16
+planet[2].center -6.502522 1.728736 9.326237 1
+planet[2].color_a 0.8 0.9 1 0.2771313
+planet[2].color_b 0.22 0.34 0.6 16.28679
+planet[2].misc 4.317131 3 0.8 9.8
+light[0].pos 0 0 0 0.7
+light[0].color 0.675 0.425 0.75 1
