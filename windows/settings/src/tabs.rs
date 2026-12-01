@@ -725,8 +725,8 @@ fn color_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
     r
 }
 
-/// The scene's own occasional events. The Mac's Show Me buttons start an event in the running
-/// wallpaper, which the Windows wallpaper can't be asked to do yet, so only the frequencies show.
+/// The scene's own occasional events: how often they happen, and Show Me buttons that start one
+/// in the running wallpaper (through demo.json).
 fn events_group(s: &mut Settings, c: &WallpaperConfig, cx: &mut Context<Settings>) -> Option<Group> {
     use deepfield::events::*;
     use SceneKind::*;

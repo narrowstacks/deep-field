@@ -1,7 +1,9 @@
-//! The saved settings, their defaults and their option types. The macOS app models the same
-//! fields (Config/WallpaperConfig.swift, Options.swift, SceneKind.swift, StarType.swift,
-//! PulsarOptions.swift) but takes every default from here. The JSON keys and enum raw values
-//! match the Swift Codable output, so a config saved by one app reads in the other.
+//! The saved settings, their defaults and their option types. The core owns every default; the
+//! macOS app models the same fields in Swift (Sources/DeepFieldKit/Config/WallpaperConfig.swift,
+//! Options.swift, SceneKind.swift, StarType.swift, PulsarOptions.swift) and reads its defaults
+//! from here through the core bridge. The JSON keys and enum raw values match the Swift Codable
+//! output, so a config saved by one app reads in the other (`--check-core` and
+//! `scripts/parity/compare.py` keep the two models in step).
 
 use std::collections::BTreeMap;
 

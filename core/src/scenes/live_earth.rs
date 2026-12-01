@@ -1,6 +1,7 @@
 //! Live Earth's SceneParams, planets and labels.
 //! The home location is homeLatitude / homeLongitude, which the wallpaper keeps at this PC's
-//! location when homeFromDevice is on (src/location.rs).
+//! location when homeFromDevice is on (desktop/src/location.rs on Windows,
+//! App/LocationProvider.swift on the Mac).
 
 use glam::{DQuat, DVec3};
 

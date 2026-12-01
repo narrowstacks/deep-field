@@ -4,7 +4,7 @@
 // really is (in its real phase, with earthshine and eclipses), and optionally the latest cloud
 // map and NOAA's aurora forecast. Everything is in Earth-fixed coordinates, Earth radius 1:
 // x toward 0 N 0 E, y toward 0 N 90 E, z the north pole. The sun and Moon positions come from
-// the CPU (SceneParams.liveEarth), worked out for the scene's date.
+// the CPU (core/src/scenes/live_earth.rs), worked out for the scene's date.
 //
 // S.a = camera position (xyz), unused
 // S.b, S.c, S.d = the camera's right, up and forward axes (xyz)

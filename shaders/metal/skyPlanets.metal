@@ -1,7 +1,7 @@
 // ---------- the real planets, for scenes that draw the real sky ----------
-// A scene passes SkyPlanets.gpu(...) as fragment buffer 8 (mirrors SkyPlanetGPU), in its own
-// frame, and calls skyPlanets() where its sky shows. Their names are drawn afterward, over the
-// finished image (labelFragment, Renderer.encodeLabels).
+// A scene passes `gpu` (core/src/sky_planets.rs) as fragment buffer 8 (mirrors SkyPlanetGPU), in
+// its own frame, and calls skyPlanets() where its sky shows. Their names are drawn afterward,
+// over the finished image (labelFragment, Renderer.encodeLabels).
 
 // BEGIN generated layouts: edit shaders/gpu_layouts.def, then run shaders/generate_layouts.py
 

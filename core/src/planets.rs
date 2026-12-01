@@ -84,8 +84,8 @@ const STYLES: [Style; 7] = [
     Style { a: [0.75, 0.55, 1.00], b: [0.20, 0.10, 0.40], bands: 9.0, atmosphere: 0.6, kind: 0, ring_chance: 0.3, ring_size: 2.0 },
 ];
 
-/// PlanetFactory.make: the layout depends only on the planet settings and the scene. Swift
-/// caches it; it's cheap enough to lay out every frame here.
+/// The planet layout, which depends only on the planet settings and the scene. It's cheap
+/// enough to lay out every frame, so nothing caches it.
 pub fn make(c: &WallpaperConfig) -> Vec<PlanetSpec> {
     if !c.scene.has_planets() {
         return Vec::new();
@@ -138,7 +138,7 @@ pub fn make(c: &WallpaperConfig) -> Vec<PlanetSpec> {
         .collect()
 }
 
-/// `PlanetFactory.make(c).map { $0.gpu(elapsed:) }`.
+/// The planets' GPU records at `elapsed` seconds: `make(c)` with each one's `gpu`.
 pub fn planets_gpu(c: &WallpaperConfig, elapsed: f64) -> Vec<PlanetGpu> {
     make(c).iter().map(|p| p.gpu(elapsed)).collect()
 }

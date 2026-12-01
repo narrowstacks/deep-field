@@ -30,7 +30,7 @@ pub const fn rgb(r: f32, g: f32, b: f32) -> Rgb {
 }
 
 impl Rgb {
-    /// `RGB.simd`: the color as is, w = 1.
+    /// The color as is, as the GPU's float4 with w = 1.
     pub fn simd(self) -> [f32; 4] {
         [self.r, self.g, self.b, 1.0]
     }
@@ -132,8 +132,8 @@ pub mod level {
     pub const QUASAR_LOBE: f32 = 0.5;
 }
 
-/// The per-scene colors as they were tuned, in shader light; the config defaults are their picks
-/// (WallpaperConfig.Tuned). `key()` is the saved config key.
+/// The per-scene colors as they were tuned, in shader light; the config defaults are their picks.
+/// `key()` is the saved config key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tuned {
     TdeJet, PulsarBeam, PulsarNebula, PulsarField, PulsarRing, CometIon, CometDust,

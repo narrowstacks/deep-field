@@ -1,4 +1,4 @@
-//! The Presets menu (UI/PresetsMenu.swift and the panels in Config/UserPresets.swift): apply a
+//! The Presets menu (UI/PresetsMenu.swift and the panels in UI/PresetDialogs.swift): apply a
 //! saved preset, save the current settings, import and export `.deepfield` files, rename,
 //! choose which bring Live Earth's place, or delete.
 
