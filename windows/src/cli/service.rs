@@ -1,23 +1,25 @@
-//! The commands that read or change the wallpaper (CLI/CLIService.swift). The Mac runs these in
-//! the app when it's running; here they run in the command's own process against the settings
-//! files, which the wallpaper and the Customize window watch, and go to the running wallpaper
-//! through `control` only for what it alone can do. A change is sent to it whole, so it shows at
-//! once (with a transition when asked) and the wallpaper is the one that saves it.
+//! The commands that read or change the wallpaper. The settings, preset and event verbs are the
+//! core's (deepfield_core::cli::service, shared with the Mac), which says what to change; the rest
+//! (on, off, pause, schedule, login, customize, quit, launch) are Windows' own. They run in the
+//! command's own process against the settings files, which the wallpaper and the Customize window
+//! watch, and go to the running wallpaper through `control` only for what it alone can do. A change
+//! is sent to it whole, so it shows at once (with a transition when asked) and the wallpaper is the
+//! one that saves it.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use serde_json::{json, Map, Value};
+use deepfield_core::cli::service::{self as core, Context, Effects, Status};
+use deepfield_core::cli::Platform;
+use serde_json::{json, Value};
 
 use super::keys;
 use super::ParsedArgs;
 use crate::app_state::AppState;
-use crate::config::{SceneKind, WallpaperConfig};
+use crate::config::WallpaperConfig;
 use crate::config_store::ConfigStore;
 use crate::control::{self, Request};
-use crate::events::NAMED;
-use crate::presets::{PresetStore, UserPreset, FILE_EXTENSION};
+use crate::presets::PresetStore;
 use crate::schedule::{self, Mode, ScheduleStore, SystemCalendar};
-use crate::transition::TransitionStyle;
 
 type Result<T = ()> = std::result::Result<T, String>;
 
@@ -32,17 +34,7 @@ pub fn run(name: &str, args: &[String]) -> Result {
     let running = !matches!(name, "launch" | "login" | "customize") && control::is_running();
     let s = Service { cwd, running };
     match name {
-        "status" => s.status(args),
-        "get" => s.get(args),
-        "set" => s.set(args),
-        "scene" => s.scene(args),
-        "reset" => s.reset(args),
-        "keys" => s.keys(args),
-        "scenes" => s.scenes(args),
-        "presets" => s.presets(args),
-        "preset" => s.preset(args),
-        "events" => s.events(args),
-        "event" => s.event(args),
+        n if core::handles(n) => s.core(n, args),
         "on" => s.wallpaper(args, Some(true)),
         "off" => s.wallpaper(args, Some(false)),
         "toggle" => s.wallpaper(args, None),
@@ -56,8 +48,6 @@ pub fn run(name: &str, args: &[String]) -> Result {
         _ => Err(format!("unknown command {name}")),
     }
 }
-
-const CHANGE_VALUES: [&str; 3] = ["--fade", "--style", "--preset"];
 
 fn warn(s: &str) {
     eprintln!("{s}");
@@ -88,394 +78,83 @@ impl Service {
         ConfigStore::saved()
     }
 
-    // MARK: applying changes
+    // MARK: settings, presets and events
 
-    /// Shows `new`: over `--fade` seconds in the running wallpaper, or saved for its next launch.
-    fn commit(&self, new: WallpaperConfig, a: &ParsedArgs) -> Result {
-        let fade = a.double("--fade")?.unwrap_or(0.0).max(0.0);
-        let style = match a.value("--style") {
-            None => TransitionStyle::Dissolve,
-            Some(s) => TransitionStyle::from_raw(s).ok_or_else(|| {
-                let all: Vec<&str> = TransitionStyle::ALL.iter().map(|t| t.raw()).collect();
-                format!("no transition style \u{201C}{s}\u{201D} (choose from {})", all.join(", "))
-            })?,
+    /// One of the core's verbs, then what it asks for: the config shown (or saved), the presets
+    /// saved, an event started.
+    fn core(&self, name: &str, args: &[String]) -> Result {
+        let cwd = self.cwd.clone();
+        let home = keys::home();
+        let mut store = PresetStore::load();
+        let ctx = Context {
+            platform: Platform::Windows,
+            running: self.running,
+            config: self.config(),
+            presets: store.presets.clone(),
+            cwd: &cwd,
+            home: &home,
+            status: (name == "status").then(|| self.status()),
         };
+        let (o, effects) = core::run(name, args, &ctx);
+        print!("{}", o.out);
+        eprint!("{}", o.err);
+        let Effects { commit, presets, event } = effects;
+        if let Some(list) = presets {
+            store.replace(list);
+        }
+        if let Some(c) = commit {
+            self.commit(c.config, c.fade, c.style.raw())?;
+        }
+        if let Some(e) = event {
+            let c = &ctx.config;
+            // at the moment the wallpaper is showing, as Show Me checks it
+            let at = crate::demo::wallpaper_elapsed().unwrap_or(300.0);
+            let kind = crate::events::NAMED.iter().find(|n| n.1.id == e.id).map(|n| n.1).ok_or("no such event")?;
+            if let Some(reason) = crate::sky_cover::hidden_reason(kind, c, &crate::wallpaper::monitor_aspects(), at) {
+                return Err(reason);
+            }
+            if let Some(note) = e.note {
+                warn(&note);
+            }
+            crate::demo::request(e.id);
+        }
+        // an empty error: the core printed its message already
+        if o.code == 0 { Ok(()) } else { Err(String::new()) }
+    }
+
+    /// Shows `new`: over `fade` seconds in the running wallpaper, or saved for its next launch
+    /// (the core said so already).
+    fn commit(&self, new: WallpaperConfig, fade: f64, style: &str) -> Result {
         if self.running {
-            let req = Request::Apply { config: Box::new(new.clone()), fade, style: style.raw().to_string() };
+            let req = Request::Apply { config: Box::new(new.clone()), fade, style: style.to_string() };
             if let Some(reply) = control::send(&req) {
                 return reply.map(|_| ());
             }
             // it quit in between: save instead
+            warn("Deep Field isn't running; saved for its next launch.");
         }
         let mut store = ConfigStore::load();
         store.config = new;
         store.save();
-        warn("Deep Field isn't running; saved for its next launch.");
         Ok(())
     }
 
-    fn apply_changes(&self, assignments: &[String], preset: Option<&str>, base: WallpaperConfig) -> Result<WallpaperConfig> {
-        let mut c = base;
-        if let Some(p) = preset {
-            keys::apply_preset(p, &mut c, &self.cwd)?;
-        }
-        let (new, warnings) = keys::apply(&keys::assignments(assignments)?, &c, true)?;
-        for w in warnings {
-            warn(&format!("note: {w}"));
-        }
-        Ok(new)
-    }
-
-    // MARK: status
-
-    fn status(&self, args: &[String]) -> Result {
-        let a = ParsedArgs::new(args, &[], &["--json"])?;
-        let c = self.config();
+    /// What `status` shows that only this side knows.
+    fn status(&self) -> Status {
         let live = if self.running { control::send(&Request::Status).and_then(|r| r.ok()) } else { None };
-        let paused = live.as_ref().and_then(|v| v.get("paused")).and_then(Value::as_bool);
-        let on_desktop = AppState::load().wallpaper_enabled;
         let sched = ScheduleStore::load().schedule;
         let next = if sched.enabled { sched.slot(schedule::now(), &SystemCalendar).and_then(|s| s.next) } else { None };
-        let preset = PresetStore::load().current(&c).map(|p| p.name.clone());
-        let login = crate::login::login_item().is_some();
-        if a.has("--json") {
-            let mut info = Map::new();
-            info.insert("running".into(), json!(self.running));
-            info.insert("version".into(), json!(super::version()));
-            info.insert("scene".into(), json!(c.scene.raw()));
-            info.insert("sceneTitle".into(), json!(c.scene.title()));
-            info.insert("wallpaper".into(), json!(on_desktop));
-            info.insert("schedule".into(), json!(sched.enabled));
-            info.insert("lockScreenStill".into(), json!(c.lock_screen_still));
-            info.insert("login".into(), json!(login));
-            if let Some(p) = &preset {
-                info.insert("preset".into(), json!(p));
-            }
-            if let Some(p) = paused {
-                info.insert("paused".into(), json!(p));
-            }
-            if let Some(n) = next {
-                info.insert("nextScheduledChange".into(), json!(iso8601(n)));
-            }
-            println!("{}", keys::json(&Value::Object(info), true));
-            return Ok(());
+        Status {
+            version: super::version().to_string(),
+            wallpaper: AppState::load().wallpaper_enabled,
+            paused: live.as_ref().and_then(|v| v.get("paused")).and_then(Value::as_bool),
+            schedule_enabled: sched.enabled,
+            schedule_rotating: sched.mode == Mode::Rotate,
+            schedule_entries: sched.entries.len(),
+            next_change: next.map(|n| (iso8601(n), schedule::local_time_string(n))),
+            focus_filter: None,
+            login: Some(crate::login::login_item().is_some()),
         }
-        println!("Deep Field {}, {}", super::version(), if self.running { "running" } else { "not running" });
-        println!("Scene:      {} ({})", c.scene.title(), c.scene.raw());
-        if let Some(p) = preset {
-            println!("Preset:     {p}");
-        }
-        let mut desktop = if on_desktop { "shown" } else { "hidden" }.to_string();
-        if paused == Some(true) {
-            desktop += ", paused";
-        }
-        println!("Desktop:    {desktop}");
-        let mut line = if sched.enabled {
-            format!("on ({}, {} entries)", if sched.mode == Mode::Rotate { "rotating" } else { "timed" }, sched.entries.len())
-        } else {
-            "off".into()
-        };
-        if let Some(n) = next {
-            line += &format!(", next change {}", schedule::local_time_string(n));
-        }
-        println!("Schedule:   {line}");
-        println!("Lock screen still: {}", if c.lock_screen_still { "on" } else { "off" });
-        println!("Start at login: {}", if login { "on" } else { "off" });
-        Ok(())
-    }
-
-    // MARK: settings
-
-    fn get(&self, args: &[String]) -> Result {
-        let a = ParsedArgs::new(args, &[], &["--json", "--raw"])?;
-        let c = self.config();
-        if a.has("--raw") || a.positional.is_empty() {
-            // --raw: everything, per-scene image settings included
-            println!("{}", keys::json(&Value::Object(keys::settings(&c, a.has("--raw"))), !a.has("--raw")));
-            return Ok(());
-        }
-        let values = keys::get(&c, &a.positional)?;
-        if a.has("--json") {
-            let v = if values.len() == 1 { values[0].1.clone() } else { Value::Object(values.into_iter().collect()) };
-            println!("{}", keys::json(&v, true));
-        } else if values.len() == 1 {
-            println!("{}", keys::display(&values[0].1));
-        } else {
-            for (k, v) in values {
-                println!("{k} = {}", keys::display(&v));
-            }
-        }
-        Ok(())
-    }
-
-    fn set(&self, args: &[String]) -> Result {
-        let a = ParsedArgs::new(args, &CHANGE_VALUES, &[])?;
-        if a.positional.is_empty() && a.value("--preset").is_none() {
-            return Err("usage: deepfield set KEY=VALUE...".into());
-        }
-        let new = self.apply_changes(&a.positional, a.value("--preset"), self.config())?;
-        self.commit(new, &a)
-    }
-
-    fn scene(&self, args: &[String]) -> Result {
-        let a = ParsedArgs::new(args, &CHANGE_VALUES, &[])?;
-        let mut c = self.config();
-        let Some(name) = a.positional.first() else {
-            println!("{}", c.scene.raw());
-            return Ok(());
-        };
-        c.set_scene(keys::scene_named(name, true, Some(c.scene))?);
-        let new = self.apply_changes(&a.positional[1..], a.value("--preset"), c)?;
-        let title = new.scene.title();
-        self.commit(new, &a)?;
-        println!("{title}");
-        Ok(())
-    }
-
-    fn reset(&self, args: &[String]) -> Result {
-        let a = ParsedArgs::new(args, &["--fade", "--style", "--scene"], &["--all"])?;
-        let c = self.config();
-        let new = if a.has("--all") {
-            let mut defaults = UserPreset::new("", WallpaperConfig::default());
-            defaults.includes_place = true;
-            defaults.applied(&c)
-        } else if !a.positional.is_empty() {
-            keys::reset(&a.positional, &c)?
-        } else {
-            let kind = match a.value("--scene") {
-                Some(s) => keys::scene_named(s, true, None)?,
-                None => c.scene,
-            };
-            crate::customization::resetting_scene(&c, kind)
-        };
-        self.commit(new, &a)
-    }
-
-    fn keys(&self, args: &[String]) -> Result {
-        let a = ParsedArgs::new(args, &["--scene"], &["--all", "--names", "--json"])?;
-        let mut c = self.config();
-        // switched to, for the tilt and image settings that scene has
-        if !a.has("--all") {
-            if let Some(name) = a.value("--scene") {
-                c.set_scene(keys::scene_named(name, false, None)?);
-            }
-        }
-        let list = keys::listed_keys(&c, a.has("--all"));
-        if a.has("--names") {
-            for k in list {
-                println!("{k}");
-            }
-            return Ok(());
-        }
-        let rows: Vec<(String, String, String)> = keys::rows(&c, &list).into_iter().map(|r| (r.key, r.value, r.kind)).collect();
-        if a.has("--json") {
-            let out: Vec<Value> = rows.iter().map(|(k, v, t)| json!({ "key": k, "value": v, "type": t })).collect();
-            println!("{}", keys::json(&Value::Array(out), true));
-            return Ok(());
-        }
-        let w0 = rows.iter().map(|r| r.0.len()).max().unwrap_or(0);
-        let w1 = rows.iter().map(|r| r.1.chars().count()).max().unwrap_or(0).min(28);
-        for (k, v, t) in rows {
-            let pad = w1.max(v.chars().count()) + 2;
-            println!("{k:<w0$}{v:<pad$}{t}", w0 = w0 + 2);
-        }
-        Ok(())
-    }
-
-    // MARK: lists
-
-    fn scenes(&self, args: &[String]) -> Result {
-        let a = ParsedArgs::new(args, &[], &["--names", "--json"])?;
-        let listed = SceneKind::listed();
-        if a.has("--names") {
-            for k in listed {
-                println!("{}", k.raw());
-            }
-            return Ok(());
-        }
-        let current = self.config().scene;
-        if a.has("--json") {
-            let out: Vec<Value> = listed.iter().map(|k| json!({ "id": k.raw(), "title": k.title(), "current": *k == current })).collect();
-            println!("{}", keys::json(&Value::Array(out), true));
-            return Ok(());
-        }
-        let w = listed.iter().map(|k| k.raw().len()).max().unwrap_or(0);
-        for k in listed {
-            println!("{} {:<w$}{}", if k == current { "*" } else { " " }, k.raw(), k.title(), w = w + 2);
-        }
-        Ok(())
-    }
-
-    fn presets(&self, args: &[String]) -> Result {
-        let a = ParsedArgs::new(args, &["--scene"], &["--names", "--json"])?;
-        let c = self.config();
-        let kind = match a.value("--scene") {
-            Some(s) => keys::scene_named(s, true, None)?,
-            None => c.scene,
-        };
-        let store = PresetStore::load();
-        let user: Vec<String> = store.presets.iter().map(|p| p.name.clone()).collect();
-        let palettes: Vec<&str> = crate::palette::PaletteConfig::presets().into_iter().map(|(n, _)| n).collect();
-        let colors: Vec<String> = crate::color_presets::color_presets(kind).into_iter().map(|p| p.name.to_string()).collect();
-        if a.has("--names") {
-            for n in user.iter().chain(&colors).map(String::as_str).chain(palettes.iter().copied()) {
-                println!("{n}");
-            }
-            return Ok(());
-        }
-        let current = store.current(&c).map(|p| p.name.clone());
-        if a.has("--json") {
-            let out = json!({ "saved": user, "scene": colors, "palette": palettes, "current": current });
-            println!("{}", keys::json(&out, true));
-            return Ok(());
-        }
-        println!("Saved presets:");
-        if user.is_empty() {
-            println!("  (none yet: `deepfield preset save NAME`)");
-        }
-        for n in &user {
-            println!("{}{n}", if Some(n) == current.as_ref() { "* " } else { "  " });
-        }
-        if !colors.is_empty() {
-            println!("{} colors:", kind.title());
-            for n in &colors {
-                println!("  {n}");
-            }
-        }
-        println!("Palettes (disk, wormhole and star colors):");
-        for n in palettes {
-            println!("  {n}");
-        }
-        Ok(())
-    }
-
-    fn preset(&self, args: &[String]) -> Result {
-        let usage = "usage: deepfield preset apply|save|delete|rename|export|import ...";
-        let (sub, rest) = args.split_first().ok_or(usage)?;
-        let a = ParsedArgs::new(rest, &["--fade", "--style", "--name"], &["--with-place"])?;
-        let p = &a.positional;
-        let mut store = PresetStore::load();
-        let find = |store: &PresetStore, name: &str| -> Result<UserPreset> {
-            store.named(name).cloned().ok_or(format!("no saved preset called \u{201C}{name}\u{201D}"))
-        };
-        match sub.as_str() {
-            "apply" => {
-                let name = p.first().ok_or("usage: deepfield preset apply NAME|FILE [KEY=VALUE...]")?;
-                let new = self.apply_changes(&p[1..], Some(name), self.config())?;
-                self.commit(new, &a)
-            }
-            "save" => {
-                let name = p.first().ok_or("usage: deepfield preset save NAME")?;
-                let saved = store.save_current(name, &self.config(), a.has("--with-place").then_some(true));
-                println!("Saved \u{201C}{}\u{201D}", saved.name);
-                Ok(())
-            }
-            "delete" => {
-                let name = p.first().ok_or("usage: deepfield preset delete NAME")?;
-                let found = find(&store, name)?;
-                store.delete(&found.id);
-                Ok(())
-            }
-            "rename" => {
-                let [old, new] = &p[..] else { return Err("usage: deepfield preset rename OLD NEW".into()) };
-                let found = find(&store, old)?;
-                if store.rename(&found.id, new) {
-                    Ok(())
-                } else {
-                    Err(format!("can't rename to \u{201C}{new}\u{201D}: the name is empty or another preset has it"))
-                }
-            }
-            "export" => {
-                // export [NAME] FILE: a saved preset, or the current settings
-                let path = p.last().ok_or("usage: deepfield preset export [NAME] FILE.deepfield")?;
-                let preset = if p.len() >= 2 {
-                    find(&store, &p[0])?
-                } else {
-                    let c = self.config();
-                    let name = a.value("--name").map(String::from)
-                        .or_else(|| store.current(&c).map(|p| p.name.clone()))
-                        .unwrap_or_else(|| c.scene.title().to_string());
-                    UserPreset::new(&name, c)
-                };
-                let mut out = keys::resolve(path, &self.cwd);
-                if out.extension().is_none() {
-                    out.set_extension(FILE_EXTENSION);
-                }
-                write_atomic(&out, &preset.file_data(a.has("--with-place")))?;
-                println!("{}", out.display());
-                Ok(())
-            }
-            "import" => {
-                if p.is_empty() {
-                    return Err("usage: deepfield preset import FILE...".into());
-                }
-                for path in p {
-                    let added = store.import_file(&keys::resolve(path, &self.cwd))?;
-                    println!("Imported \u{201C}{}\u{201D}", added.name);
-                }
-                Ok(())
-            }
-            other => Err(format!("unknown preset command {other} (apply, save, delete, rename, export, import)")),
-        }
-    }
-
-    // MARK: events
-
-    fn events(&self, args: &[String]) -> Result {
-        let a = ParsedArgs::new(args, &[], &["--names", "--json", "--all"])?;
-        let every = a.has("--all") || a.has("--names");
-        let current = if every { SceneKind::BlackHole } else { self.config().scene };
-        let list: Vec<_> = NAMED.iter()
-            .filter(|e| every || e.2 == Some(current) || (e.2.is_none() && !current.draws_real_sky()))
-            .collect();
-        if a.has("--names") {
-            for e in list {
-                println!("{}", e.0);
-            }
-            return Ok(());
-        }
-        if a.has("--json") {
-            let out: Vec<Value> = list.iter()
-                .map(|e| json!({ "name": e.0, "id": e.1.id, "scene": e.2.map(|s| s.raw()).unwrap_or("sky") }))
-                .collect();
-            println!("{}", keys::json(&Value::Array(out), true));
-            return Ok(());
-        }
-        let w = list.iter().map(|e| e.0.len()).max().unwrap_or(0);
-        for e in &list {
-            println!("{:<w$}{:<4}{}", e.0, e.1.id, e.2.map(|s| s.title()).unwrap_or("sky (shared)"), w = w + 2);
-        }
-        if !a.has("--all") {
-            println!("{}", if list.is_empty() {
-                format!("(none in {}; --all lists every scene's)", current.title())
-            } else {
-                "(this scene's and the sky's; --all lists every scene's)".to_string()
-            });
-        }
-        Ok(())
-    }
-
-    fn event(&self, args: &[String]) -> Result {
-        let a = ParsedArgs::new(args, &[], &[])?;
-        let name = a.positional.first().ok_or("usage: deepfield event NAME|ID (`deepfield events` lists them)")?;
-        let norm = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
-        let e = NAMED.iter().find(|e| norm(e.0) == norm(name) || e.1.id.to_string() == *name)
-            .ok_or(format!("no event called \u{201C}{name}\u{201D}; `deepfield events --all` lists them"))?;
-        self.require_running("show")?;
-        let c = self.config();
-        if let Some(reason) = crate::events::real_sky_reason(e.0, e.2, c.scene) {
-            return Err(reason);
-        }
-        // at the moment the wallpaper is showing, as Show Me checks it
-        let at = crate::demo::wallpaper_elapsed().unwrap_or(300.0);
-        if let Some(reason) = crate::sky_cover::hidden_reason(e.1, &c, &crate::wallpaper::monitor_aspects(), at) {
-            return Err(reason);
-        }
-        if let Some(s) = e.2.filter(|s| *s != c.scene) {
-            warn(&format!("note: {} happens in {}; switch with `deepfield scene {}` to see it", e.0, s.title(), s.raw()));
-        }
-        crate::demo::request(e.1.id);
-        Ok(())
     }
 
     // MARK: app state
@@ -610,12 +289,6 @@ fn launch(args: &[String]) -> Result {
         crate::tray::start_customize()?;
     }
     Ok(())
-}
-
-fn write_atomic(path: &Path, text: &str) -> Result {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("can't write {}: {e}", path.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("can't write {}: {e}", path.display()))
 }
 
 /// A schedule time (seconds from 2001, as the Mac counts) as ISO 8601 in UTC.

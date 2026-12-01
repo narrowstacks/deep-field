@@ -129,6 +129,13 @@ char *df_cli_parse(const char *args_json, const char *values_json, const char *f
 /// {} if an option's value is a number (a whole one with `whole`), else {"error"}. It only checks;
 /// the caller reads the text, since Foundation's JSON reader rounds 17-digit numbers.
 char *df_cli_number(const char *option, const char *text, bool whole);
+/// `deepfield render`'s plan: {"notes", "plan"} or {"notes", "error"}. The context is {"cwd",
+/// "home", "display": [w, h], "presets", "base"}, base being the settings without --defaults.
+char *df_cli_render_plan(const char *args_json, const char *context_json);
+/// A config, preset or event verb: {"out", "err", "code"} plus what the app then does ("commit":
+/// {"config", "fade", "style"}, "presets", "event": {"id", "note"}). The context is {"running",
+/// "config", "presets", "cwd", "home", "status"} (ffi/src/cli.rs lists status's fields).
+char *df_cli_service(const char *name, const char *args_json, const char *context_json);
 
 // The command line's settings by key (ffi/src/keys.rs). Configs are their saved JSON; lists are
 // JSON lists of strings. A call that can fail returns {"error": message} instead of its result.

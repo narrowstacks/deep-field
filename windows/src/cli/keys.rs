@@ -10,14 +10,11 @@ use crate::config::WallpaperConfig;
 /// A path from the command line, relative to the folder it was run in, with `~` for the home
 /// folder.
 pub fn resolve(path: &str, cwd: &Path) -> PathBuf {
-    let p = match path.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
-            let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default();
-            home.join(rest.trim_start_matches(['/', '\\']))
-        }
-        _ => PathBuf::from(path),
-    };
-    if p.is_absolute() { p } else { cwd.join(p) }
+    deepfield_core::cli::resolve(path, cwd, &home(), deepfield_core::cli::Platform::Windows)
+}
+
+pub fn home() -> PathBuf {
+    std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default()
 }
 
 /// Presets by name: a `.deepfield` file, the user's saved presets, the palette presets, then the

@@ -2,10 +2,14 @@
 //! Arguments cross as JSON lists of strings; a call that can fail returns {"error": message}.
 
 use std::ffi::c_char;
+use std::path::PathBuf;
 
-use deepfield_core::cli::{self, args, Output, ParsedArgs, Platform, Route};
-use serde_json::{json, Value};
+use deepfield_core::cli::{self, args, render, service, Output, ParsedArgs, Platform, Route};
+use deepfield_core::config::WallpaperConfig;
+use deepfield_core::presets::UserPreset;
+use serde_json::{json, Map, Value};
 
+use crate::presets::preset_value;
 use crate::{arg, out};
 
 fn strings(list: *const c_char) -> Option<Vec<String>> {
@@ -73,6 +77,99 @@ pub unsafe extern "C" fn df_cli_number(option: *const c_char, text: *const c_cha
         Ok(()) => json!({}),
         Err(e) => json!({ "error": e }),
     }.to_string()))
+}
+
+fn presets(v: Option<&Value>) -> Vec<UserPreset> {
+    v.and_then(Value::as_array).map(|a| a.iter().filter_map(|p| preset_value(p.clone())).collect()).unwrap_or_default()
+}
+
+fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+/// `deepfield render`'s plan: {"notes": [...], "plan": {...}} or {"notes": [...], "error"}.
+/// `context` is {"cwd", "home", "display": [w, h], "presets": [...], "base": config or null},
+/// `base` being the settings to start from without `--defaults`.
+///
+/// # Safety
+/// Both are NUL-terminated strings.
+#[no_mangle]
+pub unsafe extern "C" fn df_cli_render_plan(args_json: *const c_char, context_json: *const c_char) -> *mut c_char {
+    let (Some(list), Some(ctx)) = (strings(args_json), arg(context_json).and_then(|t| serde_json::from_str::<Value>(t).ok())) else {
+        return std::ptr::null_mut();
+    };
+    let display = ctx.get("display").and_then(Value::as_array);
+    let size = |i: usize| display.and_then(|d| d.get(i)).and_then(Value::as_u64).unwrap_or(0) as u32;
+    let saved = presets(ctx.get("presets"));
+    let (cwd, home) = (PathBuf::from(text(&ctx, "cwd")), PathBuf::from(text(&ctx, "home")));
+    let host = render::Host { platform: Platform::Mac, cwd: &cwd, home: &home, display: (size(0), size(1)), presets: &saved };
+    let base = ctx.get("base").and_then(|b| serde_json::from_value::<WallpaperConfig>(b.clone()).ok());
+    let (notes, plan) = render::plan(&list, &host, || base.unwrap_or_default());
+    out(Some(match plan {
+        Ok(p) => json!({ "notes": notes, "plan": {
+            "out": p.out.to_string_lossy(), "ext": p.ext,
+            "output": match p.output { render::Output::Still => "still", render::Output::Frames => "frames", render::Output::Video => "video" },
+            "config": p.config, "demo": p.demo.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<Map<String, Value>>(),
+            "width": p.width, "height": p.height, "time": p.time, "events": p.events, "smooth": p.smooth, "quiet": p.quiet,
+            "open": p.open, "codec": p.codec, "bitrate": p.bitrate,
+            "motion": p.motion.map(|m| json!({ "fps": m.fps, "duration": m.duration, "speed": m.speed, "blend": m.blend })),
+        } }),
+        Err(e) => json!({ "notes": notes, "error": e }),
+    }.to_string()))
+}
+
+/// One of the config, preset and event verbs (`status`, `get`, `set`, `scene`, `reset`, `keys`,
+/// `scenes`, `presets`, `preset`, `events`, `event`): {"out", "err", "code"}, plus what the app
+/// should then do: "commit": {"config", "fade", "style"}, "presets": the new list, "event": {"id",
+/// "note"}. `context` is {"running", "config", "presets", "cwd", "home", "status"}, "status" (for
+/// `status` only) being {"version", "wallpaper", "paused", "scheduleEnabled", "scheduleRotating",
+/// "scheduleEntries", "nextChange": [iso, local], "focusFilter"}.
+///
+/// # Safety
+/// All three are NUL-terminated strings.
+#[no_mangle]
+pub unsafe extern "C" fn df_cli_service(name: *const c_char, args_json: *const c_char, context_json: *const c_char) -> *mut c_char {
+    let (Some(name), Some(list), Some(ctx)) =
+        (arg(name), strings(args_json), arg(context_json).and_then(|t| serde_json::from_str::<Value>(t).ok()))
+    else {
+        return std::ptr::null_mut();
+    };
+    let Some(config) = ctx.get("config").and_then(|c| serde_json::from_value::<WallpaperConfig>(c.clone()).ok()) else {
+        return std::ptr::null_mut();
+    };
+    let status = ctx.get("status").filter(|s| s.is_object()).map(|s| service::Status {
+        version: text(s, "version").to_string(),
+        wallpaper: s.get("wallpaper").and_then(Value::as_bool).unwrap_or(false),
+        paused: s.get("paused").and_then(Value::as_bool),
+        schedule_enabled: s.get("scheduleEnabled").and_then(Value::as_bool).unwrap_or(false),
+        schedule_rotating: s.get("scheduleRotating").and_then(Value::as_bool).unwrap_or(false),
+        schedule_entries: s.get("scheduleEntries").and_then(Value::as_u64).unwrap_or(0) as usize,
+        next_change: s.get("nextChange").and_then(Value::as_array).and_then(|n| Some((n.first()?.as_str()?.to_string(), n.get(1)?.as_str()?.to_string()))),
+        focus_filter: s.get("focusFilter").and_then(Value::as_bool),
+        login: None,
+    });
+    let (cwd, home) = (PathBuf::from(text(&ctx, "cwd")), PathBuf::from(text(&ctx, "home")));
+    let context = service::Context {
+        platform: Platform::Mac,
+        running: ctx.get("running").and_then(Value::as_bool).unwrap_or(false),
+        config,
+        presets: presets(ctx.get("presets")),
+        cwd: &cwd,
+        home: &home,
+        status,
+    };
+    let (o, effects) = service::run(name, &list, &context);
+    let mut r = output(o);
+    if let Some(c) = effects.commit {
+        r["commit"] = json!({ "config": c.config, "fade": c.fade, "style": c.style.raw() });
+    }
+    if let Some(list) = effects.presets {
+        r["presets"] = json!(list);
+    }
+    if let Some(e) = effects.event {
+        r["event"] = json!({ "id": e.id, "note": e.note });
+    }
+    out(Some(r.to_string()))
 }
 
 #[cfg(test)]

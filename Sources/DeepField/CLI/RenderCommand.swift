@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CDeepFieldCore
 import UniformTypeIdentifiers
 
 /// `deepfield render`: stills, videos, time-lapses, GIFs and PNG sequences, rendered offscreen in
@@ -9,7 +10,7 @@ enum RenderCommand {
     private static let stillTypes: [String: UTType] = ["png": .png, "jpg": .jpeg, "jpeg": .jpeg, "heic": .heic,
                                                        "tif": .tiff, "tiff": .tiff]
 
-    /// The render command's options, parsed (also used by `--check-customization`).
+    /// The render command's options, parsed.
     static func arguments(_ argv: [String]) throws -> ParsedArgs {
         try ParsedArgs(argv,
                        values: ["--scene", "--preset", "--config", "--demo", "--size", "--scale", "--time",
@@ -17,116 +18,88 @@ enum RenderCommand {
                        flags: ["--defaults", "--smooth", "--no-events", "--open", "--quiet", "--loop"])
     }
 
+    /// What to render, worked out by the core (`core/src/cli/render.rs`, shared with Windows).
+    struct Plan {
+        var out: String
+        var ext: String
+        /// "still", "frames" or "video"
+        var output: String
+        var config: WallpaperConfig
+        var demo: [UInt64: Double]
+        var width, height: Int
+        var time: Double
+        var events, smooth, quiet, open: Bool
+        var motion: (fps: Int, duration: Double, speed: Double, blend: Double)?
+        var codec: String?
+        var bitrate: Double?
+    }
+
+    /// The plan for `argv`, and notes about clamped values (which come back even when it fails).
+    /// `base` gives the settings to start from without `--defaults`.
+    static func plan(_ argv: [String], cwd: String, display: [Int]? = nil,
+                     base: () -> WallpaperConfig) -> (notes: [String], plan: Result<Plan, CLIError>) {
+        let defaults = (try? arguments(argv))?.has("--defaults") ?? true
+        var context: [String: Any] = ["cwd": cwd, "home": NSHomeDirectory(), "display": display ?? mainDisplay()]
+        if !defaults, let c = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(base())) { context["base"] = c }
+        if let p = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(PresetStore.shared.presets)) { context["presets"] = p }
+        guard let args = CLICore.list(argv), let ctx = try? JSONSerialization.data(withJSONObject: context),
+              let r = CLICore.object(CLICore.take(df_cli_render_plan(args, String(decoding: ctx, as: UTF8.self)))) else {
+            return ([], .failure(CLIError("the command line couldn't be read")))
+        }
+        let notes = r["notes"] as? [String] ?? []
+        if let e = r["error"] as? String { return (notes, .failure(CLIError(e))) }
+        guard let p = r["plan"] as? [String: Any], let cj = p["config"],
+              let cd = try? JSONSerialization.data(withJSONObject: cj),
+              let config = try? JSONDecoder().decode(WallpaperConfig.self, from: cd) else {
+            return (notes, .failure(CLIError("the command line couldn't be read")))
+        }
+        var demo: [UInt64: Double] = [:]
+        for (k, v) in p["demo"] as? [String: Double] ?? [:] { if let id = UInt64(k) { demo[id] = v } }
+        let m = p["motion"] as? [String: Any]
+        return (notes, .success(Plan(
+            out: p["out"] as? String ?? "", ext: p["ext"] as? String ?? "", output: p["output"] as? String ?? "",
+            config: config, demo: demo, width: p["width"] as? Int ?? 0, height: p["height"] as? Int ?? 0,
+            time: p["time"] as? Double ?? 0, events: p["events"] as? Bool ?? true, smooth: p["smooth"] as? Bool ?? false,
+            quiet: p["quiet"] as? Bool ?? false, open: p["open"] as? Bool ?? false,
+            motion: m.map { (fps: $0["fps"] as? Int ?? 24, duration: $0["duration"] as? Double ?? 10,
+                             speed: $0["speed"] as? Double ?? 1, blend: $0["blend"] as? Double ?? 0) },
+            codec: p["codec"] as? String, bitrate: p["bitrate"] as? Double)))
+    }
+
     static func run(_ argv: [String], cwd: String) throws -> Int32 {
-        let a = try arguments(argv)
-        var positional = a.positional
-        var mode = "auto"
-        if let first = positional.first, ["image", "still", "video", "timelapse", "gif", "frames"].contains(first) {
-            mode = first
-            positional.removeFirst()
-        }
-        guard let outArg = positional.first else { throw CLIError("usage: deepfield render [image|video|timelapse] OUT [options]") }
-        let out = PresetLookup.resolve(outArg, cwd: cwd)
-        let assignments = Array(positional.dropFirst())
-
-        // where the output goes decides the format
-        var isDir: ObjCBool = false
-        let folder = outArg.hasSuffix("/") || (FileManager.default.fileExists(atPath: out, isDirectory: &isDir) && isDir.boolValue)
-        let ext = (out as NSString).pathExtension.lowercased()
-        let still = !folder && (stillTypes[ext] != nil || (ext == "gif" && (mode == "image" || mode == "still")))
-        if (mode == "video" || mode == "timelapse" || mode == "frames") && still {
-            throw CLIError("\(outArg) is a still image format; use .mp4, .mov, .gif or a folder/ for \(mode)")
-        }
-        if (mode == "image" || mode == "still") && !still {
-            throw CLIError("\(outArg) isn't an image format (png, jpg, heic, tiff)")
-        }
-        if !folder && !still && !["mp4", "mov", "m4v", "gif"].contains(ext) {
-            throw CLIError("can't tell the format from \u{201C}\(outArg)\u{201D}: use .png .jpg .heic .tiff .mp4 .mov .gif or a folder/")
-        }
-
-        var config = try buildConfig(a, assignments: assignments, cwd: cwd)
-        let size = try outputSize(a)
+        let (notes, result) = plan(argv, cwd: cwd, base: savedConfig)
+        notes.forEach { CLI.stderr($0) }
+        let p = try result.get()
+        if !p.demo.isEmpty { ConfigStore.shared.demoEvents.merge(p.demo) { _, new in new } }
         LiveEarthFeeds.shared.allowNetwork = false
         HistoricalClouds.shared.blocking = true   // a past moment waits for that day's clouds
-        let events = !a.has("--no-events")
-        let quiet = a.has("--quiet")
-        let time = try a.double("--time") ?? StillCore.representativeTime(config)
+        let size = (width: p.width, height: p.height)
 
-        if still {
-            try renderStill(config, size: size, time: time, events: events, smooth: a.has("--smooth"), to: out, ext: ext)
-        } else {
-            let fps = try a.int("--fps") ?? min(config.fps, 240)
-            let duration = try a.double("--duration") ?? 10
-            let speed = try a.double("--speed") ?? (mode == "timelapse" ? 60 : 1)
-            guard fps > 0, fps <= 240, duration > 0, speed != 0 else { throw CLIError("--fps, --duration and --speed must be positive") }
-            var blend = 0.0
-            if a.has("--loop") { blend = 1 }
-            if let s = try a.double("--loop") { blend = s }
-            blend = min(blend, duration / 2)
+        if let m = p.motion {
             // Live Earth's clock follows the scene's, so a time-lapse shows the day going by
-            if config.scene == .liveEarth { LiveEarthClock.timeLapse = 1 }
-            config.fps = fps
-            let movie = MotionPlan(config: config, width: size.width, height: size.height, smooth: a.has("--smooth"),
-                                   start: time, duration: duration, fps: fps, speed: speed, blend: blend, events: events)
+            if p.config.scene == .liveEarth { LiveEarthClock.timeLapse = 1 }
+            let movie = MotionPlan(config: p.config, width: size.width, height: size.height, smooth: p.smooth,
+                                   start: p.time, duration: m.duration, fps: m.fps, speed: m.speed, blend: m.blend, events: p.events)
             let sink: FrameSink
-            if folder {
-                sink = try PNGSequenceSink(folder: out)
-            } else if ext == "gif" {
-                sink = try GIFSink(url: URL(fileURLWithPath: out), fps: fps, frames: movie.frames)
+            if p.output == "frames" {
+                sink = try PNGSequenceSink(folder: p.out)
+            } else if p.ext == "gif" {
+                sink = try GIFSink(url: URL(fileURLWithPath: p.out), fps: m.fps, frames: movie.frames)
             } else {
-                sink = try MovieSink(url: URL(fileURLWithPath: out), width: size.width, height: size.height, fps: fps,
-                                     codec: a.value("--codec"), bitrate: try a.double("--bitrate"), mov: ext == "mov")
+                sink = try MovieSink(url: URL(fileURLWithPath: p.out), width: size.width, height: size.height, fps: m.fps,
+                                     codec: p.codec, bitrate: p.bitrate, mov: p.ext == "mov")
             }
-            try movie.render(into: sink, progress: quiet ? nil : progressPrinter(movie.frames))
+            try movie.render(into: sink, progress: p.quiet ? nil : progressPrinter(movie.frames))
             try sink.finish()
+        } else {
+            try renderStill(p.config, size: size, time: p.time, events: p.events, smooth: p.smooth, to: p.out, ext: p.ext)
         }
-        if !quiet { CLI.stderr("Wrote \(out)") }
-        if a.has("--open") { NSWorkspace.shared.open(URL(fileURLWithPath: out)) }
+        if !p.quiet { CLI.stderr("Wrote \(p.out)") }
+        if p.open { NSWorkspace.shared.open(URL(fileURLWithPath: p.out)) }
         return 0
     }
 
     // MARK: settings
-
-    private static func buildConfig(_ a: ParsedArgs, assignments: [String], cwd: String) throws -> WallpaperConfig {
-        var c = a.has("--defaults") ? WallpaperConfig() : savedConfig()
-        if let s = a.value("--scene") { c.scene = try SceneKind.named(s, listedOnly: false, current: c.scene) }
-        if let p = a.value("--preset") { try PresetLookup.apply(p, to: &c, cwd: cwd) }
-        if let json = a.value("--config") {
-            guard let patch = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
-                throw CLIError("--config takes a JSON object")
-            }
-            c = try ConfigKeys.apply(values: patch, to: c, listedScenesOnly: false).config
-        }
-        let (patched, warnings) = try ConfigKeys.apply(assignments, to: c, listedScenesOnly: false)
-        warnings.forEach { CLI.stderr("note: \($0)") }
-        c = patched
-        if a.has("--smooth") {
-            c.pixelSize = 1
-            c.levels = 256
-            c.dither = .bayer8
-        }
-        // every option that can change the scene is in c by now
-        let demos = try demoEvents(a, scene: c.scene)
-        if !demos.isEmpty { ConfigStore.shared.demoEvents.merge(demos) { _, new in new } }
-        return c
-    }
-
-    /// Every `--demo` given, each a comma-separated list of NAME:SECONDS, as event kind id to
-    /// start time. An event named more than once starts at the last time given.
-    static func demoEvents(_ a: ParsedArgs, scene: SceneKind) throws -> [UInt64: Double] {
-        var starts: [UInt64: Double] = [:]
-        for demo in a.values("--demo") {
-            for pair in demo.split(separator: ",") {
-                let parts = pair.split(separator: ":").map(String.init)
-                guard parts.count == 2, let start = Double(parts[1]),
-                      let e = EventSchedule.named.first(where: { $0.name.caseInsensitiveCompare(parts[0]) == .orderedSame || String($0.kind.id) == parts[0] })
-                else { throw CLIError("--demo takes NAME:SECONDS, like supernova:300") }
-                if let reason = EventSchedule.realSkyReason(e, in: scene) { throw CLIError(reason) }
-                starts[e.kind.id] = start
-            }
-        }
-        return starts
-    }
 
     /// The running app's settings (they may not be saved yet), or the saved ones.
     private static func savedConfig() -> WallpaperConfig {
@@ -137,24 +110,12 @@ enum RenderCommand {
         return ConfigStore.shared.config
     }
 
-    private static func outputSize(_ a: ParsedArgs) throws -> (width: Int, height: Int) {
-        var w = 0, h = 0
-        if let s = a.value("--size") {
-            let parts = s.lowercased().split(separator: "x").compactMap { Int($0) }
-            guard parts.count == 2, parts[0] > 0, parts[1] > 0 else { throw CLIError("--size takes WIDTHxHEIGHT, like 3840x2160") }
-            (w, h) = (parts[0], parts[1])
-        } else if let mode = CGDisplayCopyDisplayMode(CGMainDisplayID()), mode.pixelWidth > 0 {
-            (w, h) = (mode.pixelWidth, mode.pixelHeight)
-        } else {
-            (w, h) = (3840, 2160)
+    /// The main display's size in pixels, the default output size.
+    private static func mainDisplay() -> [Int] {
+        if let mode = CGDisplayCopyDisplayMode(CGMainDisplayID()), mode.pixelWidth > 0 {
+            return [mode.pixelWidth, mode.pixelHeight]
         }
-        if let k = try a.double("--scale") {
-            guard k > 0 else { throw CLIError("--scale must be positive") }
-            w = max(1, Int((Double(w) * k).rounded()))
-            h = max(1, Int((Double(h) * k).rounded()))
-        }
-        guard w * h <= 16384 * 16384 else { throw CLIError("that's too big to render") }
-        return (w, h)
+        return [3840, 2160]
     }
 
     private static func progressPrinter(_ total: Int) -> (Int) -> Void {
@@ -303,7 +264,7 @@ final class MovieSink: FrameSink {
         ]
         if codec != .proRes4444 {
             // dithered frames are mostly hard-edged cells, which need more bits than camera video
-            let bits = bitrate.map { $0 * 1_000_000 } ?? Double(width * height * fps) * 0.25
+            let bits = bitrate ?? Double(width * height * fps) * 0.25
             settings[AVVideoCompressionPropertiesKey] = [AVVideoAverageBitRateKey: bits,
                                                          AVVideoExpectedSourceFrameRateKey: fps,
                                                          AVVideoMaxKeyFrameIntervalKey: fps * 2]

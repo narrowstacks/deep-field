@@ -171,7 +171,7 @@ enum CustomizationCheck {
         // render keeps every --demo, each one comma-separated or not; the same event again moves its start
         let demoArgs = ["out.png", "--demo", "supernova:300", "--demo=cometOutburst:20,\(EventSchedule.comet.id):40",
                         "--demo", "supernova:310"]
-        let demos = (try? RenderCommand.arguments(demoArgs)).flatMap { try? RenderCommand.demoEvents($0, scene: .comet) }
+        let demos = try? RenderCommand.plan(demoArgs + ["--defaults", "--scene", "comet"], cwd: "/", base: { WallpaperConfig() }).plan.get().demo
         expect(demos == [EventSchedule.supernova.id: 310, EventSchedule.cometOutburst.id: 20, EventSchedule.comet.id: 40],
                "render's --demo flags: \(demos.map { "\($0)" } ?? "error")")
 

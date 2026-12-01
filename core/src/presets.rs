@@ -209,6 +209,12 @@ impl PresetStore {
         p
     }
 
+    /// Every preset at once, for the command line (deepfield_core::cli::service works out the list).
+    pub fn replace(&mut self, list: Vec<UserPreset>) {
+        self.presets = list;
+        self.save();
+    }
+
     /// The preset keeps the place it was saved with either way, so this can be switched back.
     pub fn set_includes_place(&mut self, id: &str, on: bool) {
         if let Some(p) = self.presets.iter_mut().find(|p| p.id == id) {

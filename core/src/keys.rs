@@ -644,7 +644,7 @@ pub fn scene_named(name: &str, listed_only: bool, current: Option<SceneKind>) ->
 
 /// Names compared ignoring case as Swift's `caseInsensitiveCompare` does, with full case folding
 /// ("STRASSE" is "straße"). Unlike Swift it doesn't treat composed and decomposed accents as equal.
-fn same_name(a: &str, b: &str) -> bool {
+pub(crate) fn same_name(a: &str, b: &str) -> bool {
     let fold = |s: &str| s.to_uppercase().to_lowercase();
     fold(a) == fold(b)
 }

@@ -485,8 +485,9 @@ pub fn demo_events(specs: &[String], scene: SceneKind) -> Result<DemoMap, String
         for pair in spec.split(',').filter(|s| !s.is_empty()) {
             let parts: Vec<&str> = pair.split(':').filter(|s| !s.is_empty()).collect();
             let found = match parts[..] {
-                [name, start] => start.parse::<f64>().ok().and_then(|s| {
-                    NAMED.iter().find(|e| e.0.eq_ignore_ascii_case(name) || e.1.id.to_string() == name).map(|e| (e, s))
+                // a start that isn't a finite number would never come
+                [name, start] => crate::keys::read_number(start).and_then(|s| {
+                    NAMED.iter().find(|e| crate::keys::same_name(e.0, name) || e.1.id.to_string() == name).map(|e| (e, s))
                 }),
                 _ => None,
             };

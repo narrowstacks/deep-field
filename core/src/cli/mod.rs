@@ -7,9 +7,39 @@
 pub mod args;
 pub mod commands;
 pub mod completions;
+pub mod render;
+pub mod service;
+
+use std::path::{Path, PathBuf};
 
 pub use args::ParsedArgs;
 pub use commands::{route, Route};
+
+/// A path from the command line, relative to the folder it was run in, with `~` for the home
+/// folder. The Mac's follows Foundation's path rules (repeated and trailing slashes dropped), so
+/// the paths it prints stay as they were; Windows also takes `~\`.
+pub fn resolve(path: &str, cwd: &Path, home: &Path, p: Platform) -> PathBuf {
+    let seps: &[char] = if p == Platform::Mac { &['/'] } else { &['/', '\\'] };
+    let expanded = match path.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with(seps) => home.join(rest.trim_start_matches(seps)),
+        _ => PathBuf::from(path),
+    };
+    let joined = if expanded.is_absolute() { expanded } else { cwd.join(expanded) };
+    if p == Platform::Windows {
+        return joined;
+    }
+    let text = joined.to_string_lossy();
+    let mut tidy = String::with_capacity(text.len());
+    for c in text.chars() {
+        if !(c == '/' && tidy.ends_with('/')) {
+            tidy.push(c);
+        }
+    }
+    if tidy.len() > 1 && tidy.ends_with('/') {
+        tidy.pop();
+    }
+    PathBuf::from(tidy)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Platform {

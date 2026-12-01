@@ -1,7 +1,7 @@
-//! `deepfield render` (CLI/RenderCommand.swift): stills, videos, time-lapses, GIFs and PNG
-//! sequences, rendered offscreen in this process from the current settings (or the defaults) plus
-//! any changes. Renders are deterministic: events use the same seed as the snapshots, and nothing
-//! is fetched.
+//! `deepfield render`: stills, videos, time-lapses, GIFs and PNG sequences, rendered offscreen in
+//! this process from the current settings (or the defaults) plus any changes. The core works out
+//! what to render from the arguments (deepfield_core::cli::render); this renders and encodes it.
+//! Renders are deterministic: events use the same seed as the snapshots, and nothing is fetched.
 //!
 //! The Mac also writes HEIC, QuickTime and ProRes through Apple's frameworks; here stills are PNG,
 //! JPEG, TIFF or BMP (through WIC), and video is H.264 or HEVC in MP4 (through Media Foundation).
@@ -11,8 +11,8 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use super::keys;
-use super::ParsedArgs;
+use deepfield_core::cli::Platform;
+
 use crate::config::WallpaperConfig;
 use crate::events::EventSchedule;
 use crate::renderer::Renderer;
@@ -28,95 +28,43 @@ enum Format {
 }
 
 pub fn run(argv: &[String]) -> Result<(), String> {
-    let a = ParsedArgs::new(
-        argv,
-        &["--scene", "--preset", "--config", "--demo", "--size", "--scale", "--time", "--duration", "--fps", "--speed",
-          "--codec", "--bitrate"],
-        &["--defaults", "--smooth", "--no-events", "--open", "--quiet", "--loop"],
-    )?;
+    use deepfield_core::cli::render::{self, Output};
     let cwd = std::env::current_dir().unwrap_or_default();
-    let mut positional = a.positional.clone();
-    let mut mode = "auto";
-    if let Some(first) = positional.first() {
-        if let Some(m) = ["image", "still", "video", "timelapse", "gif", "frames"].into_iter().find(|m| m == first) {
-            mode = m;
-            positional.remove(0);
-        }
+    let home = super::keys::home();
+    let saved = crate::presets::PresetStore::load().presets;
+    let host = render::Host { platform: Platform::Windows, cwd: &cwd, home: &home, display: main_display_size(), presets: &saved };
+    // the running wallpaper's settings (they may not be saved yet), or the saved ones
+    let (notes, plan) = render::plan(argv, &host, || crate::control::live_config().unwrap_or_else(crate::config_store::ConfigStore::saved));
+    for n in notes {
+        eprintln!("{n}");
     }
-    let out_arg = positional.first().cloned().ok_or("usage: deepfield render [image|video|timelapse] OUT [options]")?;
-    let out = keys::resolve(&out_arg, &cwd);
-    let assignments = &positional[1..];
-
-    // where the output goes decides the format
-    let folder = out_arg.ends_with(['/', '\\']) || out.is_dir();
-    let ext = out.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let still_format = match ext.as_str() {
-        "png" => Some(Format::Png),
-        "jpg" | "jpeg" => Some(Format::Wic(windows::Win32::Graphics::Imaging::GUID_ContainerFormatJpeg)),
-        "tif" | "tiff" => Some(Format::Wic(windows::Win32::Graphics::Imaging::GUID_ContainerFormatTiff)),
-        "bmp" => Some(Format::Wic(windows::Win32::Graphics::Imaging::GUID_ContainerFormatBmp)),
-        "gif" if mode == "image" || mode == "still" => Some(Format::Gif),
-        _ => None,
+    let p = plan?;
+    let format = match (p.output, p.ext.as_str()) {
+        (Output::Frames, _) => Format::Frames,
+        (_, "png") => Format::Png,
+        (_, "jpg" | "jpeg") => Format::Wic(windows::Win32::Graphics::Imaging::GUID_ContainerFormatJpeg),
+        (_, "tif" | "tiff") => Format::Wic(windows::Win32::Graphics::Imaging::GUID_ContainerFormatTiff),
+        (_, "bmp") => Format::Wic(windows::Win32::Graphics::Imaging::GUID_ContainerFormatBmp),
+        (_, "gif") => Format::Gif,
+        _ => Format::Mp4,
     };
-    let still = !folder && still_format.is_some();
-    if matches!(mode, "video" | "timelapse" | "frames") && still {
-        return Err(format!("{out_arg} is a still image format; use .mp4, .gif or a folder\\ for {mode}"));
-    }
-    if (mode == "image" || mode == "still") && !still {
-        return Err(format!("{out_arg} isn't an image format (png, jpg, tiff, bmp)"));
-    }
-    let format = if folder {
-        Format::Frames
-    } else if let Some(f) = still_format {
-        f
-    } else {
-        match ext.as_str() {
-            "mp4" | "m4v" => Format::Mp4,
-            "gif" => Format::Gif,
-            "heic" | "heif" => return Err("HEIC needs Apple's frameworks; use .png or .jpg on Windows".into()),
-            "mov" => return Err("Windows writes video as .mp4 (QuickTime .mov and ProRes are Mac-only)".into()),
-            _ => return Err(format!("can't tell the format from \u{201C}{out_arg}\u{201D}: use .png .jpg .tiff .bmp .mp4 .gif or a folder\\")),
-        }
-    };
-
-    let (mut config, demo) = build_config(&a, assignments, &cwd)?;
-    let size = output_size(&a)?;
-    let events = !a.has("--no-events");
-    let quiet = a.has("--quiet");
-    let time = a.double("--time")?.unwrap_or_else(|| crate::lock_screen::representative_time(&config));
+    let size = (p.width, p.height);
 
     let r = Renderer::new()?;
     // never fetched, so renders come out the same; a past moment waits for that day's clouds
     r.earth.feeds.allow_network.set(false);
     r.earth.history.blocking.set(true);
 
-    if still {
-        let rgba = render_still(&r, &config, size, time, events, &demo, a.has("--smooth"));
-        write_still(&out, format, size, &rgba)?;
-    } else {
-        let fps = a.int("--fps")?.unwrap_or(config.fps.min(240));
-        let duration = a.double("--duration")?.unwrap_or(10.0);
-        let speed = a.double("--speed")?.unwrap_or(if mode == "timelapse" { 60.0 } else { 1.0 });
-        if fps <= 0 || fps > 240 || duration <= 0.0 || speed == 0.0 {
-            return Err("--fps, --duration and --speed must be positive (and --fps at most 240)".into());
-        }
-        let mut blend = if a.has("--loop") { 1.0 } else { 0.0 };
-        if let Some(s) = a.double("--loop")? {
-            blend = s;
-        }
-        blend = blend.clamp(0.0, duration / 2.0);
+    if let Some(m) = &p.motion {
         // Live Earth's clock follows the scene's, so a time-lapse shows the day going by
-        if config.scene == crate::config::SceneKind::LiveEarth {
+        if p.config.scene == crate::config::SceneKind::LiveEarth {
             crate::scenes::live_earth::set_time_lapse(1.0);
         }
-        config.fps = fps;
-        let plan = MotionPlan { config, width: size.0, height: size.1, smooth: a.has("--smooth"), start: time, duration,
-                                fps: fps as u32, speed, blend, events, demo };
         let mut sink: Box<dyn FrameSink> = match format {
-            Format::Frames => Box::new(PngSequence::new(&out, size)?),
-            Format::Gif => Box::new(GifSink::new(&out, size, fps as u32)?),
+            Format::Frames => Box::new(PngSequence::new(&p.out, size)?),
+            Format::Gif => Box::new(GifSink::new(&p.out, size, m.fps)?),
             _ => {
-                let codec = match a.value("--codec").map(str::to_lowercase).as_deref() {
+                let codec = match p.codec.as_deref().map(str::to_lowercase).as_deref() {
                     None | Some("h264") | Some("avc") => crate::mobile_export::mp4::Codec::H264,
                     Some("hevc") | Some("h265") => crate::mobile_export::mp4::Codec::Hevc,
                     Some("prores") | Some("prores4444") => return Err("ProRes is Mac-only; use h264 or hevc".into()),
@@ -125,73 +73,36 @@ pub fn run(argv: &[String]) -> Result<(), String> {
                 // 4:2:0 video needs even sizes; an odd last column or row is left out
                 let (w, h) = (size.0 & !1, size.1 & !1);
                 // dithered frames are mostly hard-edged cells, which need more bits than camera video
-                let bits = a.double("--bitrate")?.map(|m| m * 1e6).unwrap_or(w as f64 * h as f64 * fps as f64 * 0.25);
-                let _ = std::fs::remove_file(&out);
+                let bits = p.bitrate.unwrap_or(w as f64 * h as f64 * m.fps as f64 * 0.25);
+                let _ = std::fs::remove_file(&p.out);
                 Box::new(MovieSink {
-                    writer: crate::mobile_export::mp4::Writer::new(&out, w, h, fps as u32, bits.min(u32::MAX as f64) as u32, codec)?,
+                    writer: crate::mobile_export::mp4::Writer::new(&p.out, w, h, m.fps, bits.min(u32::MAX as f64) as u32, codec)?,
                     stride: size.0,
                 })
             }
         };
+        let plan = MotionPlan { config: p.config.clone(), width: size.0, height: size.1, smooth: p.smooth, start: p.time,
+                                duration: m.duration, fps: m.fps, speed: m.speed, blend: m.blend, events: p.events,
+                                demo: p.demo.clone() };
         let total = plan.frames();
-        let mut progress = (!quiet).then(|| progress_printer(total));
+        let mut progress = (!p.quiet).then(|| progress_printer(total));
         plan.render(&r, sink.as_mut(), |done| {
-            if let Some(p) = progress.as_mut() {
-                p(done);
+            if let Some(pr) = progress.as_mut() {
+                pr(done);
             }
         })?;
         sink.finish()?;
+    } else {
+        let rgba = render_still(&r, &p.config, size, p.time, p.events, &p.demo, p.smooth);
+        write_still(&p.out, format, size, &rgba)?;
     }
-    if !quiet {
-        eprintln!("Wrote {}", out.display());
+    if !p.quiet {
+        eprintln!("Wrote {}", p.out.display());
     }
-    if a.has("--open") {
-        crate::tray::open(out.as_os_str());
+    if p.open {
+        crate::tray::open(p.out.as_os_str());
     }
     Ok(())
-}
-
-// MARK: settings
-
-/// The config to render and the events started with `--demo`.
-fn build_config(a: &ParsedArgs, assignments: &[String], cwd: &Path) -> Result<(WallpaperConfig, HashMap<u64, f64>), String> {
-    let mut c = if a.has("--defaults") {
-        WallpaperConfig::default()
-    } else {
-        // the running wallpaper's (they may not be saved yet), or the saved ones
-        crate::control::live_config().unwrap_or_else(crate::config_store::ConfigStore::saved)
-    };
-    if let Some(s) = a.value("--scene") {
-        c.set_scene(keys::scene_named(s, false, Some(c.scene))?);
-    }
-    if let Some(p) = a.value("--preset") {
-        keys::apply_preset(p, &mut c, cwd)?;
-    }
-    if let Some(arg) = a.value("--config") {
-        let text = if arg.trim_start().starts_with('{') {
-            arg.to_string()
-        } else {
-            let path = keys::resolve(arg, cwd);
-            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?
-        };
-        let Ok(serde_json::Value::Object(patch)) = serde_json::from_str(&text) else {
-            return Err("--config takes a JSON object".into());
-        };
-        c = keys::apply_values(&patch, &c, false)?.0;
-    }
-    let (patched, warnings) = keys::apply(&keys::assignments(assignments)?, &c, false)?;
-    for w in warnings {
-        eprintln!("note: {w}");
-    }
-    c = patched;
-    if a.has("--smooth") {
-        c.pixel_size = 1;
-        c.levels = 256;
-        c.dither = crate::config::DitherPattern::Bayer8;
-    }
-    // every option that can change the scene is in c by now
-    let demo = crate::events::demo_events(&a.values("--demo"), c.scene)?;
-    Ok((c, demo))
 }
 
 /// The main display's size in pixels: its display mode, which DPI scaling doesn't touch.
@@ -200,30 +111,6 @@ fn main_display_size() -> (u32, u32) {
     let mut mode = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
     let ok = unsafe { EnumDisplaySettingsW(None, ENUM_CURRENT_SETTINGS, &mut mode).as_bool() };
     if ok && mode.dmPelsWidth > 0 && mode.dmPelsHeight > 0 { (mode.dmPelsWidth, mode.dmPelsHeight) } else { (3840, 2160) }
-}
-
-fn output_size(a: &ParsedArgs) -> Result<(u32, u32), String> {
-    let (mut w, mut h) = match a.value("--size") {
-        Some(s) => {
-            let parts: Vec<u32> = s.to_lowercase().split('x').filter_map(|p| p.trim().parse().ok()).collect();
-            match parts[..] {
-                [w, h] if w > 0 && h > 0 => (w, h),
-                _ => return Err("--size takes WIDTHxHEIGHT, like 3840x2160".into()),
-            }
-        }
-        None => main_display_size(),
-    };
-    if let Some(k) = a.double("--scale")? {
-        if k <= 0.0 {
-            return Err("--scale must be positive".into());
-        }
-        w = ((w as f64 * k).round() as u32).max(1);
-        h = ((h as f64 * k).round() as u32).max(1);
-    }
-    if w as u64 * h as u64 > 16384 * 16384 {
-        return Err("that's too big to render".into());
-    }
-    Ok((w, h))
 }
 
 fn progress_printer(total: u32) -> impl FnMut(u32) {

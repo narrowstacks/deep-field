@@ -1,4 +1,5 @@
 import AppKit
+import CDeepFieldCore
 import ServiceManagement
 
 /// What a command prints and its exit status. Built the same way whether the command runs in
@@ -43,17 +44,6 @@ struct CLIService {
         guard let name = argv.first else { return }
         let rest = Array(argv.dropFirst())
         switch name {
-        case "status": try status(rest)
-        case "get": try get(rest)
-        case "set": try set(rest)
-        case "scene": try scene(rest)
-        case "reset": try reset(rest)
-        case "keys": try keys(rest)
-        case "scenes": try scenes(rest)
-        case "presets": try presets(rest)
-        case "preset": try preset(rest)
-        case "events": try events(rest)
-        case "event": try event(rest)
         case "on": try wallpaper(rest, on: true)
         case "off": try wallpaper(rest, on: false)
         case "toggle": try wallpaper(rest, on: !Settings.wallpaperEnabled)
@@ -63,7 +53,7 @@ struct CLIService {
         case "login": try login(rest)
         case "customize": try customize(rest)
         case "quit": try quit(rest)
-        default: throw CLIError("unknown command \(name)")
+        default: try core(name, rest)
         }
     }
 
@@ -75,270 +65,64 @@ struct CLIService {
         if !inApp { o.warn("Deep Field isn't running; saved for its next launch.") }
     }
 
-    // MARK: applying changes
+    // MARK: settings, presets and events
 
-    private static let changeValues: Set<String> = ["--fade", "--style", "--preset"]
-
-    /// Shows `new`: transitions over `--fade` seconds in the running app, or cuts.
-    private func commit(_ new: WallpaperConfig, _ a: ParsedArgs) throws {
-        let fade = try a.double("--fade") ?? 0
-        var style = TransitionStyle.dissolve
-        if let s = a.value("--style") {
-            guard let t = TransitionStyle.allCases.first(where: { $0.rawValue.caseInsensitiveCompare(s) == .orderedSame }) else {
-                throw CLIError("no transition style \u{201C}\(s)\u{201D} (choose from \(TransitionStyle.allCases.map(\.rawValue).joined(separator: ", ")))")
+    /// The verbs the core runs (`core/src/cli/service.rs`, shared with Windows): `status`, `get`,
+    /// `set`, `scene`, `reset`, `keys`, `scenes`, `presets`, `preset`, `events` and `event`. It
+    /// works on what this side tells it and says what to change, which is done here.
+    private func core(_ name: String, _ args: [String]) throws {
+        var context: [String: Any] = ["running": inApp, "cwd": cwd, "home": NSHomeDirectory()]
+        context["config"] = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(store.config))
+        context["presets"] = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(PresetStore.shared.presets))
+        if name == "status" { context["status"] = status() }
+        guard let list = CLICore.list(args), let ctx = try? JSONSerialization.data(withJSONObject: context),
+              let r = CLICore.object(CLICore.take(df_cli_service(name, list, String(decoding: ctx, as: UTF8.self)))) else {
+            throw CLIError("the command line couldn't be read")
+        }
+        o.out += r["out"] as? String ?? ""
+        o.err += r["err"] as? String ?? ""
+        if let code = r["code"] as? Int, code != 0 { o.code = Int32(code) }
+        if let c = r["commit"] as? [String: Any] {
+            guard let cj = c["config"], let cd = try? JSONSerialization.data(withJSONObject: cj),
+                  let new = try? JSONDecoder().decode(WallpaperConfig.self, from: cd) else { throw CLIError("the settings couldn't be read") }
+            let fade = c["fade"] as? Double ?? 0
+            if inApp && fade > 0 {
+                store.transition(to: new, seconds: fade, style: TransitionStyle(rawValue: c["style"] as? String ?? "") ?? .dissolve)
+            } else {
+                store.config = new
+                if !inApp { store.flush() }
             }
-            style = t
         }
-        if inApp && fade > 0 {
-            store.transition(to: new, seconds: fade, style: style)
-        } else {
-            store.config = new
-            if !inApp { store.flush() }
+        if let p = r["presets"] {
+            guard let pd = try? JSONSerialization.data(withJSONObject: p),
+                  let list = try? JSONDecoder().decode([UserPreset].self, from: pd) else { throw CLIError("the presets couldn't be read") }
+            PresetStore.shared.replace(list)
         }
-        savedNote()
+        if let e = r["event"] as? [String: Any], let id = e["id"] as? UInt64,
+           let kind = EventSchedule.named.first(where: { $0.kind.id == id })?.kind {
+            if let reason = store.hiddenReason(kind) { throw CLIError(reason) }
+            if let note = e["note"] as? String { o.warn(note) }
+            store.demo(kind)
+        }
     }
 
-    private func applyChanges(_ assignments: [String], preset: String?, to base: WallpaperConfig) throws -> WallpaperConfig {
-        var c = base
-        if let preset { try PresetLookup.apply(preset, to: &c, cwd: cwd) }
-        let (new, warnings) = try ConfigKeys.apply(assignments, to: c)
-        warnings.forEach { o.warn("note: \($0)") }
-        return new
-    }
-
-    // MARK: status
-
-    private func status(_ args: [String]) throws {
-        let a = try ParsedArgs(args, flags: ["--json"])
-        let c = store.config
+    /// What `status` shows that only the app knows.
+    private func status() -> [String: Any] {
         let schedule = ScheduleStore.shared.schedule
-        let next = schedule.enabled ? schedule.slot(at: Date())?.next : nil
         var info: [String: Any] = [
-            "running": inApp,
             "version": CLI.version,
-            "scene": c.scene.rawValue,
-            "sceneTitle": c.scene.title,
             "wallpaper": Settings.wallpaperEnabled,
-            "schedule": schedule.enabled,
+            "scheduleEnabled": schedule.enabled,
+            "scheduleRotating": schedule.mode == .rotate,
+            "scheduleEntries": schedule.entries.count,
             "focusFilter": UserDefaults.standard.data(forKey: "focusRestoreConfig") != nil,
-            "lockScreenStill": c.lockScreenStill,
         ]
-        if let p = PresetStore.shared.current { info["preset"] = p.name }
         if let d = delegate { info["paused"] = d.animationPaused }
-        if let next { info["nextScheduledChange"] = ISO8601DateFormatter().string(from: next) }
-        if a.has("--json") { o.print(ConfigKeys.json(info, pretty: true)); return }
-        o.print("Deep Field \(CLI.version), \(inApp ? "running" : "not running")")
-        o.print("Scene:      \(c.scene.title) (\(c.scene.rawValue))")
-        if let p = info["preset"] as? String { o.print("Preset:     \(p)") }
-        var desktop = Settings.wallpaperEnabled ? "shown" : "hidden"
-        if delegate?.animationPaused == true { desktop += ", paused" }
-        o.print("Desktop:    \(desktop)")
-        var sched = schedule.enabled ? "on (\(schedule.mode == .rotate ? "rotating" : "timed"), \(schedule.entries.count) entries)" : "off"
-        if let next { sched += ", next change \(DateFormatter.localizedString(from: next, dateStyle: .none, timeStyle: .short))" }
-        o.print("Schedule:   \(sched)")
-        if info["focusFilter"] as? Bool == true { o.print("Focus:      a Focus filter is choosing the wallpaper") }
-        o.print("Lock screen still: \(c.lockScreenStill ? "on" : "off")")
-    }
-
-    // MARK: settings
-
-    private func get(_ args: [String]) throws {
-        let a = try ParsedArgs(args, flags: ["--json", "--raw"])
-        if a.has("--raw") || a.positional.isEmpty {
-            // --raw: everything, per-scene image settings included (for `render`)
-            guard let all = ConfigKeys.settings(store.config, withInternal: a.has("--raw")) else { throw CLIError("the settings couldn't be read") }
-            o.print(ConfigKeys.json(text: all, pretty: !a.has("--raw")))
-            return
+        if schedule.enabled, let next = schedule.slot(at: Date())?.next {
+            info["nextChange"] = [ISO8601DateFormatter().string(from: next),
+                                  DateFormatter.localizedString(from: next, dateStyle: .none, timeStyle: .short)]
         }
-        var values: [String: Any] = [:]
-        for (key, v) in try ConfigKeys.get(store.config, a.positional) { values[key] = v }
-        if a.has("--json") {
-            o.print(ConfigKeys.json(a.positional.count == 1 ? values[a.positional[0]]! : values, pretty: true))
-        } else if a.positional.count == 1 {
-            o.print(ConfigKeys.display(values[a.positional[0]]!))
-        } else {
-            for key in a.positional { o.print("\(key) = \(ConfigKeys.display(values[key]!))") }
-        }
-    }
-
-    private func set(_ args: [String]) throws {
-        let a = try ParsedArgs(args, values: Self.changeValues)
-        guard !a.positional.isEmpty || a.value("--preset") != nil else { throw CLIError("usage: deepfield set KEY=VALUE...") }
-        let new = try applyChanges(a.positional, preset: a.value("--preset"), to: store.config)
-        try commit(new, a)
-    }
-
-    private func scene(_ args: [String]) throws {
-        let a = try ParsedArgs(args, values: Self.changeValues)
-        guard let name = a.positional.first else {
-            o.print(store.config.scene.rawValue)
-            return
-        }
-        var c = store.config
-        c.scene = try SceneKind.named(name, current: c.scene)
-        let new = try applyChanges(Array(a.positional.dropFirst()), preset: a.value("--preset"), to: c)
-        try commit(new, a)
-        o.print(new.scene.title)
-    }
-
-    private func reset(_ args: [String]) throws {
-        let a = try ParsedArgs(args, values: ["--fade", "--style", "--scene"], flags: ["--all"])
-        let c = store.config
-        var new: WallpaperConfig
-        if a.has("--all") {
-            new = UserPreset(name: "", config: WallpaperConfig(), includesPlace: true).applied(over: c)
-        } else if !a.positional.isEmpty {
-            new = try ConfigKeys.reset(a.positional, in: c)
-        } else {
-            let kind = try a.value("--scene").map { try SceneKind.named($0) } ?? c.scene
-            new = c.resettingScene(kind)
-        }
-        try commit(new, a)
-    }
-
-    private func keys(_ args: [String]) throws {
-        let a = try ParsedArgs(args, values: ["--scene"], flags: ["--all", "--names", "--json"])
-        var c = store.config
-        // switched to, for the tilt and image settings that scene has
-        if !a.has("--all"), let name = a.value("--scene") { c.scene = try SceneKind.named(name, listedOnly: false) }
-        let list = ConfigKeys.names(c, all: a.has("--all"))
-        if a.has("--names") { list.forEach { o.print($0) }; return }
-        let rows = ConfigKeys.rows(c, list).map { ($0.key, $0.value, $0.type) }
-        if a.has("--json") {
-            o.print(ConfigKeys.json(rows.map { ["key": $0.0, "value": $0.1, "type": $0.2] }, pretty: true))
-            return
-        }
-        let w0 = rows.map(\.0.count).max() ?? 0, w1 = min(rows.map(\.1.count).max() ?? 0, 28)
-        for (k, v, t) in rows {
-            o.print(k.padding(toLength: w0 + 2, withPad: " ", startingAt: 0)
-                    + v.padding(toLength: max(w1, v.count) + 2, withPad: " ", startingAt: 0) + t)
-        }
-    }
-
-    // MARK: lists
-
-    private func scenes(_ args: [String]) throws {
-        let a = try ParsedArgs(args, flags: ["--names", "--json"])
-        let current = store.config.scene
-        if a.has("--names") { SceneKind.listed.forEach { o.print($0.rawValue) }; return }
-        if a.has("--json") {
-            o.print(ConfigKeys.json(SceneKind.listed.map { ["id": $0.rawValue, "title": $0.title, "current": $0 == current] }, pretty: true))
-            return
-        }
-        let w = SceneKind.listed.map(\.rawValue.count).max() ?? 0
-        for k in SceneKind.listed {
-            o.print("\(k == current ? "*" : " ") \(k.rawValue.padding(toLength: w + 2, withPad: " ", startingAt: 0))\(k.title)")
-        }
-    }
-
-    private func presets(_ args: [String]) throws {
-        let a = try ParsedArgs(args, values: ["--scene"], flags: ["--names", "--json"])
-        let kind = try a.value("--scene").map { try SceneKind.named($0) } ?? store.config.scene
-        let user = PresetStore.shared.presets.map(\.name)
-        let palettes = PaletteConfig.presets.map(\.0)
-        let colors = ColorPreset.all(for: kind).map(\.name)
-        if a.has("--names") { (user + colors + palettes).forEach { o.print($0) }; return }
-        if a.has("--json") {
-            o.print(ConfigKeys.json(["saved": user, "scene": colors, "palette": palettes, "current": PresetStore.shared.current?.name ?? NSNull()], pretty: true))
-            return
-        }
-        let current = PresetStore.shared.current?.name
-        o.print("Saved presets:")
-        if user.isEmpty { o.print("  (none yet: `deepfield preset save NAME`)") }
-        user.forEach { o.print("\($0 == current ? "* " : "  ")\($0)") }
-        if !colors.isEmpty {
-            o.print("\(kind.title) colors:")
-            colors.forEach { o.print("  \($0)") }
-        }
-        o.print("Palettes (disk, wormhole and star colors):")
-        palettes.forEach { o.print("  \($0)") }
-    }
-
-    private func preset(_ args: [String]) throws {
-        guard let sub = args.first else { throw CLIError("usage: deepfield preset apply|save|delete|rename|export|import ...") }
-        let a = try ParsedArgs(Array(args.dropFirst()), values: ["--fade", "--style", "--name"], flags: ["--with-place"])
-        let p = a.positional
-        let presetStore = PresetStore.shared
-        func find(_ name: String) throws -> UserPreset {
-            guard let x = presetStore.presets.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
-                throw CLIError("no saved preset called \u{201C}\(name)\u{201D}")
-            }
-            return x
-        }
-        switch sub {
-        case "apply":
-            guard let name = p.first else { throw CLIError("usage: deepfield preset apply NAME|FILE [KEY=VALUE...]") }
-            try commit(try applyChanges(Array(p.dropFirst()), preset: name, to: store.config), a)
-        case "save":
-            guard let name = p.first else { throw CLIError("usage: deepfield preset save NAME") }
-            let saved = presetStore.saveCurrent(as: name, includePlace: a.has("--with-place") ? true : nil)
-            o.print("Saved \u{201C}\(saved.name)\u{201D}")
-        case "delete":
-            guard let name = p.first else { throw CLIError("usage: deepfield preset delete NAME") }
-            presetStore.delete(try find(name))
-        case "rename":
-            guard p.count == 2 else { throw CLIError("usage: deepfield preset rename OLD NEW") }
-            guard presetStore.rename(try find(p[0]), to: p[1]) else {
-                throw CLIError("can't rename to \u{201C}\(p[1])\u{201D}: the name is empty or another preset has it")
-            }
-        case "export":
-            // export [NAME] FILE: a saved preset, or the current settings
-            guard let path = p.last else { throw CLIError("usage: deepfield preset export [NAME] FILE.deepfield") }
-            let preset = p.count >= 2 ? try find(p[0])
-                : UserPreset(name: a.value("--name") ?? presetStore.current?.name ?? store.config.scene.title, config: store.config)
-            var url = URL(fileURLWithPath: PresetLookup.resolve(path, cwd: cwd))
-            if url.pathExtension.isEmpty { url.appendPathExtension(PresetStore.fileExtension) }
-            guard let data = PresetStore.fileData(for: preset, includePlace: a.has("--with-place")) else { throw CLIError("couldn't encode the preset") }
-            try data.write(to: url, options: .atomic)
-            o.print(url.path)
-        case "import":
-            guard !p.isEmpty else { throw CLIError("usage: deepfield preset import FILE...") }
-            for path in p {
-                let added = try presetStore.importFile(URL(fileURLWithPath: PresetLookup.resolve(path, cwd: cwd)))
-                o.print("Imported \u{201C}\(added.name)\u{201D}")
-            }
-        default:
-            throw CLIError("unknown preset command \(sub) (apply, save, delete, rename, export, import)")
-        }
-    }
-
-    // MARK: events
-
-    private func events(_ args: [String]) throws {
-        let a = try ParsedArgs(args, flags: ["--names", "--json", "--all"])
-        let current = store.config.scene
-        let list = EventSchedule.named.filter {
-            a.has("--all") || a.has("--names") || $0.scene == current || ($0.scene == nil && !current.drawsRealSky)
-        }
-        if a.has("--names") { list.forEach { o.print($0.name) }; return }
-        if a.has("--json") {
-            o.print(ConfigKeys.json(list.map { ["name": $0.name, "id": Int($0.kind.id), "scene": $0.scene?.rawValue ?? "sky"] }, pretty: true))
-            return
-        }
-        let w = list.map(\.name.count).max() ?? 0
-        for e in list {
-            o.print("\(e.name.padding(toLength: w + 2, withPad: " ", startingAt: 0))\(String(e.kind.id).padding(toLength: 4, withPad: " ", startingAt: 0))\(e.scene?.title ?? "sky (shared)")")
-        }
-        if !a.has("--all") {
-            o.print(list.isEmpty ? "(none in \(current.title); --all lists every scene's)"
-                                 : "(this scene's and the sky's; --all lists every scene's)")
-        }
-    }
-
-    private func event(_ args: [String]) throws {
-        let a = try ParsedArgs(args)
-        guard let name = a.positional.first else { throw CLIError("usage: deepfield event NAME|ID (`deepfield events` lists them)") }
-        func norm(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
-        guard let e = EventSchedule.named.first(where: { norm($0.name) == norm(name) || String($0.kind.id) == name }) else {
-            throw CLIError("no event called \u{201C}\(name)\u{201D}; `deepfield events --all` lists them")
-        }
-        try requireApp("show")
-        if let reason = EventSchedule.realSkyReason(e, in: store.config.scene) { throw CLIError(reason) }
-        if let reason = store.hiddenReason(e.kind) { throw CLIError(reason) }
-        if let s = e.scene, s != store.config.scene {
-            o.warn("note: \(e.name) happens in \(s.title); switch with `deepfield scene \(s.rawValue)` to see it")
-        }
-        store.demo(e.kind)
+        return info
     }
 
     // MARK: app state
