@@ -1,6 +1,6 @@
 //! How one look gives way to the next when the schedule switches (drawn by `transitionFragment`).
-//! The Mac's TransitionStyle (Config/Schedule.swift) takes its titles, help and shader index from
-//! here through the catalog.
+//! The Mac's TransitionStyle (DeepFieldKit/Schedule/Schedule.swift) takes its titles, help and
+//! shader index from here through the catalog.
 
 use serde::{Deserialize, Serialize};
 

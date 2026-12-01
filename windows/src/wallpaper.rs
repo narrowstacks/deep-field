@@ -1,6 +1,6 @@
 //! The live wallpaper: one borderless child window per monitor behind the desktop icons, each
 //! rendering the scene at (screen pixels / pixelSize) and scaling it up with nearest-neighbor
-//! filtering (after App/WallpaperWindow.swift and Rendering/WallpaperView.swift).
+//! filtering (after App/WallpaperWindow.swift and DeepFieldKit/Rendering/SceneLayerDriver.swift).
 //!
 //! Windows draws the desktop icons in a SHELLDLL_DefView window. Sending Progman the
 //! undocumented 0x052C message makes Explorer split a WorkerW window off behind the icons; a

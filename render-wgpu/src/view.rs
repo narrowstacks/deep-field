@@ -24,7 +24,7 @@ pub enum Rebuild {
     Renderer,
 }
 
-/// A transition in progress (WallpaperView.Fade on the Mac): the look being left, drawn from its
+/// A transition in progress (SceneLayerDriver.Fade on the Mac): the look being left, drawn from its
 /// own bake and mixed with the new look by `Renderer::encode_transition`.
 struct Fade {
     baked: Rc<Baked>,
@@ -310,7 +310,7 @@ impl View {
         Ok(true)
     }
 
-    /// Keeps the bake on screen as the outgoing frame (WallpaperView.startFade), counted on
+    /// Keeps the bake on screen as the outgoing frame (SceneLayerDriver.startFade), counted on
     /// `clock_base`, from `start` (`Renderer::elapsed`) over `seconds`. With nothing of the old
     /// look on screen yet, there's nothing to fade from, so the switch just cuts.
     pub fn start_fade(&mut self, from: &WallpaperConfig, clock_base: f64, start: f64, seconds: f64, style: TransitionStyle) {
