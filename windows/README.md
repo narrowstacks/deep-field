@@ -35,14 +35,14 @@ Check for Updates. Uninstall from Settings > Apps; your settings in `%APPDATA%\D
 You need Rust (stable, MSVC toolchain).
 
 ```powershell
-windows\scripts\dev.ps1 -Run      # build everything, restart the wallpaper (-Debug, -Test too)
+windows\scripts\dev.ps1 -Run      # build everything, restart the wallpaper (-DebugBuild, -Test too)
 ```
 
 The repo has two Cargo workspaces, and building one never rebuilds the other: `Cargo.toml` at the
 repo root holds this crate, the scene logic (`core/`) and the renderer (`render-wgpu/`), and builds
 into the root's `target` folder; the Customize window (below) is `windows\settings`, with a
 `target` folder of its own. `dev.ps1` builds both with the same profile (release, or debug with
-`-Debug`), prints each program's path and timestamp, and fails if either build does. To build just
+`-DebugBuild`), prints each program's path and timestamp, and fails if either build does. To build just
 the root workspace:
 
 ```powershell

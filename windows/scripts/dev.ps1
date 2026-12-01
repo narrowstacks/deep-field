@@ -2,7 +2,7 @@
 # and the Customize window's own workspace (deepfield-settings.exe), with the same profile.
 #
 #   pwsh windows\scripts\dev.ps1                # release builds
-#   pwsh windows\scripts\dev.ps1 -Debug         # debug builds
+#   pwsh windows\scripts\dev.ps1 -DebugBuild    # debug builds
 #   pwsh windows\scripts\dev.ps1 -Test          # also run the tests of both workspaces
 #   pwsh windows\scripts\dev.ps1 -Run           # then (re)start the wallpaper
 #   pwsh windows\scripts\dev.ps1 -DryRun        # print the commands, build nothing
@@ -13,7 +13,7 @@
 
 [CmdletBinding()]
 param(
-    [switch]$Debug,
+    [switch]$DebugBuild,
     [switch]$Test,
     [switch]$Run,
     [switch]$DryRun
@@ -23,8 +23,9 @@ $ErrorActionPreference = 'Stop'
 $windows = Split-Path -Parent $PSScriptRoot
 $repo = Split-Path -Parent $windows
 $settings = Join-Path $windows 'settings'
-$profileName = if ($Debug) { 'debug' } else { 'release' }
-$profileArgs = if ($Debug) { @() } else { @('--release') }
+$profileName = if ($DebugBuild) { 'debug' } else { 'release' }
+# @(if ...) gives an empty array, not $null, which cargo would receive as an empty argument
+$profileArgs = @(if (-not $DebugBuild) { '--release' })
 
 function Step($text) { Write-Host "==> $text" -ForegroundColor Cyan }
 
@@ -67,7 +68,10 @@ foreach ($exe in $exes) {
 
 if ($Run) {
     Step 'Restarting the wallpaper'
-    # quit waits for the old process to go, and fails harmlessly when none is running
-    & $cli quit *> $null
+    # quit waits for the old process to go and exits 0 when none is running; Windows PowerShell 5.1
+    # turns anything a program writes to stderr into a terminating error under 'Stop', so relax it
+    $ErrorActionPreference = 'Continue'
+    & $cli quit 2>&1 | Out-Null
+    $ErrorActionPreference = 'Stop'
     Start-Process $wallpaper
 }
