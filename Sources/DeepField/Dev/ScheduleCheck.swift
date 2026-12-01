@@ -203,6 +203,47 @@ enum ScheduleCheck {
         // across the March DST change, 7:00 is still 7:00 local
         expect(t.slot(at: date(2027, 3, 14, 7, 1), calendar: cal)?.entry.id == morning.id, "DST morning")
 
+        // on the change days a time the clock skips moves forward by the gap (2:30 starts at 3:30)
+        // and one it repeats takes the first pass, the rule the Linux and Windows calendars use too
+        var la = Calendar(identifier: .gregorian)
+        la.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        func utc(_ y: Int, _ m: Int, _ d: Int, _ h: Int, _ min: Int) -> Date {
+            var u = Calendar(identifier: .gregorian)
+            u.timeZone = TimeZone(identifier: "UTC")!
+            return u.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min))!
+        }
+        var early = a, noonEntry = b
+        noonEntry.minute = 12 * 60
+        var dst = WallpaperSchedule()
+        dst.mode = .timed
+        early.minute = 2 * 60 + 30
+        dst.entries = [early, noonEntry]
+        // 2024-03-10, 2:00 PST jumps to 3:00 PDT: the 2:30 entry starts at 3:30 PDT (10:30 UTC)
+        expect(dst.slot(at: utc(2024, 3, 10, 9, 0), calendar: la)?.next == utc(2024, 3, 10, 10, 30), "spring gap start")
+        expect(dst.slot(at: utc(2024, 3, 10, 10, 15), calendar: la)?.entry.id == noonEntry.id, "before the moved start")
+        expect(dst.slot(at: utc(2024, 3, 10, 10, 31), calendar: la)?.entry.id == early.id, "after the moved start")
+        // 2024-11-03, 2:00 PDT falls back to 1:00 PST: 1:30 starts on the first pass (8:30 UTC)
+        early.minute = 60 + 30
+        dst.entries = [early, noonEntry]
+        expect(dst.slot(at: utc(2024, 11, 3, 7, 30), calendar: la)?.next == utc(2024, 11, 3, 8, 30), "autumn overlap start")
+        expect(dst.slot(at: utc(2024, 11, 3, 9, 0), calendar: la)?.entry.id == early.id, "held through the second pass")
+        // zones whose jump isn't an hour or doesn't fall at 2:00 get the same rule: Lord Howe skips
+        // 2:00 to 2:30 on 2024-10-06 (2:15 starts at 2:45), Nuuk skips 23:00 to 0:00 on 2024-03-30
+        for (zone, y, m, d, minute, start, before) in [
+            ("Australia/Lord_Howe", 2024, 10, 6, 2 * 60 + 15, utc(2024, 10, 5, 15, 45), utc(2024, 10, 5, 12, 0)),
+            ("America/Nuuk", 2024, 3, 30, 23 * 60 + 30, utc(2024, 3, 31, 1, 30), utc(2024, 3, 30, 20, 0))] {
+            var zc = Calendar(identifier: .gregorian)
+            zc.timeZone = TimeZone(identifier: zone)!
+            var e = a
+            e.minute = minute
+            var other = b
+            other.minute = 12 * 60
+            var z = WallpaperSchedule()
+            z.mode = .timed
+            z.entries = [e, other]
+            expect(z.slot(at: before, calendar: zc)?.next == start, "\(zone) \(y)-\(m)-\(d) start")
+        }
+
         var only = WallpaperSchedule()
         only.mode = .timed
         var one = a

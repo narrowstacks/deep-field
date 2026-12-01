@@ -57,8 +57,11 @@ mod win {
         Some(local)
     }
 
-    /// The moment `local` reads on the clock of `zone`. A time the zone skips or repeats still
-    /// gets one answer from Windows; see the tests for which.
+    /// The moment `local` reads on the clock of `zone`, by the "compatible" rule (the Mac, Linux's
+    /// jiff, Temporal and RFC 5545 agree): a time in the repeated hour of autumn is the first
+    /// occurrence, and one in the skipped hour of spring moves on by the gap's length, so 2:30
+    /// becomes 3:30 daylight time. Windows reads a skipped time as daylight time, which lands an
+    /// hour early (1:30 standard), so the gap is added back when the result reads differently.
     pub fn from_local_in(zone: Option<&TIME_ZONE_INFORMATION>, local: &SYSTEMTIME) -> Option<f64> {
         let (mut utc, mut ft) = (SYSTEMTIME::default(), FILETIME::default());
         unsafe {
@@ -66,7 +69,14 @@ mod win {
             SystemTimeToFileTime(&utc, &mut ft).ok()?;
         }
         let ticks = ((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64;
-        Some(reference_from_ticks(ticks))
+        let t = reference_from_ticks(ticks);
+        let wall = |st: &SYSTEMTIME| {
+            days_from_civil(st.wYear as i64, st.wMonth as i64, st.wDay as i64) * 1440 + st.wHour as i64 * 60 + st.wMinute as i64
+        };
+        match local_in(zone, t) {
+            Some(back) => Some(t + (wall(local) - wall(&back)) as f64 * 60.0),
+            None => Some(t),
+        }
     }
 
     /// The local calendar day `t` falls on, or None when Windows can't convert it.
@@ -180,8 +190,9 @@ mod tests {
         }
     }
 
-    /// The system calendar against a fixed zone, US Pacific with the rules since 2007. The `...Ex`
-    /// time zone calls take the zone as an argument, so the tests don't touch the process-wide one.
+    /// The system calendar against a fixed zone, US Pacific with the rules since 2007. The
+    /// `SystemTimeToTzSpecificLocalTime` and `TzSpecificLocalTimeToSystemTime` calls take the zone
+    /// as an argument, so the tests don't touch the process-wide one.
     #[cfg(windows)]
     mod zone {
         use super::super::win;
@@ -259,21 +270,23 @@ mod tests {
         }
 
         /// 2:30 on 2024-03-10 never happens: the clocks go from 2:00 to 3:00. A timed entry set
-        /// for such a time still gets one moment from Windows (no failure). It reads the time as
-        /// daylight time, so the entry starts at 1:30 standard, half an hour before the gap. The
-        /// Mac's `Calendar.date(bySettingHour:)` moves such a time forward instead (3:30).
+        /// for such a time moves forward by the gap, to 3:30 daylight time (10:30 UTC), the same as
+        /// the Mac, Linux and `jiff`'s default. Windows alone would read it as 1:30 standard.
         #[test]
-        fn a_time_in_the_spring_gap_is_read_as_daylight_time() {
+        fn a_time_in_the_spring_gap_moves_forward_by_the_gap() {
             let z = pacific();
             let t = win::start_in(Some(&z), day(2024, 3, 10), 2 * 60 + 30).expect("the gap has no failure");
-            assert_eq!(t, utc(2024, 3, 10, 9.5));
-            // that moment reads 1:30 on the same day
+            assert_eq!(t, utc(2024, 3, 10, 10.5));
             let st = win::local_in(Some(&z), t).unwrap();
-            assert_eq!((st.wDay, st.wHour, st.wMinute), (10, 1, 30));
+            assert_eq!((st.wDay, st.wHour, st.wMinute), (10, 3, 30));
+            // the edges: 2:00 and 3:00 are both 3:00, and 1:59 is itself
+            assert_eq!(win::start_in(Some(&z), day(2024, 3, 10), 2 * 60), Some(utc(2024, 3, 10, 10.0)));
+            assert_eq!(win::start_in(Some(&z), day(2024, 3, 10), 3 * 60), Some(utc(2024, 3, 10, 10.0)));
+            assert_eq!(win::start_in(Some(&z), day(2024, 3, 10), 60 + 59), Some(utc(2024, 3, 10, 9.0) + 59.0 * 60.0));
         }
 
         /// 1:30 on 2024-11-03 happens twice, 8:30 UTC (daylight) and 9:30 UTC (standard). Windows
-        /// gives the first, the same as `jiff`'s default for an ambiguous time.
+        /// gives the first, the same as the Mac and `jiff`'s default for an ambiguous time.
         #[test]
         fn a_time_in_the_autumn_overlap_is_the_first_one() {
             let z = pacific();

@@ -5,7 +5,7 @@
 //!
 //! One JSON line each way. The pipe is per user and session, and refuses remote clients.
 
-use std::io::{BufReader, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
 
@@ -145,7 +145,7 @@ pub fn send(req: &Request) -> Option<Result<Value, String>> {
         return Some(Err(format!("Deep Field didn't answer ({e})")));
     }
     let mut line = String::new();
-    if let Err(e) = std::io::BufRead::read_line(&mut BufReader::new(&file), &mut line) {
+    if let Err(e) = BufReader::new(&file).read_line(&mut line) {
         return Some(Err(format!("Deep Field didn't answer ({e})")));
     }
     Some(parse_reply(&line))
