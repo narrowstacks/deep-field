@@ -173,12 +173,21 @@ jobs:
 
       - name: DeepFieldKit builds for iOS and tvOS
         # generic simulator destinations need only the SDKs Xcode ships; the Rust core isn't
-        # linked, as the library names no library path
+        # linked, as the library names no library path. xcodebuild's "IDERunDestination: Supported
+        # platforms for the buildables in the current scheme is empty" is expected for a SwiftPM
+        # scheme; the object file checked below is what proves the library compiled.
         if: needs.changes.outputs.kit == 'true'
         run: |
-          for platform in iOS tvOS; do
-            xcodebuild build -scheme DeepFieldKit -destination "generic/platform=$platform Simulator" \
+          for platform in iOS:iphonesimulator tvOS:appletvsimulator; do
+            name=${platform%%:*} sdk=${platform#*:}
+            xcodebuild build -scheme DeepFieldKit -destination "generic/platform=$name Simulator" \
               -derivedDataPath "$RUNNER_TEMP/kit" -quiet
+            obj="$RUNNER_TEMP/kit/Build/Products/Debug-$sdk/DeepFieldKit.o"
+            if [[ ! -s "$obj" ]]; then
+              echo "DeepFieldKit didn't build for the $name simulator: $obj is missing" >&2
+              exit 1
+            fi
+            echo "built $obj"
           done
 
       - name: Core and ffi tests on macOS
