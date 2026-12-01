@@ -130,6 +130,10 @@ pub unsafe extern "C" fn df_civil_from_days(days: i64, year: *mut i64, month: *m
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::{CStr, CString};
+
+    use deepfield_core::config::{SceneKind, WallpaperConfig};
+    use deepfield_core::schedule::{FixedOffset, ScheduleEntry, ScheduleTarget};
 
     #[test]
     fn civil_from_days_skips_null_outputs() {
@@ -141,10 +145,6 @@ mod tests {
             assert_eq!(m, 1);
         }
     }
-    use std::ffi::{CStr, CString};
-
-    use deepfield_core::config::{SceneKind, WallpaperConfig};
-    use deepfield_core::schedule::{FixedOffset, ScheduleEntry, ScheduleTarget};
 
     // A UTC calendar whose times read as their seconds, to see the next switch in the line.
     extern "C" fn local_day(_: *mut c_void, t: f64) -> i64 {

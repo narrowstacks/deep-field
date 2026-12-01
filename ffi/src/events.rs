@@ -49,10 +49,12 @@ pub unsafe extern "C" fn df_event_hidden_reason(id: u64, config_json: *const c_c
             (true, _) => return std::ptr::null_mut(),
             (false, n) => std::slice::from_raw_parts(aspects, n),
         };
+        // set only after the answer exists, so a panic in hidden_reason leaves ok false
+        let reason = out(hidden_reason(kind, &c, aspects, t));
         if !ok.is_null() {
             *ok = true;
         }
-        out(hidden_reason(kind, &c, aspects, t))
+        reason
     })
 }
 
