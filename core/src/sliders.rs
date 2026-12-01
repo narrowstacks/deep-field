@@ -638,7 +638,7 @@ mod tests {
                 let mut all = [floats(&[bake.params]), floats(&[bake.scene])].concat();
                 let mut early = all.clone();
                 for t in [0.0, 300.0, 1e7] {
-                    let f = crate::frame::frame(&c, t, w, h, &bake.camera, bake.shells, &events, &demo, None, true);
+                    let f = crate::frame::frame(&c, t, 0.0, w, h, &bake.camera, bake.shells, &events, &demo, None, true);
                     let these = [floats(&[f.frame]), floats(&[f.palette]), floats(&[f.events]), floats(&[f.galaxy]),
                                  floats(&[f.scene]), floats(&f.planets), floats(&f.stars), floats(&f.lights),
                                  floats(&f.sky_planets), floats(&f.labels)].concat();
