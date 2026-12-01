@@ -1,9 +1,9 @@
 //! The schedule (`deepfield_core::schedule`), plus the system calendar it runs on here: Windows'
-//! own time zone and the user's time and date formats.
+//! own time zone and the user's time and date formats (off Windows, the system zone and locale).
 
 pub use deepfield_core::schedule::*;
 
-/// Windows' own time zone, and the user's own time and date formats.
+/// The system's own time zone, and the user's own time and date formats.
 pub struct SystemCalendar;
 
 /// A moment (Swift reference seconds) as a time of day in the user's own format, "9:41 PM".
@@ -104,31 +104,33 @@ pub fn time_of_day(minute: i64) -> String {
     if t.is_empty() { format!("{}:{:02}", minute / 60, minute % 60) } else { t }
 }
 
-// Off Windows (the dev flags only, for now) the system calendar is UTC with 24-hour times; a
-// Linux shell would want the real zone and locale here.
+// Off Windows the calendar is the system's time zone and the locale's 12 or 24-hour clock
+// (deepfield_core::system_calendar), the one a Linux shell uses too.
+
+#[cfg(not(windows))]
+use deepfield_core::system_calendar::ZonedCalendar;
 
 #[cfg(not(windows))]
 pub fn local_time_string(t: f64) -> String {
-    let m = (t + REFERENCE_UNIX).rem_euclid(86_400.0) as i64 / 60;
-    time_of_day(m)
+    ZonedCalendar::system().local_time_string(t)
 }
 
 #[cfg(not(windows))]
 impl LocalCalendar for SystemCalendar {
     fn local_day(&self, t: f64) -> i64 {
-        FixedOffset(0.0).local_day(t)
+        ZonedCalendar::system().local_day(t)
     }
 
     fn start(&self, day: i64, minute: i64) -> Option<f64> {
-        FixedOffset(0.0).start(day, minute)
+        ZonedCalendar::system().start(day, minute)
     }
 
     fn describe(&self, t: f64, now: f64) -> String {
-        FixedOffset(0.0).describe(t, now)
+        ZonedCalendar::system().describe(t, now)
     }
 }
 
 #[cfg(not(windows))]
 pub fn time_of_day(minute: i64) -> String {
-    format!("{}:{:02}", minute / 60, minute % 60)
+    ZonedCalendar::system().time_of_day(minute)
 }

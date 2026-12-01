@@ -1,0 +1,3 @@
+Hide it, leaving your own desktop picture.
+
+deepfield off

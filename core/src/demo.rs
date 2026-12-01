@@ -1,6 +1,6 @@
 //! Events started by hand ("Show Me", ConfigStore.demoEvents on the Mac). The Customize window
 //! and the wallpaper are separate programs with their own clocks, so a start is written to
-//! %APPDATA%\DeepField\demo.json as wall-clock time, and each turns it into its own elapsed time:
+//! demo.json in `config_store::dir()` (%APPDATA%\DeepField on Windows) as wall-clock time, and each turns it into its own elapsed time:
 //! the event then plays in the preview and on every screen at once.
 
 use std::collections::HashMap;

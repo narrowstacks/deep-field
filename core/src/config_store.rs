@@ -1,6 +1,7 @@
-//! The saved settings: %APPDATA%\DeepField\config.json, the same JSON keys as the macOS app's
-//! WallpaperConfig, so a config exported from a Mac reads here (unknown keys are ignored).
+//! The saved settings: config.json in `dir()` (%APPDATA%\DeepField on Windows), the same JSON keys
+//! as the macOS app's WallpaperConfig, so a config exported from a Mac reads here (unknown keys are ignored).
 
+use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -23,9 +24,104 @@ pub struct ConfigStore {
     blocked: Option<String>,
 }
 
+/// Which platform's folder conventions to follow. `dir` and `cache_dir` use the one this build
+/// runs on; the resolvers take it as an argument so every convention is tested on any host.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Os {
+    Windows,
+    Mac,
+    /// Linux and the other Unixes: the XDG base directories.
+    Unix,
+}
+
+impl Os {
+    pub const CURRENT: Os = if cfg!(windows) {
+        Os::Windows
+    } else if cfg!(target_os = "macos") {
+        Os::Mac
+    } else {
+        Os::Unix
+    };
+}
+
+/// A variable's value, ignoring an empty one. The XDG spec says a relative path in
+/// `XDG_CONFIG_HOME` or `XDG_CACHE_HOME` is invalid and must be ignored too.
+fn var(get: &impl Fn(&str) -> Option<OsString>, name: &str, absolute_only: bool) -> Option<PathBuf> {
+    let p = PathBuf::from(get(name).filter(|v| !v.is_empty())?);
+    (!absolute_only || p.is_absolute()).then_some(p)
+}
+
+/// Where the settings, presets, schedule and the like live: `%APPDATA%\DeepField` on Windows,
+/// `$XDG_CONFIG_HOME/deepfield` (else `~/.config/deepfield`) on Linux, and
+/// `~/Library/Application Support/DeepField` on the Mac (whose app keeps its own files there;
+/// these stores aren't used on it). None when the variables that name the base folder are missing.
+pub fn resolve_dir(os: Os, get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    match os {
+        Os::Windows => Some(var(&get, "APPDATA", false)?.join("DeepField")),
+        Os::Mac => Some(var(&get, "HOME", true)?.join("Library/Application Support/DeepField")),
+        Os::Unix => {
+            let base = var(&get, "XDG_CONFIG_HOME", true).or_else(|| Some(var(&get, "HOME", true)?.join(".config")))?;
+            Some(base.join("deepfield"))
+        }
+    }
+}
+
+/// Where downloaded data that can be fetched again lives: `$XDG_CACHE_HOME/deepfield` (else
+/// `~/.cache/deepfield`) on Linux, `~/Library/Caches/DeepField` on the Mac. Windows keeps it in
+/// the settings folder, where it has always been.
+pub fn resolve_cache_dir(os: Os, get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    match os {
+        Os::Windows => resolve_dir(os, get),
+        Os::Mac => Some(var(&get, "HOME", true)?.join("Library/Caches/DeepField")),
+        Os::Unix => {
+            let base = var(&get, "XDG_CACHE_HOME", true).or_else(|| Some(var(&get, "HOME", true)?.join(".cache")))?;
+            Some(base.join("deepfield"))
+        }
+    }
+}
+
+fn env(name: &str) -> Option<OsString> {
+    std::env::var_os(name)
+}
+
+/// The settings folder, or why there isn't one.
+pub fn try_dir() -> Result<PathBuf, String> {
+    resolve_dir(Os::CURRENT, env).ok_or_else(|| missing(Os::CURRENT, "settings"))
+}
+
+/// The cache folder, or why there isn't one.
+pub fn try_cache_dir() -> Result<PathBuf, String> {
+    resolve_cache_dir(Os::CURRENT, env).ok_or_else(|| missing(Os::CURRENT, "cache"))
+}
+
+fn missing(os: Os, what: &str) -> String {
+    let vars = match os {
+        Os::Windows => "APPDATA",
+        Os::Mac => "HOME",
+        Os::Unix => "HOME (or the XDG base folder variable)",
+    };
+    format!("no {what} folder: {vars} isn't set to a folder")
+}
+
+/// For callers that can't fail. With no folder to be had it's one under the temporary folder
+/// (said once on stderr), never the current directory, where a run from a terminal would scatter
+/// settings and caches into whatever project it was started in.
+fn or_temp(r: Result<PathBuf, String>, leaf: &str) -> PathBuf {
+    r.unwrap_or_else(|why| {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        let fallback = std::env::temp_dir().join(leaf);
+        SAID.call_once(|| eprintln!("deepfield: {why}; using {} instead", fallback.display()));
+        fallback
+    })
+}
+
 pub fn dir() -> PathBuf {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    base.join("DeepField")
+    or_temp(try_dir(), "DeepField-settings")
+}
+
+/// See `resolve_cache_dir`.
+pub fn cache_dir() -> PathBuf {
+    or_temp(try_cache_dir(), "DeepField-cache")
 }
 
 /// Why config.json didn't read.
@@ -290,5 +386,55 @@ mod tests {
         store.save().unwrap();
         assert_eq!(store.reload_if_changed(), Ok(false));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A fake environment, so these tests don't touch the real one (and can't race each other).
+    fn vars<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
+        move |name| pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| OsString::from(*v))
+    }
+
+    #[test]
+    fn xdg_folders_win_when_set_and_home_stands_in_when_not() {
+        let set = [("XDG_CONFIG_HOME", "/x/cfg"), ("XDG_CACHE_HOME", "/x/cache"), ("HOME", "/home/a")];
+        assert_eq!(resolve_dir(Os::Unix, vars(&set)), Some(PathBuf::from("/x/cfg/deepfield")));
+        assert_eq!(resolve_cache_dir(Os::Unix, vars(&set)), Some(PathBuf::from("/x/cache/deepfield")));
+        let home = [("HOME", "/home/a")];
+        assert_eq!(resolve_dir(Os::Unix, vars(&home)), Some(PathBuf::from("/home/a/.config/deepfield")));
+        assert_eq!(resolve_cache_dir(Os::Unix, vars(&home)), Some(PathBuf::from("/home/a/.cache/deepfield")));
+        // an empty or relative XDG value is ignored, as the spec says
+        let bad = [("XDG_CONFIG_HOME", ""), ("XDG_CACHE_HOME", "rel/cache"), ("HOME", "/home/a")];
+        assert_eq!(resolve_dir(Os::Unix, vars(&bad)), Some(PathBuf::from("/home/a/.config/deepfield")));
+        assert_eq!(resolve_cache_dir(Os::Unix, vars(&bad)), Some(PathBuf::from("/home/a/.cache/deepfield")));
+    }
+
+    #[test]
+    fn no_base_folder_is_an_error_not_the_current_directory() {
+        let none: [(&str, &str); 0] = [];
+        for os in [Os::Windows, Os::Mac, Os::Unix] {
+            assert_eq!(resolve_dir(os, vars(&none)), None, "{os:?}");
+            assert_eq!(resolve_cache_dir(os, vars(&none)), None, "{os:?}");
+        }
+        let relative = [("HOME", "home"), ("XDG_CONFIG_HOME", "cfg")];
+        assert_eq!(resolve_dir(Os::Unix, vars(&relative)), None);
+        assert!(missing(Os::Unix, "settings").starts_with("no settings folder"));
+    }
+
+    #[test]
+    fn windows_and_mac_folders() {
+        let roaming = "C:\\Users\\a\\AppData\\Roaming";
+        let win = [("APPDATA", roaming), ("LOCALAPPDATA", "C:\\L"), ("HOME", "/ignored")];
+        let expected = PathBuf::from(roaming).join("DeepField");
+        assert_eq!(resolve_dir(Os::Windows, vars(&win)), Some(expected.clone()));
+        // unchanged on Windows: the cache stays beside the settings
+        assert_eq!(resolve_cache_dir(Os::Windows, vars(&win)), Some(expected));
+        let mac = [("HOME", "/Users/a"), ("XDG_CONFIG_HOME", "/ignored")];
+        assert_eq!(resolve_dir(Os::Mac, vars(&mac)), Some(PathBuf::from("/Users/a/Library/Application Support/DeepField")));
+        assert_eq!(resolve_cache_dir(Os::Mac, vars(&mac)), Some(PathBuf::from("/Users/a/Library/Caches/DeepField")));
+    }
+
+    /// Whatever the environment, the folders are never the current directory.
+    #[test]
+    fn the_real_folders_are_absolute() {
+        assert!(dir().is_absolute() && cache_dir().is_absolute());
     }
 }

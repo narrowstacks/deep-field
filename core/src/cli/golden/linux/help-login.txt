@@ -1,0 +1,5 @@
+Start at login: status, on or off.
+
+deepfield login [status|on|off]
+
+Not supported on Linux yet.

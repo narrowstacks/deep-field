@@ -1,0 +1,6 @@
+Put settings back to their defaults.
+
+deepfield reset [KEY...] [--scene NAME] [--all] [--fade SECONDS]
+
+No arguments resets the current scene's own settings (like Customize's Reset); KEYs reset
+just those; --all resets everything but frame rate and lock screen settings.
