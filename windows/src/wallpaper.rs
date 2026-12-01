@@ -349,7 +349,7 @@ fn build_screens(r: &Renderer, recovery: &mut Recovery) -> Vec<Screen> {
 fn remake_renderer(old: &Renderer, store: &ConfigStore) -> Result<Renderer, String> {
     let mut r = catch_unwind(Renderer::new).unwrap_or_else(|_| Err("the GPU failed while starting".into()))?;
     r.set_clock_start(old.clock_start());
-    r.warm(store.config.scene, &[Renderer::scene_format(&store.config)], 6);
+    r.warm(store.config.scene, &Renderer::scene_formats(&store.config), 6);
     log_info!("rendering again on {}", gpu_name(&r));
     Ok(r)
 }
@@ -461,7 +461,7 @@ pub fn run() -> Result<(), String> {
     log_info!("rendering on {}", gpu_name(&r));
     let mut store = ConfigStore::load();
     // every scene ready before it is picked, the current one first
-    r.warm(store.config.scene, &[Renderer::scene_format(&store.config)], 6);
+    r.warm(store.config.scene, &Renderer::scene_formats(&store.config), 6);
     // WinSparkle, in an installed copy; it can ask this loop to quit so its installer can run
     let updater = crate::updater::Updater::start(main_thread);
     let mut tray = make_tray(&store.config, updater.is_some())?;

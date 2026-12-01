@@ -303,7 +303,7 @@ impl HistoricalClouds {
 
 fn load_cached(dir: &Path, kind: Kind, source: Source, t: f64, device: &wgpu::Device, queue: &wgpu::Queue) -> Cached<wgpu::Texture> {
     let data = match read_cached(&file_path(dir, kind, source, t), kind) {
-        Cached::Ready(Contents::Map(img)) if earth_maps::fits_device(device, &img) => return Cached::Ready(earth_maps::upload(device, queue, &img, true)),
+        Cached::Ready(Contents::Map(img)) if earth_maps::fits_device(device, &img) => return Cached::Ready(earth_maps::upload(device, queue, img, true)),
         Cached::Ready(Contents::Map(_)) => return Cached::Unusable,
         Cached::Ready(Contents::Flow(flow)) => flow,
         Cached::Missing => return Cached::Missing,
