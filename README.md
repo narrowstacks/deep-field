@@ -232,6 +232,20 @@ nine) at 24 frames a second, and less in Low Power Mode. It stops entirely when 
 covered, when the displays sleep, or when you switch users. Most scenes take under a millisecond
 of GPU time per frame.
 
+## Reporting a bug
+
+The menu bar menu's Troubleshooting (the tray menu's on Windows) has what a bug report needs:
+**Copy Diagnostics** puts the version, your system and GPU, a short summary of your settings and
+the recent log on the clipboard, ready to paste into an issue. **Show Logs** opens the log's
+folder, and **Verbose Logging** makes the log keep detail too, which helps with a problem that's
+hard to pin down. From a terminal, `deepfield logs` prints the log (`--verbose` for the detail,
+`--follow` to watch it, `--with-settings` to add every setting).
+
+The log is kept in `~/Library/Logs/DeepField` on the Mac and `%LOCALAPPDATA%\DeepField\Logs` on
+Windows, and never grows past 2 MB. It shows your home folder as `~` and never holds your
+location: Live Earth's place is left out of the diagnostics and of `--with-settings` too, and the
+settings summary names which settings you changed, not their values.
+
 ## Building from source and contributing
 
 You need Xcode (or its Command Line Tools) and [Rust](https://rustup.rs).

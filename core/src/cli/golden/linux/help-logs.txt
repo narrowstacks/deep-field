@@ -1,0 +1,14 @@
+Print the log, for a bug report.
+
+deepfield logs [--verbose] [--follow] [--path] [--with-settings]
+
+Prints the last 200 lines of the log, to paste into a bug report. The log keeps errors,
+warnings and notable events; while Verbose Logging is on it also keeps detail, which
+--verbose shows.
+
+  --follow         keep printing lines as they're logged
+  --path           print where the log file is
+  --with-settings  add every setting
+
+The log shows your home folder as ~ and never holds your location; --with-settings leaves out
+Live Earth's place too.

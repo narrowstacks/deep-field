@@ -100,7 +100,7 @@ shader carries both frames along that motion so clouds drift between frames inst
 The core decides the source and turns the downloaded bytes into maps and flows
 (`core/src/cloud_history.rs`, as the live feeds' sources, files and aurora JSON in
 `core/src/live_earth_feeds.rs`, and the star catalog's map in `core/src/star_map.rs`);
-`Rendering/HistoricalClouds.swift` downloads, caches and uploads them. Everything is cached under `.../LiveEarth/history`. Command-line renders wait for the downloads;
+`Rendering/HistoricalClouds.swift` downloads, caches and uploads them. Everything is cached under `.../LiveEarth/history`, checked when read (a damaged file is removed and fetched again) and kept under `CACHE_MAX_BYTES` (512 MB, about 300 frames: two days of GIBS at 10 minutes, or a month of GridSat at 3 hours), the frames used longest ago going first. `--prefetch-history` keeps its whole span even past the cap, but later use of other moments trims it like anything else. A GIBS map made while a satellite didn't answer has a `.partial` note beside it and is fetched again hourly, up to six tries, until it is complete. Command-line renders wait for the downloads;
 `--prefetch-history SECONDS --config ...` fetches a whole span first, so parallel renders of a
 time-lapse find it cached.
 
@@ -237,6 +237,26 @@ the scene's in videos, so `--speed` time-lapses its day.
 Try it from a build without installing: `build/DeepField.app/Contents/MacOS/DeepField status`
 (a command as the first argument works too). Testing `set` and friends changes your real
 settings, so `defaults export com.narrowstacks.DeepField backup.plist` first.
+
+## Logging
+
+Both apps write one log for bug reports, kept by the core (`core/src/log.rs`): `deepfield.log`
+in `config_store::try_log_dir()` (`~/Library/Logs/DeepField`, `%LOCALAPPDATA%\DeepField\Logs`,
+`$XDG_STATE_HOME/deepfield`), rotated once into `deepfield.1.log` at 1 MB. Rust code logs with
+`log_error!`, `log_warn!`, `log_info!` (a notable event, kept in the simple log) and `log_debug!`
+(Verbose Logging only); Swift with `Log.error`, `.warning`, `.event` and `.detail`
+(`Support/Log.swift`, through `df_log`). A level that's off costs one atomic load. Each call site
+writes a burst of five lines and then one a minute, with a count of those skipped, so a message
+repeated every frame can't flood the file. Only the apps start the file (`log::start`,
+`Log.start()`); the command line and dev flags print to stderr as before.
+
+Every line goes through `log::scrub`, which shows the home folder as `~` and hides a number after
+`latitude`, `longitude` or Live Earth's place keys, but don't rely on it: never log a place or a
+whole config. `core/src/diagnostics.rs` makes Copy Diagnostics' text, its settings summary naming
+the changed settings without their values. The core's panics go to the log too: through the C
+interface's guard on the Mac (`ffi/src/guard.rs`), and through the panic hook in `windows/src/lib.rs`
+on Windows, where a panic nothing catches also puts the desktop picture back and shows a message
+with the log's path.
 
 ## Dev command line
 

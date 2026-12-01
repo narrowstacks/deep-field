@@ -153,13 +153,14 @@ final class LiveEarthFeeds {
                                       space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
                                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
             else { return nil }
-            let tmp = url.appendingPathExtension("tmp")
-            guard let dest = CGImageDestinationCreateWithURL(tmp as CFURL, UTType.png.identifier as CFString, 1, nil)
+            // encoded in memory and saved with its own temporary file, so the app and a command-line
+            // fetch writing at once can't mix their files
+            let png = NSMutableData()
+            guard let dest = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil)
             else { return nil }
             CGImageDestinationAddImage(dest, image, nil)
             guard CGImageDestinationFinalize(dest) else { return nil }
-            _ = try? fm.replaceItemAt(url, withItemAt: tmp)
-            if !fm.fileExists(atPath: url.path) { try? fm.moveItem(at: tmp, to: url) }
+            do { try (png as Data).write(to: url, options: .atomic) } catch { return nil }
         }
         return url
     }

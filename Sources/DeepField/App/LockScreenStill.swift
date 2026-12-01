@@ -211,10 +211,8 @@ final class LockScreenStill: ObservableObject {
                         try? FileManager.default.removeItem(at: url)
                         return
                     }
-                    if Settings.debug {
-                        NSLog("DeepField: lock screen still %dx%d (shaded %dx%d) in %.0f ms", t.width, t.height, w, h,
-                              (CFAbsoluteTimeGetCurrent() - t0) * 1000)
-                    }
+                    Log.detail(String(format: "lock screen still %dx%d (shaded %dx%d) in %.0f ms", t.width, t.height, w, h,
+                                      (CFAbsoluteTimeGetCurrent() - t0) * 1000))
                     let outcome: Outcome
                     if let error {
                         self.status = "Couldn't make the still: \(error)"

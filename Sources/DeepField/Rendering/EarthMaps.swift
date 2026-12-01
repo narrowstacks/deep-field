@@ -28,7 +28,7 @@ enum EarthMaps {
                let ground = load(dir.appendingPathComponent("night-ground.png"), device, queue) {
                 loaded = Textures(lights: lights, ground: ground)
             } else {
-                NSLog("DeepField: Earth maps not found, the Aurora scene draws a made-up Earth")
+                Log.warning("Earth maps not found, the Aurora scene draws a made-up Earth")
             }
         }
         return loaded
@@ -70,7 +70,7 @@ enum EarthMaps {
                let moon = load(dir.appendingPathComponent("moon.png"), device, queue) {
                 day = DayTextures(january: jan, july: jul, water: water, moon: moon)
             } else {
-                NSLog("DeepField: daytime Earth maps not found, Live Earth draws a made-up Earth")
+                Log.warning("daytime Earth maps not found, Live Earth draws a made-up Earth")
             }
         }
         return day
@@ -98,7 +98,7 @@ enum EarthMaps {
                let milky = load(dir.appendingPathComponent("milkyway.jpg"), device, queue, color: true) {
                 sky = SkyTextures(stars: stars, milkyWay: milky)
             } else {
-                NSLog("DeepField: star catalog not found, Live Earth shows the usual starfield")
+                Log.warning("star catalog not found, Live Earth shows the usual starfield")
             }
         }
         return sky

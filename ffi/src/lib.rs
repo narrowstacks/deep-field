@@ -11,7 +11,10 @@ mod defaults;
 mod events;
 mod frame;
 mod guard;
+#[cfg(test)]
+mod header_check;
 mod keys;
+mod log;
 mod presets;
 mod schedule;
 mod still;

@@ -36,6 +36,7 @@ pub fn run(args: &[String]) -> i32 {
     let result = match name {
         "render" => render::run(rest),
         "install" => install(rest),
+        "logs" => logs(rest),
         _ => service::run(name, rest),
     };
     match result {
@@ -48,6 +49,15 @@ pub fn run(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// `deepfield logs`: the log the wallpaper writes (`deepfield_core::cli::logs`).
+fn logs(args: &[String]) -> Result<(), String> {
+    let config = || Some(crate::config_store::ConfigStore::saved());
+    let home = crate::log::home();
+    let host = deepfield_core::cli::logs::Host { dir: crate::config_store::try_log_dir(), home: home.as_deref(), config: &config };
+    let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
+    deepfield_core::cli::logs::run(args, &host, &mut out, &mut err, &mut || true, std::time::Duration::from_millis(500))
 }
 
 /// `deepfield install`: the folder this program is in, on the user's PATH.

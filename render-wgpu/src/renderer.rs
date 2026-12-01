@@ -203,29 +203,54 @@ const UNFILTERABLE: wgpu::TextureSampleType = wgpu::TextureSampleType::Float { f
 const FILTERABLE: wgpu::TextureSampleType = wgpu::TextureSampleType::Float { filterable: true };
 
 impl Renderer {
-    /// Picks the high-performance GPU and compiles every pipeline. Shader errors are reported
-    /// through naga first, so they name the WGSL file and line.
+    /// Picks the high-performance GPU and compiles every pipeline, for offscreen work and for
+    /// hosts whose every adapter presents to every window (Direct3D 12 and HWNDs). Shader errors
+    /// are reported through naga first, so they name the WGSL file and line.
     pub fn new() -> Result<Renderer, String> {
+        Self::validate()?;
+        Self::with_instance(Self::instance(), None)
+    }
+
+    /// A renderer on an adapter that can present to the surface `make` creates from its instance
+    /// (on Vulkan not every adapter reaches the compositor), and that surface, for a
+    /// `view::View`. Further surfaces come from `instance` and are checked by `View::new`.
+    pub fn for_surface(make: impl FnOnce(&wgpu::Instance) -> Result<wgpu::Surface<'static>, String>)
+                       -> Result<(Renderer, wgpu::Surface<'static>), String> {
+        Self::validate()?;
+        let instance = Self::instance();
+        let surface = make(&instance)?;
+        let r = Self::with_instance(instance, Some(&surface))?;
+        Ok((r, surface))
+    }
+
+    fn validate() -> Result<(), String> {
         for (label, parts) in [("bake", shader::BAKE), ("frame", shader::FRAME), ("auroraLUT", shader::AURORA_LUT),
                                ("labels", shader::LABELS), ("bloom", shader::BLOOM), ("transition", shader::TRANSITION),
                                ("present", shader::PRESENT)] {
             shader::validate(label, parts).map_err(|e| format!("shader module {label} failed to compile:\n{e}"))?;
         }
         trace("validated");
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        Ok(())
+    }
+
+    fn instance() -> wgpu::Instance {
+        wgpu::Instance::new(wgpu::InstanceDescriptor {
             // Direct3D 12 on Windows; elsewhere (dev renders on a Mac, Linux CI) the platform's own
             // API: Metal, or Vulkan with lavapipe standing in for a GPU
             backends: wgpu::util::backend_bits_from_env()
                 .unwrap_or(if cfg!(windows) { wgpu::Backends::DX12 } else { wgpu::Backends::PRIMARY }),
             dx12_shader_compiler: dx12_compiler(),
             ..Default::default()
-        });
+        })
+    }
+
+    fn with_instance(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<Renderer, String> {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: None,
+            compatible_surface: surface,
             force_fallback_adapter: false,
         }))
-        .ok_or("no GPU adapter found")?;
+        .ok_or(if surface.is_some() { "no GPU adapter can present to the display" } else { "no GPU adapter found" })?;
         let adapter_info = adapter.get_info();
         trace(&format!("adapter {} {:?}", adapter_info.name, adapter_info.backend));
         // the bake writes eight storage textures in one dispatch, over WebGPU's default of four
@@ -1381,10 +1406,12 @@ fn dx12_compiler() -> wgpu::Dx12Compiler {
     wgpu::Dx12Compiler::Fxc
 }
 
-/// Startup progress on stderr when DEEPFIELD_TRACE is set.
+/// Startup progress: verbose logging's detail, and on stderr when DEEPFIELD_TRACE is set.
 fn trace(what: &str) {
     if std::env::var_os("DEEPFIELD_TRACE").is_some() {
         eprintln!("deepfield: {what}");
+    } else {
+        deepfield_core::log_debug!("{what}");
     }
 }
 

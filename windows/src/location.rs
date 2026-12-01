@@ -47,7 +47,7 @@ impl LocationState {
             .map_err(std::io::Error::other)
             .and_then(|json| crate::store::write_atomic(&state_path(), &json));
         if let Err(e) = written {
-            eprintln!("deepfield: couldn't save {}: {e}", state_path().display());
+            log_warn!("couldn't save {}: {e}", state_path().display());
         }
     }
 }
@@ -83,7 +83,13 @@ impl LocationProvider {
         self.following = follows;
 
         let Some(rx) = &self.answer else { return false };
-        let Ok(result) = rx.try_recv() else { return false };
+        let result = match rx.try_recv() {
+            Ok(r) => r,
+            Err(mpsc::TryRecvError::Empty) => return false,
+            // the request's thread ended without an answer (it panicked): a failed request, not
+            // one waited on forever
+            Err(mpsc::TryRecvError::Disconnected) => Err("the location request stopped without an answer".to_string()),
+        };
         self.answer = None;
         match result {
             Ok((lat, lon)) => {
@@ -98,6 +104,7 @@ impl LocationProvider {
                 false
             }
             Err(problem) => {
+                log_warn!("no location: {problem}");
                 self.set_state(LocationState { updating: false, problem: Some(problem) });
                 false
             }

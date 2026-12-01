@@ -1,6 +1,7 @@
 // The C interface to deepfield-core (ffi/src/lib.rs), for the Mac app. Written by hand: the
 // surface is small, and data crosses it as JSON in the saved config's format, so it stays the
-// contract it already is between the apps.
+// contract it already is between the apps. A test (ffi/src/header_check.rs) checks every
+// declaration against the Rust export: names, argument names, types and struct fields.
 //
 // Strings passed in are UTF-8 and borrowed for the call. A string returned is the caller's, freed
 // with df_string_free; NULL means the input couldn't be read.
@@ -29,6 +30,25 @@ const char *df_core_version(void);
 void df_set_log(void (*log)(const char *message));
 /// Panics inside the core and returns NULL, for --check-core to prove panics stay contained.
 char *df_panic_for_test(void);
+
+/// The log for bug reports (~/Library/Logs/DeepField/deepfield.log, ffi/src/log.rs), which the
+/// core's panics are written to as well. df_log_start starts the file, naming the process in each
+/// line; it returns the file's path, or NULL with no log folder. Until then messages go to stderr.
+/// Home folders show as ~ and latitude and longitude values are hidden in every line.
+char *df_log_start(const char *process, bool verbose);
+/// `level`: 1 error, 2 warning, 3 a notable event, 4 detail (kept with verbose logging only).
+/// `site` (File.swift:12) rate limits a message repeated too often.
+void df_log(int32_t level, const char *site, const char *message);
+void df_log_set_verbose(bool on);
+bool df_log_enabled(int32_t level);
+/// The log folder, made if missing, or NULL.
+char *df_log_dir(void);
+/// Copy Diagnostics' text from {"app", "system", "gpu", "facts": [[name, value]...], "config"}:
+/// those, a settings summary without Live Earth's place, and the recent log.
+char *df_log_diagnostics(const char *info_json);
+/// `deepfield logs ARGS` (a JSON list), printing to stdout and stderr; `config_json` (or NULL) is
+/// the saved config for --with-settings. Returns the exit status.
+int32_t df_cli_logs(const char *args_json, const char *config_json);
 
 /// Reads a config as the core loads a saved one (missing keys take their defaults, a bad value
 /// falls back alone) and writes it back out: what the core makes of the Mac's config.
@@ -118,6 +138,28 @@ size_t df_clouds_download_limit(int32_t kind);
 /// Whether an image of this size may be decoded.
 bool df_image_size_ok(uint32_t width, uint32_t height);
 
+/// Whether a cached history file's `size` bytes are whole: a map (`map` true) or a flow. Remove
+/// and remake one that isn't. False for a NULL `data`, which is then never read.
+bool df_clouds_cache_file_ok(const uint8_t *data, size_t size, bool map);
+/// Keeps the history folder at `dir` under its size cap, oldest used frames first, keeping frames
+/// from `keep_from` to `keep_to` (NaN for none); files removed, 0 for a NULL `dir`.
+size_t df_clouds_trim_cache(const char *dir, double keep_from, double keep_to);
+/// A GIBS map made while some satellites didn't answer has a note beside it (its name, under the
+/// history folder): the missing ones (bit i for the i-th of df_clouds_gibs_urls) and the tries.
+char *df_clouds_partial_file_name(double t);
+/// The note's text; NULL when `missing` is 0 (a complete map has no note).
+char *df_clouds_partial_note(uint32_t missing, uint32_t tries);
+/// Reads a note into `missing` and `tries`; false, leaving them untouched, for a NULL or
+/// unreadable note or a NULL out pointer.
+bool df_clouds_partial_read(const char *note, uint32_t *missing, uint32_t *tries);
+/// Seconds until it's fetched again given the note's age; negative: tried enough, keep it (-1 on
+/// failure too, so a failure never starts a fetch).
+double df_clouds_partial_retry_in(uint32_t missing, uint32_t tries, double age_seconds);
+/// After fetching it again: whether to replace the saved map; the note to keep (missing 0: none).
+/// False, leaving the outs untouched, for a NULL out pointer.
+bool df_clouds_partial_retried(uint32_t missing, uint32_t tries, uint32_t missing_now, bool none_answered,
+                               uint32_t *next_missing, uint32_t *next_tries);
+
 typedef struct DFColormap DFColormap;
 DFColormap *df_clouds_colormap_new(const char *xml);
 void df_clouds_colormap_free(DFColormap *c);
@@ -195,7 +237,7 @@ typedef struct {
 } DFCalendar;
 
 /// The entry due at `date` as JSON {"entry", "key", "next"}, or "null" for none.
-char *df_schedule_slot(const char *schedule_json, double date, DFCalendar cal);
+char *df_schedule_slot(const char *json, double date, DFCalendar cal);
 /// `new` as it runs when it replaces `old` at `now` (a running rotation keeps its entry).
 char *df_schedule_continued(const char *new_json, const char *old_json, double now);
 /// The Schedule section's status line. `presets_json` is an array of presets; `last_slot` and
@@ -287,7 +329,7 @@ typedef struct {
 } DFBytes;
 
 /// A config held in memory, as saved-format JSON read as is (no migrations); NULL if it doesn't parse.
-DFConfig *df_config_new(const char *config_json);
+DFConfig *df_config_new(const char *json);
 void df_config_free(DFConfig *c);
 /// Whether a bake for this config traces the orbit shells (lensed scenes with planets); false for NULL.
 bool df_config_needs_shells(const DFConfig *c);

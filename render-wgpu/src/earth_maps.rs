@@ -127,22 +127,21 @@ pub fn read(path: &Path, color: bool) -> Option<Image> {
     decode(&std::fs::read(path).ok()?, color)
 }
 
-/// 8-bit gray pixels as a PNG file, written beside it first and moved into place, so a reader
-/// never sees half a file.
+/// 8-bit gray pixels as a PNG file, saved with store::write_atomic_bytes: a reader never sees half
+/// a file, and the wallpaper and the settings preview writing the same map at once don't share a
+/// temporary file.
 pub fn write_gray_png(path: &Path, w: u32, h: u32, px: &[u8]) -> bool {
-    let tmp = path.with_extension("tmp");
-    let ok = (|| -> Option<()> {
-        let file = std::fs::File::create(&tmp).ok()?;
-        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+    let mut out = Vec::new();
+    let encoded = (|| -> Option<()> {
+        let mut enc = png::Encoder::new(&mut out, w, h);
         enc.set_color(png::ColorType::Grayscale);
         enc.set_depth(png::BitDepth::Eight);
         let mut writer = enc.write_header().ok()?;
         writer.write_image_data(px).ok()?;
-        writer.finish().ok()?;
-        Some(())
+        writer.finish().ok()
     })()
     .is_some();
-    ok && std::fs::rename(&tmp, path).is_ok()
+    encoded && deepfield_core::store::write_atomic_bytes(path, &out).is_ok()
 }
 
 /// The widest or tallest texture the device makes, so an image it can't hold is refused rather

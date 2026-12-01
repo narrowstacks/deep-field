@@ -54,6 +54,7 @@ enum CLI {
             case "render": return try RenderCommand.run(Array(args.dropFirst()), cwd: cwd)
             case "launch": return emit(launch(Array(args.dropFirst())))
             case "install": return try install(Array(args.dropFirst()))
+            case "logs": return logs(Array(args.dropFirst()))
             default: return 2
             }
         } catch let e as CLIError {
@@ -71,6 +72,13 @@ enum CLI {
         FileHandle.standardOutput.write(Data(o.out.utf8))
         FileHandle.standardError.write(Data(o.err.utf8))
         return o.code
+    }
+
+    /// `deepfield logs`: the core reads the log and prints it itself (with --follow, until stopped).
+    private static func logs(_ args: [String]) -> Int32 {
+        let config = (try? JSONEncoder().encode(ConfigStore.shared.config)).map { String(decoding: $0, as: UTF8.self) }
+        guard let list = CLICore.list(args) else { return 1 }
+        return df_cli_logs(list, config)
     }
 
     // MARK: launch
@@ -254,7 +262,7 @@ enum CLIServer {
         }
         var shouldFree: DarwinBoolean = false
         guard let p = CFMessagePortCreateLocal(nil, portName, callback, nil, &shouldFree) else {
-            NSLog("DeepField: command line port is taken (another copy running?)")
+            Log.warning("command line port is taken (another copy running?)")
             return
         }
         port = p
