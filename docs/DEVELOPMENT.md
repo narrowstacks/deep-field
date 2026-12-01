@@ -43,7 +43,9 @@ translator takes). The rest is in `Sources/DeepField`:
   `SceneCustomization` holds per-scene image settings and tilts (`tilt` is always the active
   scene's, `sceneTilt` and `sharedTilt` hold the others'); which keys each scene's Reset covers is
   the core's, `core/src/customization.rs`),
-  scene kinds and options, star types, palettes and presets, and `ConfigStore`. Saves load
+  scene kinds and options, star types, palettes and presets, and `ConfigStore`. The defaults, the
+  palette presets and the star type swatches come from the core (`df_config_default` and its
+  neighbors), which tunes the colors in shader light and turns them into picks. Saves load
   through the core's loader (`WallpaperConfig::decode` in `core/src/config.rs`: defaults for
   missing or unreadable keys, old colors and tilts carried over, values clamped). A config held in
   memory crosses as plain JSON, or, when the command line has changed some of its values, through
@@ -126,7 +128,7 @@ An older nebula scene (pillars, dark clouds) is in the code but hidden from the 
   dithered on the wallpaper, the lock screen still and phone exports alike. Bloom is a bright
   pass and blur at a quarter of the shaded size; at 0 those passes don't run.
 - **Picked colors.** A picked color is what that part shows where it's typically lit:
-  `Config/PickedColor.swift` runs the tone map, saturation and gamma backwards from the pick, at
+  `core/src/palette.rs` runs the tone map, saturation and gamma backwards from the pick, at
   each element's measured typical brightness. The background sky's colors and the galaxy's dust
   stay tints.
 

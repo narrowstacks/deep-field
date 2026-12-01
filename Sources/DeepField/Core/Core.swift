@@ -16,6 +16,23 @@ enum Core {
         call(configJSON, df_config_normalize_live)
     }
 
+    /// The default config, as saved JSON.
+    static func defaultConfig() -> Data { take(df_config_default()) ?? Data() }
+
+    /// The palette presets as the core lists them, JSON.
+    static func paletteJSON() -> Data { take(df_palette_presets()) ?? Data() }
+
+    /// The shared palette presets as picks, the default first.
+    static let palettePresets: [(String, PaletteConfig)] = {
+        struct Named: Decodable { let name: String; let palette: PaletteConfig }
+        let list = (try? JSONDecoder().decode([Named].self, from: paletteJSON())) ?? []
+        return list.map { ($0.name, $0.palette) }
+    }()
+
+    /// Each star type's swatch color, by StarType raw value.
+    static let starColors: [String: RGB] =
+        (try? JSONDecoder().decode([String: RGB].self, from: take(df_star_colors()) ?? Data())) ?? [:]
+
     /// The scene's color presets for a config, as JSON (`ColorPreset`).
     static func colorPresets(_ scene: String, _ configJSON: Data) -> Data? {
         guard let config = String(data: configJSON, encoding: .utf8) else { return nil }

@@ -274,7 +274,7 @@ enum ScheduleCheck {
         }
         statusCheck("a color that saving migrates", "Now: Dusk.", entry: 1) {
             $0.config.scene = .comet
-            $0.config.cometIonColor = WallpaperConfig.Tuned.cometIon.light
+            $0.config.cometIonColor = RGB(0.3, 0.6, 1.0)   // the ion tail's tuned light, an old saved value
             $0.lastLook = (try? JSONEncoder().encode($0.config)).flatMap(WallpaperConfig.decode)
         }
         // tilt: its own scene's only, and the same look in a save from when all scenes shared one

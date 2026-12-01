@@ -17,15 +17,33 @@ struct ImageSettings: Codable, Equatable {
     /// Missing keys fall back to the defaults, so settings saved before a field existed still load.
     init(from decoder: Decoder) throws {
         let k = try decoder.container(keyedBy: CodingKeys.self)
-        let d = ImageSettings(WallpaperConfig())
-        func v<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T { (try? k.decodeIfPresent(T.self, forKey: key)) ?? fallback }
-        saturation = v(.saturation, d.saturation); brightness = v(.brightness, d.brightness)
-        contrast = v(.contrast, d.contrast); blackPoint = v(.blackPoint, d.blackPoint)
-        highlights = v(.highlights, d.highlights); vignette = v(.vignette, d.vignette)
-        bloom = v(.bloom, d.bloom); bloomRadius = v(.bloomRadius, d.bloomRadius)
-        bloomThreshold = v(.bloomThreshold, d.bloomThreshold)
-        pixelSize = v(.pixelSize, d.pixelSize); levels = v(.levels, d.levels); dither = v(.dither, d.dither)
+        // Only the defaults themselves are read strictly: falling back there would need them.
+        let d = decoder.userInfo[Self.strict] != nil ? nil : Self.defaults
+        func v<T: Decodable>(_ key: CodingKeys, _ fallback: (ImageSettings) -> T) throws -> T {
+            if let x = try? k.decodeIfPresent(T.self, forKey: key) { return x }
+            guard let d else { return try k.decode(T.self, forKey: key) }
+            return fallback(d)
+        }
+        saturation = try v(.saturation, \.saturation); brightness = try v(.brightness, \.brightness)
+        contrast = try v(.contrast, \.contrast); blackPoint = try v(.blackPoint, \.blackPoint)
+        highlights = try v(.highlights, \.highlights); vignette = try v(.vignette, \.vignette)
+        bloom = try v(.bloom, \.bloom); bloomRadius = try v(.bloomRadius, \.bloomRadius)
+        bloomThreshold = try v(.bloomThreshold, \.bloomThreshold)
+        pixelSize = try v(.pixelSize, \.pixelSize); levels = try v(.levels, \.levels); dither = try v(.dither, \.dither)
     }
+
+    private static let strict = CodingUserInfoKey(rawValue: "imageSettingsStrict")!
+
+    /// The default image settings, read from the flat keys of the core's default config rather
+    /// than from `WallpaperConfig()`, whose own decode can reach this one.
+    private static let defaults: ImageSettings = {
+        let decoder = JSONDecoder()
+        decoder.userInfo[strict] = true
+        guard let d = try? decoder.decode(ImageSettings.self, from: Core.defaultConfig()) else {
+            fatalError("the core's default config has no image settings")
+        }
+        return d
+    }()
 }
 
 extension WallpaperConfig {

@@ -31,6 +31,16 @@ enum CoreCheck {
         } else {
             failures.append("probe: the core couldn't read it")
         }
+        // the defaults the app reads from the core: an empty list here would leave the menus bare
+        let palettes = PaletteConfig.presets
+        let coreCount = (try? JSONSerialization.jsonObject(with: Core.paletteJSON()) as? [Any])?.count ?? -1
+        if palettes.isEmpty || palettes.count != coreCount || palettes.first?.0 != "Gargantua"
+            || palettes.first?.1 != WallpaperConfig().palette {
+            failures.append("palette presets: \(palettes.map(\.0))")
+        }
+        if Core.starColors.keys.sorted() != StarType.allCases.map(\.rawValue).sorted() {
+            failures.append("star colors: \(Core.starColors.keys.sorted())")
+        }
         failures += colorPresets(varied)
         failures += events()
         failures += liveEarthFeeds()
