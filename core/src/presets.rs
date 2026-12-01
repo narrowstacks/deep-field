@@ -253,9 +253,16 @@ impl PresetStore {
         self.unread.iter().any(|(_, v)| v.get("name").and_then(Value::as_str).is_some_and(|n| same_name(n, name)))
     }
 
-    /// Whether a save may go ahead. When the file didn't read earlier it is read again first,
-    /// since a transient failure (a lock, a half-finished write) may be over.
+    /// Whether a save may go ahead. Another program's change since the last look is read first,
+    /// so an edit lands on the list as the file has it now rather than on an older copy (the
+    /// Customize window and the tray each hold one). When the file didn't read earlier it is
+    /// read again too, since a transient failure (a lock, a half-finished write) may be over.
     fn writable(&mut self) -> Result<(), String> {
+        match self.watch.read(parse) {
+            Ok(Some(l)) => self.adopt(l),
+            Ok(None) => {}
+            Err(e) => self.blocked = Some(e),
+        }
         if self.blocked.is_some() {
             match parse(std::fs::read_to_string(self.watch.path())) {
                 Ok(l) => self.adopt(l),
@@ -313,7 +320,8 @@ impl PresetStore {
     ///
     /// Refused while the file hasn't read since this store was made or last reloaded, without
     /// reading it again: `list` was worked out from `presets`, which is empty then, and would
-    /// replace everything the file really holds.
+    /// replace everything the file really holds. Refused too when another program changed the
+    /// file since, as `list` would undo that change.
     pub fn replace(&mut self, list: Vec<UserPreset>) -> Result<(), String> {
         if let Some(e) = &self.blocked {
             return Err(format!(
@@ -321,7 +329,11 @@ impl PresetStore {
                 self.watch.path().display()
             ));
         }
+        let (presets, unread) = (self.presets.clone(), self.unread.clone());
         self.writable()?;
+        if self.presets != presets || self.unread != unread {
+            return Err(format!("{} changed while this ran, so it isn't saved over; try again", self.watch.path().display()));
+        }
         self.presets = list;
         self.save()
     }
@@ -496,6 +508,29 @@ mod tests {
         s.delete(&a.id).unwrap();
         assert_eq!(PresetStore::at(path.clone()).presets.len(), 1);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn an_edit_from_an_older_copy_keeps_the_other_change() {
+        let dir = crate::store::tests::temp_dir("presets-two");
+        let path = dir.join("presets.json");
+        let c = WallpaperConfig::default();
+        // the Customize window and the command line, each with the list as it was
+        let mut window = PresetStore::at(path.clone());
+        let mut cli = PresetStore::at(path.clone());
+        window.save_current("Night", &c, None).unwrap();
+        cli.save_current("Day", &c, None).unwrap();
+        let night = window.presets[0].id.clone();
+        window.rename(&night, "Dusk").unwrap();
+        let names = |p: &Path| PresetStore::at(p.to_path_buf()).presets.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&path), ["Dusk", "Day"]);
+        // a whole list worked out before the other change is refused rather than undo it
+        let mut list = cli.presets.clone();
+        list.retain(|p| p.name != "Day");
+        window.delete(&night).unwrap();
+        assert!(cli.replace(list).unwrap_err().contains("changed while this ran"));
+        assert_eq!(names(&path), ["Day"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

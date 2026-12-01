@@ -7,7 +7,26 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::config::WallpaperConfig;
+use crate::keys::Patch;
 use crate::store::{write_atomic, Watcher};
+
+/// Why `ConfigStore::patch` saved nothing, each with the reason to put after "couldn't save the
+/// settings".
+#[derive(Clone, Debug, PartialEq)]
+pub enum PatchError {
+    /// A value in the patch doesn't read; the settings are as they were.
+    Rejected(String),
+    /// The file couldn't be written; the change stands in memory, as any failed save's does.
+    Unsaved(String),
+}
+
+impl PatchError {
+    pub fn reason(&self) -> &str {
+        match self {
+            PatchError::Rejected(e) | PatchError::Unsaved(e) => e,
+        }
+    }
+}
 
 pub struct ConfigStore {
     pub config: WallpaperConfig,
@@ -296,6 +315,21 @@ impl ConfigStore {
         Ok(())
     }
 
+    /// One writer's change, saved without losing another's: the file is read again if another
+    /// program changed it since, `patch` (`keys::patch_between`) goes on top, and the result is
+    /// saved. While the wallpaper runs it does this for everyone (`Request::Patch`), so it is the
+    /// only process writing; otherwise each writer does it itself. The warnings are `deepfield
+    /// set`'s, for values that were clamped. On an error nothing is saved; a patch that doesn't
+    /// apply leaves the config as the file had it.
+    pub fn patch(&mut self, patch: &Patch) -> Result<Vec<String>, PatchError> {
+        // an unreadable file keeps the config as it was, and `save` says what happens to it
+        let _ = self.reload_if_changed();
+        let (config, warnings) = crate::keys::apply_patch(patch, &self.config).map_err(PatchError::Rejected)?;
+        self.config = config;
+        self.save().map_err(|e| PatchError::Unsaved(e.to_string()))?;
+        Ok(warnings)
+    }
+
     /// Picks up edits made to the file by another program or by hand: Ok(true) when the config
     /// changed, Err (once per version of the file) when it doesn't read. An unreadable file keeps
     /// the config as it was and is read again on the next call; one that isn't valid is copied
@@ -416,6 +450,33 @@ mod tests {
         store.save().unwrap();
         assert_eq!(saved_scene(&path), SceneKind::GasGiant);
         assert!(!store.invalid_path().exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_writers_patching_keep_both_changes() {
+        let dir = temp_dir("config-patch");
+        let path = dir.join("config.json");
+        let mut a = ConfigStore::at(path.clone());
+        let mut b = ConfigStore::at(path.clone());
+        // A saves bloom; B, which loaded before that, patches the pixel size
+        a.config.bloom = 0.61;
+        a.save().unwrap();
+        let mut wanted = b.config.clone();
+        wanted.pixel_size = 5;
+        assert_eq!(b.patch(&crate::keys::patch_between(&b.config, &wanted)), Ok(vec![]));
+        // and A, still holding its old copy, patches a scene switch
+        let mut wanted = a.config.clone();
+        wanted.set_scene(SceneKind::GasGiant);
+        a.patch(&crate::keys::patch_between(&a.config, &wanted)).unwrap();
+        let saved = WallpaperConfig::decode(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!((saved.bloom, saved.pixel_size, saved.scene), (0.61, 5, SceneKind::GasGiant));
+        assert_eq!(a.config, saved);
+        // a patch that doesn't apply saves nothing
+        let mut bad = Patch::new();
+        bad.insert("bloom".into(), serde_json::json!("lots"));
+        assert!(b.patch(&bad).is_err());
+        assert_eq!(WallpaperConfig::decode(&std::fs::read_to_string(&path).unwrap()).unwrap(), saved);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

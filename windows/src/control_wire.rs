@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::config::WallpaperConfig;
+use deepfield_core::keys::Patch;
 
 /// The longest line either side reads. A settings payload is tens of kilobytes; the limit keeps a
 /// client that never ends its line from growing the wallpaper's memory without end.
@@ -26,8 +26,13 @@ pub enum Request {
     Status,
     /// The settings showing now (they may be newer than the saved ones by a moment).
     Config,
-    /// Shows `config`, moving into it over `fade` seconds (0 cuts), and saves it.
-    Apply { config: Box<WallpaperConfig>, fade: f64, style: String },
+    /// Applies the changed settings in `patch` (`keys::patch_between`) to the settings showing
+    /// now, moves into the result over `fade` seconds (0 cuts) with the transition `style`, and
+    /// saves it. While the wallpaper runs every other writer sends its changes this way, so it is
+    /// the only process writing config.json and no change is written over by an older copy. The
+    /// reply is `{"config": ..., "warnings": [...]}`: the settings now, and `deepfield set`'s
+    /// notes on values that were clamped.
+    Patch { patch: Patch, fade: f64, style: String },
     Pause { paused: bool },
     Quit,
 }
@@ -230,6 +235,36 @@ mod tests {
         // what `send` writes is what the server reads back
         let body = serde_json::to_string(&Request::Pause { paused: false }).unwrap();
         assert!(matches!(read(&format!("{body}\n")), Ok(Request::Pause { paused: false })));
+    }
+
+    #[test]
+    fn a_patch_goes_as_one_line_and_comes_back_whole() {
+        use crate::config::{SceneKind, WallpaperConfig};
+        let old = WallpaperConfig::default();
+        let mut new = old.clone();
+        new.set_scene(SceneKind::GasGiant);
+        new.bloom = 0.7;
+        new.palette.core = crate::palette::Rgb { r: 0.25, g: 0.5, b: 1.0 };
+        let patch = deepfield_core::keys::patch_between(&old, &new);
+        let body = serde_json::to_string(&Request::Patch { patch: patch.clone(), fade: 1.5, style: "warp".into() }).unwrap();
+        assert!(!body.contains('\n'), "a line break would end the message early");
+        assert!(body.starts_with("{\"op\":\"patch\""), "{body}");
+        // read back in pieces, as a pipe may deliver it
+        let line = format!("{body}\n");
+        let mut r = BufReader::with_capacity(4, Trickle(line.as_bytes(), 3));
+        match read_request::<Request>(&mut r) {
+            Ok(Request::Patch { patch: got, fade, style }) => {
+                assert_eq!((got.clone(), fade, style.as_str()), (patch, 1.5, "warp"));
+                assert_eq!(deepfield_core::keys::apply_patch(&got, &old).unwrap().0, new);
+            }
+            other => panic!("{other:?}"),
+        }
+        // the patch is required: an empty request isn't taken for "change nothing"
+        assert!(read_request::<Request>(&mut &b"{\"op\":\"patch\",\"fade\":0,\"style\":\"\"}\n"[..]).is_err());
+        // and the reply carries the settings as they are now
+        let reply = serde_json::json!({ "config": new, "warnings": ["bloom was changed to 2"] });
+        let v = parse_reply(&format!("{reply}\n")).unwrap();
+        assert_eq!(serde_json::from_value::<WallpaperConfig>(v["config"].clone()).unwrap(), new);
     }
 
     #[test]

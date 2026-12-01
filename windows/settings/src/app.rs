@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use deepfield::config::{SceneKind, WallpaperConfig};
+use deepfield::cli::keys::{apply_patch, patch_between};
 use deepfield::config_store::ConfigStore;
 use deepfield::recovery::Backoff;
 use gpui_kit::component::color_picker::ColorPickerState;
@@ -64,7 +65,7 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// Writes at most this often while a slider moves; the wallpaper re-reads the file on change.
+/// Sends the changes at most this often while a slider moves.
 const SAVE_INTERVAL: Duration = Duration::from_millis(100);
 /// The wait before a failed save is tried again, doubling up to the cap. A save that keeps
 /// failing (a read-only folder, a full disk) shouldn't hammer the disk, but a fixed one should
@@ -76,6 +77,9 @@ const THUMB_DELAY: Duration = Duration::from_millis(300);
 
 pub struct Settings {
     pub store: ConfigStore,
+    /// The settings as last saved, by this window or anyone: the window's own changes are the
+    /// difference from these, and only they are sent, so a change made elsewhere meanwhile stays.
+    saved: WallpaperConfig,
     /// the saved presets, shared with the tray menu through presets.json
     pub presets: deepfield::presets::PresetStore,
     /// the schedule, which the wallpaper runs
@@ -156,6 +160,7 @@ impl Settings {
         let status = store.unreadable.as_deref().map(|e| (capitalized(&store.unreadable_note(e)), Instant::now()));
         Settings {
             focus,
+            saved: store.config.clone(),
             store,
             presets: deepfield::presets::PresetStore::load(),
             schedule: deepfield::schedule::ScheduleStore::load(),
@@ -222,16 +227,37 @@ impl Settings {
         }
     }
 
-    /// Writes pending changes now (the window closing, a section changing). A failed save keeps
-    /// the changes pending, says why until one works, and is tried again after a growing wait.
+    /// Saves pending changes now (the window closing, a section changing): only the settings
+    /// this window changed, applied on top of the settings as they are now. While the wallpaper
+    /// runs it does that and saves, as the only writer of config.json; otherwise the file is read
+    /// again here first. Either way the window then shows the result, with any change made
+    /// elsewhere meanwhile. A failed save keeps the changes pending, says why until one works,
+    /// and is tried again after a growing wait.
     pub fn flush(&mut self) {
         if !self.dirty {
             return;
         }
         self.last_save = Instant::now();
         let kept = self.store.kept_copy.is_some();
-        match self.store.save() {
+        let patch = patch_between(&self.saved, &self.store.config);
+        let sent = if patch.is_empty() {
+            Ok(())
+        } else {
+            let req = deepfield::control::Request::Patch { patch: patch.clone(), fade: 0.0, style: String::new() };
+            match deepfield::control::send(&req) {
+                Some(Ok(reply)) => serde_json::from_value::<WallpaperConfig>(reply["config"].clone())
+                    .map(|c| self.store.config = c)
+                    .map_err(|e| format!("Deep Field gave an answer this window doesn't understand ({e})")),
+                // busy (it answers within PATCH_WAIT) or failed: the edits stay pending and are
+                // sent again after the backoff
+                Some(Err(e)) => Err(e),
+                // not running: this window writes the file itself
+                None => self.store.patch(&patch).map(|_| ()).map_err(|e| e.reason().to_string()),
+            }
+        };
+        match sent {
             Ok(()) => {
+                self.saved = self.store.config.clone();
                 self.dirty = false;
                 self.save_error = None;
                 self.save_backoff.reset();
@@ -243,7 +269,7 @@ impl Settings {
             }
             Err(e) => {
                 self.save_backoff.failed(Instant::now());
-                self.save_error = Some(supervise::save_failure_text(&e.to_string(), self.save_backoff.delay()));
+                self.save_error = Some(supervise::save_failure_text(&e, self.save_backoff.delay()));
             }
         }
     }
@@ -355,24 +381,34 @@ impl Settings {
             self.flush_due();
         }
 
-        // the tray menu or a text editor may change the file underneath; while a save is
-        // failing too, since the file being fixed or replaced is how an unreadable one unblocks
-        if (!self.dirty || self.save_error.is_some()) && self.last_reload_check.elapsed() >= Duration::from_millis(500) {
+        // the tray menu, the command line or a text editor may change the file underneath; while
+        // a save is failing too, since the file being fixed or replaced is how an unreadable one
+        // unblocks
+        if self.last_reload_check.elapsed() >= Duration::from_millis(500) {
             self.last_reload_check = Instant::now();
+            let pending = self.dirty.then(|| patch_between(&self.saved, &self.store.config));
             match self.store.reload_if_changed() {
                 Ok(true) => {
-                    // the file's version replaces the window's, pending edits included
-                    let lost = self.dirty;
-                    self.dirty = false;
-                    self.save_error = None;
-                    self.save_backoff.reset();
-                    self.thumbs_due = Some(Instant::now());
-                    self.flash(if lost {
-                        "Settings changed outside this window; your unsaved changes were replaced by the file's"
-                    } else {
-                        "Settings changed outside this window"
-                    });
-                    changed = true;
+                    // the wallpaper saving this window's own changes reads back as what was sent
+                    let outside = self.store.config != self.saved;
+                    self.saved = self.store.config.clone();
+                    // edits not saved yet stay, now on top of the file's version
+                    match pending.map(|p| apply_patch(&p, &self.store.config)) {
+                        Some(Ok((c, _))) => {
+                            self.store.config = c;
+                            self.save_error = None;
+                            self.save_backoff.reset();
+                        }
+                        // the file's version shows instead
+                        Some(Err(e)) => deepfield::log::write_str(deepfield::log::Level::Warn, "settings/app.rs",
+                            &format!("this window's unsaved changes don't apply to the settings changed outside it: {e}")),
+                        None => {}
+                    }
+                    if outside {
+                        self.thumbs_due = Some(Instant::now());
+                        self.flash("Settings changed outside this window");
+                        changed = true;
+                    }
                 }
                 Ok(false) => {}
                 Err(e) => {

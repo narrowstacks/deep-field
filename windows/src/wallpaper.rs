@@ -28,7 +28,7 @@ use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CON
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::config::{SceneKind, WallpaperConfig};
-use crate::config_store::ConfigStore;
+use crate::config_store::{ConfigStore, PatchError};
 use crate::events::EventSchedule;
 use crate::recovery::{Recovery, Step, RENDERER_ATTEMPTS};
 use crate::renderer::Renderer;
@@ -542,22 +542,12 @@ pub fn run() -> Result<(), String> {
                     tray.update_desktop(on_desktop);
                 }
                 TrayAction::Customize => crate::tray::open_customize(),
-                TrayAction::Scene(s) => {
-                    store.config.set_scene(s);
-                    save_config(&tray, &mut store);
-                }
-                TrayAction::ToggleLockScreen => {
-                    store.config.lock_screen_still = !store.config.lock_screen_still;
-                    save_config(&tray, &mut store);
-                }
-                TrayAction::PixelSize(n) => {
-                    store.config.pixel_size = n;
-                    save_config(&tray, &mut store);
-                }
+                TrayAction::Scene(s) => change_config(&tray, &mut store, |c| c.set_scene(s)),
+                TrayAction::ToggleLockScreen => change_config(&tray, &mut store, |c| c.lock_screen_still = !c.lock_screen_still),
+                TrayAction::PixelSize(n) => change_config(&tray, &mut store, |c| c.pixel_size = n),
                 TrayAction::Preset(id) => {
                     if let Some(p) = presets.by_id(&id) {
-                        store.config = p.applied(&store.config);
-                        save_config(&tray, &mut store);
+                        change_config(&tray, &mut store, |c| *c = p.applied(c));
                     }
                 }
                 TrayAction::Request(r) => crate::tray::request_customize(r),
@@ -622,14 +612,24 @@ pub fn run() -> Result<(), String> {
             let answer = match request {
                 Request::Status => serde_json::json!({ "paused": paused, "onDesktop": on_desktop }),
                 Request::Config => serde_json::json!({ "config": store.config }),
-                Request::Apply { config, fade, style } => {
-                    if fade > 0.0 {
-                        let style = TransitionStyle::from_raw(&style).unwrap_or(TransitionStyle::Dissolve);
-                        start_transition(&mut screens, &r, &store.config, config.scene, fade, style);
+                Request::Patch { patch, fade, style } => {
+                    let before = store.config.clone();
+                    let result = store.patch(&patch);
+                    // a patch that doesn't apply is the sender's to report; a failed save is the tray's too
+                    if !matches!(result, Err(PatchError::Rejected(_))) {
+                        report_save(&tray, &store, result.as_ref().map(|_| ()).map_err(|e| e.reason().to_string()));
                     }
-                    store.config = *config;
-                    save_config(&tray, &mut store);
-                    crate::control::ok()
+                    match result {
+                        Ok(warnings) => {
+                            if fade > 0.0 {
+                                let style = TransitionStyle::from_raw(&style).unwrap_or(TransitionStyle::Dissolve);
+                                start_transition(&mut screens, &r, &before, store.config.scene, fade, style);
+                            }
+                            serde_json::json!({ "config": store.config, "warnings": warnings })
+                        }
+                        // the sender says it couldn't save, with this as the reason
+                        Err(e) => serde_json::json!({ "error": e.reason() }),
+                    }
                 }
                 Request::Pause { paused: p } => {
                     paused = p;
@@ -677,8 +677,9 @@ pub fn run() -> Result<(), String> {
                 tray.set_presets(&presets, &store.config);
             }
             // Live Earth's place following this PC's location
-            if location.tick(&mut store.config) {
-                save_config(&tray, &mut store);
+            let mut placed = store.config.clone();
+            if location.tick(&mut placed) {
+                change_config(&tray, &mut store, |c| *c = placed);
             }
             // the lock screen still follows the look, a few seconds after it settles; only a lost
             // GPU, not a failed still, takes the wallpaper down
@@ -880,14 +881,22 @@ pub fn quit_running() -> bool {
     found
 }
 
-fn save_config(tray: &Tray, store: &mut ConfigStore) {
-    let saved = store.save();
-    report_save(tray, store, saved);
+/// The wallpaper's own change to the settings (the tray menu, the location), saved as a patch
+/// like everyone else's: a hand edit to config.json since the last look is read first, and kept
+/// unless the change sets the same setting.
+fn change_config(tray: &Tray, store: &mut ConfigStore, f: impl FnOnce(&mut WallpaperConfig)) {
+    let mut new = store.config.clone();
+    f(&mut new);
+    let patch = deepfield_core::keys::patch_between(&store.config, &new);
+    if !patch.is_empty() {
+        let saved = store.patch(&patch).map(|_| ()).map_err(|e| e.reason().to_string());
+        report_save(tray, store, saved);
+    }
 }
 
 /// A failed save of config.json shows on the tray icon until the next one works; after one that
 /// kept an unreadable file aside, where it went stays there for the session.
-fn report_save(tray: &Tray, store: &ConfigStore, saved: std::io::Result<()>) {
+fn report_save(tray: &Tray, store: &ConfigStore, saved: Result<(), String>) {
     match saved {
         Ok(()) => tray.show_problem(store.kept_note().as_deref()),
         Err(e) => tray.show_problem(Some(&format!("couldn't save the settings: {e}"))),
@@ -898,7 +907,7 @@ fn report_save(tray: &Tray, store: &ConfigStore, saved: std::io::Result<()>) {
 /// and records the switch for the Customize window's status line. The config's save, if it
 /// switched.
 fn run_schedule(schedules: &ScheduleStore, state: &mut ScheduleState, store: &mut ConfigStore, presets: &PresetStore,
-                screens: &mut [Screen], r: &Renderer, fade: bool) -> Option<std::io::Result<()>> {
+                screens: &mut [Screen], r: &Renderer, fade: bool) -> Option<Result<(), String>> {
     let before = state.clone();
     let mut saved = None;
     let e = schedule::evaluate(&schedules.schedule, schedule::now(), &store.config, &presets.presets, state, fade,
@@ -906,8 +915,8 @@ fn run_schedule(schedules: &ScheduleStore, state: &mut ScheduleState, store: &mu
     if let Some(sw) = e.switch {
         log_info!("schedule: switching to {}", sw.config.scene.raw());
         start_transition(screens, r, &store.config, sw.config.scene, sw.seconds, sw.style);
-        store.config = sw.config;
-        saved = Some(store.save());
+        let patch = deepfield_core::keys::patch_between(&store.config, &sw.config);
+        saved = Some(store.patch(&patch).map(|_| ()).map_err(|e| e.reason().to_string()));
     }
     if *state != before {
         if let Err(e) = state.save_to(&ScheduleState::path()) {
