@@ -44,8 +44,11 @@ final class PresetStore: ObservableObject {
         presets = list.compactMap(Self.preset(from:))
     }
 
+    /// Off for dev captures, so they can change presets without touching the saved ones.
+    var persists = true
+
     private func save() {
-        guard let data = try? JSONEncoder().encode(presets) else { return }
+        guard persists, let data = try? JSONEncoder().encode(presets) else { return }
         UserDefaults.standard.set(data, forKey: key)
     }
 
@@ -77,6 +80,9 @@ final class PresetStore: ObservableObject {
         guard let i = presets.firstIndex(where: { $0.id == preset.id }) else { return }
         presets[i].includesPlace = on
     }
+
+    /// Every preset at once, for the command line (the core works out the new list).
+    func replace(_ list: [UserPreset]) { presets = list }
 
     func delete(_ preset: UserPreset) { presets.removeAll { $0.id == preset.id } }
 
