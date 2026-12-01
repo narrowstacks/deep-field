@@ -2,9 +2,9 @@
 //! core's (deepfield_core::cli::service, shared with the Mac), which says what to change; the rest
 //! (on, off, pause, schedule, login, customize, quit, launch) are Windows' own. They run in the
 //! command's own process against the settings files, which the wallpaper and the Customize window
-//! watch, and go to the running wallpaper through `control` only for what it alone can do. A change
-//! is sent to it whole, so it shows at once (with a transition when asked) and the wallpaper is the
-//! one that saves it.
+//! watch, and go to the running wallpaper through `control` only for what it alone can do. A
+//! settings change goes to it as the keys that changed, so it shows at once (with a transition when
+//! asked) and the wallpaper, the only writer of config.json while it runs, is the one that saves it.
 
 use std::path::PathBuf;
 
@@ -109,7 +109,7 @@ impl Service {
             }
         }
         if let Some(c) = commit {
-            self.commit(c.config, c.fade, c.style.raw())?;
+            self.commit(keys::patch_between(&ctx.config, &c.config), c.fade, c.style.raw())?;
         }
         if let Some(e) = event {
             let c = &ctx.config;
@@ -128,13 +128,19 @@ impl Service {
         if o.code == 0 { Ok(()) } else { Err(String::new()) }
     }
 
-    /// Shows `new`: over `fade` seconds in the running wallpaper, or saved for its next launch
-    /// (the core said so already).
-    fn commit(&self, new: WallpaperConfig, fade: f64, style: &str) -> Result {
+    /// Shows the settings the command changed: over `fade` seconds in the running wallpaper, which
+    /// applies them to what it shows now and saves, or saved on top of the file for its next
+    /// launch (the core said so already). Only the changed keys go, so a change made since the
+    /// command read the settings (a slider in the Customize window, the schedule) stays. The
+    /// core printed its warnings already, so the second application's go unsaid.
+    fn commit(&self, patch: keys::Patch, fade: f64, style: &str) -> Result {
+        if patch.is_empty() {
+            return Ok(());
+        }
         if self.running {
-            let req = Request::Apply { config: Box::new(new.clone()), fade, style: style.to_string() };
+            let req = Request::Patch { patch: patch.clone(), fade, style: style.to_string() };
             if let Some(reply) = control::send(&req) {
-                return reply.map(|_| ());
+                return reply.map(|_| ()).map_err(|e| format!("couldn't save the settings: {e}"));
             }
             // it quit in between: save instead
             warn("Deep Field isn't running; saved for its next launch.");
@@ -143,8 +149,7 @@ impl Service {
         if let Some(e) = &store.unreadable {
             warn(&store.unreadable_note(e));
         }
-        store.config = new;
-        store.save().map_err(|e| format!("couldn't save the settings: {e}"))
+        store.patch(&patch).map(|_| ()).map_err(|e| format!("couldn't save the settings: {}", e.reason()))
     }
 
     /// What `status` shows that only this side knows.

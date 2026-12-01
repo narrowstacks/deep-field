@@ -678,6 +678,58 @@ pub fn reset(keys: &[String], config: &WallpaperConfig) -> Result<WallpaperConfi
     Ok(apply(&list, config, true)?.0)
 }
 
+// MARK: patches
+
+/// Changed settings by key, as their saved JSON: what one writer of config.json changed, to be
+/// applied on top of the settings as they are now rather than written over them whole.
+pub type Patch = Map<String, Value>;
+
+/// The settings `new` changed from `old`, palette colors one by one (`palette.core`) so two
+/// writers changing different colors both keep theirs. Per-scene storage comes too, since a
+/// preset or a Reset changes it without a scene switch; a stored value that's gone is null.
+pub fn patch_between(old: &WallpaperConfig, new: &WallpaperConfig) -> Patch {
+    // Compared with `old` after the scene switch alone: the receiver makes the switch itself,
+    // parking and restoring tilts and image settings from its own, maybe newer, storage, so only
+    // what the writer changed beyond the switch goes. The palette's colors are settings of
+    // their own, so the palette never goes whole.
+    let mut switched = old.clone();
+    switched.set_scene(new.scene);
+    let mut out = Patch::new();
+    for s in settings::all() {
+        if s.has_parts || (s.same(&switched, new) && (s.key != "scene" || old.scene == new.scene)) {
+            continue;
+        }
+        out.insert(s.key.clone(), s.saved(new).unwrap_or(Value::Null));
+    }
+    out
+}
+
+/// `config` with `patch` applied the way `deepfield set` applies settings, so values are checked
+/// and clamped alike for every writer: the scene first, through the scene switch, then the
+/// per-scene storage, then the rest. A value that doesn't read is an error and nothing changes.
+pub fn apply_patch(patch: &Patch, config: &WallpaperConfig) -> Result<(WallpaperConfig, Vec<String>), String> {
+    let mut base = config.clone();
+    if let Some(v) = patch.get("scene") {
+        let kind = v.as_str().and_then(SceneKind::from_raw).ok_or_else(|| format!("no scene called {}", json(v, false)))?;
+        base.set_scene(kind);
+    }
+    let mut list = Vec::new();
+    for (key, v) in patch {
+        if key == "scene" {
+            continue;
+        }
+        match settings::find(key) {
+            Some(s) if s.internal => {
+                if !s.read(&mut base, v) {
+                    return Err(format!("\u{201C}{}\u{201D} isn't a valid value for {key}", json(v, false)));
+                }
+            }
+            _ => list.push(assignment_of(key, v)),
+        }
+    }
+    apply(&list, &base, false)
+}
+
 // MARK: scenes and presets
 
 fn norm(s: &str) -> String {
@@ -764,6 +816,93 @@ mod tests {
     fn set(c: &WallpaperConfig, args: &[&str]) -> Result<(WallpaperConfig, Vec<String>), String> {
         let list = assignments(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())?;
         apply(&list, c, true)
+    }
+
+    #[test]
+    fn a_patch_carries_only_what_changed_and_applies_on_top_of_other_changes() {
+        let old = WallpaperConfig::default();
+        let mut new = old.clone();
+        new.set_scene(SceneKind::Comet);
+        new.bloom = 0.7;
+        new.palette.core = crate::palette::Rgb { r: 0.25, g: 0.5, b: 1.0 };
+        new.phone_framing = Some(crate::config::PhoneFraming { zoom: 1.5, shift: 0.1 });
+        let p = patch_between(&old, &new);
+        assert!(p.contains_key("scene") && p.contains_key("bloom") && p.contains_key("palette.core") && p.contains_key("phoneFraming"));
+        assert!(!p.contains_key("palette") && !p.contains_key("pixelSize"), "{p:?}");
+        assert_eq!(apply_patch(&p, &old).unwrap().0, new);
+        assert!(patch_between(&new, &new).is_empty());
+        // another writer's change to other keys stays
+        let mut other = old.clone();
+        other.pixel_size = 6;
+        other.palette.ring = crate::palette::Rgb { r: 1.0, g: 0.0, b: 0.0 };
+        let (merged, warnings) = apply_patch(&p, &other).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!((merged.pixel_size, merged.palette.ring, merged.palette.core), (6, other.palette.ring, new.palette.core));
+        assert_eq!((merged.scene, merged.bloom, merged.phone_framing), (SceneKind::Comet, 0.7, new.phone_framing));
+        // a stored value cleared comes back as null and clears
+        let back = patch_between(&new, &old);
+        assert_eq!(back.get("phoneFraming"), Some(&Value::Null));
+        assert_eq!(apply_patch(&back, &new).unwrap().0, old);
+        // values are checked and clamped as `deepfield set` does
+        let mut p = Patch::new();
+        p.insert("bloom".into(), serde_json::json!(1e9));
+        let (c, w) = apply_patch(&p, &old).unwrap();
+        assert!(c.bloom < 1e9 && w.len() == 1, "{w:?}");
+        p.insert("scene".into(), serde_json::json!("nowhere"));
+        assert!(apply_patch(&p, &old).is_err());
+    }
+
+    /// A scene switch replayed on a newer copy parks from that copy's storage: a tilt parked or
+    /// shown there since, and another scene's own image settings, stay.
+    #[test]
+    fn a_scene_switch_keeps_the_receivers_newer_parked_values() {
+        assert!(SceneKind::Comet.has_tilt() && SceneKind::BlackHole.has_tilt());
+        let mut old = WallpaperConfig::default();
+        old.set_scene(SceneKind::Comet);
+        old.tilt = 20.0;
+        old.set_scene(SceneKind::BlackHole);
+        old.tilt = 15.0;
+        // the writer switches back to the comet, and changes nothing else
+        let mut new = old.clone();
+        new.set_scene(SceneKind::Comet);
+        let p = patch_between(&old, &new);
+        assert_eq!(p.keys().collect::<Vec<_>>(), ["scene"], "{p:?}");
+        // meanwhile the receiver parked a newer comet tilt, gave the galaxy image settings of
+        // its own, and shows a new black hole tilt
+        let mut third = old.clone();
+        third.set_scene(SceneKind::Comet);
+        third.tilt = 33.0;
+        third.set_scene(SceneKind::Galaxy);
+        third.set_has_own_image(true);
+        third.bloom = 1.3;
+        third.set_scene(SceneKind::BlackHole);
+        third.tilt = 44.0;
+        let (got, _) = apply_patch(&p, &third).unwrap();
+        assert_eq!((got.scene, got.tilt), (SceneKind::Comet, 33.0), "the comet's newer parked tilt");
+        let mut back = got.clone();
+        back.set_scene(SceneKind::BlackHole);
+        assert_eq!(back.tilt, 44.0, "the tilt the receiver was showing, parked by its own switch");
+        back.set_scene(SceneKind::Galaxy);
+        assert_eq!(back.bloom, 1.3, "the galaxy's own image settings");
+    }
+
+    /// What one writer changed comes through the patch exactly, for any pair of saveable configs.
+    #[test]
+    fn seeded_patches_reproduce_the_change() {
+        use crate::settings::testing::{config, Seeded};
+        let mut r = Seeded(92);
+        let (mut tried, mut n) = (0, 0);
+        while n < 300 {
+            tried += 1;
+            let (old, new) = (config(&mut r).sanitized(), config(&mut r).sanitized());
+            if !settings::exact_in_json(&old) || !settings::exact_in_json(&new) {
+                continue;
+            }
+            n += 1;
+            let p = patch_between(&old, &new);
+            let got = apply_patch(&p, &old).unwrap_or_else(|e| panic!("#{tried}: {e}\n{p:?}")).0;
+            assert!(got == new, "#{tried}: {:?}", patch_between(&new, &got));
+        }
     }
 
     #[test]
