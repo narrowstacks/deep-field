@@ -11,7 +11,8 @@ use deepfield::events::EventSchedule;
 use deepfield::mobile_export::Plan;
 use std::path::PathBuf;
 use deepfield::recovery::Backoff;
-use deepfield::renderer::{Baked, Renderer};
+use deepfield::renderer::Renderer;
+use deepfield::view::{cell_size, View};
 
 use crate::supervise;
 
@@ -146,8 +147,8 @@ fn worker(rx: &Receiver<Job>, out: &Sender<Output>, restarted: bool) -> Exit {
     let start = Instant::now();
     let mut preview: Option<PreviewState> = None;
     let mut paused = false;
-    let mut baked: Option<Baked> = None;
-    let mut target: Option<wgpu::Texture> = None;
+    // the preview's bake and frame, at the shaded size of the screen it stands for
+    let mut view = View::offscreen((1, 1));
     let events = EventSchedule::new(1);
     // events started with Show Me, shared with the wallpaper through demo.json
     let mut demos = deepfield::demo::DemoWatcher::default();
@@ -200,26 +201,15 @@ fn worker(rx: &Receiver<Job>, out: &Sender<Output>, restarted: bool) -> Exit {
         if let (Some(p), false) = (&preview, paused) {
             if Instant::now() >= next_frame {
                 let px = p.config.pixel_size.max(1) as u32;
-                let (w, h) = (p.screen.0.div_ceil(px).max(1), p.screen.1.div_ceil(px).max(1));
-                let rebake = match &baked {
-                    Some(b) => !b.matches(&p.config) || b.width != w || b.height != h,
-                    None => true,
-                };
-                if rebake {
-                    baked = Some(r.bake(w, h, &p.config, baked.take()));
-                }
-                if target.as_ref().map(|t| (t.width(), t.height())) != Some((w, h)) {
-                    target = Some(r.make_target(w, h, wgpu::TextureUsages::COPY_SRC));
-                }
-                let t = target.as_ref().unwrap();
-                let mut enc = r.device.create_command_encoder(&Default::default());
+                let (w, h) = cell_size(p.screen, p.config.pixel_size);
+                view.resize(&r, p.screen);
                 // the same moment the wallpaper's own clock would be near, kept moving
                 let time = 300.0 + start.elapsed().as_secs_f64();
                 demos.poll(time);
                 let demo = demos.demo(time);
-                r.encode_frame(&mut enc, t, baked.as_ref().unwrap(), time, &p.config, &events, &demo);
-                r.queue.submit([enc.finish()]);
-                let cells = r.read_rgba(t);
+                // offscreen, a frame is always drawn
+                let _ = view.draw(&r, &p.config, &events, time, &demo, None);
+                let cells = r.read_rgba(view.cells().expect("drawn"));
                 let frame = if p.actual {
                     actual_pixels(&cells, w, h, px, p.shown)
                 } else {

@@ -1,6 +1,7 @@
 //! Deep Field's wgpu renderer, for the platforms that don't have Metal: the shaders translated to
 //! WGSL, the bakes and frames, offscreen captures, the Earth maps and Live Earth's feeds, the lock
-//! screen still and the phone export. No platform code; the Windows shell (deepfield) drives it.
+//! screen still and the phone export. No platform code; the Windows shell (deepfield) drives it,
+//! through a `view::View` per surface.
 
 // the scene logic's modules at this crate's root, so `crate::config` reads the same here
 pub use deepfield_core::{
@@ -20,3 +21,4 @@ pub mod recovery;
 pub mod renderer;
 pub mod shader;
 pub mod uniform_tap;
+pub mod view;
