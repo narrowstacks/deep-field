@@ -6,6 +6,18 @@ import Foundation
 enum Core {
     static var version: String { String(cString: df_core_version()) }
 
+    /// Panics the core caught and logged (it logs the first 20), for `--check-core`.
+    private(set) static var panicsLogged = 0
+
+    /// Sends the core's panic messages to the system log. A call that panicked returns its failure
+    /// value (NULL, an empty buffer, -1) instead of taking the app down.
+    static func startLogging() {
+        df_set_log { message in
+            Core.panicsLogged += 1
+            NSLog("DeepField: %@", message.map { String(cString: $0) } ?? "core panic")
+        }
+    }
+
     /// The config as the core reads it: its saved JSON, loaded and written back out by Rust.
     static func normalized(_ configJSON: Data) -> Data? {
         call(configJSON, df_config_normalize)
@@ -122,9 +134,14 @@ final class CoreBake {
     let params: BakeParams
     let scene: SceneParamsGPU
     let shells: Bool
+    /// The last frame built over this bake, drawn again if the core fails a frame.
+    fileprivate var lastFrame: FrameBuffers?
+    fileprivate let lock = NSLock()
 
-    init(_ c: CoreConfig, width: Int, height: Int) {
-        handle = df_bake(c.handle, UInt32(max(width, 1)), UInt32(max(height, 1)))
+    /// nil if the core panicked making it.
+    init?(_ c: CoreConfig, width: Int, height: Int) {
+        guard let h = df_bake(c.handle, UInt32(max(width, 1)), UInt32(max(height, 1))) else { return nil }
+        handle = h
         params = Core.value(df_bake_params(handle))
         scene = Core.value(df_bake_scene(handle))
         shells = df_bake_shells(handle)
@@ -152,22 +169,32 @@ extension Core {
     /// The size of one `T` in the core: Swift's, rounded up to 16 bytes.
     static func coreStride<T>(_: T.Type) -> Int { (MemoryLayout<T>.stride + 15) / 16 * 16 }
 
-    /// The frame's buffers from the core.
+    /// The frame's buffers from the core. If the core panics, the last frame built over `bake`
+    /// is drawn again, so the wallpaper holds still rather than the app quitting; nil if there's
+    /// none yet.
     static func frame(_ c: CoreConfig, elapsed: Double, width: Int, height: Int, bake: CoreBake, events: CoreEvents,
-                      demo: [UInt64: Double], orbitTime: Double?, bloomOn: Bool) -> FrameBuffers {
+                      demo: [UInt64: Double], orbitTime: Double?, bloomOn: Bool) -> FrameBuffers? {
         let ids = Array(demo.keys), starts = ids.map { demo[$0]! }
         let f = df_frame(c.handle, elapsed, UInt32(max(width, 1)), UInt32(max(height, 1)), bake.handle, events.handle,
-                         ids, starts, ids.count, orbitTime ?? -1, bloomOn)!
-        defer { df_frame_free(f) }
-        return FrameBuffers(frame: value(df_frame_buffer(f, DFFrameParams)),
-                            palette: value(df_frame_buffer(f, DFFramePalette)),
-                            events: value(df_frame_buffer(f, DFFrameEvents)),
-                            galaxy: value(df_frame_buffer(f, DFFrameGalaxy)),
-                            scene: value(df_frame_buffer(f, DFFrameScene)),
-                            planets: list(df_frame_buffer(f, DFFramePlanets)),
-                            stars: list(df_frame_buffer(f, DFFrameStars)),
-                            lights: list(df_frame_buffer(f, DFFrameLights)),
-                            skyPlanets: list(df_frame_buffer(f, DFFrameSkyPlanets)),
-                            labels: list(df_frame_buffer(f, DFFrameLabels)))
+                         ids, starts, ids.count, orbitTime ?? -1, bloomOn)
+        let built = f.map(buffers)
+        if let f { df_frame_free(f) }
+        bake.lock.lock()
+        defer { bake.lock.unlock() }
+        if let built { bake.lastFrame = built }
+        return built ?? bake.lastFrame
+    }
+
+    private static func buffers(_ f: OpaquePointer) -> FrameBuffers {
+        FrameBuffers(frame: value(df_frame_buffer(f, DFFrameParams)),
+                     palette: value(df_frame_buffer(f, DFFramePalette)),
+                     events: value(df_frame_buffer(f, DFFrameEvents)),
+                     galaxy: value(df_frame_buffer(f, DFFrameGalaxy)),
+                     scene: value(df_frame_buffer(f, DFFrameScene)),
+                     planets: list(df_frame_buffer(f, DFFramePlanets)),
+                     stars: list(df_frame_buffer(f, DFFrameStars)),
+                     lights: list(df_frame_buffer(f, DFFrameLights)),
+                     skyPlanets: list(df_frame_buffer(f, DFFrameSkyPlanets)),
+                     labels: list(df_frame_buffer(f, DFFrameLabels)))
     }
 }

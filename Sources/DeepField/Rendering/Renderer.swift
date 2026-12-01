@@ -174,8 +174,9 @@ final class Renderer {
             }
             bytes += textures[i].allocatedSize
         }
-        guard let pipeline = bakePipelines[c.scene], let enc = cb.makeComputeCommandEncoder() else { return nil }
-        let core = CoreBake(CoreConfig.for(c), width: w, height: h)
+        // the core's half first: an encoder left open by a failed bake would fail Metal's checks
+        guard let pipeline = bakePipelines[c.scene], let core = CoreBake(CoreConfig.for(c), width: w, height: h),
+              let enc = cb.makeComputeCommandEncoder() else { return nil }
         let shells = core.shells
         var p = core.params
         enc.setComputePipelineState(pipeline)
@@ -214,9 +215,10 @@ final class Renderer {
         let bloomAmount = c.bloom + c.scene.extraBloom
         let bloom = bloomAmount > 0 ? bloomResources(for: c.scene, width: target.width, height: target.height) : nil
 
-        let built = Core.frame(CoreConfig.for(c), elapsed: elapsed, width: target.width, height: target.height,
-                               bake: baked.core, events: events.core, demo: demo, orbitTime: orbitTime,
-                               bloomOn: bloom != nil)
+        // nil only when the core failed this view's first frame; nothing to draw until it doesn't
+        guard let built = Core.frame(CoreConfig.for(c), elapsed: elapsed, width: target.width, height: target.height,
+                                     bake: baked.core, events: events.core, demo: demo, orbitTime: orbitTime,
+                                     bloomOn: bloom != nil) else { return }
         var f = built.frame, palette = built.palette, ev = built.events, galaxy = built.galaxy
         var sceneParams = built.scene
         var planets = built.planets, stars = built.stars, lights = built.lights

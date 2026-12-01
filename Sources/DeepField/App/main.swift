@@ -1,5 +1,6 @@
 import AppKit
 
+Core.startLogging()   // the core's panic messages, before anything calls it
 _ = Settings.isFirstLaunch   // decided before anything below can save settings
 DefaultsMigration.run()   // settings saved under the old bundle identifier
 

@@ -10,6 +10,7 @@ use deepfield_core::config::WallpaperConfig;
 use deepfield_core::keys;
 use serde_json::{json, Value};
 
+use crate::guard::guard;
 use crate::presets::live_config;
 use crate::{arg, out};
 
@@ -38,7 +39,7 @@ fn changed(r: Result<(WallpaperConfig, Vec<String>), String>) -> Option<String> 
 /// `config` is a NUL-terminated string.
 #[no_mangle]
 pub unsafe extern "C" fn df_keys_names(config: *const c_char, all: bool) -> *mut c_char {
-    out(live_config(config).map(|c| json!(keys::listed_keys(&c, all)).to_string()))
+    guard("df_keys_names", || out(live_config(config).map(|c| json!(keys::listed_keys(&c, all)).to_string())))
 }
 
 /// A JSON value printed the way the command line prints JSON.
@@ -47,13 +48,13 @@ pub unsafe extern "C" fn df_keys_names(config: *const c_char, all: bool) -> *mut
 /// `value_json` is a NUL-terminated string.
 #[no_mangle]
 pub unsafe extern "C" fn df_keys_json(value_json: *const c_char, pretty: bool) -> *mut c_char {
-    out(value(value_json).map(|v| keys::json(&v, pretty)))
+    guard("df_keys_json", || out(value(value_json).map(|v| keys::json(&v, pretty))))
 }
 
 /// A number for people: whole numbers without a decimal point.
 #[no_mangle]
 pub extern "C" fn df_keys_number(x: f64) -> *mut c_char {
-    out(Some(keys::number(x)))
+    guard("df_keys_number", || out(Some(keys::number(x))))
 }
 
 /// The config with `KEY=VALUE` arguments (a JSON list of strings) applied: `{"config",
@@ -63,8 +64,10 @@ pub extern "C" fn df_keys_number(x: f64) -> *mut c_char {
 /// Both are NUL-terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn df_keys_apply(config: *const c_char, args_json: *const c_char, listed_only: bool) -> *mut c_char {
-    let (Some(c), Some(args)) = (live_config(config), strings(args_json)) else { return std::ptr::null_mut() };
-    out(changed(keys::assignments(&args).and_then(|list| keys::apply(&list, &c, listed_only))))
+    guard("df_keys_apply", || {
+        let (Some(c), Some(args)) = (live_config(config), strings(args_json)) else { return std::ptr::null_mut() };
+        out(changed(keys::assignments(&args).and_then(|list| keys::apply(&list, &c, listed_only))))
+    })
 }
 
 #[cfg(test)]

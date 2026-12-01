@@ -11,6 +11,7 @@ use deepfield_core::transition::TransitionStyle;
 use deepfield_core::tweaks;
 use serde_json::json;
 
+use crate::guard::guard;
 use crate::presets::live_config;
 use crate::{arg, out};
 
@@ -21,7 +22,7 @@ fn config_out(c: &deepfield_core::config::WallpaperConfig) -> *mut c_char {
 /// The whole catalog as JSON (`deepfield_core::catalog::json`).
 #[no_mangle]
 pub extern "C" fn df_ui_catalog() -> *mut c_char {
-    out(Some(catalog::json().to_string()))
+    guard("df_ui_catalog", || out(Some(catalog::json().to_string())))
 }
 
 /// The note under the scene's own controls for a config, as JSON {"note": text or null}; NULL if
@@ -31,7 +32,7 @@ pub extern "C" fn df_ui_catalog() -> *mut c_char {
 /// `config` is a NUL-terminated string.
 #[no_mangle]
 pub unsafe extern "C" fn df_scene_note(config: *const c_char) -> *mut c_char {
-    out(live_config(config).map(|c| json!({ "note": catalog::scene_note(&c) }).to_string()))
+    guard("df_scene_note", || out(live_config(config).map(|c| json!({ "note": catalog::scene_note(&c) }).to_string())))
 }
 
 /// The named choice the config shows in `list` ("detection" or "air"), as JSON {"name": name or
@@ -41,13 +42,15 @@ pub unsafe extern "C" fn df_scene_note(config: *const c_char) -> *mut c_char {
 /// Both are NUL-terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn df_named_choice(list: *const c_char, config: *const c_char) -> *mut c_char {
-    let Some(c) = live_config(config) else { return std::ptr::null_mut() };
-    let name = match arg(list) {
-        Some("detection") => Detection::current(&c).map(|d| d.name),
-        Some("air") => EclipseAirPreset::current(&c).map(|p| p.name),
-        _ => return std::ptr::null_mut(),
-    };
-    out(Some(json!({ "name": name }).to_string()))
+    guard("df_named_choice", || {
+        let Some(c) = live_config(config) else { return std::ptr::null_mut() };
+        let name = match arg(list) {
+            Some("detection") => Detection::current(&c).map(|d| d.name),
+            Some("air") => EclipseAirPreset::current(&c).map(|p| p.name),
+            _ => return std::ptr::null_mut(),
+        };
+        out(Some(json!({ "name": name }).to_string()))
+    })
 }
 
 /// The config with `list`'s choice `name` applied; NULL if any doesn't parse or there's no such
@@ -57,19 +60,21 @@ pub unsafe extern "C" fn df_named_choice(list: *const c_char, config: *const c_c
 /// All three are NUL-terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn df_named_choice_apply(list: *const c_char, name: *const c_char, config: *const c_char) -> *mut c_char {
-    let (Some(mut c), Some(name)) = (live_config(config), arg(name)) else { return std::ptr::null_mut() };
-    match arg(list) {
-        Some("detection") => match Detection::ALL.iter().find(|d| d.name == name) {
-            Some(d) => d.apply(&mut c),
-            None => return std::ptr::null_mut(),
-        },
-        Some("air") => match EclipseAirPreset::ALL.iter().find(|p| p.name == name) {
-            Some(p) => p.apply(&mut c),
-            None => return std::ptr::null_mut(),
-        },
-        _ => return std::ptr::null_mut(),
-    }
-    config_out(&c)
+    guard("df_named_choice_apply", || {
+        let (Some(mut c), Some(name)) = (live_config(config), arg(name)) else { return std::ptr::null_mut() };
+        match arg(list) {
+            Some("detection") => match Detection::ALL.iter().find(|d| d.name == name) {
+                Some(d) => d.apply(&mut c),
+                None => return std::ptr::null_mut(),
+            },
+            Some("air") => match EclipseAirPreset::ALL.iter().find(|p| p.name == name) {
+                Some(p) => p.apply(&mut c),
+                None => return std::ptr::null_mut(),
+            },
+            _ => return std::ptr::null_mut(),
+        }
+        config_out(&c)
+    })
 }
 
 /// The welcome guide's tweaks for `config`'s scene, as JSON {"tweaks": [{"id", "on"}],
@@ -80,9 +85,11 @@ pub unsafe extern "C" fn df_named_choice_apply(list: *const c_char, name: *const
 /// Both are NUL-terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn df_tweaks(config: *const c_char, base: *const c_char) -> *mut c_char {
-    let (Some(c), Some(b)) = (live_config(config), live_config(base)) else { return std::ptr::null_mut() };
-    let list: Vec<_> = tweaks::offered(c.scene).iter().map(|t| json!({ "id": t.id, "on": (t.is_on)(&c) })).collect();
-    out(Some(json!({ "tweaks": list, "canUndo": tweaks::undoing_all(&c, &b) != c }).to_string()))
+    guard("df_tweaks", || {
+        let (Some(c), Some(b)) = (live_config(config), live_config(base)) else { return std::ptr::null_mut() };
+        let list: Vec<_> = tweaks::offered(c.scene).iter().map(|t| json!({ "id": t.id, "on": (t.is_on)(&c) })).collect();
+        out(Some(json!({ "tweaks": list, "canUndo": tweaks::undoing_all(&c, &b) != c }).to_string()))
+    })
 }
 
 /// `config` with tweak `id` turned on, or off back to `base`'s settings if it was on; NULL if any
@@ -92,10 +99,12 @@ pub unsafe extern "C" fn df_tweaks(config: *const c_char, base: *const c_char) -
 /// All three are NUL-terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn df_tweak_toggle(id: *const c_char, config: *const c_char, base: *const c_char) -> *mut c_char {
-    let (Some(mut c), Some(b), Some(id)) = (live_config(config), live_config(base), arg(id)) else { return std::ptr::null_mut() };
-    let Some(t) = tweaks::ALL.iter().find(|t| t.id == id) else { return std::ptr::null_mut() };
-    t.toggle(&mut c, &b);
-    config_out(&c)
+    guard("df_tweak_toggle", || {
+        let (Some(mut c), Some(b), Some(id)) = (live_config(config), live_config(base), arg(id)) else { return std::ptr::null_mut() };
+        let Some(t) = tweaks::ALL.iter().find(|t| t.id == id) else { return std::ptr::null_mut() };
+        t.toggle(&mut c, &b);
+        config_out(&c)
+    })
 }
 
 /// `config` with tweak `id` on, whether or not it was; NULL if either doesn't parse or there's no
@@ -105,10 +114,12 @@ pub unsafe extern "C" fn df_tweak_toggle(id: *const c_char, config: *const c_cha
 /// Both are NUL-terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn df_tweak_apply(id: *const c_char, config: *const c_char) -> *mut c_char {
-    let (Some(mut c), Some(id)) = (live_config(config), arg(id)) else { return std::ptr::null_mut() };
-    let Some(t) = tweaks::ALL.iter().find(|t| t.id == id) else { return std::ptr::null_mut() };
-    (t.apply)(&mut c);
-    config_out(&c)
+    guard("df_tweak_apply", || {
+        let (Some(mut c), Some(id)) = (live_config(config), arg(id)) else { return std::ptr::null_mut() };
+        let Some(t) = tweaks::ALL.iter().find(|t| t.id == id) else { return std::ptr::null_mut() };
+        (t.apply)(&mut c);
+        config_out(&c)
+    })
 }
 
 /// `config` with every tweak's settings back at `base`'s; NULL if either doesn't parse.
@@ -117,8 +128,10 @@ pub unsafe extern "C" fn df_tweak_apply(id: *const c_char, config: *const c_char
 /// Both are NUL-terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn df_tweaks_undo_all(config: *const c_char, base: *const c_char) -> *mut c_char {
-    let (Some(c), Some(b)) = (live_config(config), live_config(base)) else { return std::ptr::null_mut() };
-    config_out(&tweaks::undoing_all(&c, &b))
+    guard("df_tweaks_undo_all", || {
+        let (Some(c), Some(b)) = (live_config(config), live_config(base)) else { return std::ptr::null_mut() };
+        config_out(&tweaks::undoing_all(&c, &b))
+    })
 }
 
 /// How slider `id`'s value `value` reads beside it; NULL for no such slider.
@@ -127,7 +140,7 @@ pub unsafe extern "C" fn df_tweaks_undo_all(config: *const c_char, base: *const 
 /// `id` is a NUL-terminated string.
 #[no_mangle]
 pub unsafe extern "C" fn df_slider_text(id: *const c_char, value: f64) -> *mut c_char {
-    out(arg(id).and_then(|id| SLIDERS.iter().find(|s| s.id == id)).map(|s| s.text(value)))
+    guard("df_slider_text", || out(arg(id).and_then(|id| SLIDERS.iter().find(|s| s.id == id)).map(|s| s.text(value))))
 }
 
 /// The ids of the sliders the config hides, as a JSON array; NULL if it doesn't parse.
@@ -136,7 +149,9 @@ pub unsafe extern "C" fn df_slider_text(id: *const c_char, value: f64) -> *mut c
 /// `config` is a NUL-terminated string.
 #[no_mangle]
 pub unsafe extern "C" fn df_sliders_hidden(config: *const c_char) -> *mut c_char {
-    out(live_config(config).and_then(|c| serde_json::to_string(&sliders::hidden(&c)).ok()))
+    guard("df_sliders_hidden", || {
+        out(live_config(config).and_then(|c| serde_json::to_string(&sliders::hidden(&c)).ok()))
+    })
 }
 
 /// The transition style a schedule switch draws for `style` (Random picks one of the others);
@@ -146,7 +161,9 @@ pub unsafe extern "C" fn df_sliders_hidden(config: *const c_char) -> *mut c_char
 /// `style` is a NUL-terminated string.
 #[no_mangle]
 pub unsafe extern "C" fn df_transition_resolved(style: *const c_char) -> *mut c_char {
-    out(arg(style).and_then(TransitionStyle::from_raw).map(|t| t.resolved().raw().to_string()))
+    guard("df_transition_resolved", || {
+        out(arg(style).and_then(TransitionStyle::from_raw).map(|t| t.resolved().raw().to_string()))
+    })
 }
 
 #[cfg(test)]

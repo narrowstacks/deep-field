@@ -10,6 +10,7 @@ use deepfield_core::presets::UserPreset;
 use deepfield_core::schedule::{status, LastLook, LocalCalendar, ScheduleState, WallpaperSchedule};
 use serde_json::{json, Value};
 
+use crate::guard::{guard, guard_or};
 use crate::presets::{live_config, preset_value};
 use crate::{arg, out};
 
@@ -59,20 +60,22 @@ fn schedule(json: *const c_char) -> Option<WallpaperSchedule> {
 pub unsafe extern "C" fn df_schedule_status(schedule_json: *const c_char, config: *const c_char, presets: *const c_char,
                                             last_slot: *const c_char, last_look: *const c_char, focus_active: bool,
                                             now: f64, cal: DFCalendar) -> *mut c_char {
-    let (Some(s), Some(c)) = (schedule(schedule_json), live_config(config)) else { return std::ptr::null_mut() };
-    let Some(Value::Array(list)) = arg(presets).and_then(|p| serde_json::from_str(p).ok()) else { return std::ptr::null_mut() };
-    // a preset that doesn't read is left out (it shows as deleted) rather than losing the whole line
-    let presets: Vec<UserPreset> = list.into_iter().filter_map(preset_value).collect();
-    let last_slot = arg(last_slot).map(str::to_string);
-    let last_look = if last_look.is_null() {
-        None
-    } else {
-        let Some(look) = live_config(last_look) else { return std::ptr::null_mut() };
-        // the Mac keeps only the look of the last slot
-        last_slot.clone().map(|slot| LastLook { slot, config: look })
-    };
-    let state = ScheduleState { last_slot, last_look };
-    out(Some(status(&s, &c, &presets, &state, focus_active, now, &cal)))
+    guard("df_schedule_status", || {
+        let (Some(s), Some(c)) = (schedule(schedule_json), live_config(config)) else { return std::ptr::null_mut() };
+        let Some(Value::Array(list)) = arg(presets).and_then(|p| serde_json::from_str(p).ok()) else { return std::ptr::null_mut() };
+        // a preset that doesn't read is left out (it shows as deleted) rather than losing the whole line
+        let presets: Vec<UserPreset> = list.into_iter().filter_map(preset_value).collect();
+        let last_slot = arg(last_slot).map(str::to_string);
+        let last_look = if last_look.is_null() {
+            None
+        } else {
+            let Some(look) = live_config(last_look) else { return std::ptr::null_mut() };
+            // the Mac keeps only the look of the last slot
+            last_slot.clone().map(|slot| LastLook { slot, config: look })
+        };
+        let state = ScheduleState { last_slot, last_look };
+        out(Some(status(&s, &c, &presets, &state, focus_active, now, &cal)))
+    })
 }
 
 /// The entry due at `date` (reference seconds), as JSON {"entry", "key", "next": seconds or
@@ -83,9 +86,11 @@ pub unsafe extern "C" fn df_schedule_status(schedule_json: *const c_char, config
 /// `json` is a NUL-terminated string; `cal`'s callbacks work for the call.
 #[no_mangle]
 pub unsafe extern "C" fn df_schedule_slot(json: *const c_char, date: f64, cal: DFCalendar) -> *mut c_char {
-    let Some(s) = schedule(json) else { return std::ptr::null_mut() };
-    let slot = s.slot(date, &cal).map(|slot| json!({ "entry": slot.entry, "key": slot.key, "next": slot.next }));
-    out(serde_json::to_string(&slot).ok())
+    guard("df_schedule_slot", || {
+        let Some(s) = schedule(json) else { return std::ptr::null_mut() };
+        let slot = s.slot(date, &cal).map(|slot| json!({ "entry": slot.entry, "key": slot.key, "next": slot.next }));
+        out(serde_json::to_string(&slot).ok())
+    })
 }
 
 /// `new` as it should run when it replaces `old` at `now`, as JSON; NULL if either doesn't parse.
@@ -94,14 +99,16 @@ pub unsafe extern "C" fn df_schedule_slot(json: *const c_char, date: f64, cal: D
 /// Both are NUL-terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn df_schedule_continued(new: *const c_char, old: *const c_char, now: f64) -> *mut c_char {
-    let (Some(new), Some(old)) = (schedule(new), schedule(old)) else { return std::ptr::null_mut() };
-    out(serde_json::to_string(&new.continued(&old, now)).ok())
+    guard("df_schedule_continued", || {
+        let (Some(new), Some(old)) = (schedule(new), schedule(old)) else { return std::ptr::null_mut() };
+        out(serde_json::to_string(&new.continued(&old, now)).ok())
+    })
 }
 
 /// Days from 1970-01-01 for a Gregorian date, as the calendar callbacks count them.
 #[no_mangle]
 pub extern "C" fn df_days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    deepfield_core::schedule::days_from_civil(year, month, day)
+    guard_or("df_days_from_civil", 0, || deepfield_core::schedule::days_from_civil(year, month, day))
 }
 
 /// The Gregorian date of a day counted from 1970-01-01.
@@ -110,10 +117,12 @@ pub extern "C" fn df_days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 /// The out pointers are writable.
 #[no_mangle]
 pub unsafe extern "C" fn df_civil_from_days(days: i64, year: *mut i64, month: *mut i64, day: *mut i64) {
-    let (y, m, d) = deepfield_core::schedule::civil_from_days(days);
-    *year = y;
-    *month = m;
-    *day = d;
+    guard("df_civil_from_days", || {
+        let (y, m, d) = deepfield_core::schedule::civil_from_days(days);
+        *year = y;
+        *month = m;
+        *day = d;
+    })
 }
 
 #[cfg(test)]

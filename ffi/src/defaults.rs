@@ -8,30 +8,35 @@ use deepfield_core::config::{StarType, WallpaperConfig};
 use deepfield_core::palette::PaletteConfig;
 use serde_json::{json, Map, Value};
 
+use crate::guard::guard;
 use crate::out;
 
 /// The default config as saved JSON.
 #[no_mangle]
 pub extern "C" fn df_config_default() -> *mut c_char {
-    out(serde_json::to_string(&WallpaperConfig::default()).ok())
+    guard("df_config_default", || out(serde_json::to_string(&WallpaperConfig::default()).ok()))
 }
 
 /// The shared palette presets, as picks: a JSON array of {"name", "palette"}.
 #[no_mangle]
 pub extern "C" fn df_palette_presets() -> *mut c_char {
-    let list: Vec<Value> = PaletteConfig::presets()
-        .into_iter()
-        .map(|(name, palette)| json!({ "name": name, "palette": palette }))
-        .collect();
-    out(serde_json::to_string(&list).ok())
+    guard("df_palette_presets", || {
+        let list: Vec<Value> = PaletteConfig::presets()
+            .into_iter()
+            .map(|(name, palette)| json!({ "name": name, "palette": palette }))
+            .collect();
+        out(serde_json::to_string(&list).ok())
+    })
 }
 
 /// Each star type's swatch color, as a JSON object by StarType raw value.
 #[no_mangle]
 pub extern "C" fn df_star_colors() -> *mut c_char {
-    let map: Map<String, Value> =
-        StarType::ALL.iter().map(|t| (t.raw().to_owned(), json!(t.color()))).collect();
-    out(serde_json::to_string(&map).ok())
+    guard("df_star_colors", || {
+        let map: Map<String, Value> =
+            StarType::ALL.iter().map(|t| (t.raw().to_owned(), json!(t.color()))).collect();
+        out(serde_json::to_string(&map).ok())
+    })
 }
 
 #[cfg(test)]
