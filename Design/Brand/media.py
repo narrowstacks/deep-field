@@ -54,7 +54,7 @@ SCENES = [
 
 def check_scenes():
     """Every scene the app lists (SceneKind, less the parked nebula) needs an entry in SCENES."""
-    src = open(os.path.join(ROOT, "Sources/DeepField/Config/SceneKind.swift")).read()
+    src = open(os.path.join(ROOT, "Sources/DeepFieldKit/Config/SceneKind.swift")).read()
     cases = re.search(r"^\s*case (blackHole,[^\n]*)$", src, re.M).group(1)
     listed = [c.strip() for c in cases.split(",") if c.strip() != "nebula"]
     missing = [c for c in listed if c not in {s[0] for s in SCENES}]

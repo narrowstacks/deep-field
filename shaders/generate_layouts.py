@@ -3,7 +3,7 @@
 
 - the Metal shaders: between the markers in each struct's file in shaders/metal (the Windows port
   translates these to WGSL along with the rest)
-- Sources/DeepField/Rendering/GPULayouts.swift (the Mac app; GPUTypes.swift adds its helpers)
+- Sources/DeepFieldKit/Rendering/GPULayouts.swift (the Mac app; GPUTypes.swift adds its helpers)
 - core/src/gpu_types.rs (the Rust scene logic)
 
     shaders/generate_layouts.py           write them
@@ -19,7 +19,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DEF = os.path.join(HERE, "gpu_layouts.def")
-SWIFT = os.path.join(ROOT, "Sources/DeepField/Rendering/GPULayouts.swift")
+SWIFT = os.path.join(ROOT, "Sources/DeepFieldKit/Rendering/GPULayouts.swift")
 RUST = os.path.join(ROOT, "core/src/gpu_types.rs")
 BEGIN = "// BEGIN generated layouts: edit shaders/gpu_layouts.def, then run shaders/generate_layouts.py"
 END = "// END generated layouts"
