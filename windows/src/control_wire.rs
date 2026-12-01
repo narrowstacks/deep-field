@@ -327,16 +327,20 @@ mod tests {
     #[test]
     fn a_request_the_loop_took_is_answered_after_the_wait() {
         let (out, inbox) = queue();
-        let looper = std::thread::spawn(move || loop {
-            if let Some((_, reply)) = inbox.try_next() {
-                // taken in time, answered after the client's wait ran out
-                std::thread::sleep(Duration::from_millis(150));
+        let mut looper = None;
+        // The loop takes the request as it is woken, before the client starts waiting, and
+        // answers only once the client's zero wait has run out.
+        let answer = out.deliver(Request::Status, Duration::ZERO, || {
+            let (_, reply) = inbox.try_next().expect("queued before the wake");
+            looper = Some(std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
                 reply.send(ok());
-                return;
-            }
+            }));
         });
-        assert_eq!(out.deliver(Request::Status, Duration::from_millis(50), || {}), ok());
-        looper.join().unwrap();
+        assert_eq!(answer, ok());
+        // and it isn't handed to the loop a second time
+        assert!(inbox.try_next().is_none());
+        looper.unwrap().join().unwrap();
     }
 
     #[test]

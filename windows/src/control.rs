@@ -28,7 +28,8 @@ pub const WM_DEEPFIELD_CONTROL: u32 = windows::Win32::UI::WindowsAndMessaging::W
 const IO_LIMIT: Duration = Duration::from_secs(5);
 /// How long a client waits for the wallpaper's loop before it hears "busy".
 const REPLY_WAIT: Duration = Duration::from_secs(30);
-/// Clients answered at once; more than this hear "busy" straight away.
+/// Clients whose requests go to the loop at once. Each one past this still gets a thread of its
+/// own, but only to read its request and answer "busy", within IO_LIMIT.
 const MAX_CLIENTS: usize = 16;
 
 fn pipe_name() -> String {
@@ -71,7 +72,12 @@ impl Server {
         std::thread::Builder::new()
             .name("deepfield-control".into())
             .spawn(move || accept(name, sd, HANDLE(pipe as _), outbox, thread))
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| {
+                unsafe {
+                    let _ = windows::Win32::Foundation::CloseHandle(first);
+                }
+                e.to_string()
+            })?;
         Ok(Server { inbox })
     }
 
@@ -152,18 +158,25 @@ fn create(name: &HSTRING, sd: usize, first: bool) -> windows::core::Result<HANDL
 /// thread of its own. An instance is always there to connect to, so a command never finds the
 /// pipe missing between two others, and a client that stalls holds up only itself.
 fn accept(name: HSTRING, sd: usize, mut pipe: HANDLE, outbox: Outbox, thread: u32) {
-    use windows::Win32::Foundation::ERROR_PIPE_CONNECTED;
+    use windows::Win32::Foundation::{ERROR_NO_DATA, ERROR_PIPE_CONNECTED};
     use windows::Win32::System::Pipes::{ConnectNamedPipe, DisconnectNamedPipe};
     let clients = Arc::new(AtomicUsize::new(0));
     loop {
         if let Err(e) = unsafe { ConnectNamedPipe(pipe, None) } {
             if e.code() != ERROR_PIPE_CONNECTED.to_hresult() {
-                // a client that came and went first: the instance is used again, not closed,
-                // so there's no moment without one
+                // The instance is used again, not closed, so there's no moment without one.
+                // ERROR_NO_DATA is a client that came and went first; anything else is logged
+                // and waited out, so a lasting failure can't spin.
+                let pause = if e.code() == ERROR_NO_DATA.to_hresult() {
+                    Duration::from_millis(10)
+                } else {
+                    log_error!("the command line pipe couldn't wait for a client: {e}");
+                    Duration::from_secs(1)
+                };
                 unsafe {
                     let _ = DisconnectNamedPipe(pipe);
                 }
-                std::thread::sleep(Duration::from_millis(10));
+                std::thread::sleep(pause);
                 continue;
             }
         }
@@ -179,15 +192,26 @@ fn accept(name: HSTRING, sd: usize, mut pipe: HANDLE, outbox: Outbox, thread: u3
         // the File owns the handle from here and closes it when dropped
         let file = unsafe { File::from_raw_handle(pipe.0) };
         let crowded = clients.fetch_add(1, Ordering::SeqCst) >= MAX_CLIENTS;
-        let (outbox, count) = (outbox.clone(), clients.clone());
+        // gives the count back however the client's thread ends, or if it never starts
+        let slot = Slot(clients.clone());
+        let outbox = outbox.clone();
         let spawned = std::thread::Builder::new().name("deepfield-control-client".into()).spawn(move || {
+            let _slot = slot;
             serve(file, &outbox, thread, crowded);
-            count.fetch_sub(1, Ordering::SeqCst);
         });
-        if spawned.is_err() {
-            clients.fetch_sub(1, Ordering::SeqCst);
+        if let Err(e) = spawned {
+            log_error!("the command line pipe couldn't answer a client: {e}");
         }
         pipe = next;
+    }
+}
+
+/// One client in `accept`'s count of clients being answered.
+struct Slot(Arc<AtomicUsize>);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -240,10 +264,16 @@ impl Watchdog {
         use windows::Win32::System::Threading::{GetCurrentThreadId, OpenThread, THREAD_TERMINATE};
         let state = Arc::new((Mutex::new(Watch::Off), Condvar::new()));
         // CancelSynchronousIo needs a real handle with terminate access, not the pseudo handle
-        let me = unsafe { OpenThread(THREAD_TERMINATE, false, GetCurrentThreadId()) }.ok().map(|h| h.0 as usize);
+        let me = match unsafe { OpenThread(THREAD_TERMINATE, false, GetCurrentThreadId()) } {
+            Ok(h) => Some(h.0 as usize),
+            Err(e) => {
+                log_warn!("a command line client is answered without a time limit: {e}");
+                None
+            }
+        };
         let shared = state.clone();
         let thread = me.and_then(|me| {
-            std::thread::Builder::new().name("deepfield-control-watchdog".into()).spawn(move || {
+            let spawned = std::thread::Builder::new().name("deepfield-control-watchdog".into()).spawn(move || {
                 let (lock, cv) = &*shared;
                 let mut s = lock.lock().unwrap_or_else(|e| e.into_inner());
                 loop {
@@ -261,7 +291,17 @@ impl Watchdog {
                 unsafe {
                     let _ = CloseHandle(HANDLE(me as _));
                 }
-            }).ok()
+            });
+            match spawned {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    log_warn!("a command line client is answered without a time limit: {e}");
+                    unsafe {
+                        let _ = CloseHandle(HANDLE(me as _));
+                    }
+                    None
+                }
+            }
         });
         Watchdog { state, thread }
     }

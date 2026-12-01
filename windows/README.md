@@ -162,8 +162,8 @@ The commands work on the settings files, which the wallpaper and the Customize w
 What only the running wallpaper knows or can do goes to it through a named pipe
 (`src/control.rs`): whether it's paused, its current settings, a change shown with a transition
 (`--fade`), and quitting. Only its owner can open the pipe, and its messages and framing
-(`src/control_wire.rs`) know nothing of pipes, so another transport can carry them. A change is sent to it whole, so it shows at once and the wallpaper is
-the one that saves it; when it isn't running, changes are saved for its next launch, as on the
+(`src/control_wire.rs`) know nothing of pipes, so another transport can carry them. A change
+is sent to it whole, so it shows at once and the wallpaper is the one that saves it; when it isn't running, changes are saved for its next launch, as on the
 Mac. `render` writes PNG, JPEG, TIFF and BMP stills (through WIC), H.264 or HEVC MP4 (Media
 Foundation), animated GIFs and PNG sequences; HEIC, QuickTime and ProRes need Apple's frameworks.
 `install` puts the program's folder on your user PATH (`--remove` takes it off), and

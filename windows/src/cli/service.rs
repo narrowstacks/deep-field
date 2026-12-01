@@ -264,12 +264,28 @@ impl Service {
         if !self.running {
             // an older copy without the pipe still has its windows to ask
             if crate::wallpaper::quit_running() {
+                wait_for_exit();
                 return Ok(());
             }
             println!("Deep Field isn't running");
             return Ok(());
         }
-        control::send(&Request::Quit).unwrap_or(Ok(Value::Null)).map(|_| ())
+        control::send(&Request::Quit).unwrap_or(Ok(Value::Null))?;
+        wait_for_exit();
+        Ok(())
+    }
+}
+
+/// Waits a few seconds for the wallpaper process to end (its mutex goes with it), so
+/// `deepfield quit && deepfield launch` starts a new copy rather than finding the old one.
+fn wait_for_exit() {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while crate::app_state::wallpaper_running() {
+        if std::time::Instant::now() >= deadline {
+            warn("Deep Field is still quitting");
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
 
