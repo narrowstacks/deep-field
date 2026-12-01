@@ -499,7 +499,7 @@ impl Settings {
             let _ = self.jobs.send(Job::Pause(pause));
         }
         if phone {
-            let fitted = self.phone_fitted(self.stage_size(window).1);
+            let fitted = self.phone_fitted(self.stage_size(window));
             let s = window.scale_factor();
             self.request_phone_preview(((fitted.0 * s).round() as u32, (fitted.1 * s).round() as u32));
         }
@@ -550,11 +550,14 @@ impl Settings {
 
     // MARK: layout (Theme.swift)
 
+    /// The room the stage has inside its padding, never more: at the window's narrowest the
+    /// preview, its caption (with the 1:1 picker at its right end) and the gallery shrink to it
+    /// rather than slide under the inspector.
     pub fn stage_size(&self, window: &Window) -> (f32, f32) {
         let v = window.viewport_size();
         let w = f32::from(v.width) - theme::INSPECTOR_W - 1.0 - 2.0 * theme::STAGE_PAD_X;
         let h = f32::from(v.height) - 2.0 * theme::STAGE_PAD_Y;
-        (w.max(theme::PREVIEW_BOX.0), h.max(200.0))
+        (w.max(1.0), h.max(1.0))
     }
 
     /// `size` scaled to fit inside `bx`, keeping its aspect ratio.
@@ -597,7 +600,7 @@ impl Settings {
         }
         let stage = self.stage_size(window);
         let row = self.gallery_box().0 .1 + 40.0;
-        let h = (stage.1 - theme::CAPTION_H - 12.0 - row).max(theme::PREVIEW_BOX.1 * 0.6);
+        let h = (stage.1 - theme::CAPTION_H - 12.0 - row).max(theme::PREVIEW_BOX.1 * 0.6).min(stage.1);
         (stage.0, h)
     }
 
@@ -613,9 +616,10 @@ impl Settings {
     }
 
     pub fn gallery_columns(&self, window: &Window) -> usize {
-        let ((bw, _), base) = self.gallery_box();
+        // as many as fit the stage (five at its usual 680 points), at least one
+        let ((bw, _), _) = self.gallery_box();
         let width = self.stage_size(window).0;
-        base.max(((width + 10.0) / (bw + 10.0)) as usize)
+        (((width + 10.0) / (bw + 10.0)) as usize).max(1)
     }
 
     pub fn scenes() -> Vec<SceneKind> {

@@ -67,11 +67,11 @@ impl Settings {
 
     /// The preview's size on a stage `stage_h` tall, fitted to the export's shape: it shrinks to
     /// fit short windows, and is capped so the gallery keeps its room in tall ones.
-    pub fn phone_fitted(&self, stage_h: f32) -> (f32, f32) {
+    pub fn phone_fitted(&self, stage: (f32, f32)) -> (f32, f32) {
         let o = &self.phone.options;
         let size = (mobile_export::clamped_side(o.width) as f32, mobile_export::clamped_side(o.height) as f32);
-        let box_h = BOX.1.min((stage_h - CAPTION_H).max(1.0));
-        let f = Settings::fit(size, (BOX.0, box_h));
+        let box_h = BOX.1.min((stage.1 - CAPTION_H).max(1.0));
+        let f = Settings::fit(size, (BOX.0.min(stage.0), box_h));
         (f.0.floor(), f.1.floor())
     }
 
@@ -96,7 +96,7 @@ impl Settings {
 
     /// The phone preview and its caption (PhoneStage), with the gallery beside it.
     pub fn render_phone_stage(&mut self, stage: (f32, f32), cx: &mut Context<Self>) -> AnyElement {
-        let fitted = self.phone_fitted(stage.1);
+        let fitted = self.phone_fitted(stage);
         let (w, h) = fitted;
         let o = self.phone.options;
         let radius = w * 0.12;
