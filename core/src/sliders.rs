@@ -102,6 +102,19 @@ impl SliderSpec {
     pub fn is_shown(&self, c: &WallpaperConfig) -> bool {
         self.shows.is_none_or(|f| f(c))
     }
+
+    /// The step a slider widget is given: the spec's own, or 0 for a smooth one. A widget with
+    /// no step takes a hundredth of the range per arrow key, as SwiftUI's smooth Slider does
+    /// (a step of a two-thousandth made Bloom take 2000 key presses end to end).
+    pub fn widget_step(&self) -> f32 {
+        self.step.map_or(0.0, |s| s as f32)
+    }
+
+    /// How far a widget's value may sit from the setting's before the widget is moved to match:
+    /// a step, or a two-thousandth of the range for a smooth slider (float noise, not a change).
+    pub fn sync_tolerance(&self) -> f32 {
+        self.step.map_or(((self.hi - self.lo) / 2000.0) as f32, |s| s as f32)
+    }
 }
 
 // the conditions several sliders share
@@ -446,6 +459,23 @@ mod tests {
             }
             let v = d[s.key].as_f64().unwrap_or_else(|| panic!("{}: no saved number {}", s.id, s.key));
             assert!((s.lo..=s.hi).contains(&v), "{}: default {v} outside {}...{}", s.id, s.lo, s.hi);
+        }
+    }
+
+    #[test]
+    fn widget_steps_keep_a_smooth_slider_smooth() {
+        for s in SLIDERS.iter() {
+            match s.step {
+                None => {
+                    assert_eq!(s.widget_step(), 0.0, "{}", s.id);
+                    assert!(s.sync_tolerance() > 0.0, "{}", s.id);
+                }
+                Some(step) => {
+                    assert!(step > 0.0, "{}: a step must be positive", s.id);
+                    assert_eq!(s.widget_step(), step as f32);
+                    assert_eq!(s.sync_tolerance(), step as f32);
+                }
+            }
         }
     }
 

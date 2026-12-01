@@ -572,6 +572,9 @@ fn changed_by_hand(target: &ScheduleTarget, config: &WallpaperConfig, presets: &
 /// schedule.json, re-read when another program changes it.
 pub struct ScheduleStore {
     pub schedule: WallpaperSchedule,
+    /// Why the last `set` couldn't write the file, until one does. The schedule in memory still
+    /// holds the change, so a window can say the wallpaper won't see it.
+    pub save_error: Option<String>,
     watch: Watcher,
 }
 
@@ -592,7 +595,7 @@ impl ScheduleStore {
     pub fn at(path: PathBuf) -> ScheduleStore {
         let mut watch = Watcher::new(path);
         let schedule = watch.read(parse).ok().flatten().flatten().unwrap_or_default();
-        ScheduleStore { schedule, watch }
+        ScheduleStore { schedule, save_error: None, watch }
     }
 
     /// The schedule before the change, when another program changed it. A file that doesn't
@@ -617,8 +620,14 @@ impl ScheduleStore {
             .map_err(std::io::Error::other)
             .and_then(|text| write_atomic(self.watch.path(), &text));
         match written {
-            Ok(()) => self.watch.mark_seen(),
-            Err(e) => eprintln!("deepfield: couldn't save {}: {e}", self.watch.path().display()),
+            Ok(()) => {
+                self.watch.mark_seen();
+                self.save_error = None;
+            }
+            Err(e) => {
+                eprintln!("deepfield: couldn't save {}: {e}", self.watch.path().display());
+                self.save_error = Some(e.to_string());
+            }
         }
         Some(old)
     }
@@ -634,6 +643,24 @@ mod tests {
 
     fn rotating(n: usize, shuffle: bool) -> WallpaperSchedule {
         WallpaperSchedule { enabled: true, entries: entries(n), shuffle, anchor: 0.0, ..Default::default() }
+    }
+
+    #[test]
+    fn a_schedule_that_cant_be_written_says_so_until_it_can() {
+        let dir = std::env::temp_dir().join(format!("deepfield-sched-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // a file where the folder should be: the write fails on every platform
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, "x").unwrap();
+        let mut store = ScheduleStore::at(blocker.join("schedule.json"));
+        assert!(store.set(rotating(2, false)).is_some());
+        assert!(store.save_error.is_some());
+        assert_eq!(store.schedule.entries.len(), 2);
+
+        let mut store = ScheduleStore::at(dir.join("schedule.json"));
+        assert!(store.set(rotating(2, false)).is_some());
+        assert_eq!(store.save_error, None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

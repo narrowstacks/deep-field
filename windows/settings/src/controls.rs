@@ -289,7 +289,9 @@ impl Settings {
                             on_change: Rc<dyn Fn(&mut Settings, f64, &mut Context<Settings>)>,
                             window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (lo, hi) = (s.lo as f32, s.hi as f32);
-        let step = s.step.map_or((hi - lo) / 2000.0, |v| v as f32);
+        // 0 for a smooth slider: arrow keys then move a hundredth of the range, as on the Mac
+        let step = s.widget_step();
+        let tolerance = s.sync_tolerance();
         let existing = self.sliders.get(s.id).filter(|e| {
             let st = e.read(cx);
             st.min_value() == lo && st.max_value() == hi
@@ -297,7 +299,7 @@ impl Settings {
         let state = match existing {
             Some(e) => {
                 let e = e.clone();
-                if (e.read(cx).value().start() - value as f32).abs() > step {
+                if (e.read(cx).value().start() - value as f32).abs() > tolerance {
                     e.update(cx, |st, cx| st.set_value(value as f32, window, cx));
                 }
                 e

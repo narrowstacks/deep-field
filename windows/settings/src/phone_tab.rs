@@ -133,9 +133,14 @@ impl Settings {
                     .flex()
                     .items_center()
                     .text_size(px(11.0))
-                    .text_color(theme::secondary())
+                    .text_color(if self.caption_note().is_some_and(|n| n.1) { theme::warning() } else { theme::secondary() })
                     .whitespace_nowrap()
-                    .child(readable(caption)),
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(readable(match self.caption_note() {
+                        Some((e, true)) => e,
+                        _ => caption,
+                    })),
             );
         // two thumbnail columns beside the preview, or one where two don't fit
         let thumb_w = self.thumb_size().0;
@@ -369,11 +374,25 @@ impl Settings {
                 this.phone.busy = true;
                 this.phone.progress = movie.then_some(0.0);
                 this.phone.status = if movie { "Rendering the loop..." } else { "Rendering the still..." }.into();
-                let _ = this.jobs.send(Job::Export { plan, path, movie });
+                if this.jobs.send(Job::Export { plan, path, movie }).is_err() {
+                    this.phone.busy = false;
+                    this.phone.progress = None;
+                    this.phone.status = "Couldn't save it: the renderer has stopped.".into();
+                }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// The renderer stopped (a panic, a lost GPU device, no usable GPU): an export it was in the
+    /// middle of will never finish, so stop waiting for it and say why.
+    pub fn render_stopped(&mut self, reason: String) {
+        if self.phone.busy {
+            self.phone.busy = false;
+            self.phone.progress = None;
+            self.phone.status = format!("Couldn't save it: {reason}");
+        }
     }
 
     /// A finished export: says so and shows the file in Explorer.

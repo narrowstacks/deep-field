@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use deepfield::config::{SceneKind, WallpaperConfig};
 use deepfield::config_store::ConfigStore;
+use deepfield::recovery::Backoff;
 use gpui_kit::component::color_picker::ColorPickerState;
 use gpui_kit::component::slider::SliderState;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -15,6 +16,7 @@ use gpui_kit::*;
 
 use crate::controls::readable;
 use crate::render::{self, Frame, Job, Output};
+use crate::supervise;
 use crate::system;
 use crate::theme;
 
@@ -64,6 +66,11 @@ pub fn bind_keys(cx: &mut App) {
 
 /// Writes at most this often while a slider moves; the wallpaper re-reads the file on change.
 const SAVE_INTERVAL: Duration = Duration::from_millis(100);
+/// The wait before a failed save is tried again, doubling up to the cap. A save that keeps
+/// failing (a read-only folder, a full disk) shouldn't hammer the disk, but a fixed one should
+/// be written soon: the window's edits stay pending until it is.
+const SAVE_RETRY_FIRST: Duration = Duration::from_secs(1);
+const SAVE_RETRY_MAX: Duration = Duration::from_secs(30);
 /// Thumbnails re-render once a change settles, not on every step of a drag.
 const THUMB_DELAY: Duration = Duration::from_millis(300);
 
@@ -75,6 +82,9 @@ pub struct Settings {
     pub schedule: deepfield::schedule::ScheduleStore,
     pub section: Section,
     dirty: bool,
+    /// why the last save failed, shown until one succeeds; the edits stay `dirty` meanwhile
+    save_error: Option<String>,
+    save_backoff: Backoff,
     last_save: Instant,
     last_reload_check: Instant,
 
@@ -148,6 +158,8 @@ impl Settings {
             schedule: deepfield::schedule::ScheduleStore::load(),
             section: Section::Scene,
             dirty: false,
+            save_error: None,
+            save_backoff: Backoff::new(SAVE_RETRY_FIRST, SAVE_RETRY_MAX, u32::MAX),
             last_save: Instant::now(),
             last_reload_check: Instant::now(),
             jobs,
@@ -194,28 +206,55 @@ impl Settings {
         }
         self.dirty = true;
         if self.last_save.elapsed() >= SAVE_INTERVAL {
-            self.flush();
+            self.flush_due();
         }
         self.thumbs_due = Some(Instant::now() + THUMB_DELAY);
         cx.notify();
     }
 
+    /// Writes pending changes, unless an earlier save failed and its retry isn't due yet.
+    fn flush_due(&mut self) {
+        if self.save_backoff.due(Instant::now()) {
+            self.flush();
+        }
+    }
+
+    /// Writes pending changes now (the window closing, a section changing). A failed save keeps
+    /// the changes pending, says why until one works, and is tried again after a growing wait.
     pub fn flush(&mut self) {
         if !self.dirty {
             return;
         }
-        self.dirty = false;
         self.last_save = Instant::now();
         let kept = self.store.kept_copy.is_some();
         match self.store.save() {
-            Ok(()) if !kept => {
-                if let Some(note) = self.store.kept_note() {
-                    self.flash(capitalized(&note));
+            Ok(()) => {
+                self.dirty = false;
+                self.save_error = None;
+                self.save_backoff.reset();
+                if !kept {
+                    if let Some(note) = self.store.kept_note() {
+                        self.flash(capitalized(&note));
+                    }
                 }
             }
-            Ok(()) => {}
-            Err(e) => self.flash(format!("Couldn't save the settings: {e}")),
+            Err(e) => {
+                self.save_backoff.failed(Instant::now());
+                self.save_error = Some(supervise::save_failure_text(&e.to_string(), self.save_backoff.delay()));
+            }
         }
+    }
+
+    /// What the stage's caption says and whether it is a problem: a save that isn't working
+    /// stays until it does, ahead of the brief notes.
+    pub fn caption_note(&self) -> Option<(String, bool)> {
+        if let Some(e) = &self.save_error {
+            return Some((e.clone(), true));
+        }
+        if let Some(e) = &self.schedule.save_error {
+            return Some((format!("Couldn't save the schedule: {e}. The wallpaper won't see the change."), true));
+        }
+        self.status.as_ref().map(|(m, _)| (m.clone(), false))
     }
 
     pub fn select_scene(&mut self, kind: SceneKind, cx: &mut Context<Self>) {
@@ -278,21 +317,36 @@ impl Settings {
                     changed = true;
                 }
                 Output::Failed(e) => {
-                    self.preview_error = Some(e);
+                    self.preview_error = Some(e.clone());
+                    self.render_stopped(e);
+                    changed = true;
+                }
+                Output::Restarted => {
+                    // the new renderer has nothing queued: ask for the previews and the
+                    // gallery again
+                    self.preview_error = None;
+                    self.preview_sent = None;
+                    self.phone.sent = None;
+                    self.thumbs_due = Some(Instant::now());
                     changed = true;
                 }
             }
         }
 
         if self.dirty && self.last_save.elapsed() >= SAVE_INTERVAL {
-            self.flush();
+            self.flush_due();
         }
 
-        // the tray menu or a text editor may change the file underneath
-        if !self.dirty && self.last_reload_check.elapsed() >= Duration::from_millis(500) {
+        // the tray menu or a text editor may change the file underneath; while a save is
+        // failing too, since the file being fixed or replaced is how an unreadable one unblocks
+        if (!self.dirty || self.save_error.is_some()) && self.last_reload_check.elapsed() >= Duration::from_millis(500) {
             self.last_reload_check = Instant::now();
             match self.store.reload_if_changed() {
                 Ok(true) => {
+                    // the file's version replaces the window's, pending edits included
+                    self.dirty = false;
+                    self.save_error = None;
+                    self.save_backoff.reset();
                     self.thumbs_due = Some(Instant::now());
                     self.flash("Settings changed outside this window");
                     changed = true;
@@ -536,8 +590,9 @@ impl Settings {
                 d.child(div().p_4().text_color(theme::secondary()).child(readable(format!("The preview couldn't start: {e}"))))
             });
 
-        let caption_text = match &self.status {
-            Some((m, _)) => div().text_color(theme::text()).child(readable(m.clone())),
+        let caption_text = match self.caption_note() {
+            Some((m, true)) => div().text_color(theme::warning()).child(readable(m)),
+            Some((m, false)) => div().text_color(theme::text()).child(readable(m)),
             None => div().text_color(theme::secondary()).child(readable(format!("{} \u{d7} {}", self.screen.0, self.screen.1))),
         };
         let scale_picker = crate::controls::segmented(

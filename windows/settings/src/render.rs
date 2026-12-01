@@ -10,7 +10,10 @@ use deepfield::config::{SceneKind, WallpaperConfig};
 use deepfield::events::EventSchedule;
 use deepfield::mobile_export::Plan;
 use std::path::PathBuf;
+use deepfield::recovery::Backoff;
 use deepfield::renderer::{Baked, Renderer};
+
+use crate::supervise;
 
 /// An RGBA8 frame.
 pub struct Frame {
@@ -40,7 +43,11 @@ pub enum Output {
     Progress(f64),
     /// a phone export finished: the file, or what went wrong
     Exported(Result<PathBuf, String>),
+    /// the renderer stopped (no usable GPU, a lost device, a panic): why. It is made again after
+    /// a wait, and `Restarted` follows
     Failed(String),
+    /// a renderer was made again after a failure with nothing queued: ask for everything again
+    Restarted,
 }
 
 /// The fastest the preview animates: the wallpaper's own frame rate up to this. A frame costs
@@ -53,9 +60,65 @@ pub fn spawn(out: Sender<Output>) -> Sender<Job> {
     std::thread::Builder::new()
         .name("preview".into())
         .stack_size(64 << 20)
-        .spawn(move || worker(rx, out))
+        .spawn(move || keep_running(rx, out))
         .expect("preview thread");
     tx
+}
+
+/// Why `worker` stopped.
+enum Exit {
+    /// The window is gone.
+    Closed,
+    /// No renderer (no usable GPU, or the device was lost): make one again after a wait.
+    Failed(String),
+}
+
+/// A renderer that ran this long without trouble has earned a fresh set of attempts.
+const HEALTHY_AFTER: Duration = Duration::from_secs(60);
+/// Attempts at a renderer in a row before the window stops trying.
+const RENDERER_ATTEMPTS: u32 = 10;
+
+/// Keeps a renderer going for the window. A panic in a driver or in wgpu (which panics on calls
+/// to a lost device), a lost device or a renderer that won't start used to end the thread
+/// quietly, leaving exports waiting and the preview frozen. Now the window is told, queued
+/// exports are answered with the reason and a new renderer is made with backoff.
+fn keep_running(rx: Receiver<Job>, out: Sender<Output>) {
+    let mut backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(30), RENDERER_ATTEMPTS);
+    let mut restarted = false;
+    loop {
+        let started = Instant::now();
+        let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| worker(&rx, &out, restarted)));
+        let reason = match ended {
+            Ok(Exit::Closed) => return,
+            Ok(Exit::Failed(reason)) => reason,
+            Err(payload) => format!("the preview stopped unexpectedly ({})", supervise::panic_message(payload.as_ref())),
+        };
+        if started.elapsed() >= HEALTHY_AFTER {
+            backoff.reset();
+        }
+        backoff.failed(Instant::now());
+        restarted = true;
+        let gave_up = backoff.gave_up();
+        if out.send(Output::Failed(supervise::failure_text(&reason, gave_up))).is_err() {
+            return;
+        }
+        // until the next attempt, say why to anything the window asks for
+        let retry_at = Instant::now() + backoff.delay();
+        loop {
+            let wait = if gave_up { Duration::from_secs(3600) } else { retry_at.saturating_duration_since(Instant::now()) };
+            match rx.recv_timeout(wait) {
+                Ok(Job::Export { .. }) => {
+                    if out.send(Output::Exported(Err(supervise::export_unavailable(&reason)))).is_err() {
+                        return;
+                    }
+                }
+                Ok(_) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) if gave_up => {}
+                Err(RecvTimeoutError::Timeout) => break,
+            }
+        }
+    }
 }
 
 struct PreviewState {
@@ -65,14 +128,17 @@ struct PreviewState {
     actual: bool,
 }
 
-fn worker(rx: Receiver<Job>, out: Sender<Output>) {
+/// Serves jobs with one renderer until the window closes, the device is lost or `Renderer::new`
+/// fails. `restarted` is true after a failure: the window is told to send what it wants again,
+/// since this thread's queues of previews, thumbnails and exports went with the last renderer.
+fn worker(rx: &Receiver<Job>, out: &Sender<Output>, restarted: bool) -> Exit {
     let r = match Renderer::new() {
         Ok(r) => r,
-        Err(e) => {
-            let _ = out.send(Output::Failed(e));
-            return;
-        }
+        Err(e) => return Exit::Failed(e),
     };
+    if restarted && out.send(Output::Restarted).is_err() {
+        return Exit::Closed;
+    }
     // The wallpaper keeps Live Earth's clouds and aurora fresh; the preview reads its cache
     // instead of downloading the same maps a second time.
     r.earth.feeds.allow_network.set(false);
@@ -93,6 +159,10 @@ fn worker(rx: Receiver<Job>, out: Sender<Output>) {
     let mut warmed = false;
 
     loop {
+        // wgpu panics on calls to a lost device, so this is checked first
+        if r.is_lost() {
+            return Exit::Failed("the GPU device was lost".into());
+        }
         // wait for work, or for the next preview frame
         let timeout = if !thumbs.is_empty() || phone.is_some() || !exports.is_empty() {
             Duration::ZERO
@@ -104,7 +174,7 @@ fn worker(rx: Receiver<Job>, out: Sender<Output>) {
         let first = match rx.recv_timeout(timeout) {
             Ok(j) => Some(j),
             Err(RecvTimeoutError::Timeout) => None,
-            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Disconnected) => return Exit::Closed,
         };
         // take everything queued, keeping only the newest preview request
         for job in first.into_iter().chain(rx.try_iter()) {
@@ -156,7 +226,7 @@ fn worker(rx: Receiver<Job>, out: Sender<Output>) {
                     fit(&cells, w, h, p.shown)
                 };
                 if out.send(Output::Preview(frame)).is_err() {
-                    return;
+                    return Exit::Closed;
                 }
                 let fps = (p.config.fps.max(1) as f64).min(PREVIEW_MAX_FPS);
                 next_frame += Duration::from_secs_f64(1.0 / fps);
@@ -180,8 +250,13 @@ fn worker(rx: Receiver<Job>, out: Sender<Output>) {
                 let still = deepfield::mobile_export::render_still(&r, &plan);
                 deepfield::capture::write_png(&path.to_string_lossy(), plan.width, plan.height, &still)
             };
+            // a lost device can leave a blank or partial file without an error of its own
+            let result = match result {
+                Ok(_) if r.is_lost() => Err(supervise::export_unavailable("the GPU device was lost")),
+                other => other,
+            };
             if out.send(Output::Exported(result.map(|_| path))).is_err() {
-                return;
+                return Exit::Closed;
             }
             continue;
         }
@@ -190,7 +265,7 @@ fn worker(rx: Receiver<Job>, out: Sender<Output>) {
             let still = deepfield::mobile_export::render_still(&r, &plan);
             let frame = fit(&still, plan.width, plan.height, shown);
             if out.send(Output::Phone { frame, generation }).is_err() {
-                return;
+                return Exit::Closed;
             }
         }
 
@@ -204,7 +279,7 @@ fn worker(rx: Receiver<Job>, out: Sender<Output>) {
             let rgba = deepfield::capture::render_cells(&r, &config, cells.0, cells.1, 300.0, false, &none);
             let frame = nearest(&rgba, cells.0, cells.1, shown);
             if out.send(Output::Thumbnail { kind, frame, generation }).is_err() {
-                return;
+                return Exit::Closed;
             }
         }
     }
