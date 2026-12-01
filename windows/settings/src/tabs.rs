@@ -82,7 +82,7 @@ macro_rules! freq {
 
 fn star_picker(s: &mut Settings, key: &'static str, title: &'static str, value: StarType,
                set: fn(&mut WallpaperConfig, StarType), cx: &mut Context<Settings>) -> AnyElement {
-    s.picker_row(key, title, value, StarType::ALL, star_title, set, None, cx)
+    s.picker_row(key, title, value, StarType::ALL, StarType::title, set, None, cx)
 }
 
 // MARK: Scene
@@ -122,7 +122,7 @@ pub fn scene_tab(s: &mut Settings, w: &mut Window, cx: &mut Context<Settings>) -
                         })),
                 ),
         )
-        .child(div().text_size(px(12.5)).text_color(theme::secondary()).child(readable(blurb(scene))));
+        .child(div().text_size(px(12.5)).text_color(theme::secondary()).child(readable(scene.blurb())));
     let mut first = Group::new(Some(header.into_any_element())).rows(scene_rows(s, &c, w, cx));
     if let Some(note) = scene_note(&c) {
         first = first.footer(note);
@@ -243,7 +243,7 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
                     .help("Real pulsars spin up to hundreds of times a second. This one is slowed down so the beams don't strobe."), w, cx),
                 s.slider_row(slider!("Magnetic angle", pulsar_inclination, 0.0, 90.0, deg), w, cx),
                 s.slider_row(slider!("Spin axis tilt", pulsar_axis_tilt, -60.0, 60.0, deg), w, cx),
-                pick!(s, cx, "Beams", pulsar_beams, PulsarBeams, pulsar_beams_title),
+                pick!(s, cx, "Beams", pulsar_beams, PulsarBeams, PulsarBeams::title),
             ];
             if c.pulsar_beams != PulsarBeams::NoBeams {
                 r.push(s.slider_row(slider!("Beam width", pulsar_beam_width, 2.0, 20.0, deg), w, cx));
@@ -252,7 +252,7 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             }
             r.push(toggle!(s, cx, "Magnetic field", pulsar_field_lines));
             if c.pulsar_field_lines {
-                r.push(pick!(s, cx, "Field style", pulsar_field_style, PulsarFieldStyle, pulsar_field_title));
+                r.push(pick!(s, cx, "Field style", pulsar_field_style, PulsarFieldStyle, PulsarFieldStyle::title));
                 r.push(s.slider_row(slider!("Field brightness", pulsar_field_intensity, 0.2, 3.0), w, cx));
             }
             r.push(toggle!(s, cx, "Dust ring", pulsar_ring));
@@ -330,7 +330,7 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             freq!(s, cx, "Lightning", gas_lightning),
         ],
         ProtoplanetaryDisk => vec![
-            pick!(s, cx, "Look", proto_look, ProtoDiskLook, proto_look_title,
+            pick!(s, cx, "Look", proto_look, ProtoDiskLook, ProtoDiskLook::title,
                 "Scattered light shows the disk's surface lit by the star; the ALMA glow shows the dust's own warmth at millimeter wavelengths, rings and gaps seen right through"),
             s.slider_row(slider!("Viewing angle", proto_view, 0.0, 88.0, deg)
                 .help("0\u{b0} looks straight down on the disk; near 90\u{b0} it's edge-on, a dark dust lane between two lit surfaces"), w, cx),
@@ -355,17 +355,17 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             toggle!(s, cx, "Jet", merger_jet, "A short jet punching out along the orbit's axis just after the merger"),
         ],
         BlackHoleMerger => {
-            let current = DETECTIONS.iter().find(|d| d.matches(c)).map(|d| d.name).unwrap_or("Custom");
-            let mut options: Vec<(String, bool)> = DETECTIONS.iter().map(|d| (d.name.to_string(), d.name == current)).collect();
+            let current = Detection::ALL.iter().find(|d| d.matches(c)).map(|d| d.name).unwrap_or("Custom");
+            let mut options: Vec<(String, bool)> = Detection::ALL.iter().map(|d| (d.name.to_string(), d.name == current)).collect();
             options.push(("Custom".into(), current == "Custom"));
             let detection = s.menu_button("bbhDetection", "Detection", current.into(), options, |c, i| {
-                if let Some(d) = DETECTIONS.get(i) {
+                if let Some(d) = Detection::ALL.get(i) {
                     d.apply(c);
                 }
             }, cx);
             vec![
                 row("Detection", Some("Load the masses, spins and viewing angle of a merger LIGO, Virgo and KAGRA heard"), detection),
-                pick!(s, cx, "Black holes", bbh_model, BlackHoleMergerModel, bbh_model_title,
+                pick!(s, cx, "Black holes", bbh_model, BlackHoleMergerModel, BlackHoleMergerModel::title,
                     "Stellar pairs merge in empty space, or in a quasar's gas disk where the kicked remnant sets off a flare. Intermediate ones sit in a dense star cluster. Supermassive ones, brought together by colliding galaxies, clear a hole in their gas disk and feed on streams from its edge"),
                 s.slider_row(slider!("Mass ratio", bbh_mass_ratio, 0.05, 1.0)
                     .help("The lighter hole's mass over the heavier one's. Unequal pairs are tighter, wind through more orbits and add a third arm to the waves"), w, cx),
@@ -415,7 +415,7 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             toggle!(s, cx, "Moon", rogue_moon),
         ],
         Eclipse => {
-            let mut r = vec![pick!(s, cx, "Motion", eclipse_motion, EclipseMotion, eclipse_motion_title,
+            let mut r = vec![pick!(s, cx, "Motion", eclipse_motion, EclipseMotion, EclipseMotion::title,
                 "Hold at totality parks the moon over the sun, so the corona, prominences and eruptions are always out")];
             if c.eclipse_motion == EclipseMotion::Cycle {
                 r.push(s.slider_row(slider!("Cycle length", eclipse_cycle_minutes, 1.0, 10.0, min1)
@@ -445,7 +445,7 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
                 .help("The host galaxy's brightness. All the way down hides it, leaving the nucleus and jets"), w, cx),
         ],
         Galaxy => {
-            let mut r = vec![pick!(s, cx, "Type", galaxy_type, GalaxyType, galaxy_type_title)];
+            let mut r = vec![pick!(s, cx, "Type", galaxy_type, GalaxyType, GalaxyType::title)];
             if matches!(c.galaxy_type, GalaxyType::Spiral | GalaxyType::Barred) {
                 r.push(s.stepper_row("galaxyArms", format!("Spiral arms: {}", c.galaxy_arms), c.galaxy_arms, 1, 4,
                     |c, v| c.galaxy_arms = v, None, cx));
@@ -471,7 +471,7 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
     use SceneKind::*;
     match c.scene {
         RingedPlanet => {
-            let mut rings = vec![pick!(s, cx, "Style", ringed_ring_style, RingStyle, ring_style_title)];
+            let mut rings = vec![pick!(s, cx, "Style", ringed_ring_style, RingStyle, RingStyle::title)];
             if c.ringed_ring_style != RingStyle::NoRings {
                 rings.push(s.slider_row(slider!("Width", ringed_ring_width, 0.6, 1.6), w, cx));
                 rings.push(s.slider_row(slider!("Density", ringed_ring_density, 0.3, 1.6)
@@ -574,9 +574,9 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
         Eclipse => {
             let mut ground = vec![toggle!(s, cx, "Landscape", eclipse_landscape)];
             if c.eclipse_landscape {
-                ground.push(pick!(s, cx, "Surface", eclipse_world, EclipseWorld, eclipse_world_title));
+                ground.push(pick!(s, cx, "Surface", eclipse_world, EclipseWorld, EclipseWorld::title));
             }
-            let mut sky = vec![pick!(s, cx, "Body", eclipse_sky_body, EclipseSkyBody, eclipse_body_title)];
+            let mut sky = vec![pick!(s, cx, "Body", eclipse_sky_body, EclipseSkyBody, EclipseSkyBody::title)];
             if c.eclipse_sky_body != EclipseSkyBody::NoBody {
                 sky.push(s.slider_row(slider!("Size", eclipse_planet_size, 0.4, 1.8), w, cx));
                 sky.push(s.slider_row(slider!("Horizontal position", eclipse_planet_x, -1.0, 1.0), w, cx));
@@ -585,11 +585,11 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
             let mut air = vec![toggle!(s, cx, "Atmosphere", eclipse_atmosphere,
                 "Off is an airless world with a black sky. With air the sky darkens as the sun goes, and at totality a sunset glow rings the horizon")];
             if c.eclipse_atmosphere {
-                let current = AIR_PRESETS.iter().find(|p| p.matches(c)).map(|p| p.name).unwrap_or("Custom");
-                let mut options: Vec<(String, bool)> = AIR_PRESETS.iter().map(|p| (p.name.to_string(), p.name == current)).collect();
+                let current = EclipseAirPreset::ALL.iter().find(|p| p.matches(c)).map(|p| p.name).unwrap_or("Custom");
+                let mut options: Vec<(String, bool)> = EclipseAirPreset::ALL.iter().map(|p| (p.name.to_string(), p.name == current)).collect();
                 options.push(("Custom".into(), current == "Custom"));
                 let menu = s.menu_button("eclipseAir", "Composition", current.into(), options, |c, i| {
-                    if let Some(p) = AIR_PRESETS.get(i) {
+                    if let Some(p) = EclipseAirPreset::ALL.get(i) {
                         p.apply(c);
                     }
                 }, cx);
@@ -669,7 +669,7 @@ fn color_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             r.push(color!(s, w, cx, "Photon ring", palette.ring));
         }
         TidalDisruption => {
-            r.push(pick!(s, cx, "Disk colors", tde_disk_colors, TdeDiskColors, tde_colors_title));
+            r.push(pick!(s, cx, "Disk colors", tde_disk_colors, TdeDiskColors, TdeDiskColors::title));
             if c.tde_disk_colors == TdeDiskColors::Palette {
                 r.extend(disk(s, w, cx));
             }

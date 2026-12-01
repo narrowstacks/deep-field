@@ -121,6 +121,7 @@ enum CustomizationCheck {
         expect(!UserPreset(name: "", config: away).matches(visited), "a preset showed as current with another scene's own image settings different")
 
         // the welcome guide's tweaks undo to what was set before, in the scene's own image settings
+        // (the core's tweaks, through the C interface with the Mac's configs)
         var base = d
         base.pixelSize = 2; base.bloom = 0.6; base.supernovae = .rare
         base.scene = .comet
@@ -132,37 +133,34 @@ enum CustomizationCheck {
             start.scene = scene
             expect(Tweak.undoingAll(start, to: base) == start, "Undo All changed settings nothing had tweaked")
             for tweak in Tweak.all {
-                var t = start
-                tweak.apply(&t)
-                tweak.turnOff(&t, base: base)
-                expect(t == start, "\(tweak.id) didn't undo to the earlier settings")
+                let on = Tweak.toggling(tweak.id, start, base: base)
+                expect(on != start && Tweak.toggling(tweak.id, on, base: base) == start, "\(tweak.id) didn't undo to the earlier settings")
             }
             var all = start
-            Tweak.all.forEach { $0.apply(&all) }
+            Tweak.all.forEach { all = Tweak.toggling($0.id, all, base: base) }
             expect(Tweak.undoingAll(all, to: base) == start, "Undo All didn't restore the earlier settings")
         }
         var bright = d
         bright.bloom = 1.5
-        var off = bright
-        Tweak.all.first { $0.id == "glow" }?.turnOff(&off, base: bright)
+        let off = Tweak.toggling("glow", bright, base: bright)
         expect(off.bloom == d.bloom, "a tweak already on at the start couldn't be turned off")
 
         // a scene that draws the real sky leaves out Busier sky; Undo All there still undoes it, and
         // another scene shows whether it's on
         for scene in SceneKind.allCases {
-            let hidden = Set(Tweak.all.map(\.id)).subtracting(Tweak.offered(in: scene).map(\.id))
+            var c = d
+            c.scene = scene
+            let hidden = Set(Tweak.all.map(\.id)).subtracting(Tweak.state(c, base: d).tweaks.map(\.id))
             expect(hidden == (scene.drawsRealSky ? ["busy"] : []), "tweaks left out in \(scene): \(hidden.sorted())")
         }
-        if let busy = Tweak.all.first(where: { $0.id == "busy" }) {
-            var sky = base
-            busy.apply(&sky)
-            sky.scene = .liveEarth
-            var undone = Tweak.undoingAll(sky, to: base)
-            expect(undone != sky, "Undo All had nothing to undo in Live Earth")
-            sky.scene = base.scene
-            undone.scene = base.scene
-            expect(busy.isOn(sky) && undone == base, "Busier sky was stuck after Live Earth")
-        }
+        var sky = Tweak.toggling("busy", base, base: base)
+        sky.scene = .liveEarth
+        var undone = Tweak.undoingAll(sky, to: base)
+        expect(undone != sky, "Undo All had nothing to undo in Live Earth")
+        sky.scene = base.scene
+        undone.scene = base.scene
+        let busyOn = Tweak.state(sky, base: base).tweaks.first { $0.id == "busy" }?.on ?? false
+        expect(busyOn && undone == base, "Busier sky was stuck after Live Earth")
 
         // only the shared sky events are refused, and only where the real sky is drawn
         for scene in SceneKind.allCases {

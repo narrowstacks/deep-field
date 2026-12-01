@@ -1,18 +1,7 @@
-enum StarType: String, Codable, CaseIterable, Identifiable {
+enum StarType: String, Codable, CaseIterable, Identifiable, CatalogTitled {
     case redDwarf, orangeDwarf, yellow, white, blueGiant, redGiant, whiteDwarf, neutronStar
     var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .redDwarf: "Red dwarf"
-        case .orangeDwarf: "Orange dwarf"
-        case .yellow: "Yellow (Sun-like)"
-        case .white: "White star"
-        case .blueGiant: "Blue giant"
-        case .redGiant: "Red giant"
-        case .whiteDwarf: "White dwarf"
-        case .neutronStar: "Neutron star"
-        }
-    }
+    static let catalogKey = "starType"
     /// Radius in scene units (Schwarzschild radii of the black hole scene).
     var radius: Double {
         switch self {

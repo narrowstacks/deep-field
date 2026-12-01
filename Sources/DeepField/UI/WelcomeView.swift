@@ -1,4 +1,5 @@
 import AppKit
+import CDeepFieldCore
 import SwiftUI
 
 /// The first-launch guide. The desktop stays as it was until the last step's Set as Wallpaper,
@@ -98,18 +99,19 @@ struct WelcomeView: View {
     }
 
     private var tweaks: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let state = Tweak.state(store.config, base: base)
+        return VStack(alignment: .leading, spacing: 10) {
             Text("Try a few looks").font(.title2.weight(.semibold))
             Text("Click to turn each one on or off and watch the preview. There are many more settings in Customize.")
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(spacing: 8) {
-                    ForEach(Tweak.offered(in: store.config.scene)) { tweak in
-                        TweakRow(tweak: tweak, on: tweak.isOn(store.config)) {
-                            var c = store.config
-                            if tweak.isOn(c) { tweak.turnOff(&c, base: base) } else { tweak.apply(&c) }
-                            store.config = c
+                    ForEach(state.tweaks, id: \.id) { row in
+                        if let tweak = Tweak.all.first(where: { $0.id == row.id }) {
+                            TweakRow(tweak: tweak, on: row.on) {
+                                store.config = Tweak.toggling(tweak.id, store.config, base: base)
+                            }
                         }
                     }
                 }
@@ -118,7 +120,7 @@ struct WelcomeView: View {
             Button("Undo All") {
                 store.config = Tweak.undoingAll(store.config, to: base)
             }
-            .disabled(Tweak.undoingAll(store.config, to: base) == store.config)
+            .disabled(!state.canUndo)
         }
     }
 
@@ -190,77 +192,53 @@ struct WelcomeView: View {
 }
 
 /// One example tweak: a name, what it does, and how to turn it on and back off. Off puts the
-/// fields it touches back to what they were when the guide opened.
+/// fields it touches back to what they were when the guide opened. The tweaks and what they do
+/// are the core's (`core/src/tweaks.rs`); the symbols are the Mac's.
 struct Tweak: Identifiable {
     let id: String
     let title: String
     let detail: String
-    let symbol: String
-    let isOn: (WallpaperConfig) -> Bool
-    let apply: (inout WallpaperConfig) -> Void
-    let restore: (inout WallpaperConfig, WallpaperConfig) -> Void
-    /// Changes only the shared sky.
-    var skyOnly = false
+    var symbol: String { Self.symbols[id] ?? "circle.dotted" }
 
-    /// The tweaks that show in `scene`. Undo All covers the rest too, so one turned on in another
-    /// scene isn't stuck on.
-    static func offered(in scene: SceneKind) -> [Tweak] {
-        all.filter { !($0.skyOnly && scene.drawsRealSky) }
+    private static let symbols = [
+        "chunky": "square.grid.3x3", "smooth": "drop", "retro": "checkerboard.rectangle", "glow": "sparkles",
+        "vivid": "paintpalette", "moody": "circle.lefthalf.filled", "busy": "star",
+    ]
+
+    static let all: [Tweak] = UICatalog.shared.tweaks.map { Tweak(id: $0.id, title: $0.title, detail: $0.detail) }
+
+    /// The tweaks offered in `c`'s scene and whether each is on, and whether Undo All back to
+    /// `base` would change anything. Undo All covers the tweaks left out too, so one turned on in
+    /// another scene isn't stuck on.
+    struct State: Decodable {
+        struct Row: Decodable { let id: String; let on: Bool }
+        let tweaks: [Row]
+        let canUndo: Bool
     }
 
-    /// `base`, with the image settings it has for `c`'s scene in place.
-    private static func base(_ base: WallpaperConfig, for c: WallpaperConfig) -> WallpaperConfig {
-        var b = base
-        b.scene = c.scene
-        return b
+    static func state(_ c: WallpaperConfig, base: WallpaperConfig) -> State {
+        CoreText.decode(State.self, CoreText.json(c).withCString { t in CoreText.json(base).withCString { df_tweaks(t, $0) } }, "tweaks")
     }
 
-    /// Puts its fields back to `base`'s, or to the defaults when `base` had the tweak on already.
-    func turnOff(_ c: inout WallpaperConfig, base: WallpaperConfig) {
-        let b = Self.base(base, for: c)
-        restore(&c, isOn(b) ? WallpaperConfig() : b)
+    /// `c` with the tweak turned on, or off back to `base`'s settings (or the defaults, when
+    /// `base` had it on already).
+    static func toggling(_ id: String, _ c: WallpaperConfig, base: WallpaperConfig) -> WallpaperConfig {
+        CoreText.decode(WallpaperConfig.self, id.withCString { i in
+            CoreText.json(c).withCString { t in CoreText.json(base).withCString { df_tweak_toggle(i, t, $0) } }
+        }, "config with tweak \(id)")
+    }
+
+    /// `c` with the tweak on, whether or not it was.
+    static func applying(_ id: String, _ c: WallpaperConfig) -> WallpaperConfig {
+        CoreText.decode(WallpaperConfig.self, id.withCString { i in CoreText.json(c).withCString { df_tweak_apply(i, $0) } },
+                        "config with tweak \(id) on")
     }
 
     static func undoingAll(_ c: WallpaperConfig, to base: WallpaperConfig) -> WallpaperConfig {
-        let b = Self.base(base, for: c)
-        var c = c
-        all.forEach { $0.restore(&c, b) }
-        return c
+        CoreText.decode(WallpaperConfig.self, CoreText.json(c).withCString { t in
+            CoreText.json(base).withCString { df_tweaks_undo_all(t, $0) }
+        }, "config with the tweaks undone")
     }
-
-    static let all: [Tweak] = {
-        return [
-            Tweak(id: "chunky", title: "Chunkier pixels", detail: "Twice the pixel size, more retro", symbol: "square.grid.3x3",
-                  isOn: { $0.pixelSize >= 5 },
-                  apply: { $0.pixelSize = 6 },
-                  restore: { $0.pixelSize = $1.pixelSize }),
-            Tweak(id: "smooth", title: "Smooth", detail: "Full resolution and many more colors", symbol: "drop",
-                  isOn: { $0.pixelSize == 1 && $0.levels >= 32 },
-                  apply: { $0.pixelSize = 1; $0.levels = 64 },
-                  restore: { $0.pixelSize = $1.pixelSize; $0.levels = $1.levels }),
-            Tweak(id: "retro", title: "Coarse dither", detail: "A 4×4 pattern and only three shades per color", symbol: "checkerboard.rectangle",
-                  isOn: { $0.dither == .bayer4 && $0.levels <= 3 },
-                  apply: { $0.dither = .bayer4; $0.levels = 3 },
-                  restore: { $0.dither = $1.dither; $0.levels = $1.levels }),
-            Tweak(id: "glow", title: "Glow", detail: "Bright parts bloom into the dark", symbol: "sparkles",
-                  isOn: { $0.bloom >= 0.9 },
-                  apply: { $0.bloom = 1.2 },
-                  restore: { $0.bloom = $1.bloom }),
-            Tweak(id: "vivid", title: "Vivid", detail: "Stronger color and a little more light", symbol: "paintpalette",
-                  isOn: { $0.saturation >= 1.7 },
-                  apply: { $0.saturation = 1.8; $0.brightness = 1.35 },
-                  restore: { $0.saturation = $1.saturation; $0.brightness = $1.brightness }),
-            Tweak(id: "moody", title: "Moody", detail: "More contrast and darker corners", symbol: "circle.lefthalf.filled",
-                  isOn: { $0.vignette >= 0.4 },
-                  apply: { $0.contrast = 1.3; $0.vignette = 0.55 },
-                  restore: { $0.contrast = $1.contrast; $0.vignette = $1.vignette }),
-            Tweak(id: "busy", title: "Busier sky", detail: "Supernovae, comets and twinkles more often", symbol: "star",
-                  isOn: { $0.supernovae == .often },
-                  apply: { $0.supernovae = .often; $0.comets = .often; $0.twinkles = .often },
-                  restore: { $0.supernovae = $1.supernovae; $0.comets = $1.comets; $0.twinkles = $1.twinkles },
-                  skyOnly: true),
-        ]
-    }()
 }
 
 private struct TweakRow: View {
@@ -391,7 +369,7 @@ final class WelcomeWindowController {
         }
         if let tweaks = UserDefaults.standard.string(forKey: "captureTweaks") {
             var c = ConfigStore.shared.config
-            for id in tweaks.split(separator: ",") { Tweak.all.first { $0.id == id }?.apply(&c) }
+            for id in tweaks.split(separator: ",") { c = Tweak.applying(String(id), c) }
             ConfigStore.shared.config = c
         }
         show(startAt: WelcomeView.Step(rawValue: step) ?? .hello) { _ in }
