@@ -227,12 +227,23 @@ extension Core {
 
     /// The frame's buffers from the core. If the core panics, the last frame built over `bake`
     /// is drawn again, so the wallpaper holds still rather than the app quitting; nil if there's
-    /// none yet.
+    /// none yet. `wallClock` is now (Unix seconds), read once for the frame; `earthTimeLapse` is
+    /// Live Earth's Earth seconds per scene second (0: real time).
     static func frame(_ c: CoreConfig, elapsed: Double, clockBase: Double = 0, width: Int, height: Int, bake: CoreBake,
-                      events: CoreEvents, demo: [UInt64: Double], orbitTime: Double?, bloomOn: Bool) -> FrameBuffers? {
+                      events: CoreEvents, demo: [UInt64: Double], orbitTime: Double?, bloomOn: Bool,
+                      wallClock: Double, earthTimeLapse: Double) -> FrameBuffers? {
         let ids = Array(demo.keys), starts = ids.map { demo[$0]! }
-        let f = df_frame(c.handle, elapsed, clockBase, UInt32(max(width, 1)), UInt32(max(height, 1)), bake.handle, events.handle,
-                         ids, starts, ids.count, orbitTime ?? -1, bloomOn)
+        let f = ids.withUnsafeBufferPointer { idp in
+            starts.withUnsafeBufferPointer { sp in
+                // stride, not size: the core's sizeof includes the tail padding after bloom_on
+                var input = DFFrameInput(size: MemoryLayout<DFFrameInput>.stride, elapsed: elapsed, clock_base: clockBase,
+                                         width: UInt32(max(width, 1)), height: UInt32(max(height, 1)), events: events.handle,
+                                         demo_ids: idp.baseAddress, demo_starts: sp.baseAddress, demo_count: ids.count,
+                                         orbit_time: orbitTime ?? -1, wall_clock: wallClock,
+                                         earth_time_lapse: earthTimeLapse, bloom_on: bloomOn)
+                return df_frame(c.handle, bake.handle, &input)
+            }
+        }
         let built = f.flatMap(buffers)
         if let f { df_frame_free(f) }
         bake.lock.lock()

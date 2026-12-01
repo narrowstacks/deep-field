@@ -183,7 +183,7 @@ mod tests {
             let ev = EventSchedule::new(1);
             let w = watcher(&[kind.id], 1000.0, 1000.0, 400.0);
             let frame = |t: f64| {
-                let p = scene_params::build(&c, t, Default::default(), &cam, 1720, 720, &ev, &w.demo(t));
+                let p = scene_params::build(&c, t, Default::default(), 0.0, &cam, 1720, 720, &ev, &w.demo(t));
                 bytemuck::bytes_of(&p).chunks(4).map(|b| f32::from_ne_bytes(b.try_into().unwrap())).collect::<Vec<f32>>()
             };
             let edge = 400.0 + KEEP_SECONDS;

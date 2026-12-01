@@ -41,8 +41,12 @@ enum FrameCapture {
             guard let fromBaked = r.encodeBake(cb, width: w, height: h, config: dissolve.from),
                   let a = r.makeTexture(.bgra8Unorm, w, h, usage: usage),
                   let b = r.makeTexture(.bgra8Unorm, w, h, usage: usage) else { return nil }
-            guard r.encodeFrame(cb, target: a, baked: fromBaked, elapsed: time, config: dissolve.from, events: events, demo: demo),
-                  r.encodeFrame(cb, target: b, baked: baked, elapsed: time, config: config, events: events, demo: demo)
+            // one clock read, so both looks show Live Earth at the same moment
+            let wall = Date().timeIntervalSince1970
+            guard r.encodeFrame(cb, target: a, baked: fromBaked, elapsed: time, config: dissolve.from, events: events, demo: demo,
+                                wallClock: wall),
+                  r.encodeFrame(cb, target: b, baked: baked, elapsed: time, config: config, events: events, demo: demo,
+                                wallClock: wall)
             else { return nil }
             r.encodeTransition(cb, target: target, from: a, to: b, progress: dissolve.progress, seed: 1,
                                style: dissolve.style, fromConfig: dissolve.from, toConfig: config)
@@ -93,8 +97,10 @@ enum FrameCapture {
         private let buffer: MTLBuffer
         private let width: Int, height: Int
         private let events: EventSchedule
+        private let earthTimeLapse: Double
 
-        init?(config: WallpaperConfig, width w: Int, height h: Int, eventsEnabled: Bool = false) {
+        init?(config: WallpaperConfig, width w: Int, height h: Int, eventsEnabled: Bool = false,
+              earthTimeLapse: Double = LiveEarthClock.timeLapse) {
             let r = Renderer.shared
             guard let target = r.makeTexture(.bgra8Unorm, w, h, usage: [.renderTarget, .shaderRead]),
                   let buffer = r.device.makeBuffer(length: w * 4 * h, options: .storageModeShared),
@@ -102,6 +108,7 @@ enum FrameCapture {
             self.config = config
             self.baked = baked
             events = EventSchedule(seed: 1, enabled: eventsEnabled)
+            self.earthTimeLapse = earthTimeLapse
             self.target = target
             self.buffer = buffer
             width = w
@@ -114,7 +121,7 @@ enum FrameCapture {
             let cb: MTLCommandBuffer? = onMain {
                 guard let cb = r.queue.makeCommandBuffer(),
                       r.encodeFrame(cb, target: target, baked: baked, elapsed: time, config: config, events: events,
-                                    orbitTime: orbitTime),
+                                    orbitTime: orbitTime, earthTimeLapse: earthTimeLapse),
                       let blit = cb.makeBlitCommandEncoder() else { return nil }
                 blit.copy(from: target, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
                           sourceSize: MTLSize(width: width, height: height, depth: 1),

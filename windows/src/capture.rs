@@ -45,6 +45,8 @@ struct Opts {
     live_earth_cache: bool,
     /// `--prefetch-history SECONDS`: fetch a span's real past clouds and exit.
     prefetch_history: Option<f64>,
+    /// `--earth-timelapse N`: Live Earth's clock runs N Earth seconds per scene second.
+    earth_time_lapse: f64,
     fetch_live_earth: bool,
     /// `--uniforms OUT.json`: with --snapshot, also the buffers the frame bound
     uniforms: Option<String>,
@@ -56,7 +58,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         config: None, events: true, demo_specs: vec![], preset: None, transition_from: None, lock_screen: None,
         mobile_export: None, device: None, live: false, smooth: false, phone_pixel: 0, zoom: 1.0, shift: 0.0, speed: 2.0,
         demo: HashMap::new(), frames: 120,
-        live_earth_cache: false, prefetch_history: None, fetch_live_earth: false, uniforms: None,
+        live_earth_cache: false, prefetch_history: None, earth_time_lapse: 0.0, fetch_live_earth: false, uniforms: None,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -87,7 +89,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--live-earth-cache" => o.live_earth_cache = true,
             "--fetch-live-earth" => o.fetch_live_earth = true,
             "--prefetch-history" => o.prefetch_history = Some(val("--prefetch-history")?.parse().map_err(|_| "bad --prefetch-history")?),
-            "--earth-timelapse" => crate::scenes::live_earth::set_time_lapse(val("--earth-timelapse")?.parse().map_err(|_| "bad --earth-timelapse")?),
+            "--earth-timelapse" => o.earth_time_lapse = val("--earth-timelapse")?.parse().map_err(|_| "bad --earth-timelapse")?,
             "--demo" => o.demo_specs.push(val("--demo")?),
             "--preset" => o.preset = Some(val("--preset")?),
             "--transition-from" => o.transition_from = Some(val("--transition-from")?),
@@ -163,9 +165,9 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
     let c = config(&mut o)?;
     if let Some(span) = o.prefetch_history {
         // fetch a span's real clouds (from the config's frozen moment) before rendering it
-        let start = crate::scenes::live_earth::date(&c, 0.0);
-        let home = crate::astronomy::point(c.home_latitude, c.home_longitude);
         let now = crate::scenes::live_earth::now();
+        let start = crate::scenes::live_earth::date(&c, 0.0, now, 0.0);
+        let home = crate::astronomy::point(c.home_latitude, c.home_longitude);
         let Some(source) = crate::historical_clouds::source(start, home, c.earth_distance, now) else {
             return Err("no past clouds for that moment".into());
         };
@@ -179,6 +181,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
     r.earth.feeds.allow_network.set(false);
     r.earth.feeds.use_cache.set(o.live_earth_cache);
     r.earth.history.blocking.set(true);
+    r.earth.time_lapse.set(o.earth_time_lapse);
     // GPU errors are logged rather than panicking, so each output is checked before it's
     // written, and anything else (the benchmark) fails here
     render(&r, &o, &c).and_then(|()| r.check())

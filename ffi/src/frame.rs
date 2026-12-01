@@ -94,11 +94,20 @@ pub unsafe extern "C" fn df_events_free(e: *mut EventSchedule) {
     guard("df_events_free", || free(e))
 }
 
-/// Dev (`--earth-timelapse`, `deepfield render`): Live Earth's clock runs `rate` Earth seconds per
-/// second of the scene's from its moment; 0 is real time. Process-wide, like the Swift setting.
+/// The moment Live Earth shows (Unix seconds) at `elapsed` on the scene's clock: `wall_clock`, or
+/// the time `c` freezes it at, run forward `time_lapse` Earth seconds per scene second. The
+/// frames' own formula, for the parts of the app outside them.
+///
+/// `wall_clock` for a NULL `c`.
+///
+/// # Safety
+/// `c` is NULL or came from `df_config_new` and is live.
 #[no_mangle]
-pub extern "C" fn df_set_earth_time_lapse(rate: f64) {
-    guard("df_set_earth_time_lapse", || deepfield_core::scenes::live_earth::set_time_lapse(rate))
+pub unsafe extern "C" fn df_live_earth_date(c: *const WallpaperConfig, elapsed: f64, wall_clock: f64,
+                                            time_lapse: f64) -> f64 {
+    guard_or("df_live_earth_date", wall_clock, || {
+        handle(c).map_or(wall_clock, |c| deepfield_core::scenes::live_earth::date(c, elapsed, wall_clock, time_lapse))
+    })
 }
 
 /// NULL for a NULL `c`.
@@ -225,33 +234,64 @@ pub unsafe extern "C" fn df_clock_transition(k: *mut DesktopClock, id: u64, star
     })
 }
 
-/// The frame at `elapsed` over `bake`, its shaders' clock counted from `clock_base`. `demo_ids`
-/// and `demo_starts` (`demo_count` each, or NULL) are the events started by hand: kind id and
-/// start time. A negative `orbit_time` means none. NULL if `c`, `bake` or `events` is NULL; if
-/// either demo array is NULL there are no demo events.
+/// A frame's inputs (`FrameInput`) as C passes them. `size` is `sizeof(DFFrameInput)` where the
+/// caller was built, so a field added at the end later is never read past a shorter struct.
+#[repr(C)]
+pub struct DFFrameInput {
+    pub size: usize,
+    pub elapsed: f64,
+    pub clock_base: f64,
+    pub width: u32,
+    pub height: u32,
+    pub events: *const EventSchedule,
+    pub demo_ids: *const u64,
+    pub demo_starts: *const f64,
+    pub demo_count: usize,
+    pub orbit_time: f64,
+    pub wall_clock: f64,
+    pub earth_time_lapse: f64,
+    pub bloom_on: bool,
+}
+
+/// The frame `input` describes, over `bake`. The demo arrays (`demo_count` each) are the events
+/// started by hand: kind id and start time; if either is NULL there are none. A negative
+/// `orbit_time` means none. NULL if `c`, `bake`, `input` or `input.events` is NULL, or if
+/// `input.size` is smaller than this library's `DFFrameInput`.
 ///
 /// # Safety
-/// `c`, `bake` and `events` are NULL or live handles; the demo arrays hold `demo_count` items or
-/// are NULL.
+/// `c` and `bake` are NULL or live handles; `input` is NULL or points to a `DFFrameInput` whose
+/// `events` is NULL or live and whose demo arrays hold `demo_count` items or are NULL.
 #[no_mangle]
-pub unsafe extern "C" fn df_frame(c: *const WallpaperConfig, elapsed: f64, clock_base: f64, width: u32, height: u32,
-                                  bake: *const Bake, events: *const EventSchedule, demo_ids: *const u64,
-                                  demo_starts: *const f64, demo_count: usize, orbit_time: f64,
-                                  bloom_on: bool) -> *mut Frame {
+pub unsafe extern "C" fn df_frame(c: *const WallpaperConfig, bake: *const Bake, input: *const DFFrameInput) -> *mut Frame {
     guard("df_frame", || {
-        let (Some(c), Some(bake), Some(events)) = (handle(c), handle(bake), handle(events)) else {
+        // the size alone first: a shorter struct from an older caller has nothing past it
+        if input.is_null() || input.cast::<usize>().read() < std::mem::size_of::<DFFrameInput>() {
+            return std::ptr::null_mut();
+        }
+        let (Some(c), Some(bake), Some(i)) = (handle(c), handle(bake), handle(input)) else {
             return std::ptr::null_mut();
         };
-        let demo: DemoMap = if demo_count == 0 || demo_ids.is_null() || demo_starts.is_null() {
+        let Some(events) = handle(i.events) else { return std::ptr::null_mut() };
+        let demo: DemoMap = if i.demo_count == 0 || i.demo_ids.is_null() || i.demo_starts.is_null() {
             DemoMap::new()
         } else {
-            let ids = std::slice::from_raw_parts(demo_ids, demo_count);
-            let starts = std::slice::from_raw_parts(demo_starts, demo_count);
+            let ids = std::slice::from_raw_parts(i.demo_ids, i.demo_count);
+            let starts = std::slice::from_raw_parts(i.demo_starts, i.demo_count);
             ids.iter().copied().zip(starts.iter().copied()).collect()
         };
-        let orbit = (orbit_time >= 0.0).then_some(orbit_time);
-        boxed(frame::frame(c, elapsed, clock_base, width.max(1), height.max(1), &bake.camera, bake.shells, events,
-                           &demo, orbit, bloom_on))
+        let input = frame::FrameInput {
+            elapsed: i.elapsed,
+            clock_base: i.clock_base,
+            width: i.width.max(1),
+            height: i.height.max(1),
+            events,
+            demo: &demo,
+            orbit_time: (i.orbit_time >= 0.0).then_some(i.orbit_time),
+            bloom_on: i.bloom_on,
+            wall_clock: i.wall_clock,
+            earth_time_lapse: i.earth_time_lapse,
+        };
+        boxed(frame::frame(c, bake, &input))
     })
 }
 
@@ -358,18 +398,41 @@ mod tests {
             assert_eq!(before, 0.0);
             assert_eq!(df_clock_transition(k, 1, 0.0, std::ptr::null(), std::ptr::null_mut()), 0.0);
 
-            assert!(df_frame(std::ptr::null(), 1.0, 0.0, 64, 64, b, e, std::ptr::null(), std::ptr::null(), 0, -1.0, false)
-                .is_null());
-            assert!(df_frame(c, 1.0, 0.0, 64, 64, std::ptr::null(), e, std::ptr::null(), std::ptr::null(), 0, -1.0, false)
-                .is_null());
-            assert!(df_frame(c, 1.0, 0.0, 64, 64, b, std::ptr::null(), std::ptr::null(), std::ptr::null(), 0, -1.0, false)
-                .is_null());
+            let at = |e| input(e, 64, 64, 1.0);
+            assert!(df_frame(std::ptr::null(), b, &at(e)).is_null());
+            assert!(df_frame(c, std::ptr::null(), &at(e)).is_null());
+            assert!(df_frame(c, b, std::ptr::null()).is_null());
+            assert!(df_frame(c, b, &at(std::ptr::null())).is_null());
+            // a caller built against a shorter DFFrameInput
+            let short = DFFrameInput { size: std::mem::size_of::<DFFrameInput>() - 8, ..at(e) };
+            assert!(df_frame(c, b, &short).is_null());
             assert!(empty(df_frame_buffer(std::ptr::null(), FrameBuffer::Scene as u32)));
+            assert_eq!(df_live_earth_date(std::ptr::null(), 10.0, 1.7e9, 60.0), 1.7e9);
 
             df_bake_free(b);
             df_clock_free(k);
             df_events_free(e);
             df_config_free(c);
+        }
+    }
+
+    /// A frame's inputs at `elapsed` for a `w` by `h` target: no demo events, no orbit time, bloom
+    /// off, a fixed wall clock and no time-lapse.
+    fn input(events: *const EventSchedule, w: u32, h: u32, elapsed: f64) -> DFFrameInput {
+        DFFrameInput {
+            size: std::mem::size_of::<DFFrameInput>(),
+            elapsed,
+            clock_base: 0.0,
+            width: w,
+            height: h,
+            events,
+            demo_ids: std::ptr::null(),
+            demo_starts: std::ptr::null(),
+            demo_count: 0,
+            orbit_time: -1.0,
+            wall_clock: 1.7e9,
+            earth_time_lapse: 0.0,
+            bloom_on: false,
         }
     }
 
@@ -380,14 +443,14 @@ mod tests {
             let c = df_config_new(cfg.as_ptr());
             let e = df_events_new(1, false);
             let b = df_bake(c, 64, 64);
-            let f = df_frame(c, 1.0, 0.0, 64, 64, b, e, std::ptr::null(), std::ptr::null(), 0, -1.0, false);
+            let f = df_frame(c, b, &input(e, 64, 64, 1.0));
             assert!(!f.is_null());
             for which in [10, 99, u32::MAX] {
                 assert!(empty(df_frame_buffer(f, which)), "selector {which}");
             }
             assert!(!empty(df_frame_buffer(f, FrameBuffer::Frame as u32)));
             // a demo array that is NULL means no demo events, not a read from NULL
-            let f2 = df_frame(c, 1.0, 0.0, 64, 64, b, e, std::ptr::null(), std::ptr::null(), 3, -1.0, false);
+            let f2 = df_frame(c, b, &DFFrameInput { demo_count: 3, ..input(e, 64, 64, 1.0) });
             assert!(!f2.is_null());
             df_frame_free(f2);
             df_frame_free(f);
@@ -407,17 +470,29 @@ mod tests {
             let b = df_bake(c, 800, 400);
             let ids = [1u64];
             let starts = [10.0];
-            let f = df_frame(c, 12.0, 0.0, 800, 400, b, e, ids.as_ptr(), starts.as_ptr(), 1, -1.0, false);
+            let scene = |lapse: f64| {
+                let i = DFFrameInput { demo_ids: ids.as_ptr(), demo_starts: starts.as_ptr(), demo_count: 1,
+                                       earth_time_lapse: lapse, ..input(e, 800, 400, 12.0) };
+                let f = df_frame(c, b, &i);
+                let demo = [(1, 10.0)].into_iter().collect();
+                let direct = frame::frame(&*c, &*b, &frame::FrameInput {
+                    elapsed: 12.0, clock_base: 0.0, width: 800, height: 400, events: &*e, demo: &demo, orbit_time: None,
+                    bloom_on: false, wall_clock: 1.7e9, earth_time_lapse: lapse,
+                });
+                let got = df_frame_buffer(f, FrameBuffer::Scene as u32);
+                assert_eq!(got.size, std::mem::size_of::<SceneParamsGpu>());
+                let got = std::slice::from_raw_parts(got.data.cast::<u8>(), got.size).to_vec();
+                assert_eq!(got, bytemuck::bytes_of(&direct.scene));
+                let sky = df_frame_buffer(f, FrameBuffer::SkyPlanets as u32);
+                assert_eq!(sky.size, direct.sky_planets.len() * std::mem::size_of::<SkyPlanetGpu>());
+                df_frame_free(f);
+                got
+            };
+            // the time-lapse moves the frozen moment on: the sun is elsewhere 12 scene seconds in
+            assert_ne!(scene(0.0), scene(600.0));
+            let frozen = (*c).earth_frozen_time;
+            assert_eq!(df_live_earth_date(c, 12.0, 1.7e9, 600.0), frozen + 7200.0);
 
-            let direct = frame::frame(&*c, 12.0, 0.0, 800, 400, &(*b).camera, (*b).shells, &*e,
-                                      &[(1, 10.0)].into_iter().collect(), None, false);
-            let got = df_frame_buffer(f, FrameBuffer::Scene as u32);
-            assert_eq!(got.size, std::mem::size_of::<SceneParamsGpu>());
-            assert_eq!(std::slice::from_raw_parts(got.data.cast::<u8>(), got.size), bytemuck::bytes_of(&direct.scene));
-            let sky = df_frame_buffer(f, FrameBuffer::SkyPlanets as u32);
-            assert_eq!(sky.size, direct.sky_planets.len() * std::mem::size_of::<SkyPlanetGpu>());
-
-            df_frame_free(f);
             df_bake_free(b);
             df_events_free(e);
             df_config_free(c);

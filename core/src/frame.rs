@@ -48,34 +48,63 @@ pub struct Frame {
     pub labels: Vec<[f32; 4]>,
 }
 
-/// The frame at `elapsed` seconds for a `width` by `height` target, drawn over a bake made with
-/// `baked_camera` that did or didn't trace the orbit shells (`Bake::camera`, `Bake::shells`).
-/// `orbit_time`, if given, holds planets and star orbits at that time instead (phone loops, which
-/// are too short for an orbit to read as motion and have to come round to the start).
-/// `bloom_on` is whether the bloom passes run (the scene then writes linear light).
-/// `clock_base` is where the shaders' clock counts from for this look (`rebase_clock`; 0 for a
-/// render).
-#[allow(clippy::too_many_arguments)]
-pub fn frame(c: &WallpaperConfig, elapsed: f64, clock_base: f64, width: u32, height: u32, baked_camera: &Camera, shells: bool,
-             events: &EventSchedule, demo: &DemoMap, orbit_time: Option<f64>, bloom_on: bool) -> Frame {
+/// Everything a frame depends on besides the config and the bake. The app reads the clock once
+/// per frame and hands it in, so a frame is a pure function of these (and a render or a
+/// time-lapse in one process can't change what another frame shows).
+#[derive(Clone, Copy)]
+pub struct FrameInput<'a> {
+    /// Seconds on the scene's clock.
+    pub elapsed: f64,
+    /// Where the shaders' clock counts from for this look (`rebase_clock`; 0 for a render).
+    pub clock_base: f64,
+    /// The target's size in pixels.
+    pub width: u32,
+    pub height: u32,
+    pub events: &'a EventSchedule,
+    /// The events started by hand: kind id to start time.
+    pub demo: &'a DemoMap,
+    /// If given, planets and star orbits are held at this time instead (phone loops, which are
+    /// too short for an orbit to read as motion and have to come round to the start).
+    pub orbit_time: Option<f64>,
+    /// Whether the bloom passes run (the scene then writes linear light).
+    pub bloom_on: bool,
+    /// Now, as Unix seconds (`live_earth::now`): the moment Live Earth shows unless it's frozen.
+    pub wall_clock: f64,
+    /// Earth seconds per second of the scene's clock (`--earth-timelapse`, `render` videos of
+    /// Live Earth); 0 for real time.
+    pub earth_time_lapse: f64,
+}
+
+impl FrameInput<'_> {
+    /// The moment Live Earth shows in this frame (Unix seconds).
+    pub fn earth_date(&self, c: &WallpaperConfig) -> f64 {
+        crate::scenes::live_earth::date(c, self.elapsed, self.wall_clock, self.earth_time_lapse)
+    }
+}
+
+/// The frame `input` describes, drawn over `bake` (its camera is reused while the target keeps
+/// the bake's shape; a lensed scene baked without the orbit shells shows no planets).
+pub fn frame(c: &WallpaperConfig, bake: &Bake, input: &FrameInput) -> Frame {
+    let FrameInput { elapsed, clock_base, width, height, events, demo, orbit_time, bloom_on, .. } = *input;
     let aspect = width as f64 / height as f64;
-    let camera = if baked_camera.aspect == aspect { *baked_camera } else { Camera::new(c, aspect) };
+    let camera = if bake.camera.aspect == aspect { bake.camera } else { Camera::new(c, aspect) };
     let orbit = orbit_time.unwrap_or(elapsed);
     let planets = crate::planets::planets_gpu(c, orbit);
     let stars = crate::star_system::stars(c, orbit);
     let lights = crate::star_system::lights(c, &stars);
     // a lensed scene baked without shells can't show planets (until the rebake catches up)
-    let planet_count = if c.scene.lensing() > 0.0 && !shells { 0 } else { planets.len() };
+    let planet_count = if c.scene.lensing() > 0.0 && !bake.shells { 0 } else { planets.len() };
     let clock = ShaderClock::at(elapsed, clock_base);
     let frame = frame_params(c, &camera, clock, width, height, planet_count, stars.len(), lights.len(), bloom_on);
     let palette = crate::palette::palette_gpu(c);
     // before the scene's parameters, as both renderers always did: this places the sky events
     let events_gpu = events.gpu_with_demo(elapsed, c, &camera, height, demo);
     let galaxy = if c.scene == SceneKind::Galaxy { crate::scenes::galaxy::galaxy_gpu(c, elapsed) } else { GalaxyGpu::default() };
-    let mut scene = crate::scene_params::build(c, elapsed, clock, &camera, width, height, events, demo);
+    let earth_date = input.earth_date(c);
+    let mut scene = crate::scene_params::build(c, elapsed, clock, earth_date, &camera, width, height, events, demo);
     let (mut sky_planets, mut labels) = (Vec::new(), Vec::new());
     if c.scene == SceneKind::LiveEarth {
-        sky_planets = crate::scenes::live_earth::planets(c, elapsed, &scene);
+        sky_planets = crate::scenes::live_earth::planets(c, earth_date, &scene);
         labels = crate::scenes::live_earth::labels(c, &sky_planets, &scene, &camera, width, height);
         scene.o[0] = sky_planets.len() as f32;
     }
@@ -119,7 +148,13 @@ mod tests {
         let b = bake(c, SIZE.0, SIZE.1);
         let events = EventSchedule::new(7);
         let demo = demo.clone();
-        move |t, base| frame(c, t, base, SIZE.0, SIZE.1, &b.camera, b.shells, &events, &demo, None, false)
+        move |t, base| {
+            let input = FrameInput {
+                elapsed: t, clock_base: base, width: SIZE.0, height: SIZE.1, events: &events, demo: &demo,
+                orbit_time: None, bloom_on: false, wall_clock: 0.0, earth_time_lapse: 0.0,
+            };
+            frame(c, &b, &input)
+        }
     }
 
     /// Every float the CPU hands the shaders for a frame, but the clock's own fields, as the pass

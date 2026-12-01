@@ -88,7 +88,7 @@ fn rust_base(name: &str) -> String {
         "Frame" => "DFFrame",
         "DesktopClock" => "DFClock",
         "Colormap" => "DFColormap",
-        "DFBytes" | "DFBuffer" | "DFCalendar" => name,
+        "DFBytes" | "DFBuffer" | "DFCalendar" | "DFFrameInput" => name,
         other => panic!("header_check doesn't know the Rust type {other}; add it to rust_base"),
     }
     .to_string()
@@ -501,11 +501,21 @@ fn repr_c_layouts_are_pinned() {
     use std::mem::{align_of, offset_of, size_of};
 
     use crate::clouds::DFBuffer;
-    use crate::frame::DFBytes;
+    use crate::frame::{DFBytes, DFFrameInput};
     use crate::schedule::DFCalendar;
 
     assert_eq!((size_of::<DFBytes>(), align_of::<DFBytes>()), (16, 8));
     assert_eq!((offset_of!(DFBytes, data), offset_of!(DFBytes, size)), (0, 8));
+
+    assert_eq!((size_of::<DFFrameInput>(), align_of::<DFFrameInput>()), (96, 8));
+    assert_eq!(
+        [offset_of!(DFFrameInput, size), offset_of!(DFFrameInput, elapsed), offset_of!(DFFrameInput, clock_base),
+         offset_of!(DFFrameInput, width), offset_of!(DFFrameInput, height), offset_of!(DFFrameInput, events),
+         offset_of!(DFFrameInput, demo_ids), offset_of!(DFFrameInput, demo_starts), offset_of!(DFFrameInput, demo_count),
+         offset_of!(DFFrameInput, orbit_time), offset_of!(DFFrameInput, wall_clock),
+         offset_of!(DFFrameInput, earth_time_lapse), offset_of!(DFFrameInput, bloom_on)],
+        [0, 8, 16, 24, 28, 32, 40, 48, 56, 64, 72, 80, 88]
+    );
 
     assert_eq!((size_of::<DFBuffer>(), align_of::<DFBuffer>()), (16, 8));
     assert_eq!((offset_of!(DFBuffer, data), offset_of!(DFBuffer, size)), (0, 8));
