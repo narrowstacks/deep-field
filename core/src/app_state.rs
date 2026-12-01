@@ -4,7 +4,6 @@
 //! read: the guide's Set as Wallpaper turns the desktop on from the other process.
 
 use std::path::PathBuf;
-use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -27,25 +26,18 @@ pub fn path() -> PathBuf {
     crate::config_store::dir().join("app-state.json")
 }
 
-fn mtime() -> Option<SystemTime> {
-    std::fs::metadata(path()).and_then(|m| m.modified()).ok()
+fn parse(text: std::io::Result<String>) -> Result<AppState, String> {
+    serde_json::from_str(&text.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
 impl AppState {
     pub fn load() -> AppState {
-        std::fs::read_to_string(path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        parse(std::fs::read_to_string(path())).unwrap_or_default()
     }
 
-    /// Written beside the real file and renamed into place, so the other process never reads
-    /// half of it.
-    pub fn save(&self) {
-        let p = path();
-        let _ = std::fs::create_dir_all(crate::config_store::dir());
-        let Ok(text) = serde_json::to_string_pretty(self) else { return };
-        let tmp = p.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, &p);
-        }
+    pub fn save(&self) -> std::io::Result<()> {
+        let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+        crate::store::write_atomic(&path(), &text)
     }
 
     /// Changes one field and saves, reading the file first so the other process's change to the
@@ -53,7 +45,9 @@ impl AppState {
     pub fn update(f: impl FnOnce(&mut AppState)) -> AppState {
         let mut s = AppState::load();
         f(&mut s);
-        s.save();
+        if let Err(e) = s.save() {
+            eprintln!("deepfield: couldn't save {}: {e}", path().display());
+        }
         s
     }
 }
@@ -65,24 +59,24 @@ pub fn is_first_launch() -> bool {
     !["app-state.json", "config.json", "presets.json", "schedule.json"].iter().any(|f| dir.join(f).exists())
 }
 
-/// Notices the file changing underneath, by its time.
-#[derive(Default)]
-pub struct Watcher {
-    modified: Option<SystemTime>,
+/// Notices the file changing underneath.
+pub struct Watcher(crate::store::Watcher);
+
+impl Default for Watcher {
+    fn default() -> Watcher {
+        Watcher::new()
+    }
 }
 
 impl Watcher {
     pub fn new() -> Watcher {
-        Watcher { modified: mtime() }
+        let mut w = crate::store::Watcher::new(path());
+        w.mark_seen();
+        Watcher(w)
     }
 
-    /// The state, when the file changed since the last look.
+    /// The state, when the file changed since the last look and reads.
     pub fn poll(&mut self) -> Option<AppState> {
-        let m = mtime();
-        if m == self.modified {
-            return None;
-        }
-        self.modified = m;
-        Some(AppState::load())
+        self.0.read(parse).ok().flatten()
     }
 }

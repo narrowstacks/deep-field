@@ -416,7 +416,9 @@ pub fn run() -> Result<(), String> {
     // Worked out before the config store writes its defaults.
     let first_launch = crate::app_state::is_first_launch();
     if first_launch {
-        crate::app_state::AppState { wallpaper_enabled: false, welcome_shown: true }.save();
+        if let Err(e) = (crate::app_state::AppState { wallpaper_enabled: false, welcome_shown: true }).save() {
+            eprintln!("deepfield: couldn't save the app state: {e}");
+        }
     }
     let mut on_desktop = crate::app_state::AppState::load().wallpaper_enabled;
     let mut app_state = crate::app_state::Watcher::new();
@@ -443,6 +445,9 @@ pub fn run() -> Result<(), String> {
     let main_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
     let updater = crate::updater::Updater::start(main_thread);
     let mut tray = Tray::new(&store.config, updater.is_some());
+    if let Some(e) = &store.unreadable {
+        tray.show_problem(Some(&store.unreadable_note(e)));
+    }
     let mut presets = crate::presets::PresetStore::load();
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
     let events = EventSchedule::new(seed);
@@ -457,7 +462,9 @@ pub fn run() -> Result<(), String> {
     let mut sched_state = ScheduleState::load_from(&ScheduleState::path());
     tray.update_schedule(&schedules.schedule);
     // the first switch cuts straight over, since nothing is on screen yet
-    run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, &r, false);
+    if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, &r, false) {
+        report_save(&tray, &store, saved);
+    }
     let mut paused = false;
     // the command line's requests, which wake this loop with a thread message
     let control = crate::control::Server::start(main_thread);
@@ -501,20 +508,20 @@ pub fn run() -> Result<(), String> {
                 TrayAction::Customize => crate::tray::open_customize(),
                 TrayAction::Scene(s) => {
                     store.config.set_scene(s);
-                    store.save();
+                    save_config(&tray, &mut store);
                 }
                 TrayAction::ToggleLockScreen => {
                     store.config.lock_screen_still = !store.config.lock_screen_still;
-                    store.save();
+                    save_config(&tray, &mut store);
                 }
                 TrayAction::PixelSize(n) => {
                     store.config.pixel_size = n;
-                    store.save();
+                    save_config(&tray, &mut store);
                 }
                 TrayAction::Preset(id) => {
                     if let Some(p) = presets.by_id(&id) {
                         store.config = p.applied(&store.config);
-                        store.save();
+                        save_config(&tray, &mut store);
                     }
                 }
                 TrayAction::Request(r) => crate::tray::request_customize(r),
@@ -526,7 +533,10 @@ pub fn run() -> Result<(), String> {
                         s.enabled = !s.enabled;
                         if let Some(old) = schedules.set(s) {
                             schedule_changed(&old, &schedules, &mut sched_state);
-                            run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, &r, true);
+                            if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets,
+                                                              &mut screens, &r, true) {
+                                report_save(&tray, &store, saved);
+                            }
                         }
                     }
                     tray.update_schedule(&schedules.schedule);
@@ -535,7 +545,10 @@ pub fn run() -> Result<(), String> {
                     if let Some(s) = schedules.schedule.skipped(schedule::now(), &SystemCalendar) {
                         if let Some(old) = schedules.set(s) {
                             schedule_changed(&old, &schedules, &mut sched_state);
-                            run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, &r, true);
+                            if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets,
+                                                              &mut screens, &r, true) {
+                                report_save(&tray, &store, saved);
+                            }
                         }
                     }
                 }
@@ -566,7 +579,7 @@ pub fn run() -> Result<(), String> {
                         start_transition(&mut screens, &r, &store.config, fade, style);
                     }
                     store.config = *config;
-                    store.save();
+                    save_config(&tray, &mut store);
                     crate::control::ok()
                 }
                 Request::Pause { paused: p } => {
@@ -586,9 +599,14 @@ pub fn run() -> Result<(), String> {
         }
         if last_config_check.elapsed() > Duration::from_secs(1) {
             last_config_check = Instant::now();
-            if store.reload_if_changed() {
-                tray.update(&store.config, paused);
-                tray.update_presets(&presets, &store.config);
+            match store.reload_if_changed() {
+                Ok(true) => {
+                    tray.show_problem(store.kept_note().as_deref());
+                    tray.update(&store.config, paused);
+                    tray.update_presets(&presets, &store.config);
+                }
+                Ok(false) => {}
+                Err(e) => tray.show_problem(Some(&store.unreadable_note(&e))),
             }
             // the schedule edited in the Customize window
             if let Some(old) = schedules.reload_if_changed() {
@@ -598,7 +616,10 @@ pub fn run() -> Result<(), String> {
             // Each second, rather than only at the next switch's time: that also catches waking
             // from sleep, a new clock time or time zone, and an edit. A slot switches only once.
             if schedules.schedule.enabled {
-                run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, &r, true);
+                if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, &r,
+                                                  true) {
+                    report_save(&tray, &store, saved);
+                }
                 tray.update(&store.config, paused);
                 tray.update_presets(&presets, &store.config);
             }
@@ -608,7 +629,7 @@ pub fn run() -> Result<(), String> {
             }
             // Live Earth's place following this PC's location
             if location.tick(&mut store.config) {
-                store.save();
+                save_config(&tray, &mut store);
             }
             // the lock screen still follows the look, a few seconds after it settles
             lock_screen.config_changed(&store.config);
@@ -691,21 +712,40 @@ pub fn quit_running() -> bool {
     found
 }
 
+fn save_config(tray: &Tray, store: &mut ConfigStore) {
+    let saved = store.save();
+    report_save(tray, store, saved);
+}
+
+/// A failed save of config.json shows on the tray icon until the next one works; after one that
+/// kept an unreadable file aside, where it went stays there for the session.
+fn report_save(tray: &Tray, store: &ConfigStore, saved: std::io::Result<()>) {
+    match saved {
+        Ok(()) => tray.show_problem(store.kept_note().as_deref()),
+        Err(e) => tray.show_problem(Some(&format!("couldn't save the settings: {e}"))),
+    }
+}
+
 /// Runs the schedule now (Scheduler.evaluate): switches with a transition when an entry is due,
-/// and records the switch for the Customize window's status line.
+/// and records the switch for the Customize window's status line. The config's save, if it
+/// switched.
 fn run_schedule(schedules: &ScheduleStore, state: &mut ScheduleState, store: &mut ConfigStore, presets: &PresetStore,
-                screens: &mut [Screen], r: &Renderer, fade: bool) {
+                screens: &mut [Screen], r: &Renderer, fade: bool) -> Option<std::io::Result<()>> {
     let before = state.clone();
+    let mut saved = None;
     let e = schedule::evaluate(&schedules.schedule, schedule::now(), &store.config, &presets.presets, state, fade,
                                &SystemCalendar);
     if let Some(sw) = e.switch {
         start_transition(screens, r, &store.config, sw.seconds, sw.style);
         store.config = sw.config;
-        store.save();
+        saved = Some(store.save());
     }
     if *state != before {
-        state.save_to(&ScheduleState::path());
+        if let Err(e) = state.save_to(&ScheduleState::path()) {
+            eprintln!("deepfield: couldn't save the schedule state: {e}");
+        }
     }
+    saved
 }
 
 /// Turning the schedule on shows the current entry now, even if its slot was already shown.
