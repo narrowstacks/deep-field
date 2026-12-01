@@ -220,16 +220,42 @@ fn rotate(dir: &Path, measured: u64) -> io::Result<()> {
     if stale {
         let _ = fs::remove_file(&lock);
     }
-    match OpenOptions::new().write(true).create_new(true).open(&lock) {
+    match retry_transient(|| OpenOptions::new().write(true).create_new(true).open(&lock)) {
         Ok(_) => {}
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
         Err(e) => return Err(e),
     }
     let path = dir.join(FILE);
     let still_full = fs::metadata(&path).map(|m| m.len()).unwrap_or(0) >= measured;
-    let result = if still_full { fs::rename(&path, dir.join(OLD_FILE)) } else { Ok(()) };
+    let result = if still_full { retry_transient(|| fs::rename(&path, dir.join(OLD_FILE))) } else { Ok(()) };
     let _ = fs::remove_file(&lock);
     result
+}
+
+/// Runs `op`, trying again a few times, a few milliseconds apart, when it fails the way Windows
+/// does while another thread or process is mid-operation on the same file: a lock file another
+/// writer just removed is still pending deletion (access denied), and a file being opened or
+/// renamed at that instant is briefly shared-locked. These pass in moments, so a rotation that
+/// loses the race should not be reported as broken. A failure that lasts is returned and handled
+/// as before: the warning, the wait, and the hard cap.
+fn retry_transient<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    const TRIES: u32 = 5;
+    let mut n = 1;
+    loop {
+        match op() {
+            Err(e) if n < TRIES && is_transient(&e) => {
+                n += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5 * u64::from(n)));
+            }
+            other => return other,
+        }
+    }
+}
+
+/// ERROR_ACCESS_DENIED (5, `PermissionDenied`), ERROR_SHARING_VIOLATION (32) and
+/// ERROR_LOCK_VIOLATION (33), which only Windows reports this way.
+fn is_transient(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::PermissionDenied || (cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)))
 }
 
 /// UTC, to the millisecond: `2026-11-30T14:03:22.123Z`.
@@ -778,6 +804,29 @@ mod tests {
             assert!(words.len() == 7 && words[3] == "thread" && words[5] == "line", "{l}");
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_transient_failure_is_retried_and_a_lasting_one_is_returned() {
+        let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+        let mut calls = 0;
+        let r = retry_transient(|| {
+            calls += 1;
+            if calls < 3 { Err(denied()) } else { Ok(calls) }
+        });
+        assert_eq!(r.unwrap(), 3);
+        let mut calls = 0;
+        let r: io::Result<()> = retry_transient(|| {
+            calls += 1;
+            Err(denied())
+        });
+        assert!(r.is_err() && calls == 5, "gives up after a few tries: {calls}");
+        let mut calls = 0;
+        let r: io::Result<()> = retry_transient(|| {
+            calls += 1;
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        });
+        assert!(r.is_err() && calls == 1, "other errors are not retried");
     }
 
     #[test]
