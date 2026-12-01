@@ -159,6 +159,11 @@ struct Arguments {
             FileHandle.standardError.write("--size expects WIDTHxHEIGHT\n".data(using: .utf8)!)
             exit(1)
         }
+        // the same per-side limit as `render` (core's MAX_SIDE), since a bigger texture fails validation
+        guard parts.allSatisfy({ $0 > 0 && $0 <= 16384 }) else {
+            FileHandle.standardError.write("--size sides must be 1 to 16384 pixels\n".data(using: .utf8)!)
+            exit(1)
+        }
         return (parts[0], parts[1])
     }
 

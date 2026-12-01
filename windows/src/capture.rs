@@ -74,6 +74,9 @@ fn parse(args: &[String]) -> Result<Opts, String> {
                 let s = val("--size")?;
                 let (w, h) = s.split_once('x').ok_or("usage: --size WxH")?;
                 o.size = (w.parse().map_err(|_| "bad --size")?, h.parse().map_err(|_| "bad --size")?);
+                if [o.size.0, o.size.1].iter().any(|&side| side as f64 > deepfield_core::cli::render::MAX_SIDE) {
+                    return Err(deepfield_core::cli::render::too_big());
+                }
             }
             "--time" => o.time = val("--time")?.parse().map_err(|_| "bad --time")?,
             "--frames" => o.frames = val("--frames")?.parse().map_err(|_| "bad --frames")?,

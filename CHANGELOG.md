@@ -4,6 +4,7 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+- Command line: `render --size` refuses a side above 16384 pixels with a clear message (`100000x100` used to get through and fail inside the renderer).
 - Windows: an event started with Show Me no longer jumps to another place partway through, and the neutron star and black hole merger scenes no longer jump to a different phase an hour after one.
 - Command line: zsh, bash and fish completion of command names now works (the `deepfield help --commands` it asks failed on the Mac), and bash and fish complete `customize --section`.
 - Command line on the Mac: `render --config` also takes a file holding the JSON. `~name/` in a path no longer means another user's home folder. `preset import` and `preset export` word their errors differently (for example "can't read FILE: No such file or directory").

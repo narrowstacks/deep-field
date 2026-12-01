@@ -206,6 +206,14 @@ fn build_config(a: &ParsedArgs, assignments: &[String], host: &Host, base: impl 
     Ok((c, demo))
 }
 
+/// The longest side `render` and the dev `--snapshot --size` accept, in pixels.
+pub const MAX_SIDE: f64 = 16384.0;
+
+/// The refusal for a size past `MAX_SIDE` on a side or in area.
+pub fn too_big() -> String {
+    format!("that's too big to render (each side must be at most {} pixels)", MAX_SIDE as u32)
+}
+
 /// `--size` (or the display's), times `--scale`.
 fn output_size(a: &ParsedArgs, display: (u32, u32)) -> Result<(u32, u32), String> {
     // parts that aren't numbers are skipped, as the Mac always has ("10xpx20" is 10 by 20)
@@ -226,8 +234,10 @@ fn output_size(a: &ParsedArgs, display: (u32, u32)) -> Result<(u32, u32), String
         w = (w * k).round().max(1.0);
         h = (h * k).round().max(1.0);
     }
-    if w * h > 16384.0 * 16384.0 {
-        return Err("that's too big to render".into());
+    // a texture side past the GPU's limit (16384 on the common devices) is a validation error in
+    // wgpu, so each side is bounded as well as the area
+    if w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_SIDE * MAX_SIDE {
+        return Err(too_big());
     }
     Ok((w as u32, h as u32))
 }
@@ -272,7 +282,11 @@ mod tests {
         assert_eq!(p.demo.len(), 2);
         assert_eq!(run(Platform::Mac, &["a.mp4", "--fps", "0"]).unwrap_err(), "--fps, --duration and --speed must be positive");
         assert_eq!(run(Platform::Mac, &["a.png", "--size", "10"]).unwrap_err(), "--size takes WIDTHxHEIGHT, like 3840x2160");
-        assert_eq!(run(Platform::Mac, &["a.png", "--size", "20000x20000"]).unwrap_err(), "that's too big to render");
+        assert_eq!(run(Platform::Mac, &["a.png", "--size", "20000x20000"]).unwrap_err(), too_big());
+        assert_eq!(run(Platform::Mac, &["a.png", "--size", "100000x100"]).unwrap_err(), too_big());
+        assert_eq!(run(Platform::Windows, &["a.png", "--size", "100x20000"]).unwrap_err(), too_big());
+        assert_eq!(run(Platform::Windows, &["a.png", "--size", "10000x10000", "--scale", "2"]).unwrap_err(), too_big());
+        assert!(run(Platform::Mac, &["a.png", "--size", "16384x100"]).is_ok());
         assert_eq!(run(Platform::Mac, &["a.png", "--demo", "x"]).unwrap_err(), "--demo takes NAME:SECONDS, like supernova:300");
         let (notes, _) = plan(&["a.png".to_string(), "bloom=99".to_string()], &host(Platform::Mac, Path::new("/")), WallpaperConfig::default);
         assert_eq!(notes.len(), 1);

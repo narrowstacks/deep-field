@@ -296,7 +296,8 @@ pub fn gibs_cover(frames: &[(f64, &[u8])], cmap: &HashMap<u32, f32>, t: f64) -> 
 }
 
 /// The entries `rgb="R,G,B" ... value="[lo,hi)"` of a GIBS colormap, each color mapped to the
-/// middle of its interval (or the one finite end of an open one). Matches the Swift regex
+/// middle of its interval (an open end parses as infinity, so that entry's value is infinite and
+/// the caller skips it). Matches the Swift regex
 /// `rgb="(\d+),(\d+),(\d+)"[^>]*?value="[\(\[]([-+0-9.INF]+),([-+0-9.INF]+)[\)\]]"`.
 pub fn parse_colormap(xml: &str) -> HashMap<u32, f32> {
     let mut map = HashMap::new();
@@ -319,12 +320,15 @@ pub fn parse_colormap(xml: &str) -> HashMap<u32, f32> {
             if open != '(' && open != '[' {
                 return None;
             }
-            let close = val.find(['"'])?;
-            let inner = &val[1..close.checked_sub(1)?];
-            let last = val[..close].chars().last()?;
-            if last != ')' && last != ']' {
+            // `get` rather than indexing: `value="("` or a multibyte character before the closing
+            // quote must be a skipped entry, not a panic (the text comes from the network)
+            let close = val.find('"')?;
+            let body = val.get(..close)?;
+            let last = body.chars().last()?;
+            if body.len() < 2 || (last != ')' && last != ']') {
                 return None;
             }
+            let inner = body.get(1..body.len() - 1)?;
             let (lo_s, hi_s) = inner.split_once(',')?;
             let ok = |s: &str| !s.is_empty() && s.chars().all(|c| "-+0123456789.INF".contains(c));
             if !ok(lo_s) || !ok(hi_s) {
@@ -455,6 +459,42 @@ mod tests {
         assert_eq!(m[&(10 << 16 | 20 << 8 | 30)], -90.0);
         // an open end parses as infinite, so the middle is infinite and is skipped later
         assert!(!m[&(1 << 16 | 2 << 8 | 3)].is_finite());
+    }
+
+    #[test]
+    fn colormap_malformed_never_panics() {
+        for xml in [
+            "rgb=\"1,2,3\" value=\"(\"", "rgb=\"1,2,3\" value=\"(", "rgb=\"1,2,3\" value=\"", "rgb=\"1,2,3\" value=\"()\"",
+            "rgb=\"1,2,3\" value=\"[,)\"", "rgb=\"1,2,3\" value=\"(1,\u{e9}\"", "rgb=\"1,2,3\" value=\"(1,2\u{e9}\"",
+            "rgb=\"1,2,3\" value=\"\u{e9}1,2)\"", "rgb=\"1,2,3", "rgb=\"", "rgb=\"\u{e9},2,3\" value=\"(1,2)\"", "",
+        ] {
+            let _ = parse_colormap(xml);
+        }
+        assert!(parse_colormap("rgb=\"1,2,3\" value=\"(\"").is_empty());
+        assert_eq!(parse_colormap("rgb=\"1,2,3\" value=\"[1,3]\"")[&(1 << 16 | 2 << 8 | 3)], 2.0);
+    }
+
+    #[test]
+    fn colormap_fuzz_never_panics() {
+        // random edits and cuts of valid entries, seeded so a failure reproduces
+        let seed = "<E rgb=\"10,20,30\" value=\"[-90.5,-89.5)\" label=\"\u{e9}\u{4e2d}\"/>rgb=\"1,2,3\" value=\"(-INF,5]\"";
+        let junk = b"\"(),[]rgb=value\xc3\xa9";
+        let mut r = crate::math::Rng::new(7);
+        for _ in 0..20000 {
+            let mut bytes = seed.as_bytes().to_vec();
+            for _ in 0..1 + (r.next() * 6.0) as usize {
+                if bytes.is_empty() {
+                    break;
+                }
+                let i = (r.next() * bytes.len() as f64) as usize % bytes.len();
+                match (r.next() * 3.0) as u32 {
+                    0 => bytes[i] = (r.next() * 256.0) as u8,
+                    1 => bytes.truncate(i),
+                    _ => bytes.insert(i, junk[(r.next() * junk.len() as f64) as usize % junk.len()]),
+                }
+            }
+            let _ = parse_colormap(&String::from_utf8_lossy(&bytes));
+        }
     }
 
     #[test]
