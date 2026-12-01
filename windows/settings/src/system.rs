@@ -80,8 +80,8 @@ pub fn dark_title_bar() {
 }
 
 /// Gives the window the app icon (resource 1, `assets/icon.rs`) at the system's small and large
-/// icon sizes, for the title bar and the taskbar. GPUI only sets its window class's large icon,
-/// and drops a failed load silently, which leaves Windows' generic program icon in both places.
+/// icon sizes, for the title bar and the taskbar. GPUI sets only its window class's large icon
+/// and gives no sign if it can't load one, so the window gets both sizes from us.
 pub fn window_icon() {
     use windows::Win32::Foundation::{HINSTANCE, LPARAM, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -89,10 +89,10 @@ pub fn window_icon() {
         GetSystemMetrics, LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED, SM_CXICON,
         SM_CXSMICON, WM_SETICON,
     };
-    let Some(hwnd) = window() else { return };
     let warn = |what: &str| {
         deepfield::log::write(deepfield::log::Level::Warn, concat!(file!(), ":", line!()), format_args!("no window icon: {what}"))
     };
+    let Some(hwnd) = window() else { return warn("the window wasn't found by its title") };
     let module = match unsafe { GetModuleHandleW(PCWSTR::null()) } {
         Ok(m) => HINSTANCE(m.0),
         Err(e) => return warn(&e.to_string()),

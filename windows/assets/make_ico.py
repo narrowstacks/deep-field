@@ -5,9 +5,9 @@ Customize window's corner and the tray read; the installer and Start menu entry 
 Rerun after changing AppIcon.png.
 
 The file is written by hand rather than by Pillow's ICO writer, which stores every size as PNG
-and leaves each entry's plane count at 0. Windows' icon loader is only reliable with the classic
-layout: 32-bit BMP frames (with their AND mask) for the small sizes, PNG only for 256, and one
-plane per entry. CI loads the embedded icon at 16 and 32 px to check (.github/workflows/windows.yml).
+and leaves each entry's plane count at 0. This writes the conventional layout, the most widely
+compatible one: 32-bit BMP frames (with their AND mask) for the small sizes, PNG only for 256,
+and one plane per entry. CI loads the embedded icon at 16 and 32 px to check (.github/workflows/windows.yml).
 """
 import io
 import os
