@@ -4,26 +4,22 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
-- Live Earth: past clouds now fix themselves after a failed download, fill in when a missing satellite comes back, and use at most 512 MB of disk.
-- Command line: an unknown `--option` now prints the dev flags and exits instead of starting the app; `--help` lists commands and flags.
-- Show Logs and Copy Diagnostics in the menu, for bug reports, with a Verbose Logging switch and `deepfield logs` on the command line.
-- Schedule: an entry set inside the hour skipped at the start of daylight saving now starts at the matching time after the jump (2:30 starts at 3:30, not 3:00).
+- Deep Field now runs on Windows 10 and 11: every scene on every monitor, with Customize, presets, the schedule, the lock screen still, phone wallpapers and the same `deepfield` command line as the Mac. Download `DeepField-<version>-Windows-x64.exe` from the release; it updates itself.
+- The Mac app now draws its scenes with the same core as the Windows app, so both look and behave the same.
+- Show Logs, Verbose Logging and Copy Diagnostics in the menu, and `deepfield logs` on the command line, for reporting a problem.
+- Scenes no longer jump every 13 hours 20 minutes of running. A screen that stays in view for 16 hours dissolves briefly instead.
+- Dyson Swarm's rings and Rogue Planet's spin no longer turn in visible steps after weeks without a restart.
+- Comet's Rose colors stay Rose after Deep Field restarts.
+- Live Earth: past clouds repair themselves after a failed download, fill in a missing satellite when it comes back, and use at most 512 MB of disk.
 - Schedule: an entry set in the hour skipped when daylight saving starts now runs that much later (2:30 starts at 3:30, not 3:00).
-- Command line: `render --size` refuses a side above 16384 pixels with a clear message (`100000x100` used to get through and fail inside the renderer).
-- Windows: an event started with Show Me no longer jumps to another place partway through, and the neutron star and black hole merger scenes no longer jump to a different phase an hour after one.
-- Command line: zsh, bash and fish completion of command names now works (the `deepfield help --commands` it asks failed on the Mac), and bash and fish complete `customize --section`.
-- Command line on the Mac: `render --config` also takes a file holding the JSON. `~name/` in a path no longer means another user's home folder. `preset import` and `preset export` word their errors differently (for example "can't read FILE: No such file or directory").
-- Command line: `--demo` refuses a start time that isn't a finite number, and a preset name typed with spaces around it still finds the preset. On Windows, saved preset names match the way they do on the Mac (`STRASSE` finds `Straße`) in the menus, Customize and the command line.
-- Command line: JSON output (`get` with no key, `--json`, `--raw`) shows numbers short (0.3, not 0.29999999999999999), and `keys` no longer lists the Tidal Disruption cycle, which can't be set.
-- Command line: `--preset` and `preset apply` take a saved preset even when a folder has its name, and read `.DEEPFIELD` and `.JSON` files whatever the case of the extension. `reset` puts a color back exactly, not rounded to the nearest hex value.
-- Dyson Swarm's rings and Rogue Planet's spin no longer turn in visible steps after weeks of running without a restart.
-- Comet's Rose colors now stay Rose after Deep Field restarts; its dust tail used to come back in the default color.
-- Windows: the wallpaper comes back by itself after Explorer restarts, after a graphics driver update or reset, and when the display's picture needs setting up again, instead of staying gone or freezing until the displays change. While the graphics card is unavailable, the desktop picture shows.
-- `deepfield set` warns when a number is outside its slider's range in Customize, and clamps one far outside it (such as `diskSize=1e300`) instead of saving a value that could break the scene. Saved settings with such a value load clamped the same way.
-- `deepfield set` now accepts a color that matches one of the old built-in color values, instead of refusing it as "isn't a valid value".
-- Windows: settings are saved so a crash or power cut mid-save can't wipe them, and a change saved at the same moment as a read is no longer missed. A `config.json` with a typo is kept as `config.invalid.json` instead of being replaced by the defaults, one that can't be opened (locked by another program) isn't saved over until it can, and a settings file that doesn't read or save says so on the tray icon's tooltip, in Customize and on the command line.
-- Scenes no longer jump every 13 hours 20 minutes of running (storms, clouds, aurorae and twinkles all moved at once). A screen in view for 16 hours straight dissolves briefly instead.
-- An early Windows 10 and 11 version, `DeepField-<version>-Windows-x64.exe` on each release: every scene on every monitor, with the Customize window, presets, the schedule, the welcome guide, the lock screen still and phone wallpapers. It comes with an installer that updates itself, and the same `deepfield` command line as the Mac (scene, set, keys, presets, events, render and the rest). Like the Mac, it stops drawing when nothing of the desktop shows, Live Earth can follow the PC's location, and the Customize window works with Narrator and Voice Access; see `windows/README.md`.
+- `deepfield set` warns when a number is outside its slider's range and clamps one far outside it. Saved settings with such a value load clamped too.
+- `deepfield set` accepts a color that matches one of the old built-in colors, instead of refusing it.
+- Command line: completion of command names works in zsh, bash and fish, and bash and fish complete `customize --section`.
+- Command line: JSON output shows numbers short (0.3, not 0.29999999999999999), and `keys` no longer lists the Tidal Disruption cycle, which can't be set.
+- Command line: `--preset` and `preset apply` find a saved preset even when a folder has its name or the name has spaces around it, and read `.DEEPFIELD` and `.JSON` files whatever the case.
+- Command line: `reset` puts a color back exactly, `render --config` also takes a file, and `render --size` refuses a side above 16384 pixels with a clear message.
+- Command line: `--demo` refuses a start time that isn't a number, and `~name/` in a path no longer means another user's home folder.
+- Running the app with `--help` lists the commands, and an unknown option prints an error instead of starting the app.
 
 ## [0.4.10] - 2026-11-25
 
