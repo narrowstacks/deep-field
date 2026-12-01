@@ -3,33 +3,33 @@
 //! watches; what only the running process knows or can do goes through a named pipe: whether it's
 //! paused, its current settings, a change shown with a transition, and quitting.
 //!
-//! One JSON line each way. The pipe is per user and session, and refuses remote clients.
+//! The messages and their framing are `control_wire`'s; this is the pipe. It is per user and
+//! session, open to its owner only, refuses remote clients, and can't be taken first by another
+//! process, since the wallpaper makes the first instance with FILE_FLAG_FIRST_PIPE_INSTANCE.
 
-use std::io::{BufRead, BufReader, Write};
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::time::Duration;
+use std::fs::File;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use windows::core::HSTRING;
+use windows::Win32::Foundation::HANDLE;
 
+pub use crate::control_wire::{ok, Reply, Request};
+use crate::control_wire::{self as wire, Inbox, Outbox, Transport};
 use crate::config::WallpaperConfig;
-use crate::control_wire::{parse_reply, read_request};
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "camelCase")]
-pub enum Request {
-    /// `{"paused": bool, "onDesktop": bool}`
-    Status,
-    /// The settings showing now (they may be newer than the saved ones by a moment).
-    Config,
-    /// Shows `config`, moving into it over `fade` seconds (0 cuts), and saves it.
-    Apply { config: Box<WallpaperConfig>, fade: f64, style: String },
-    Pause { paused: bool },
-    Quit,
-}
 
 /// The wallpaper's thread message that wakes its loop when a request comes in.
 pub const WM_DEEPFIELD_CONTROL: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 3;
+
+/// How long a client may take to send its request, or to read its reply.
+const IO_LIMIT: Duration = Duration::from_secs(5);
+/// How long a client waits for the wallpaper's loop before it hears "busy".
+const REPLY_WAIT: Duration = Duration::from_secs(30);
+/// Clients answered at once; more than this hear "busy" straight away.
+const MAX_CLIENTS: usize = 16;
 
 fn pipe_name() -> String {
     use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
@@ -46,111 +46,288 @@ fn pipe_name() -> String {
 
 /// Requests in, each with where its reply goes; the wallpaper's loop answers them.
 pub struct Server {
-    pub requests: Receiver<(Request, Sender<Value>)>,
+    inbox: Inbox,
 }
 
 impl Server {
     /// Listens on a thread of its own, posting `WM_DEEPFIELD_CONTROL` to `thread` (the
-    /// wallpaper's loop) as each request arrives.
+    /// wallpaper's loop) as each request arrives. The pipe exists once this returns, so a command
+    /// sent while the wallpaper is still starting waits for its answer instead of finding nothing.
     pub fn start(thread: u32) -> Server {
-        let (tx, rx) = channel();
-        let _ = std::thread::Builder::new().name("deepfield-control".into()).spawn(move || serve(tx, thread));
-        Server { requests: rx }
+        Server::listen(pipe_name(), thread).unwrap_or_else(|e| {
+            log_error!("the command line pipe couldn't be created: {e}");
+            // no listener: commands find the pipe missing, as if the wallpaper weren't running
+            Server { inbox: wire::queue().1 }
+        })
     }
 
-    pub fn try_next(&self) -> Option<(Request, Sender<Value>)> {
-        self.requests.try_recv().ok()
+    /// Listens on the pipe `name`; an error when it can't be made, or another process has it.
+    pub fn listen(name: String, thread: u32) -> Result<Server, String> {
+        let name = HSTRING::from(name);
+        let sd = owner_only();
+        let first = create(&name, sd, true).map_err(|e| e.to_string())?;
+        let (outbox, inbox) = wire::queue();
+        let pipe = first.0 as usize;
+        std::thread::Builder::new()
+            .name("deepfield-control".into())
+            .spawn(move || accept(name, sd, HANDLE(pipe as _), outbox, thread))
+            .map_err(|e| e.to_string())?;
+        Ok(Server { inbox })
+    }
+
+    pub fn try_next(&self) -> Option<(Request, Reply)> {
+        self.inbox.try_next()
     }
 }
 
-fn serve(tx: Sender<(Request, Sender<Value>)>, thread: u32) {
-    use std::os::windows::io::FromRawHandle;
-    use windows::core::HSTRING;
-    use windows::Win32::Foundation::{ERROR_PIPE_CONNECTED, WPARAM, LPARAM};
-    use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
-    use windows::Win32::System::Pipes::*;
-    use windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW;
-
-    let name = HSTRING::from(pipe_name());
-    loop {
-        let pipe = unsafe {
-            CreateNamedPipeW(&name, PIPE_ACCESS_DUPLEX,
-                             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                             PIPE_UNLIMITED_INSTANCES, 1 << 16, 1 << 16, 0, None)
+/// A security descriptor (as an address, so it can cross threads) whose DACL lets only this user
+/// in, or 0 for the default one when it can't be made. Kept for the life of the process: every
+/// pipe instance is made with it.
+fn owner_only() -> usize {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::{CloseHandle, LocalFree, HLOCAL};
+    use windows::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows::Win32::Security::{GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    unsafe {
+        let sid = (|| {
+            let mut token = HANDLE::default();
+            OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
+            let mut len = 0u32;
+            let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
+            // u64s, so the TOKEN_USER read from the start is aligned
+            let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+            let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), len, &mut len);
+            let _ = CloseHandle(token);
+            got.ok()?;
+            let user = &*(buf.as_ptr() as *const TOKEN_USER);
+            let mut text = PWSTR::null();
+            ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;
+            let sid = text.to_string().ok();
+            let _ = LocalFree(HLOCAL(text.0.cast()));
+            sid
+        })();
+        let Some(sid) = sid else {
+            log_warn!("the command line pipe keeps Windows' default access: this user's SID couldn't be read");
+            return 0;
         };
-        if pipe.is_invalid() {
-            log_error!("the command line pipe couldn't be created");
-            return;
+        // a protected DACL with one entry: full access for this user, nobody else
+        let sddl = HSTRING::from(format!("D:P(A;;GA;;;{sid})"));
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        match ConvertStringSecurityDescriptorToSecurityDescriptorW(&sddl, SDDL_REVISION_1, &mut sd, None) {
+            Ok(()) => sd.0 as usize,
+            Err(e) => {
+                log_warn!("the command line pipe keeps Windows' default access: {e}");
+                0
+            }
         }
-        let connected = unsafe { ConnectNamedPipe(pipe, None) };
-        if let Err(e) = connected {
+    }
+}
+
+/// One instance of the pipe. The first one claims the name, so a process that made it earlier
+/// (another user's, say) makes this fail rather than sit in front of the wallpaper.
+fn create(name: &HSTRING, sd: usize, first: bool) -> windows::core::Result<HANDLE> {
+    use windows::Win32::Security::SECURITY_ATTRIBUTES;
+    use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
+    use windows::Win32::System::Pipes::*;
+    let attrs = (sd != 0).then(|| SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd as *mut _,
+        bInheritHandle: false.into(),
+    });
+    let open = if first { PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE } else { PIPE_ACCESS_DUPLEX };
+    let pipe = unsafe {
+        CreateNamedPipeW(name, open, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                         PIPE_UNLIMITED_INSTANCES, 1 << 16, 1 << 16, 0, attrs.as_ref().map(|a| a as *const _))
+    };
+    if pipe.is_invalid() {
+        return Err(windows::core::Error::from_win32());
+    }
+    Ok(pipe)
+}
+
+/// Waits for each client on `pipe`, then makes the next instance before handing this one to a
+/// thread of its own. An instance is always there to connect to, so a command never finds the
+/// pipe missing between two others, and a client that stalls holds up only itself.
+fn accept(name: HSTRING, sd: usize, mut pipe: HANDLE, outbox: Outbox, thread: u32) {
+    use windows::Win32::Foundation::ERROR_PIPE_CONNECTED;
+    use windows::Win32::System::Pipes::{ConnectNamedPipe, DisconnectNamedPipe};
+    let clients = Arc::new(AtomicUsize::new(0));
+    loop {
+        if let Err(e) = unsafe { ConnectNamedPipe(pipe, None) } {
             if e.code() != ERROR_PIPE_CONNECTED.to_hresult() {
+                // a client that came and went first: the instance is used again, not closed,
+                // so there's no moment without one
                 unsafe {
-                    let _ = windows::Win32::Foundation::CloseHandle(pipe);
+                    let _ = DisconnectNamedPipe(pipe);
                 }
+                std::thread::sleep(Duration::from_millis(10));
                 continue;
             }
         }
-        // the File owns the handle from here and closes it when dropped
-        let file = unsafe { std::fs::File::from_raw_handle(pipe.0) };
-        let reply = match read_request::<Request>(&mut BufReader::new(&file)) {
-            Ok(req) => {
-                let (reply_tx, reply_rx) = channel();
-                if tx.send((req, reply_tx)).is_err() {
-                    return;
+        let next = loop {
+            match create(&name, sd, false) {
+                Ok(p) => break p,
+                Err(e) => {
+                    log_error!("the command line pipe couldn't take another client: {e}");
+                    std::thread::sleep(Duration::from_secs(1));
                 }
-                unsafe {
-                    let _ = PostThreadMessageW(thread, WM_DEEPFIELD_CONTROL, WPARAM(0), LPARAM(0));
-                }
-                reply_rx.recv_timeout(Duration::from_secs(30))
-                    .unwrap_or_else(|_| serde_json::json!({ "error": "Deep Field is busy; try again" }))
             }
-            Err(e) => serde_json::json!({ "error": e }),
         };
-        let mut w = &file;
-        let _ = writeln!(w, "{reply}");
-        let _ = w.flush();
-        unsafe {
-            let _ = windows::Win32::Storage::FileSystem::FlushFileBuffers(pipe);
-            let _ = DisconnectNamedPipe(pipe);
+        // the File owns the handle from here and closes it when dropped
+        let file = unsafe { File::from_raw_handle(pipe.0) };
+        let crowded = clients.fetch_add(1, Ordering::SeqCst) >= MAX_CLIENTS;
+        let (outbox, count) = (outbox.clone(), clients.clone());
+        let spawned = std::thread::Builder::new().name("deepfield-control-client".into()).spawn(move || {
+            serve(file, &outbox, thread, crowded);
+            count.fetch_sub(1, Ordering::SeqCst);
+        });
+        if spawned.is_err() {
+            clients.fetch_sub(1, Ordering::SeqCst);
         }
+        pipe = next;
     }
 }
 
-pub fn ok() -> Value {
-    serde_json::json!({ "ok": true })
+/// One client: its request, the loop's answer, and the reply read, each within its time.
+fn serve(file: File, outbox: &Outbox, thread: u32, crowded: bool) {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::Storage::FileSystem::FlushFileBuffers;
+    use windows::Win32::System::Pipes::DisconnectNamedPipe;
+    use windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW;
+    let watchdog = Watchdog::start();
+    watchdog.limit(IO_LIMIT);
+    let _ = wire::answer(&mut &file, |req| {
+        if crowded {
+            return serde_json::json!({ "error": "Deep Field is busy; try again" });
+        }
+        // the loop's own wait is bounded by REPLY_WAIT, and no pipe I/O happens meanwhile
+        watchdog.pause();
+        let reply = outbox.deliver(req, REPLY_WAIT, || unsafe {
+            let _ = PostThreadMessageW(thread, WM_DEEPFIELD_CONTROL, WPARAM(0), LPARAM(0));
+        });
+        watchdog.limit(IO_LIMIT);
+        reply
+    });
+    let pipe = HANDLE(file.as_raw_handle());
+    unsafe {
+        // until the client has read the reply, since disconnecting throws away what's unread
+        let _ = FlushFileBuffers(pipe);
+        let _ = DisconnectNamedPipe(pipe);
+    }
+    drop(watchdog);
+}
+
+enum Watch {
+    Off,
+    Until(Instant),
+    Done,
+}
+
+/// Cancels the pipe I/O of the thread that started it once a deadline passes: synchronous pipe
+/// reads and writes have no timeout of their own.
+struct Watchdog {
+    state: Arc<(Mutex<Watch>, Condvar)>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Watchdog {
+    fn start() -> Watchdog {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::IO::CancelSynchronousIo;
+        use windows::Win32::System::Threading::{GetCurrentThreadId, OpenThread, THREAD_TERMINATE};
+        let state = Arc::new((Mutex::new(Watch::Off), Condvar::new()));
+        // CancelSynchronousIo needs a real handle with terminate access, not the pseudo handle
+        let me = unsafe { OpenThread(THREAD_TERMINATE, false, GetCurrentThreadId()) }.ok().map(|h| h.0 as usize);
+        let shared = state.clone();
+        let thread = me.and_then(|me| {
+            std::thread::Builder::new().name("deepfield-control-watchdog".into()).spawn(move || {
+                let (lock, cv) = &*shared;
+                let mut s = lock.lock().unwrap_or_else(|e| e.into_inner());
+                loop {
+                    match *s {
+                        Watch::Done => break,
+                        // Again each round while it is late: a cancel that lands just before the
+                        // I/O starts misses it.
+                        Watch::Until(t) if Instant::now() >= t => unsafe {
+                            let _ = CancelSynchronousIo(HANDLE(me as _));
+                        },
+                        _ => {}
+                    }
+                    s = cv.wait_timeout(s, Duration::from_millis(100)).unwrap_or_else(|e| e.into_inner()).0;
+                }
+                unsafe {
+                    let _ = CloseHandle(HANDLE(me as _));
+                }
+            }).ok()
+        });
+        Watchdog { state, thread }
+    }
+
+    fn set(&self, w: Watch) {
+        let (lock, cv) = &*self.state;
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = w;
+        cv.notify_one();
+    }
+
+    fn limit(&self, d: Duration) {
+        self.set(Watch::Until(Instant::now() + d));
+    }
+
+    fn pause(&self) {
+        self.set(Watch::Off);
+    }
+}
+
+impl Drop for Watchdog {
+    fn drop(&mut self) {
+        self.set(Watch::Done);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
 }
 
 // MARK: the command's end
 
-/// The wallpaper's reply, or None when it isn't running.
-pub fn send(req: &Request) -> Option<Result<Value, String>> {
-    let name = pipe_name();
-    let mut tries = 0;
-    let file = loop {
-        match std::fs::OpenOptions::new().read(true).write(true).open(&name) {
-            Ok(f) => break f,
-            // ERROR_PIPE_BUSY: another command is being answered
-            Err(e) if e.raw_os_error() == Some(231) && tries < 50 => {
-                tries += 1;
-                std::thread::sleep(Duration::from_millis(40));
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(e) => return Some(Err(format!("Deep Field didn't answer ({e})"))),
-        }
-    };
-    let body = serde_json::to_string(req).ok()?;
-    let mut w = &file;
-    if let Err(e) = writeln!(w, "{body}") {
-        return Some(Err(format!("Deep Field didn't answer ({e})")));
+/// The running wallpaper's pipe, as the command reaches it.
+pub struct Pipe(String);
+
+impl Pipe {
+    pub fn this_session() -> Pipe {
+        Pipe(pipe_name())
     }
-    let mut line = String::new();
-    if let Err(e) = BufReader::new(&file).read_line(&mut line) {
-        return Some(Err(format!("Deep Field didn't answer ({e})")));
-    }
-    Some(parse_reply(&line))
 }
 
+impl Transport for Pipe {
+    type Stream = File;
+
+    fn connect(&self) -> std::io::Result<Option<File>> {
+        const ERROR_PIPE_BUSY: i32 = 231;
+        let deadline = Instant::now() + IO_LIMIT;
+        loop {
+            match std::fs::OpenOptions::new().read(true).write(true).open(&self.0) {
+                Ok(f) => return Ok(Some(f)),
+                // every instance is taken for a moment (the next one is on its way)
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
+/// The wallpaper's reply, or None when it isn't running.
+pub fn send(req: &Request) -> Option<Result<Value, String>> {
+    wire::send(&Pipe::this_session(), req)
+}
+
+/// Whether the wallpaper answers. `launch` asks the mutex instead, which is there from its first
+/// moment.
 pub fn is_running() -> bool {
     matches!(send(&Request::Status), Some(Ok(_)))
 }
@@ -164,17 +341,78 @@ pub fn live_config() -> Option<WallpaperConfig> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Write};
+
+    /// A pipe of the test's own, with a loop answering Status the way the wallpaper's does.
+    fn serve(tag: &str) -> (String, Pipe) {
+        let name = format!(r"\\.\pipe\DeepField-test-{tag}-{}", std::process::id());
+        let server = Server::listen(name.clone(), 0).unwrap();
+        std::thread::spawn(move || loop {
+            while let Some((req, reply)) = server.try_next() {
+                reply.send(match req {
+                    Request::Status => serde_json::json!({ "paused": false, "onDesktop": true }),
+                    _ => ok(),
+                });
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        });
+        (name.clone(), Pipe(name))
+    }
 
     #[test]
-    fn requests_use_their_op_names() {
-        let read = |s: &str| read_request::<Request>(&mut s.as_bytes());
-        assert!(matches!(read("{\"op\":\"status\"}\n"), Ok(Request::Status)));
-        assert!(matches!(read("{\"op\":\"config\"}\n"), Ok(Request::Config)));
-        assert!(matches!(read("{\"op\":\"pause\",\"paused\":true}\n"), Ok(Request::Pause { paused: true })));
-        assert!(matches!(read("{\"op\":\"quit\"}\n"), Ok(Request::Quit)));
-        assert!(read("{\"op\":\"explode\"}\n").unwrap_err().starts_with("bad request:"));
-        // what `send` writes is what the server reads back
-        let body = serde_json::to_string(&Request::Pause { paused: false }).unwrap();
-        assert!(matches!(read(&format!("{body}\n")), Ok(Request::Pause { paused: false })));
+    fn every_command_gets_through() {
+        let (_, pipe) = serve("many");
+        for i in 0..200 {
+            let r = wire::send(&pipe, &Request::Status);
+            assert!(matches!(r, Some(Ok(_))), "#{i}: {r:?}");
+        }
+        let pipe = Arc::new(pipe);
+        let threads: Vec<_> = (0..8).map(|_| {
+            let pipe = pipe.clone();
+            std::thread::spawn(move || {
+                (0..25).map(|_| wire::send(&*pipe, &Request::Status)).filter(|r| !matches!(r, Some(Ok(_)))).count()
+            })
+        }).collect();
+        assert_eq!(threads.into_iter().map(|h| h.join().unwrap()).sum::<usize>(), 0);
+    }
+
+    #[test]
+    fn the_name_cant_be_taken_twice() {
+        let (name, _pipe) = serve("first");
+        assert!(Server::listen(name, 0).is_err());
+    }
+
+    #[test]
+    fn an_oversized_request_is_refused() {
+        let (_, pipe) = serve("big");
+        let mut f = pipe.connect().unwrap().unwrap();
+        let line = format!("{{\"op\":\"status\",\"x\":\"{}\"}}\n", "x".repeat(2 << 20));
+        // the server stops reading at 1 MB, so the write fails, or it ends and the reply refuses
+        let wrote = f.write_all(line.as_bytes());
+        let mut reply = String::new();
+        let read = BufReader::new(&f).read_line(&mut reply);
+        assert!(wrote.is_err() || read.is_err() || wire::parse_reply(&reply).unwrap_err().contains("longer than"),
+                "{reply}");
+        assert!(matches!(wire::send(&pipe, &Request::Status), Some(Ok(_))));
+    }
+
+    #[test]
+    fn a_stalled_client_holds_up_nobody_and_is_let_go() {
+        let (_, pipe) = serve("stall");
+        let stalled = pipe.connect().unwrap().unwrap();
+        let start = Instant::now();
+        assert!(matches!(wire::send(&pipe, &Request::Status), Some(Ok(_))));
+        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+        // after IO_LIMIT the server gives up on it and the connection ends
+        let mut line = String::new();
+        let read = BufReader::new(&stalled).read_line(&mut line);
+        assert!(read.is_err() || line.is_empty() || line.contains("error"), "{line}");
+        assert!(start.elapsed() < IO_LIMIT * 3);
+    }
+
+    #[test]
+    fn a_missing_pipe_is_not_running() {
+        let pipe = Pipe(format!(r"\\.\pipe\DeepField-test-none-{}", std::process::id()));
+        assert!(wire::send(&pipe, &Request::Status).is_none());
     }
 }

@@ -277,7 +277,9 @@ impl Service {
 /// right after this one reaches it.
 fn launch(args: &[String]) -> Result {
     let a = ParsedArgs::new(args, &[], &["--customize"])?;
-    if control::is_running() {
+    // The mutex, not the pipe: a copy still starting holds it before it answers, and a second
+    // copy started now would only open Customize.
+    if crate::app_state::wallpaper_running() {
         if a.has("--customize") {
             return crate::tray::start_customize();
         }
