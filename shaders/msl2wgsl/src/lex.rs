@@ -41,12 +41,16 @@ pub fn lex(src: &str, file: usize, line0: usize) -> Result<Vec<Token>, String> {
                 i += 1;
             }
         } else if c == b'/' && i + 1 < b.len() && b[i + 1] == b'*' {
+            let start = line;
             i += 2;
             while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
                 if b[i] == b'\n' {
                     line += 1;
                 }
                 i += 1;
+            }
+            if i + 1 >= b.len() {
+                return Err(format!("{start}: unclosed /* comment"));
             }
             i += 2;
         } else if c.is_ascii_alphabetic() || c == b'_' {
@@ -82,7 +86,7 @@ pub fn lex(src: &str, file: usize, line0: usize) -> Result<Vec<Token>, String> {
             out.push(Token { tok: Tok::Num(src[s..i].to_string()), file, line });
         } else {
             let rest = &src[i..];
-            let p = PUNCTS.iter().find(|p| rest.starts_with(**p)).ok_or_else(|| format!("line {line}: unexpected character {:?}", c as char))?;
+            let p = PUNCTS.iter().find(|p| rest.starts_with(**p)).ok_or_else(|| format!("{line}: unexpected character {:?}", c as char))?;
             out.push(Token { tok: Tok::Punct(p), file, line });
             i += p.len();
         }
@@ -145,13 +149,13 @@ fn directive(d: &str, file: usize, line: usize, macros: &mut HashMap<String, (Op
     if body.starts_with("include") || body.starts_with("pragma") {
         return Ok(());
     }
-    let Some(rest) = body.strip_prefix("define") else { return Err(format!("line {line}: unsupported directive {d}")) };
+    let Some(rest) = body.strip_prefix("define") else { return Err(format!("{line}: unsupported directive {d}")) };
     let rest = rest.trim_start();
     let name_end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
     let name = rest[..name_end].to_string();
     let after = &rest[name_end..];
     let (params, body) = if let Some(a) = after.strip_prefix('(') {
-        let close = a.find(')').ok_or(format!("line {line}: bad macro {name}"))?;
+        let close = a.find(')').ok_or(format!("{line}: bad macro {name}"))?;
         let ps = a[..close].split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
         (Some(ps), &a[close + 1..])
     } else {
@@ -184,7 +188,7 @@ fn expand(toks: &[Token], ms: &HashMap<String, Macro>, active: &mut Vec<String>)
                             let mut depth = 0;
                             let mut j = i + 2;
                             loop {
-                                let a = toks.get(j).ok_or(format!("line {}: unclosed macro call {name}", t.line))?;
+                                let a = toks.get(j).ok_or(format!("{}: unclosed macro call {name}", t.line))?;
                                 match a.tok {
                                     Tok::Punct("(") | Tok::Punct("[") | Tok::Punct("[[") | Tok::Punct("{") => depth += 1,
                                     Tok::Punct(")") | Tok::Punct("]") | Tok::Punct("}") if depth > 0 => depth -= 1,
@@ -203,7 +207,7 @@ fn expand(toks: &[Token], ms: &HashMap<String, Macro>, active: &mut Vec<String>)
                                 j += 1;
                             }
                             if args.len() != params.len() {
-                                return Err(format!("line {}: macro {name} takes {} arguments", t.line, params.len()));
+                                return Err(format!("{}: macro {name} takes {} arguments", t.line, params.len()));
                             }
                             let args: Vec<Vec<Token>> = args.iter().map(|a| expand(a, ms, active)).collect::<Result<_, _>>()?;
                             let mut body = Vec::new();

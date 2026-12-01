@@ -38,6 +38,12 @@ bindings file and an entry in its layout in `render-wgpu/src/renderer.rs`.
 - Without the Windows build (on a Mac, say), from `shaders/msl2wgsl`:
   `cargo run --features check -- --check` translates and validates every module the same way,
   and `--out DIR` writes them out to read. CI runs the check on every pull request.
+- `cargo test` there runs the translator's tests: a snippet for each rule below (with the WGSL it
+  should give, or the error it must give), and the WGSL of every module against the expected copy
+  in `shaders/msl2wgsl/tests/golden`. A change to a `.metal` file or the translator that alters
+  the WGSL fails that test until the expected files are rewritten with
+  `DEEPFIELD_BLESS=1 cargo test --test golden`; commit them with the change, after reading the
+  diff. CI runs the tests too.
 - From the repo root, `DEEPFIELD_METAL=shaders` translates the Metal when the program starts
   instead of using the copy built in, and `DEEPFIELD_SHADERS=render-wgpu\wgsl` reads the
   bindings files from this folder, so a shader edit shows up without a rebuild.
@@ -61,10 +67,13 @@ The translator handles the Metal the shaders use, and writes out what Metal does
   even whole number is taken as its magnitude (what the Metal compiler's folding into `x * x`
   gave); any other base is kept at zero or above with `max(x, 0.0)`, which leaves a
   non-negative base exactly as it was. Write `sq(x)` for squares regardless.
+- `round` is written as `sign(x) * floor(abs(x) + 0.5)` (a `metal_round_*` helper): Metal rounds
+  halves away from zero, WGSL's `round` to even (which is Metal's `rint`).
 - Samplers: a `constexpr sampler` maps to one of the samplers the bindings declare, by its
   addressing: clamped (`linearClamp`), repeating east-west and clamped at the poles
-  (`mipRepeat`), or mirrored (`mirrored`). A sampler without a mip filter reads level 0, as on
-  the Mac.
+  (`mipRepeat`), or mirrored (`mirrored`). All three filter linearly, so `filter::linear` is
+  required (Metal's default is nearest); only `mipRepeat` has a mip filter. A sampler without a
+  mip filter reads level 0, as on the Mac. Any other property or combination stops the build.
 
 ## Metal the translator doesn't take
 
@@ -79,3 +88,6 @@ Keep shader code within what it handles. If the build stops on one of these, rew
 - `x++` inside a loop condition or on the right of `&&` or `||`
 - a resource (texture, buffer, sampler) passed to a function as anything but a plain name
 - a new kind of sampler (other addressing or filtering); add a binding for it first
+- a mip level on `read` or `get_width`/`get_height`, or a `sample` option other than `level()`
+- a builtin or constructor with extra or missing arguments
+- a kernel without its workgroup size in `MODULES`

@@ -130,6 +130,12 @@ jobs:
         working-directory: shaders/msl2wgsl
         run: cargo run --release --features check -- --check
 
+      - name: Translator tests and the expected WGSL
+        # A shader or translator change that alters the WGSL fails here until the expected files
+        # are rewritten: DEEPFIELD_BLESS=1 cargo test --test golden
+        working-directory: shaders/msl2wgsl
+        run: cargo test --release --locked
+
   rust-linux:
     # The Rust scene logic and wgpu renderer build off Windows too (the wallpaper, tray and Win32
     # calls are left out), the first step towards sharing them with Linux and the Mac.

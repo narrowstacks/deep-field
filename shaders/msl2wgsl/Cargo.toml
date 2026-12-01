@@ -12,3 +12,7 @@ check = ["dep:naga"]
 
 [dependencies]
 naga = { version = "23", features = ["wgsl-in"], optional = true }
+
+[dev-dependencies]
+# the tests validate what they translate, as `--check` does
+naga = { version = "23", features = ["wgsl-in"] }
