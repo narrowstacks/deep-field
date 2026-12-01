@@ -79,10 +79,14 @@ private final class CalendarBox {
         let cal = calendar(ctx)
         var y: Int64 = 0, m: Int64 = 0, d: Int64 = 0
         df_civil_from_days(day, &y, &m, &d)
-        // the day's start, then the time on it, as the calendar sets an hour on a day
+        // The first time the clock reads `minute` from the day's start. A time in the spring-forward
+        // gap moves on by the gap's length (2:30 becomes 3:30) and one in the autumn overlap takes
+        // the first occurrence, the same rule as the Linux and Windows calendars.
         guard let noon = cal.date(from: DateComponents(year: Int(y), month: Int(m), day: Int(d), hour: 12)),
-              let t = cal.date(bySettingHour: Int(minute / 60), minute: Int(minute % 60), second: 0,
-                               of: cal.startOfDay(for: noon)) else { return false }
+              let t = cal.nextDate(after: cal.startOfDay(for: noon).addingTimeInterval(-1),
+                                   matching: DateComponents(hour: Int(minute / 60), minute: Int(minute % 60), second: 0),
+                                   matchingPolicy: .nextTimePreservingSmallerComponents,
+                                   repeatedTimePolicy: .first, direction: .forward) else { return false }
         out?.pointee = t.timeIntervalSinceReferenceDate
         return true
     }
