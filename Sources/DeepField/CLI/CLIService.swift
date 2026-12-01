@@ -68,7 +68,10 @@ private final class CLIApp {
         } else {
             answer = ["error": "the request couldn't be read"]
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: answer) else { return nil }
+        let fallback = #"{"error":"the answer couldn't be written"}"#
+        guard JSONSerialization.isValidJSONObject(answer), let data = try? JSONSerialization.data(withJSONObject: answer) else {
+            return strdup(fallback)
+        }
         return strdup(String(decoding: data, as: UTF8.self))
     }
 

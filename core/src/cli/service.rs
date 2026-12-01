@@ -24,8 +24,8 @@ pub const VERBS: [&str; 20] = [
     "pause", "resume", "schedule", "login", "customize", "quit",
 ];
 
-/// The verbs that read the settings and presets, which the others leave unread.
-const SETTINGS_VERBS: [&str; 11] = ["status", "get", "set", "scene", "reset", "keys", "scenes", "presets", "preset", "events", "event"];
+/// The verbs that read the settings and presets (`App::settings`), which the others leave unread.
+pub const SETTINGS_VERBS: [&str; 11] = ["status", "get", "set", "scene", "reset", "keys", "scenes", "presets", "preset", "events", "event"];
 
 /// The Customize window's sections, as `customize --section` names them.
 pub const SECTIONS: [&str; 6] = ["scene", "sky", "image", "system", "phone", "schedule"];
@@ -95,7 +95,8 @@ pub struct Commit {
 }
 
 /// What each app does for the commands: it reads what only it knows and carries out the changes
-/// they decide on. An `Err` is printed as the command's error.
+/// they decide on. An `Err` is printed as the command's error. `commit` and `start_event` come
+/// only after `settings`, which their verbs, all in `SETTINGS_VERBS`, read first.
 pub trait App {
     /// The settings showing (or saved, when the app isn't running) and the saved presets, read
     /// only by the verbs that use them.

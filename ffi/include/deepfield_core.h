@@ -224,8 +224,9 @@ typedef struct {
 
 /// A verb that reads or changes the wallpaper: {"out", "err", "code"}. The context is {"running",
 /// "config", "presets", "cwd", "home"}; the rest the app answers through `app`, during the call.
-/// Both return NULL for unreadable input, including any saved preset that doesn't read: the
-/// preset list a verb saves replaces the app's, so none may be dropped on the way in.
+/// Both return NULL for unreadable input. For render's plan and the `preset` verb that includes
+/// any saved preset that doesn't read (the list `preset` saves replaces the app's, so none may
+/// be dropped on the way in); the other verbs leave such a preset out, or never read the list.
 char *df_cli_service(const char *name, const char *args_json, const char *context_json, DFCliApp app);
 
 // The command line's settings by key (ffi/src/keys.rs), for what the Mac still does itself.

@@ -275,7 +275,8 @@ impl service::App for MacApp {
 
 /// One of the verbs that read or change the wallpaper (`service::VERBS`): {"out", "err", "code"}.
 /// `context` is {"running", "config", "presets", "cwd", "home"}; the rest the app answers
-/// through `app`.
+/// through `app`. NULL for unreadable input, which for `preset` includes any saved preset that
+/// doesn't read.
 ///
 /// # Safety
 /// All three are NUL-terminated strings; `app`'s callback works for the call.
@@ -288,10 +289,23 @@ pub unsafe extern "C" fn df_cli_service(name: *const c_char, args_json: *const c
         else {
             return std::ptr::null_mut();
         };
-        let (Some(config), Some(presets)) =
-            (ctx.get("config").and_then(|c| serde_json::from_value::<WallpaperConfig>(c.clone()).ok()), presets(ctx.get("presets")))
-        else {
-            return std::ptr::null_mut();
+        // Only the verbs that read the settings parse them, so a preset that doesn't read can't
+        // stop `on` or `quit`. Only `preset` needs every preset: the list it saves replaces the
+        // app's, so one skipped here would be deleted there. The others leave it out.
+        let (config, presets) = if service::SETTINGS_VERBS.contains(&name) {
+            let Some(config) = ctx.get("config").and_then(|c| serde_json::from_value::<WallpaperConfig>(c.clone()).ok()) else {
+                return std::ptr::null_mut();
+            };
+            let list = if name == "preset" {
+                let Some(list) = presets(ctx.get("presets")) else { return std::ptr::null_mut() };
+                list
+            } else {
+                let saved = ctx.get("presets").and_then(Value::as_array).cloned().unwrap_or_default();
+                saved.into_iter().filter_map(preset_value).collect()
+            };
+            (config, list)
+        } else {
+            Default::default()
         };
         let (cwd, home) = (PathBuf::from(text(&ctx, "cwd")), PathBuf::from(text(&ctx, "home")));
         let context = service::Context { platform: Platform::Mac, running: flag(&ctx, "running"), cwd: &cwd, home: &home };
@@ -305,6 +319,8 @@ mod tests {
     use super::*;
 
     extern "C" {
+        // the MSVC runtime has it only under its ISO name
+        #[cfg_attr(windows, link_name = "_strdup")]
         fn strdup(s: *const c_char) -> *mut c_char;
     }
 
@@ -431,7 +447,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_preset_fails_the_call_rather_than_being_dropped() {
+    fn an_unreadable_preset_fails_a_preset_edit_rather_than_being_dropped() {
         // a list handed back after `preset save` replaces the app's, so a preset skipped on the way
         // in would be deleted
         let text = |a: &str| CString::new(a).unwrap();
@@ -441,6 +457,16 @@ mod tests {
         let ctx = json!({ "running": false, "config": config, "presets": [good, bad], "cwd": "/tmp", "home": "/tmp" });
         let (r, seen) = service("preset", r#"["save","New"]"#, &ctx);
         assert!(r.is_none() && seen.is_empty());
+        // the verbs that don't save the list still run: those that read it leave the bad one out,
+        // and the rest never read it
+        let (r, _) = service("status", "[]", &ctx);
+        assert!(r.unwrap()["out"].as_str().unwrap().starts_with("Deep Field 1.0, not running\n"));
+        let (r, _) = service("presets", r#"["--json"]"#, &ctx);
+        let v: Value = serde_json::from_str(r.unwrap()["out"].as_str().unwrap()).unwrap();
+        assert_eq!(v["saved"], json!(["Good"]));
+        let (r, seen) = service("on", "[]", &json!({ "running": false, "presets": [bad], "cwd": "/tmp", "home": "/tmp" }));
+        assert_eq!(r.unwrap()["out"], "Shown on the desktop\n");
+        assert_eq!(seen, [json!({ "do": "setWallpaper", "on": true })]);
         let plan_ctx = text(&json!({ "cwd": "/tmp", "home": "/tmp", "display": [8, 8], "presets": [bad] }).to_string());
         let argv = text(r#"["a.png","--defaults"]"#);
         assert!(call(|| unsafe { df_cli_render_plan(argv.as_ptr(), plan_ctx.as_ptr()) }).is_none());
