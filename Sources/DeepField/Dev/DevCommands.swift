@@ -58,9 +58,6 @@ enum DevCommands {
         if args.has("--check-customization") {
             exit(CustomizationCheck.run() ? 0 : 1)
         }
-        if let out = args.value("--cli-transcript") {
-            exit(CLITranscript.run(out: out, dir: args.value("--cli-dir") ?? NSTemporaryDirectory()) ? 0 : 1)
-        }
         if args.has("--check-core") {
             exit(CoreCheck.run() ? 0 : 1)
         }
