@@ -310,7 +310,7 @@ impl GpuHealth {
         let n = self.errors.fetch_add(1, Ordering::Relaxed);
         // after a loss every call fails; the loss itself was reported
         if !self.is_lost() && n < LOGGED_ERRORS {
-            eprintln!("deepfield: GPU error: {message}");
+            deepfield_core::log_error!("GPU error: {message}");
         }
         if n == 0 {
             *self.first_error.lock().unwrap_or_else(|p| p.into_inner()) = Some(message);
@@ -323,7 +323,7 @@ impl GpuHealth {
             return;
         }
         if !self.lost.swap(true, Ordering::AcqRel) {
-            eprintln!("deepfield: GPU device lost ({reason:?}): {message}");
+            deepfield_core::log_error!("GPU device lost ({reason:?}): {message}");
         }
     }
 }

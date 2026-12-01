@@ -98,6 +98,7 @@ deepfield install [--remove]
 Adds the folder this copy is in to your user PATH, so new terminals find `deepfield`. Run it
 again if you move the folder; --remove takes it off. The installer does this for you.", false)
         },
+        c("logs", "Print the log, for a bug report", &super::logs::usage(p), false),
         c("completion", "Print a shell completion script", &completions::usage(p), false),
         c("version", "Print the version", "deepfield version", false),
         c("help", "Help for a command", if p != Platform::Windows { "deepfield help [COMMAND]" } else { "deepfield help [COMMAND|dev]" }, false),
@@ -344,6 +345,6 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 3 * (26 + 1) + 3 + 4 + 3);
+        assert_eq!(checked, 3 * (27 + 1) + 3 + 4 + 3);
     }
 }

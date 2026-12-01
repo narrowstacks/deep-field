@@ -5,5 +5,5 @@ fn main() {
     deepfield::run_with_big_stack(|| {
         let args: Vec<String> = std::env::args().skip(1).collect();
         deepfield::run_cli(&args)
-    })
+    }, |_| {})
 }

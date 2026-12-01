@@ -10,5 +10,6 @@ complete -c deepfield -n '__fish_seen_subcommand_from schedule' -a 'status on of
 complete -c deepfield -n '__fish_seen_subcommand_from login' -a 'status on off'
 complete -c deepfield -n '__fish_seen_subcommand_from completion' -a 'powershell bash zsh fish'
 complete -c deepfield -n '__fish_seen_subcommand_from customize' -l section -x -a 'scene sky image system phone schedule'
+complete -c deepfield -n '__fish_seen_subcommand_from logs' -l verbose -l follow -l path -l with-settings
 complete -c deepfield -n '__fish_seen_subcommand_from render' -F -a 'image video timelapse'
 complete -c deepfield -n '__fish_seen_subcommand_from render keys presets' -l scene -x -a '(deepfield scenes --names 2>/dev/null | string trim -r -c \r)'

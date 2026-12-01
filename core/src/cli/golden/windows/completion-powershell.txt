@@ -39,6 +39,7 @@ Register-ArgumentCompleter -Native -CommandName deepfield, deepfield.exe -Script
             'completion' { $candidates = 'powershell', 'bash', 'zsh', 'fish' }
             'help' { $candidates = @(& $ask @('help', '--commands') | ForEach-Object { ($_ -split ':', 2)[0] }) + 'dev' }
             'customize' { $candidates = '--section' }
+            'logs' { $candidates = '--verbose', '--follow', '--path', '--with-settings' }
             'render' {
                 if ($wordToComplete -like '-*') {
                     $candidates = '--scene', '--preset', '--defaults', '--config', '--smooth', '--no-events', '--demo',

@@ -37,6 +37,7 @@ _deepfield() {
     completion) compadd -- zsh bash fish ;;
     help) compadd -- ${${(f)"$(deepfield help --commands 2>/dev/null)"}%%:*} ;;
     customize) compadd -- --section scene sky image system phone schedule ;;
+    logs) compadd -- --verbose --follow --path --with-settings ;;
     render)
       case $words[CURRENT-1] in
         --scene) compadd -- ${(f)"$(deepfield scenes --names 2>/dev/null)"} ;;

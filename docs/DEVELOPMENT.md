@@ -235,6 +235,26 @@ Try it from a build without installing: `build/DeepField.app/Contents/MacOS/Deep
 (a command as the first argument works too). Testing `set` and friends changes your real
 settings, so `defaults export com.narrowstacks.DeepField backup.plist` first.
 
+## Logging
+
+Both apps write one log for bug reports, kept by the core (`core/src/log.rs`): `deepfield.log`
+in `config_store::try_log_dir()` (`~/Library/Logs/DeepField`, `%LOCALAPPDATA%\DeepField\Logs`,
+`$XDG_STATE_HOME/deepfield`), rotated once into `deepfield.1.log` at 1 MB. Rust code logs with
+`log_error!`, `log_warn!`, `log_info!` (a notable event, kept in the simple log) and `log_debug!`
+(Verbose Logging only); Swift with `Log.error`, `.warning`, `.event` and `.detail`
+(`Support/Log.swift`, through `df_log`). A level that's off costs one atomic load. Each call site
+writes a burst of five lines and then one a minute, with a count of those skipped, so a message
+repeated every frame can't flood the file. Only the apps start the file (`log::start`,
+`Log.start()`); the command line and dev flags print to stderr as before.
+
+Every line goes through `log::scrub`, which shows the home folder as `~` and hides a number after
+`latitude`, `longitude` or Live Earth's place keys, but don't rely on it: never log a place or a
+whole config. `core/src/diagnostics.rs` makes Copy Diagnostics' text, its settings summary naming
+the changed settings without their values. The core's panics go to the log too: through the C
+interface's guard on the Mac (`ffi/src/guard.rs`), and through the panic hook in `windows/src/lib.rs`
+on Windows, where a panic nothing catches also puts the desktop picture back and shows a message
+with the log's path.
+
 ## Dev command line
 
 ```bash

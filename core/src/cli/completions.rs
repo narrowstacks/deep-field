@@ -112,6 +112,7 @@ _deepfield() {
     completion) compadd -- {completion} ;;
     help) compadd -- {help}${${(f)"$(deepfield help --commands 2>/dev/null)"}%%:*} ;;
     customize) compadd -- --section scene sky image system phone schedule ;;
+    logs) compadd -- --verbose --follow --path --with-settings ;;
     render)
       case $words[CURRENT-1] in
         --scene) compadd -- ${(f)"$(deepfield scenes --names 2>/dev/null)"} ;;
@@ -161,6 +162,7 @@ _deepfield() {
     login) COMPREPLY=($(compgen -W "status on off" -- "$cur")) ;;
     completion) COMPREPLY=($(compgen -W "{completion}" -- "$cur")) ;;
     customize) COMPREPLY=($(compgen -W "--section" -- "$cur")) ;;
+    logs) COMPREPLY=($(compgen -W "--verbose --follow --path --with-settings" -- "$cur")) ;;
     render)
       if [[ $cur == -* ]]; then
         COMPREPLY=($(compgen -W "--scene --preset --defaults --config --smooth --no-events --demo --size --scale --time --duration --fps --speed --loop --codec --bitrate --open --quiet" -- "$cur"))
@@ -185,6 +187,7 @@ complete -c deepfield -n '__fish_seen_subcommand_from schedule' -a 'status on of
 complete -c deepfield -n '__fish_seen_subcommand_from login' -a 'status on off'
 complete -c deepfield -n '__fish_seen_subcommand_from completion' -a '{completion}'
 complete -c deepfield -n '__fish_seen_subcommand_from customize' -l section -x -a 'scene sky image system phone schedule'
+complete -c deepfield -n '__fish_seen_subcommand_from logs' -l verbose -l follow -l path -l with-settings
 complete -c deepfield -n '__fish_seen_subcommand_from render' -F -a 'image video timelapse'
 complete -c deepfield -n '__fish_seen_subcommand_from render keys presets' -l scene -x -a '(deepfield scenes --names 2>/dev/null)'
 "#;
@@ -231,6 +234,7 @@ Register-ArgumentCompleter -Native -CommandName deepfield, deepfield.exe -Script
             'completion' { $candidates = 'powershell', 'bash', 'zsh', 'fish' }
             'help' { $candidates = @(& $ask @('help', '--commands') | ForEach-Object { ($_ -split ':', 2)[0] }) + 'dev' }
             'customize' { $candidates = '--section' }
+            'logs' { $candidates = '--verbose', '--follow', '--path', '--with-settings' }
             'render' {
                 if ($wordToComplete -like '-*') {
                     $candidates = '--scene', '--preset', '--defaults', '--config', '--smooth', '--no-events', '--demo',

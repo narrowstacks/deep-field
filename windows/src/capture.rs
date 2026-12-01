@@ -79,7 +79,8 @@ fn parse(args: &[String]) -> Result<Opts, String> {
                 }
             }
             "--time" => o.time = val("--time")?.parse().map_err(|_| "bad --time")?,
-            "--frames" => o.frames = val("--frames")?.parse().map_err(|_| "bad --frames")?,
+            // at least one timed frame, or there's nothing to take a median of
+            "--frames" => o.frames = val("--frames")?.parse().ok().filter(|&n| n > 0).ok_or("--frames takes a whole number above 0")?,
             "--config" => o.config = Some(val("--config")?),
             "--defaults" => o.config = None,
             "--no-events" => o.events = false,

@@ -282,7 +282,7 @@ impl Screen {
         // empty pipeline cache tries again; after RENDERER_ATTEMPTS the desktop picture shows.
         let fading = self.fade.as_ref().map(|f| &f.config);
         if let Err(e) = r.scene_pipeline(c).and_then(|()| fading.map_or(Ok(()), |f| r.scene_pipeline(f))) {
-            eprintln!("deepfield: {e}");
+            log_error!("{e}");
             return Err(Rebuild::Renderer);
         }
         let px = c.pixel_size.max(1) as u32;
@@ -451,14 +451,14 @@ fn build_screens(r: &Renderer, recovery: &mut Recovery) -> Vec<Screen> {
         return Vec::new();
     }
     let Some(host) = find_desktop_host() else {
-        eprintln!("deepfield: could not find the desktop window behind the icons");
+        log_warn!("could not find the desktop window behind the icons");
         return Vec::new();
     };
     // screens made before a panic drop as it unwinds, and each destroys its window
     match catch_unwind(AssertUnwindSafe(|| monitors().into_iter().filter_map(|m| Screen::new(r, &host, m)).collect())) {
         Ok(screens) => screens,
         Err(_) => {
-            eprintln!("deepfield: making the wallpaper windows failed");
+            log_error!("making the wallpaper windows failed");
             recovery.gpu_failed();
             Vec::new()
         }
@@ -471,7 +471,7 @@ fn remake_renderer(old: &Renderer, store: &ConfigStore) -> Result<Renderer, Stri
     let mut r = catch_unwind(Renderer::new).unwrap_or_else(|_| Err("the GPU failed while starting".into()))?;
     r.set_clock_start(old.clock_start());
     r.warm(store.config.scene, &[Renderer::scene_format(&store.config)], 6);
-    eprintln!("deepfield: rendering again on {} ({:?})", r.adapter_info.name, r.adapter_info.backend);
+    log_info!("rendering again on {}", gpu_name(&r));
     Ok(r)
 }
 
@@ -503,7 +503,7 @@ fn primary_size() -> (u32, u32) {
 }
 
 /// Explorer keeps the last frame we drew behind the icons; setting the wallpaper again repaints it.
-fn restore_desktop() {
+pub fn restore_desktop() {
     unsafe {
         let mut path = [0u16; 260];
         if SystemParametersInfoW(SPI_GETDESKWALLPAPER, path.len() as u32, Some(path.as_mut_ptr() as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).is_ok() {
@@ -531,10 +531,10 @@ fn update_uncovered(screens: &mut [Screen]) {
     }
     let rects: Vec<RECT> = screens.iter().map(|s| s.monitor).collect();
     for (s, shows) in screens.iter_mut().zip(crate::visibility::uncovered(&rects)) {
-        if s.uncovered != shows && std::env::var_os("DEEPFIELD_TRACE").is_some() {
+        if s.uncovered != shows {
             let m = s.monitor;
-            eprintln!("deepfield: {} drawing on the display at {},{} (covered: {})",
-                      if shows { "resume" } else { "stop" }, m.left, m.top, !shows);
+            log_debug!("{} drawing on the display at {},{} (covered: {})", if shows { "resume" } else { "stop" }, m.left, m.top,
+                       !shows);
         }
         s.uncovered = shows;
     }
@@ -550,8 +550,9 @@ pub fn run() -> Result<(), String> {
     // Worked out before the config store writes its defaults.
     let first_launch = crate::app_state::is_first_launch();
     if first_launch {
-        if let Err(e) = (crate::app_state::AppState { wallpaper_enabled: false, welcome_shown: true }).save() {
-            eprintln!("deepfield: couldn't save the app state: {e}");
+        let state = crate::app_state::AppState { wallpaper_enabled: false, welcome_shown: true, ..Default::default() };
+        if let Err(e) = state.save() {
+            log_error!("couldn't save the app state: {e}");
         }
     }
     let mut on_desktop = crate::app_state::AppState::load().wallpaper_enabled;
@@ -572,14 +573,14 @@ pub fn run() -> Result<(), String> {
     // display power, session and display-change notifications go to top-level windows only
     let _system_window = crate::visibility::watch_system();
     let mut r = Renderer::new()?;
-    eprintln!("deepfield: rendering on {} ({:?})", r.adapter_info.name, r.adapter_info.backend);
+    log_info!("rendering on {}", gpu_name(&r));
     let mut store = ConfigStore::load();
     // every scene ready before it is picked, the current one first
     r.warm(store.config.scene, &[Renderer::scene_format(&store.config)], 6);
     // WinSparkle, in an installed copy; it can ask this loop to quit so its installer can run
     let main_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
     let updater = crate::updater::Updater::start(main_thread);
-    let mut tray = Tray::new(&store.config, updater.is_some());
+    let mut tray = make_tray(&store.config, updater.is_some())?;
     if let Some(e) = &store.unreadable {
         tray.show_problem(Some(&store.unreadable_note(e)));
     }
@@ -642,6 +643,7 @@ pub fn run() -> Result<(), String> {
             match action {
                 TrayAction::ToggleWallpaper => {
                     on_desktop = !on_desktop;
+                    log_info!("Show on Desktop {}", if on_desktop { "on" } else { "off" });
                     crate::app_state::AppState::update(|s| s.wallpaper_enabled = on_desktop);
                     set_on_desktop(on_desktop, &mut screens, &mut recovery);
                     tray.update_desktop(on_desktop);
@@ -695,6 +697,19 @@ pub fn run() -> Result<(), String> {
                 }
                 TrayAction::TogglePause => paused = !paused,
                 TrayAction::EditSettings => crate::tray::open(store.path().as_os_str()),
+                TrayAction::ShowLogs => crate::troubleshooting::show_logs(),
+                TrayAction::ToggleVerbose => {
+                    crate::troubleshooting::set_verbose(!crate::log::verbose());
+                    tray.update_verbose(crate::log::verbose());
+                }
+                TrayAction::CopyDiagnostics => crate::troubleshooting::copy_diagnostics(&crate::troubleshooting::State {
+                    config: &store.config,
+                    gpu: gpu_name(&r),
+                    on_desktop,
+                    paused,
+                    schedule: schedules.schedule.enabled,
+                    screens: screens.len(),
+                }),
                 TrayAction::CheckForUpdates => {
                     if let Some(u) = &updater {
                         u.check_now();
@@ -790,7 +805,7 @@ pub fn run() -> Result<(), String> {
 
         if test_gpu_loss.is_some_and(|t| Instant::now() >= t) {
             test_gpu_loss = None;
-            eprintln!("deepfield: destroying the GPU device (DEEPFIELD_TEST_GPU_LOSS)");
+            log_warn!("destroying the GPU device (DEEPFIELD_TEST_GPU_LOSS)");
             r.device.destroy();
         }
         // Explorer restarted (taking our windows with its own) and TaskbarCreated was missed, the
@@ -806,9 +821,8 @@ pub fn run() -> Result<(), String> {
             step @ (Step::RemakeRenderer | Step::Wait | Step::GiveUp) => {
                 take_down(&mut screens, &mut recovery);
                 if step == Step::GiveUp {
-                    eprintln!("deepfield: the GPU failed {RENDERER_ATTEMPTS} times in a row; showing the desktop \
-                               picture until the displays change, Explorer restarts or Show on Desktop is turned \
-                               off and on");
+                    log_error!("the GPU failed {RENDERER_ATTEMPTS} times in a row; showing the desktop picture until the \
+                                displays change, Explorer restarts or Show on Desktop is turned off and on");
                 }
                 if step == Step::RemakeRenderer {
                     match remake_renderer(&r, &store) {
@@ -819,7 +833,7 @@ pub fn run() -> Result<(), String> {
                                 screens = build_screens(&r, &mut recovery);
                             }
                         }
-                        Err(e) => eprintln!("deepfield: no GPU yet ({e}); trying again in {:?}", recovery.renderer_delay()),
+                        Err(e) => log_warn!("no GPU yet ({e}); trying again in {:?}", recovery.renderer_delay()),
                     }
                 }
             }
@@ -843,9 +857,8 @@ pub fn run() -> Result<(), String> {
                 last_cover_check = Instant::now();
                 update_uncovered(&mut screens);
                 let hidden = crate::visibility::desktop_hidden();
-                if hidden != desktop_was_hidden && std::env::var_os("DEEPFIELD_TRACE").is_some() {
-                    eprintln!("deepfield: {} drawing (displays asleep, locked or switched user: {hidden})",
-                              if hidden { "stop" } else { "resume" });
+                if hidden != desktop_was_hidden {
+                    log_debug!("{} drawing (displays asleep, locked or switched user: {hidden})", if hidden { "stop" } else { "resume" });
                 }
                 desktop_was_hidden = hidden;
             }
@@ -895,7 +908,32 @@ pub fn run() -> Result<(), String> {
     drop(screens);
     restore_desktop();
     drop(updater);
+    log_info!("quit");
     Ok(())
+}
+
+/// The GPU, its backend and driver, as the log and Copy Diagnostics show it.
+fn gpu_name(r: &Renderer) -> String {
+    let a = &r.adapter_info;
+    let driver = [a.driver.as_str(), a.driver_info.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
+    if driver.is_empty() { format!("{} ({:?})", a.name, a.backend) } else { format!("{} ({:?}, {driver})", a.name, a.backend) }
+}
+
+/// The tray icon, trying for a few seconds: at login Explorer's notification area may not be
+/// ready yet.
+fn make_tray(c: &WallpaperConfig, updates: bool) -> Result<Tray, String> {
+    let mut tries = 0;
+    loop {
+        match Tray::new(c, updates) {
+            Ok(t) => return Ok(t),
+            Err(e) if tries < 10 => {
+                log_warn!("no tray icon yet ({e}); trying again");
+                tries += 1;
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            Err(e) => return Err(format!("The tray icon couldn't be made: {e}")),
+        }
+    }
 }
 
 unsafe extern "system" fn ask_to_quit(hwnd: HWND, found: LPARAM) -> BOOL {
@@ -942,13 +980,14 @@ fn run_schedule(schedules: &ScheduleStore, state: &mut ScheduleState, store: &mu
     let e = schedule::evaluate(&schedules.schedule, schedule::now(), &store.config, &presets.presets, state, fade,
                                &SystemCalendar);
     if let Some(sw) = e.switch {
+        log_info!("schedule: switching to {}", sw.config.scene.raw());
         start_transition(screens, r, &store.config, sw.config.scene, sw.seconds, sw.style);
         store.config = sw.config;
         saved = Some(store.save());
     }
     if *state != before {
         if let Err(e) = state.save_to(&ScheduleState::path()) {
-            eprintln!("deepfield: couldn't save the schedule state: {e}");
+            log_warn!("couldn't save the schedule state: {e}");
         }
     }
     saved

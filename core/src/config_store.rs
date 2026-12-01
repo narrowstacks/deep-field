@@ -80,6 +80,27 @@ pub fn resolve_cache_dir(os: Os, get: impl Fn(&str) -> Option<OsString>) -> Opti
     }
 }
 
+/// Where the log is kept (`crate::log`): `~/Library/Logs/DeepField` on the Mac, where Console
+/// finds it; `%LOCALAPPDATA%\DeepField\Logs` on Windows, which doesn't roam with the profile;
+/// `$XDG_STATE_HOME/deepfield` (else `~/.local/state/deepfield`), the XDG home of logs, on Linux.
+pub fn resolve_log_dir(os: Os, get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    match os {
+        Os::Windows => Some(var(&get, "LOCALAPPDATA", false)?.join("DeepField").join("Logs")),
+        Os::Mac => Some(var(&get, "HOME", true)?.join("Library/Logs/DeepField")),
+        Os::Unix => {
+            let base = var(&get, "XDG_STATE_HOME", true).or_else(|| Some(var(&get, "HOME", true)?.join(".local/state")))?;
+            Some(base.join("deepfield"))
+        }
+    }
+}
+
+/// The log folder, or why there isn't one.
+pub fn try_log_dir() -> Result<PathBuf, String> {
+    resolve_log_dir(Os::CURRENT, env).ok_or_else(|| {
+        if Os::CURRENT == Os::Windows { "no log folder: LOCALAPPDATA isn't set to a folder".into() } else { missing(Os::CURRENT, "log") }
+    })
+}
+
 fn env(name: &str) -> Option<OsString> {
     std::env::var_os(name)
 }
@@ -113,7 +134,7 @@ fn unusable() -> PathBuf {
 /// For callers that can't fail. Callers that can report an error use `try_dir`.
 pub fn dir() -> PathBuf {
     try_dir().unwrap_or_else(|why| {
-        eprintln!("deepfield: {why}; settings won't be saved");
+        crate::log_error!("{why}; settings won't be saved");
         unusable()
     })
 }
@@ -121,7 +142,7 @@ pub fn dir() -> PathBuf {
 /// See `resolve_cache_dir`; like `dir`, `unusable` when there is none.
 pub fn cache_dir() -> PathBuf {
     try_cache_dir().unwrap_or_else(|why| {
-        eprintln!("deepfield: {why}; downloads won't be cached");
+        crate::log_warn!("{why}; downloads won't be cached");
         unusable()
     })
 }
@@ -202,7 +223,7 @@ impl ConfigStore {
         }
         if !store.path().exists() {
             if let Err(e) = store.save() {
-                eprintln!("deepfield: couldn't save {}: {e}", store.path().display());
+                crate::log_error!("couldn't save {}: {e}", store.path().display());
             }
         }
         store
@@ -457,6 +478,23 @@ mod tests {
         let mac = [("HOME", "/Users/a"), ("XDG_CONFIG_HOME", "/ignored")];
         assert_eq!(resolve_dir(Os::Mac, vars(&mac)), Some(PathBuf::from("/Users/a/Library/Application Support/DeepField")));
         assert_eq!(resolve_cache_dir(Os::Mac, vars(&mac)), Some(PathBuf::from("/Users/a/Library/Caches/DeepField")));
+        assert_eq!(resolve_log_dir(Os::Mac, vars(&mac)), Some(PathBuf::from("/Users/a/Library/Logs/DeepField")));
+    }
+
+    #[test]
+    fn log_folders() {
+        let win = [("APPDATA", "C:\\R"), ("LOCALAPPDATA", "C:\\L")];
+        assert_eq!(resolve_log_dir(Os::Windows, vars(&win)), Some(PathBuf::from("C:\\L").join("DeepField").join("Logs")));
+        let none: [(&str, &str); 0] = [];
+        for os in [Os::Windows, Os::Mac, Os::Unix] {
+            assert_eq!(resolve_log_dir(os, vars(&none)), None, "{os:?}");
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!(resolve_log_dir(Os::Unix, vars(&[("XDG_STATE_HOME", "/x/state"), ("HOME", "/home/a")])),
+                       Some(PathBuf::from("/x/state/deepfield")));
+            assert_eq!(resolve_log_dir(Os::Unix, vars(&[("HOME", "/home/a")])), Some(PathBuf::from("/home/a/.local/state/deepfield")));
+        }
     }
 
     /// Whatever the environment, the folders are never the current directory.

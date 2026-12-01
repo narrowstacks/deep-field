@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         ConfigStore.shared.flush()
+        Log.event("quit")
     }
 
     /// Clicking the Dock icon (or opening the app again from Finder) opens Customize.
@@ -112,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func setWallpaper(_ on: Bool) {
+        if on != Settings.wallpaperEnabled { Log.event("Show on Desktop \(on ? "on" : "off")") }
         Settings.wallpaperEnabled = on
         buildWindows()
     }
@@ -155,6 +157,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             update.target = self
             menu.addItem(update)
         }
+        let troubleshooting = NSMenu()
+        for (title, action) in [("Show Logs", #selector(showLogs)), ("Verbose Logging", #selector(toggleVerbose)),
+                                ("Copy Diagnostics", #selector(copyDiagnostics))] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            troubleshooting.addItem(item)
+        }
+        verboseItem = troubleshooting.items[1]
+        let troubleshootingItem = NSMenuItem(title: "Troubleshooting", action: nil, keyEquivalent: "")
+        troubleshootingItem.submenu = troubleshooting
+        menu.addItem(troubleshootingItem)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit Deep Field", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
@@ -179,6 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let skipItem = NSMenuItem(title: "Next in Schedule", action: #selector(skipSchedule), keyEquivalent: "")
     private let lockScreenItem = NSMenuItem(title: "Use Scene on Lock Screen", action: #selector(toggleLockScreen), keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
+    private var verboseItem: NSMenuItem?
 
     /// Refreshed on every open, since the login item can also be changed in System Settings.
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -187,6 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pauseItem.title = userPaused ? "Resume Animation" : "Pause Animation"
         pauseItem.isHidden = !Settings.wallpaperEnabled
         lockScreenItem.state = ConfigStore.shared.config.lockScreenStill ? .on : .off
+        verboseItem?.state = Log.verbose ? .on : .off
         let schedule = ScheduleStore.shared.schedule
         scheduleItem.state = schedule.enabled ? .on : .off
         // with nothing scheduled yet, the item opens Customize to set it up
@@ -255,6 +270,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func showCustomize() { CustomizeWindowController.shared.show() }
     @objc private func toggleLockScreen() { ConfigStore.shared.config.lockScreenStill.toggle() }
 
+    // MARK: troubleshooting
+
+    @objc private func showLogs() { Log.show() }
+    @objc private func toggleVerbose() { Log.verbose.toggle() }
+
+    @objc private func copyDiagnostics() {
+        let yes = { (b: Bool) in b ? "yes" : "no" }
+        let login: String
+        switch SMAppService.mainApp.status {
+        case .enabled: login = "yes"
+        case .requiresApproval: login = "waiting for approval"
+        default: login = "no"
+        }
+        let schedule = ScheduleStore.shared.schedule
+        let screens = NSScreen.screens.map { s in
+            "\(Int(s.frame.width * s.backingScaleFactor))x\(Int(s.frame.height * s.backingScaleFactor))"
+        }
+        Log.copyDiagnostics(facts: [
+            ("Show on Desktop", yes(Settings.wallpaperEnabled)),
+            ("Paused", yes(userPaused)),
+            ("Change on Schedule", schedule.enabled ? "yes, \(schedule.entries.count) entries" : "no"),
+            ("Launch at Login", login),
+            ("Displays", screens.joined(separator: ", ")),
+            ("Verbose logging", yes(Log.verbose)),
+        ], config: ConfigStore.shared.config)
+    }
+
     @objc private func toggleLogin() {
         let service = SMAppService.mainApp
         do {
@@ -266,7 +308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
             }
         } catch {
-            NSLog("DeepField: login item change failed: \(error)")
+            Log.error("login item change failed: \(error)")
         }
     }
 }
