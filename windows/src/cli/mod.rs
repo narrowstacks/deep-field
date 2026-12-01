@@ -41,7 +41,10 @@ pub fn run(args: &[String]) -> i32 {
     match result {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("deepfield: {e}");
+            // empty when the core printed the message itself
+            if !e.is_empty() {
+                eprintln!("deepfield: {e}");
+            }
             1
         }
     }

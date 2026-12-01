@@ -78,6 +78,9 @@ final class PresetStore: ObservableObject {
         presets[i].includesPlace = on
     }
 
+    /// Every preset at once, for the command line (the core works out the new list).
+    func replace(_ list: [UserPreset]) { presets = list }
+
     func delete(_ preset: UserPreset) { presets.removeAll { $0.id == preset.id } }
 
     /// False, changing nothing, when the name is empty or another preset has it.

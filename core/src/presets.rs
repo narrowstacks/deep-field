@@ -134,8 +134,16 @@ pub fn read_file(path: &Path) -> Result<UserPreset, String> {
     .ok_or(format!("{} isn't a Deep Field preset", path.display()))
 }
 
-fn same_name(a: &str, b: &str) -> bool {
-    a.trim().to_lowercase() == b.trim().to_lowercase()
+/// Whether the saved preset name `saved` is the name someone typed, the Mac's rule everywhere
+/// (menus, Customize, the command line): ignoring case with full case folding ("STRASSE" is
+/// "Straße") and the space around what was typed. Saved names are compared as they are.
+pub fn same_name(saved: &str, typed: &str) -> bool {
+    crate::keys::same_name(saved, typed.trim())
+}
+
+/// The preset in `list` called `name`, by `same_name`.
+pub fn named<'a>(list: &'a [UserPreset], name: &str) -> Option<&'a UserPreset> {
+    list.iter().find(|p| same_name(&p.name, name))
 }
 
 /// The user's presets, read from and written to presets.json on every change, so the wallpaper's
@@ -209,6 +217,12 @@ impl PresetStore {
         p
     }
 
+    /// Every preset at once, for the command line (deepfield_core::cli::service works out the list).
+    pub fn replace(&mut self, list: Vec<UserPreset>) {
+        self.presets = list;
+        self.save();
+    }
+
     /// The preset keeps the place it was saved with either way, so this can be switched back.
     pub fn set_includes_place(&mut self, id: &str, on: bool) {
         if let Some(p) = self.presets.iter_mut().find(|p| p.id == id) {
@@ -236,7 +250,7 @@ impl PresetStore {
 
     /// The preset called `name`, ignoring case and surrounding space.
     pub fn named(&self, name: &str) -> Option<&UserPreset> {
-        self.presets.iter().find(|p| same_name(&p.name, name))
+        named(&self.presets, name)
     }
 
     pub fn by_id(&self, id: &str) -> Option<&UserPreset> {
@@ -284,6 +298,24 @@ mod tests {
         assert_eq!(back.config, WallpaperConfig::default());
     }
     use crate::config::SceneKind;
+
+    #[test]
+    fn one_name_rule_for_the_store_and_the_command_line() {
+        // the Mac's: full case folding, the typed name trimmed, saved names as they are
+        let list = vec![UserPreset::new("Straße", WallpaperConfig::default()), UserPreset::new(" Spaced", WallpaperConfig::default())];
+        assert_eq!(named(&list, " STRASSE ").map(|p| p.name.as_str()), Some("Straße"));
+        assert!(named(&list, "spaced").is_none());
+        assert!(named(&list, " spaced").is_none());
+        let dir = std::env::temp_dir().join(format!("deepfield-presets-{}", std::process::id()));
+        let mut store = PresetStore::at(dir.join("presets.json"));
+        store.replace(list.clone());
+        assert_eq!(store.named("strasse").map(|p| p.id.as_str()), Some(list[0].id.as_str()));
+        let saved = store.save_current("STRASSE", &WallpaperConfig::default(), None);
+        assert_eq!((saved.id.as_str(), store.presets.len()), (list[0].id.as_str(), 2));
+        let mut c = WallpaperConfig::default();
+        assert!(crate::keys::apply_preset(" straße ", &dir.join("none"), &list, &mut c).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn presets_keep_the_machines_own_settings() {

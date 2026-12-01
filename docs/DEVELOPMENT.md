@@ -195,6 +195,13 @@ The argument parser, the command table and help text, and the completion scripts
 `CLI.run` asks it first, and it prints help, the version, a completion script or an unknown
 command's message itself, or names the command for the app to run. Text that differs between the
 platforms (PowerShell, `install`, the formats `render` writes) is chosen there by `Platform`.
+The verbs that only touch the settings, presets and events (`status`, `get`, `set`, `scene`,
+`reset`, `keys`, `scenes`, `presets`, `preset`, `events` and `event`'s checks) are the core's too
+(`core/src/cli/service.rs`): the app passes what it knows (the config, the saved presets, whether
+it's running) and gets back the text to print and what to do (the config to show, the new preset
+list, the event to start). `render`'s arguments become a plan in the core
+(`core/src/cli/render.rs`); `RenderCommand` renders and encodes it. Golden files in
+`core/src/cli/golden/` pin every help text and completion script per platform.
 
 Commands that read or change state (`CLIService`) are sent as JSON to the running app over a
 `CFMessagePort` (`CLIServer`, started at launch) and run on its main thread, so changes show at

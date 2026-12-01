@@ -10,7 +10,7 @@ Look:
   --scene NAME          a scene other than the current one
   --preset NAME|FILE    a saved preset, palette, scene color preset or .deepfield file
   --defaults            start from the default settings instead of yours
-  --config JSON         settings as a JSON object
+  --config JSON|FILE    settings as a JSON object, or a file holding one
   --smooth              full color at full resolution, without the pixel look
   --no-events           no supernovae or comets in the sky (scene events still happen)
   --demo NAME:SECONDS   start an event at that scene time (repeatable, comma-separated)

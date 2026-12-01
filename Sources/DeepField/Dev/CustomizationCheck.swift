@@ -171,7 +171,7 @@ enum CustomizationCheck {
         // render keeps every --demo, each one comma-separated or not; the same event again moves its start
         let demoArgs = ["out.png", "--demo", "supernova:300", "--demo=cometOutburst:20,\(EventSchedule.comet.id):40",
                         "--demo", "supernova:310"]
-        let demos = (try? RenderCommand.arguments(demoArgs)).flatMap { try? RenderCommand.demoEvents($0, scene: .comet) }
+        let demos = try? RenderCommand.plan(demoArgs + ["--defaults", "--scene", "comet"], cwd: "/", base: { WallpaperConfig() }).plan.get().demoStarts
         expect(demos == [EventSchedule.supernova.id: 310, EventSchedule.cometOutburst.id: 20, EventSchedule.comet.id: 40],
                "render's --demo flags: \(demos.map { "\($0)" } ?? "error")")
 
@@ -180,6 +180,9 @@ enum CustomizationCheck {
         expect((try? long?.double("--time")) == 0.013448320764660961, "--time lost digits")
         expect((try? long?.int("--fps")) == 9007199254740993, "--fps lost digits")
         expect((try? RenderCommand.arguments(["out.png", "--time", " 1"]).double("--time")) == nil, "--time took a space")
+        let planned = try? RenderCommand.plan(["out.png", "--defaults", "--time", "0.013448320764660961", "bloom=0.30000000000000004"],
+                                              cwd: "/", base: { WallpaperConfig() }).plan.get()
+        expect(planned?.time == 0.013448320764660961 && planned?.config.bloom == 0.30000000000000004, "render's plan lost digits")
 
         // Reset Framing keeps a hidden Subject height, and has nothing to do for it alone
         let framed = PhoneFraming(zoom: 1.5, shift: 0.2), shifted = PhoneFraming(shift: 0.2)

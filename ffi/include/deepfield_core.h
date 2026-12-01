@@ -129,35 +129,28 @@ char *df_cli_parse(const char *args_json, const char *values_json, const char *f
 /// {} if an option's value is a number (a whole one with `whole`), else {"error"}. It only checks;
 /// the caller reads the text, since Foundation's JSON reader rounds 17-digit numbers.
 char *df_cli_number(const char *option, const char *text, bool whole);
+/// `deepfield render`'s plan: {"notes", "plan"} or {"notes", "error"}. The context is {"cwd",
+/// "home", "display": [w, h], "presets", "base"}, base being the settings without --defaults.
+char *df_cli_render_plan(const char *args_json, const char *context_json);
+/// A config, preset or event verb: {"out", "err", "code"} plus what the app then does ("commit":
+/// {"config", "fade", "style"}, "presets", "event": {"id", "note"}). The context is {"running",
+/// "config", "presets", "cwd", "home", "status"} (ffi/src/cli.rs lists status's fields).
+/// Both return NULL for unreadable input, including any saved preset that doesn't read: the
+/// preset list a verb hands back replaces the app's, so none may be dropped on the way in.
+char *df_cli_service(const char *name, const char *args_json, const char *context_json);
 
-// The command line's settings by key (ffi/src/keys.rs). Configs are their saved JSON; lists are
-// JSON lists of strings. A call that can fail returns {"error": message} instead of its result.
+// The command line's settings by key (ffi/src/keys.rs), for what the Mac still does itself.
+// Configs are their saved JSON; lists are JSON lists of strings. A call that can fail returns
+// {"error": message} instead of its result.
 
-/// Every setting as a JSON object; `internal` adds the per-scene storage the scene switch manages.
-char *df_keys_settings(const char *config_json, bool internal);
-/// {"values": [[key, value], ...]} for the keys, or the error for the first unknown one.
-char *df_keys_get(const char *config_json, const char *keys_json);
 /// The keys `deepfield keys` lists: every one with `all`, else the scene's own and the image settings.
 char *df_keys_names(const char *config_json, bool all);
-/// [{"key", "value", "type"}, ...] for the `keys` listing.
-char *df_keys_rows(const char *config_json, const char *keys_json);
-/// A JSON value as `get` shows it: colors as hex, scalars bare, the rest compact JSON.
-char *df_keys_display(const char *value_json);
 /// A JSON value as the command line prints JSON.
 char *df_keys_json(const char *value_json, bool pretty);
 /// A number for people: whole numbers without a decimal point.
 char *df_keys_number(double x);
 /// The config with KEY=VALUE arguments applied: {"config", "warnings"}.
 char *df_keys_apply(const char *config_json, const char *args_json, bool listed_only);
-/// The config with saved-format values ({"key": value, ...}) applied: {"config", "warnings"}.
-char *df_keys_apply_values(const char *config_json, const char *values_json, bool listed_only);
-/// The config with the keys put back to their defaults: {"config", "warnings"}.
-char *df_keys_reset(const char *config_json, const char *keys_json);
-/// {"scene": raw} for a scene name or "random" (avoiding `current`, which may be NULL).
-char *df_keys_scene_named(const char *name, bool listed_only, const char *current);
-/// The config with a preset applied by name: a file at `path`, one of `saved_json` (the user's
-/// presets), a palette or a scene color preset: {"config", "warnings"}.
-char *df_keys_apply_preset(const char *config_json, const char *name, const char *path, const char *saved_json);
 
 // The schedule (ffi/src/schedule.rs): passed as the Mac's own JSON, with its local calendar.
 // Times are Swift reference seconds (from 2001); days count from 1970-01-01.
