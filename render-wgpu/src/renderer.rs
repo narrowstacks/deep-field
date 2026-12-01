@@ -329,10 +329,13 @@ impl Renderer {
         wgpu::Instance::new(wgpu::InstanceDescriptor {
             // Direct3D 12 on Windows; elsewhere (dev renders on a Mac, Linux CI) the platform's own
             // API: Metal, or Vulkan with lavapipe standing in for a GPU
-            backends: wgpu::util::backend_bits_from_env()
+            backends: wgpu::Backends::from_env()
                 .unwrap_or(if cfg!(windows) { wgpu::Backends::DX12 } else { wgpu::Backends::PRIMARY }),
-            dx12_shader_compiler: dx12_compiler(),
-            ..Default::default()
+            backend_options: wgpu::BackendOptions {
+                dx12: wgpu::Dx12BackendOptions { shader_compiler: dx12_compiler(), ..Default::default() },
+                ..Default::default()
+            },
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
         })
     }
 
@@ -341,8 +344,9 @@ impl Renderer {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: surface,
             force_fallback_adapter: false,
+            apply_limit_buckets: false,
         }))
-        .ok_or(if surface.is_some() { "no GPU adapter can present to the display" } else { "no GPU adapter found" })?;
+        .map_err(|_| if surface.is_some() { "no GPU adapter can present to the display" } else { "no GPU adapter found" })?;
         let adapter_info = adapter.get_info();
         trace(&format!("adapter {} {:?}", adapter_info.name, adapter_info.backend));
         // the bake writes eight storage textures in one dispatch, over WebGPU's default of four
@@ -367,8 +371,8 @@ impl Renderer {
                 required_features: adapter.features() & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS),
                 required_limits: limits,
                 memory_hints: wgpu::MemoryHints::Performance,
+                ..Default::default()
             },
-            None,
         ))
         .map_err(|e| format!("could not open the GPU: {e}"))?;
         // before any pipeline is made, so a failing one is reported, not a panic
@@ -377,14 +381,14 @@ impl Renderer {
 
         // wgpu parses and validates each module (so it isn't done here first as well, twice over
         // the frame module's ~6000 lines); on an error, naga's own report names the WGSL file and
-        // line. WGSL text rather than naga's IR: given IR, wgpu 23 panics on a validation error.
+        // line. WGSL text rather than naga's IR: given IR, wgpu 23 panicked on a validation error.
         let module = |label: &'static str, parts: &[shader::Part]| -> Result<wgpu::ShaderModule, String> {
-            device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
             let m = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
                 source: wgpu::ShaderSource::Wgsl(shader::join(parts).into()),
             });
-            match pollster::block_on(device.pop_error_scope()) {
+            match pollster::block_on(scope.pop()) {
                 None => Ok(m),
                 Some(e) => {
                     let report = shader::validate(label, parts).err().unwrap_or_else(|| e.to_string());
@@ -456,7 +460,7 @@ impl Renderer {
         ]);
 
         let pipeline_layout = |l: &wgpu::BindGroupLayout| {
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[l], push_constant_ranges: &[] })
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(l)], immediate_size: 0 })
         };
         let compute = |m: &wgpu::ShaderModule, l: &wgpu::BindGroupLayout, entry: &str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -515,7 +519,7 @@ impl Renderer {
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
         let small = |label: &str, w: u32, h: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
@@ -578,7 +582,7 @@ impl Renderer {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
 
@@ -691,7 +695,7 @@ impl Renderer {
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
             }),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         })
     }
@@ -1098,12 +1102,14 @@ impl Renderer {
                 label: Some("scene"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: scene_view,
+                    depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
                 })],
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
             // without its pipeline the scene pass only clears, so the frame is black
             if let Some(pipeline) = pipeline {
@@ -1255,12 +1261,14 @@ impl Renderer {
             label: Some("labels"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &view,
+                depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         });
         pass.set_pipeline(&self.label_pipeline);
         pass.set_bind_group(0, res.label_group.as_ref().map(|(_, g)| g), &[]);
@@ -1312,12 +1320,14 @@ impl Renderer {
             label: Some("transition"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &view,
+                depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         });
         pass.set_pipeline(&self.transition_pipeline);
         pass.set_bind_group(0, &t.group, &[]);
@@ -1445,12 +1455,14 @@ impl Renderer {
             label: Some("image"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &target_view,
+                depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         });
         pass.set_pipeline(&self.image_pipeline);
         pass.set_bind_group(0, &g.image[k], &[]);
@@ -1490,12 +1502,14 @@ impl Renderer {
             label: Some("present"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target,
+                depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
+            multiview_mask: None,
         });
         pass.set_pipeline(&pipelines[&format]);
         pass.set_bind_group(0, &p.group, &[]);
@@ -1520,17 +1534,17 @@ impl Renderer {
         let buf = kept.as_ref().unwrap();
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.copy_texture_to_buffer(
-            wgpu::ImageCopyTexture { texture: tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            wgpu::ImageCopyBuffer { buffer: buf, layout: wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: None } },
+            wgpu::TexelCopyTextureInfo { texture: tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyBufferInfo { buffer: buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: None } },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
         self.queue.submit([enc.finish()]);
         let slice = buf.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
-        self.device.poll(wgpu::Maintain::Wait);
+        self.device.poll(wgpu::PollType::wait_indefinitely()).expect("waiting for the readback");
         let mut out = Vec::with_capacity((row * h) as usize);
         {
-            let data = slice.get_mapped_range();
+            let data = slice.get_mapped_range().expect("the readback is mapped");
             for y in 0..h as usize {
                 out.extend_from_slice(&data[y * padded as usize..y * padded as usize + row as usize]);
             }
@@ -1658,7 +1672,7 @@ fn dx12_compiler() -> wgpu::Dx12Compiler {
     for d in dirs {
         if d.join("dxcompiler.dll").exists() && d.join("dxil.dll").exists() {
             trace(&format!("DXC from {}", d.display()));
-            return wgpu::Dx12Compiler::Dxc { dxil_path: Some(d.clone()), dxc_path: Some(d) };
+            return wgpu::Dx12Compiler::DynamicDxc { dxc_path: d.join("dxcompiler.dll").to_string_lossy().into_owned() };
         }
     }
     trace("FXC (no dxcompiler.dll found)");

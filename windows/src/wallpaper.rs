@@ -202,7 +202,7 @@ impl Screen {
             let surface = r
                 .instance
                 .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
-                    raw_display_handle: RawDisplayHandle::Windows(WindowsDisplayHandle::new()),
+                    raw_display_handle: Some(RawDisplayHandle::Windows(WindowsDisplayHandle::new())),
                     raw_window_handle: RawWindowHandle::Win32(handle),
                 })
                 .ok()?;

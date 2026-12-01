@@ -39,12 +39,19 @@ impl SurfaceRecovery {
     }
 
     /// Timeout (the GPU busy, or the window briefly unable to show) waits a frame; Outdated and
-    /// Lost (a resize, a display or mode change) need a new swap chain; out of memory is the
-    /// device's problem, not the surface's.
-    pub fn failed(&mut self, e: &wgpu::SurfaceError) -> SurfaceAction {
-        if matches!(e, wgpu::SurfaceError::OutOfMemory) {
-            self.failures = 0;
-            return SurfaceAction::RebuildRenderer;
+    /// Lost (a resize, a display or mode change) need a new swap chain. Validation is the device's
+    /// problem, not the surface's: wgpu reports a device out of memory or lost that way. Occluded
+    /// (Metal only, a hidden window) isn't a failure, so it skips without counting. Pass only the
+    /// statuses that carry no frame.
+    pub fn failed(&mut self, e: &wgpu::CurrentSurfaceTexture) -> SurfaceAction {
+        use wgpu::CurrentSurfaceTexture as S;
+        match e {
+            S::Occluded => return SurfaceAction::Skip,
+            S::Validation => {
+                self.failures = 0;
+                return SurfaceAction::RebuildRenderer;
+            }
+            _ => {}
         }
         self.failures += 1;
         if self.failures > SURFACE_RETRIES {
@@ -52,7 +59,7 @@ impl SurfaceRecovery {
             return SurfaceAction::RebuildSurface;
         }
         match e {
-            wgpu::SurfaceError::Timeout => SurfaceAction::Skip,
+            S::Timeout => SurfaceAction::Skip,
             _ => SurfaceAction::Reconfigure,
         }
     }
@@ -285,7 +292,7 @@ impl GpuHealth {
     pub fn watch(device: &wgpu::Device) -> Arc<GpuHealth> {
         let health = Arc::new(GpuHealth::default());
         let h = health.clone();
-        device.on_uncaptured_error(Box::new(move |e| h.error(e.to_string())));
+        device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| h.error(e.to_string())));
         let h = health.clone();
         device.set_device_lost_callback(move |reason, message| h.device_lost(reason, &message));
         health
@@ -317,11 +324,9 @@ impl GpuHealth {
         }
     }
 
+    /// Every reason is a loss: wgpu no longer calls this when the device is dropped or the
+    /// callback replaced, and Destroyed is how DEEPFIELD_TEST_GPU_LOSS stands in for one.
     fn device_lost(&self, reason: wgpu::DeviceLostReason, message: &str) {
-        // wgpu also calls it when the device is dropped or the callback replaced, which are not losses
-        if matches!(reason, wgpu::DeviceLostReason::Dropped | wgpu::DeviceLostReason::ReplacedCallback) {
-            return;
-        }
         if !self.lost.swap(true, Ordering::AcqRel) {
             deepfield_core::log_error!("GPU device lost ({reason:?}): {message}");
         }
@@ -331,42 +336,51 @@ impl GpuHealth {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wgpu::SurfaceError;
+    use wgpu::CurrentSurfaceTexture as Status;
 
     #[test]
     fn timeouts_skip_then_rebuild_the_surface() {
         let mut s = SurfaceRecovery::default();
         for _ in 0..SURFACE_RETRIES {
-            assert_eq!(s.failed(&SurfaceError::Timeout), SurfaceAction::Skip);
+            assert_eq!(s.failed(&Status::Timeout), SurfaceAction::Skip);
         }
-        assert_eq!(s.failed(&SurfaceError::Timeout), SurfaceAction::RebuildSurface);
+        assert_eq!(s.failed(&Status::Timeout), SurfaceAction::RebuildSurface);
         // and it starts counting again for the new surface
-        assert_eq!(s.failed(&SurfaceError::Timeout), SurfaceAction::Skip);
+        assert_eq!(s.failed(&Status::Timeout), SurfaceAction::Skip);
     }
 
     #[test]
     fn lost_and_outdated_reconfigure_until_it_stops_helping() {
         let mut s = SurfaceRecovery::default();
-        assert_eq!(s.failed(&SurfaceError::Outdated), SurfaceAction::Reconfigure);
-        assert_eq!(s.failed(&SurfaceError::Lost), SurfaceAction::Reconfigure);
-        assert_eq!(s.failed(&SurfaceError::Timeout), SurfaceAction::Skip);
-        assert_eq!(s.failed(&SurfaceError::Lost), SurfaceAction::RebuildSurface);
+        assert_eq!(s.failed(&Status::Outdated), SurfaceAction::Reconfigure);
+        assert_eq!(s.failed(&Status::Lost), SurfaceAction::Reconfigure);
+        assert_eq!(s.failed(&Status::Timeout), SurfaceAction::Skip);
+        assert_eq!(s.failed(&Status::Lost), SurfaceAction::RebuildSurface);
     }
 
     #[test]
     fn a_frame_clears_the_count() {
         let mut s = SurfaceRecovery::default();
         for _ in 0..10 {
-            assert_eq!(s.failed(&SurfaceError::Lost), SurfaceAction::Reconfigure);
-            assert_eq!(s.failed(&SurfaceError::Outdated), SurfaceAction::Reconfigure);
+            assert_eq!(s.failed(&Status::Lost), SurfaceAction::Reconfigure);
+            assert_eq!(s.failed(&Status::Outdated), SurfaceAction::Reconfigure);
             s.acquired();
         }
     }
 
     #[test]
-    fn out_of_memory_rebuilds_the_device_at_once() {
+    fn a_device_error_rebuilds_the_device_at_once() {
         let mut s = SurfaceRecovery::default();
-        assert_eq!(s.failed(&SurfaceError::OutOfMemory), SurfaceAction::RebuildRenderer);
+        assert_eq!(s.failed(&Status::Validation), SurfaceAction::RebuildRenderer);
+    }
+
+    #[test]
+    fn a_hidden_window_skips_without_counting() {
+        let mut s = SurfaceRecovery::default();
+        for _ in 0..10 {
+            assert_eq!(s.failed(&Status::Occluded), SurfaceAction::Skip);
+        }
+        assert_eq!(s.failed(&Status::Lost), SurfaceAction::Reconfigure);
     }
 
     #[test]
@@ -598,14 +612,13 @@ mod tests {
     }
 
     #[test]
-    fn dropping_the_device_is_not_a_loss() {
+    fn every_reason_is_a_loss() {
         let h = GpuHealth::default();
-        h.device_lost(wgpu::DeviceLostReason::Dropped, "dropped");
-        h.device_lost(wgpu::DeviceLostReason::ReplacedCallback, "replaced");
         assert!(!h.is_lost());
         h.device_lost(wgpu::DeviceLostReason::Unknown, "driver reset");
         assert!(h.is_lost());
-        h.device_lost(wgpu::DeviceLostReason::Destroyed, "again");
+        let h = GpuHealth::default();
+        h.device_lost(wgpu::DeviceLostReason::Destroyed, "DEEPFIELD_TEST_GPU_LOSS");
         assert!(h.is_lost());
     }
 
