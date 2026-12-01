@@ -558,6 +558,11 @@ pub fn run() -> Result<(), String> {
     let mut renderer_backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(60), 10);
     // finding the desktop window again while Explorer starts, or after it's gone
     let mut screens_backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(10), u32::MAX);
+    // DEEPFIELD_TEST_GPU_LOSS=SECONDS destroys the GPU device once, that long after start, to
+    // try the recovery without a driver reset
+    let mut test_gpu_loss = std::env::var("DEEPFIELD_TEST_GPU_LOSS").ok().and_then(|s| s.parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s >= 0.0)
+        .map(|s| Instant::now() + Duration::from_secs_f64(s));
 
     'run: loop {
         unsafe {
@@ -715,6 +720,11 @@ pub fn run() -> Result<(), String> {
             }
         }
 
+        if test_gpu_loss.is_some_and(|t| Instant::now() >= t) {
+            test_gpu_loss = None;
+            eprintln!("deepfield: destroying the GPU device (DEEPFIELD_TEST_GPU_LOSS)");
+            r.device.destroy();
+        }
         // The GPU was lost or a frame failed past fixing: the desktop picture shows meanwhile,
         // and a new renderer (and screens on it) is made when the backoff allows.
         if gpu_failed || r.is_lost() {
