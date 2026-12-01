@@ -1,7 +1,7 @@
-enum StarType: String, Codable, CaseIterable, Identifiable, CatalogTitled {
+package enum StarType: String, Codable, CaseIterable, Identifiable, CatalogTitled {
     case redDwarf, orangeDwarf, yellow, white, blueGiant, redGiant, whiteDwarf, neutronStar
-    var id: String { rawValue }
-    static let catalogKey = "starType"
+    package var id: String { rawValue }
+    package static let catalogKey = "starType"
     /// Radius in scene units (Schwarzschild radii of the black hole scene).
     var radius: Double {
         switch self {
@@ -18,5 +18,5 @@ enum StarType: String, Codable, CaseIterable, Identifiable, CatalogTitled {
 
     /// The star type menu's swatch: the blackbody color of the type's temperature, from the core
     /// (`StarType::color`).
-    var color: RGB { Core.starColors[rawValue] ?? RGB(1, 1, 1) }
+    package var color: RGB { Core.starColors[rawValue] ?? RGB(1, 1, 1) }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import DeepFieldKit
 
 /// `--mobile-export outdir`: the Mobile tab's exports without the UI. Always writes the portrait
 /// still as `<name>.png` (deterministic for a given config and device). With `--live` it also

@@ -30,6 +30,7 @@ jobs:
       rust: ${{ steps.f.outputs.rust }}
       shaders: ${{ steps.f.outputs.shaders }}
       parity: ${{ steps.f.outputs.parity }}
+      kit: ${{ steps.f.outputs.kit }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,7 +42,7 @@ jobs:
         run: |
           # Pushes to main run everything: with cancel-in-progress a cancelled run's changes
           # would otherwise never be checked. So does a pull request whose diff can't be taken.
-          all() { printf 'rust=true\nshaders=true\nparity=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
+          all() { printf 'rust=true\nshaders=true\nparity=true\nkit=true\n' >> "$GITHUB_OUTPUT"; exit 0; }
           [[ "$GITHUB_EVENT_NAME" == pull_request ]] || all
           files=$(git diff --name-only "$BASE" "$GITHUB_SHA") || all
           echo "$files"
@@ -50,7 +51,9 @@ jobs:
             # the Rust workspace; shaders/ is read by render-wgpu/build.rs
             echo "rust=$(any '^(core|render-wgpu|desktop|windows|ffi|shaders)/|^(Cargo\.(toml|lock)|VERSION|rust-toolchain\.toml|clippy\.toml|rustfmt\.toml)$|^\.cargo/|^\.github/workflows/ci\.yml$')"
             # the translator and the generated layouts (generate_layouts.py writes into the Swift and the core)
-            echo "shaders=$(any '^(shaders|render-wgpu)/|^Sources/DeepField/Rendering/GPULayouts\.swift$|^core/src/gpu_types\.rs$|^\.github/workflows/ci\.yml$')"
+            echo "shaders=$(any '^(shaders|render-wgpu)/|^Sources/DeepFieldKit/Rendering/GPULayouts\.swift$|^core/src/gpu_types\.rs$|^\.github/workflows/ci\.yml$')"
+            # the shared Swift library and what it compiles against (the core's C header)
+            echo "kit=$(any '^Sources/DeepFieldKit/|^Package\.(swift|resolved)$|^ffi/include/|^\.github/workflows/ci\.yml$')"
             # the mac job's parity checks need both apps: anything but docs and the website
             echo "parity=$(grep -Evq '^(docs/|README\.md$|CHANGELOG\.md$|Design/|\.github/(ISSUE_TEMPLATE|workflows/(cla|release|windows)\.yml))' <<<"$files" && echo true || echo false)"
           } >> "$GITHUB_OUTPUT"
@@ -159,6 +162,33 @@ jobs:
 
       - name: Every dev flag is one the launch check knows
         run: python3 scripts/check-dev-flags.py
+
+      - name: DeepFieldKit imports nothing Mac-only
+        # the library future iOS and tvOS apps share; the Mac's frameworks stay in the app target
+        run: |
+          if grep -rnE '^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+((class|struct|enum|protocol|typealias|func|var|let)[[:space:]]+)?(AppKit|Cocoa|Sparkle|ServiceManagement|AppIntents|Photos)([.[:space:]]|$)' Sources/DeepFieldKit; then
+            echo "Sources/DeepFieldKit imports a Mac-only framework; keep that code in Sources/DeepField" >&2
+            exit 1
+          fi
+
+      - name: DeepFieldKit builds for iOS and tvOS
+        # generic simulator destinations need only the SDKs Xcode ships; the Rust core isn't
+        # linked, as the library names no library path. xcodebuild's "IDERunDestination: Supported
+        # platforms for the buildables in the current scheme is empty" is expected for a SwiftPM
+        # scheme; the object file checked below is what proves the library compiled.
+        if: needs.changes.outputs.kit == 'true'
+        run: |
+          for platform in iOS:iphonesimulator tvOS:appletvsimulator; do
+            name=${platform%%:*} sdk=${platform#*:}
+            xcodebuild build -scheme DeepFieldKit -destination "generic/platform=$name Simulator" \
+              -derivedDataPath "$RUNNER_TEMP/kit" -quiet
+            obj="$RUNNER_TEMP/kit/Build/Products/Debug-$sdk/DeepFieldKit.o"
+            if [[ ! -s "$obj" ]]; then
+              echo "DeepFieldKit didn't build for the $name simulator: $obj is missing" >&2
+              exit 1
+            fi
+            echo "built $obj"
+          done
 
       - name: Core and ffi tests on macOS
         # the platform that links the core; --release reuses the core built above

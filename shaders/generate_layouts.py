@@ -3,7 +3,7 @@
 
 - the Metal shaders: between the markers in each struct's file in shaders/metal (the Windows port
   translates these to WGSL along with the rest)
-- Sources/DeepField/Rendering/GPULayouts.swift (the Mac app; GPUTypes.swift adds its helpers)
+- Sources/DeepFieldKit/Rendering/GPULayouts.swift (the Mac app; GPUTypes.swift adds its helpers)
 - core/src/gpu_types.rs (the Rust scene logic)
 
     shaders/generate_layouts.py           write them
@@ -19,7 +19,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DEF = os.path.join(HERE, "gpu_layouts.def")
-SWIFT = os.path.join(ROOT, "Sources/DeepField/Rendering/GPULayouts.swift")
+SWIFT = os.path.join(ROOT, "Sources/DeepFieldKit/Rendering/GPULayouts.swift")
 RUST = os.path.join(ROOT, "core/src/gpu_types.rs")
 BEGIN = "// BEGIN generated layouts: edit shaders/gpu_layouts.def, then run shaders/generate_layouts.py"
 END = "// END generated layouts"
@@ -119,7 +119,9 @@ def swift(structs):
     out = [f"// {NOTE}", "// The uniform layouts the shaders read; GPUTypes.swift adds their helpers.", "", "import simd", ""]
     for s in structs:
         out += [f"/// {d}" if d else "///" for d in s.doc]
-        out.append(f"struct {s.swift} {{")
+        # package, for the Mac app's module (DeepFieldKit holds them); init() as the implicit
+        # one is internal
+        out += [f"package struct {s.swift} {{", "    package init() {}", ""]
         for item in s.items:
             if item[0] == "comment":
                 out.append(f"    // {item[1]}")
@@ -130,9 +132,9 @@ def swift(structs):
                     init = "SIMD4<Float>(repeating: 0)"
                 else:
                     init = f"SIMD4<Float>({', '.join(values)})"
-                line = f"    var {name} = {init}"
+                line = f"    package var {name} = {init}"
             else:
-                line = f"    var {name}: Float = {values[0] if values else 0}"
+                line = f"    package var {name}: Float = {values[0] if values else 0}"
             out.append(line + (f"   // {comment}" if comment else ""))
         out += ["}", ""]
     return "\n".join(out).rstrip("\n") + "\n"

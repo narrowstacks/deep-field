@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import CDeepFieldCore
+import DeepFieldKit
 import UniformTypeIdentifiers
 
 /// `deepfield render`: stills, videos, time-lapses, GIFs and PNG sequences, rendered offscreen in

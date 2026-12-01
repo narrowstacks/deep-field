@@ -1,5 +1,6 @@
 import AppKit
 import CDeepFieldCore
+import DeepFieldKit
 import Metal
 
 // The parts of the log only the Mac app uses (starting the file, Finder, the clipboard, the GPU

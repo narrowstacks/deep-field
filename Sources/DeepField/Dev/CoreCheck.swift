@@ -1,4 +1,5 @@
 import CDeepFieldCore
+import DeepFieldKit
 import Foundation
 
 /// `--check-core`: hands configs to the Rust core and back, so the two config models can't drift

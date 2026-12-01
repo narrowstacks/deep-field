@@ -4,22 +4,22 @@ import Foundation
 /// A named color look for one scene, from the Rust core (`core/src/color_presets.rs`), which the
 /// Windows port shares. The black hole, wormhole and disk-colored TDE use the shared palette
 /// presets instead (`PaletteConfig.presets`).
-struct ColorPreset: Decodable {
-    let name: String
+package struct ColorPreset: Decodable {
+    package let name: String
     /// The first few colors, for the preset's button.
-    let swatches: [RGB]
+    package let swatches: [RGB]
     /// Whether the config the list was made for wears this look.
-    let matches: Bool
+    package let matches: Bool
 
     /// The scene's presets, its default look first; empty for scenes without their own colors.
-    static func all(for scene: SceneKind, in config: WallpaperConfig = WallpaperConfig()) -> [ColorPreset] {
+    package static func all(for scene: SceneKind, in config: WallpaperConfig = WallpaperConfig()) -> [ColorPreset] {
         let list = CoreConfig.with(config) { c in scene.rawValue.withCString { df_color_presets($0, c) } }
         return CoreCall.decode([ColorPreset].self, list, "\(scene.rawValue) color presets") ?? []
     }
 
     /// Applies the scene's preset called `name`; false when there's none.
     @discardableResult
-    static func apply(_ name: String, for scene: SceneKind, to config: inout WallpaperConfig) -> Bool {
+    package static func apply(_ name: String, for scene: SceneKind, to config: inout WallpaperConfig) -> Bool {
         let out = CoreConfig.with(config) { c in
             scene.rawValue.withCString { s in name.withCString { df_color_preset_apply(s, $0, c) } }
         }

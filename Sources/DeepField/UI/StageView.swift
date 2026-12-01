@@ -1,4 +1,5 @@
 import AppKit
+import DeepFieldKit
 import SwiftUI
 
 /// The live wallpaper renderer, embedded. Renders at the resolution of the window's screen and scales down.

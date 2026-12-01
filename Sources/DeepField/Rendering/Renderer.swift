@@ -1,3 +1,4 @@
+import DeepFieldKit
 import Metal
 import QuartzCore
 
@@ -264,7 +265,7 @@ final class Renderer {
             labels = built.labels
             UniformTap.record("skyPlanets", planets)
             UniformTap.record("labels", labels)
-            if planets.isEmpty { planets = [SkyPlanetGPU(dir: .zero, color: .zero, light: .zero, pole: .zero)] }
+            if planets.isEmpty { planets = [SkyPlanetGPU()] }
             enc.setFragmentBytes(&planets, length: MemoryLayout<SkyPlanetGPU>.stride * planets.count, index: 8)
         }
         UniformTap.record("frame", f)

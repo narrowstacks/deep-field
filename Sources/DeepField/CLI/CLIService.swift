@@ -1,5 +1,6 @@
 import AppKit
 import CDeepFieldCore
+import DeepFieldKit
 import ServiceManagement
 
 /// What a command prints and its exit status. Built the same way whether the command runs in

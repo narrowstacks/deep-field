@@ -1,3 +1,4 @@
+import DeepFieldKit
 import SwiftUI
 
 /// The background sky and its events, shared by every scene but one that draws the real sky.

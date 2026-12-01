@@ -1,4 +1,5 @@
 import CDeepFieldCore
+import DeepFieldKit
 import Foundation
 
 /// What a schedule entry switches to: a saved preset (its whole look), or a scene (keeping the

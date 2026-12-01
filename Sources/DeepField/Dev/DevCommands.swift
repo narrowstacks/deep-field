@@ -1,3 +1,4 @@
+import DeepFieldKit
 import Foundation
 
 /// Dev command line. Each command renders offscreen or prints, then exits; without one the app
