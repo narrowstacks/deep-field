@@ -410,7 +410,7 @@ impl Settings {
     }
 
     fn export_preset_to_file(&mut self, preset: UserPreset, include_place: bool, cx: &mut Context<Self>) {
-        let dir = std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Documents")).unwrap_or_default();
+        let dir = crate::platform::documents_dir();
         // Windows file names can't hold these
         let safe: String = preset.name.chars().map(|ch| if r#"<>:"/\|?*"#.contains(ch) { '-' } else { ch }).collect();
         let suggested = format!("{safe}.{FILE_EXTENSION}");

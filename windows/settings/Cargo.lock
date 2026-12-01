@@ -1282,6 +1282,7 @@ dependencies = [
 name = "deepfield-settings"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "deepfield",
  "embed-resource",
  "gpui-kit",

@@ -8,7 +8,7 @@
 //! preview renderer and one copy of the settings: the window takes the guide's size and title,
 //! and goes back to Customize after (or closes, when it was opened for the guide alone).
 
-use deepfield::app_state::{self, AppState};
+use deepfield::app_state::AppState;
 use deepfield::config::WallpaperConfig;
 use deepfield::tweaks::{self, Tweak};
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -20,7 +20,7 @@ use gpui_kit::*;
 
 use crate::app::Settings;
 use crate::controls::readable;
-use crate::system;
+use crate::platform;
 use crate::theme;
 
 pub const PREVIEW_BOX: (f32, f32) = (800.0, 500.0);
@@ -47,7 +47,7 @@ pub struct Guide {
     customize_size: Size<Pixels>,
 }
 
-/// Symbols from Segoe UI Symbol standing in for the Mac's SF Symbols.
+/// Symbols from the platform's symbol font standing in for the Mac's SF Symbols.
 fn symbol(id: &str) -> &'static str {
     match id {
         "chunky" => "\u{25a6}",
@@ -66,7 +66,7 @@ impl Settings {
         AppState::update(|s| s.welcome_shown = true);
         if self.guide.is_none() {
             self.flush();
-            let on_desktop = AppState::load().wallpaper_enabled && app_state::wallpaper_running();
+            let on_desktop = AppState::load().wallpaper_enabled && platform::wallpaper_running();
             self.guide = Some(Guide {
                 step: 0,
                 base: self.store.config.clone(),
@@ -76,7 +76,7 @@ impl Settings {
                 alone,
                 customize_size: window.bounds().size,
             });
-            window.set_window_title(system::WELCOME_TITLE);
+            window.set_window_title(platform::WELCOME_TITLE);
             if !alone {
                 window.resize(size(px(WINDOW.0), px(WINDOW.1)));
             }
@@ -97,10 +97,10 @@ impl Settings {
         let Some(g) = self.guide.take() else { return };
         if set_wallpaper {
             if g.launch_at_login != self.login_item {
-                if let Err(e) = system::set_login_item(g.launch_at_login) {
+                if let Err(e) = platform::set_login_item(g.launch_at_login) {
                     self.flash(format!("Couldn't change the startup setting: {e}"));
                 }
-                self.login_item = system::login_item().is_some();
+                self.login_item = platform::login_item().is_some();
             }
             if let Some(on) = g.lock_screen_choice {
                 self.edit(cx, |c| c.lock_screen_still = on);
@@ -110,14 +110,9 @@ impl Settings {
         // Done leaves Show on Desktop as it is, in case it was switched off meanwhile
         if set_wallpaper && !g.on_desktop {
             AppState::update(|s| s.wallpaper_enabled = true);
-            if !app_state::wallpaper_running() {
-                match system::wallpaper_exe() {
-                    Some(exe) => {
-                        if let Err(e) = std::process::Command::new(&exe).spawn() {
-                            deepfield::error_box(&format!("Could not start {}: {e}", exe.display()));
-                        }
-                    }
-                    None => deepfield::error_box("deepfield-wallpaper.exe wasn't found next to this program."),
+            if !platform::wallpaper_running() {
+                if let Err(e) = platform::start_wallpaper() {
+                    platform::error_box(&e);
                 }
             }
         }
@@ -125,7 +120,7 @@ impl Settings {
             window.remove_window();
             return;
         }
-        window.set_window_title(system::WINDOW_TITLE);
+        window.set_window_title(platform::WINDOW_TITLE);
         window.resize(g.customize_size);
         self.thumbs_due = Some(std::time::Instant::now());
         cx.notify();
@@ -147,7 +142,7 @@ impl Settings {
             .border_1()
             .border_color(theme::white(0.14))
             .overflow_hidden()
-            .when_some(self.preview.clone(), |d, image| d.child(img(image).w(px(fitted.0 - 2.0)).h(px(fitted.1 - 2.0))))
+            .child(self.slot.element(fitted.0 - 2.0, fitted.1 - 2.0, 5.0))
             .when_some(self.preview_error.clone(), |d, e| {
                 d.child(div().p_4().text_color(theme::secondary()).child(readable(format!("The preview couldn't start: {e}"))))
             });
@@ -311,7 +306,7 @@ impl Settings {
                     .w(px(28.0))
                     .flex()
                     .justify_center()
-                    .font_family("Segoe UI Symbol")
+                    .font_family(platform::fonts::SYMBOLS)
                     .text_size(px(18.0))
                     .text_color(tint)
                     .child(symbol(t.id)),

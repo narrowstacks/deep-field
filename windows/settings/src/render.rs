@@ -233,7 +233,7 @@ fn worker(rx: &Receiver<Job>, out: &Sender<Output>, restarted: bool) -> Exit {
             let (plan, path, movie) = exports.remove(0);
             let result = if movie {
                 let tx = out.clone();
-                deepfield::mobile_export::write_movie(&r, &plan, &path, 1, move |p| {
+                crate::platform::write_movie(&r, &plan, &path, move |p| {
                     let _ = tx.send(Output::Progress(p));
                 })
             } else {

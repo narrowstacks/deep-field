@@ -9,6 +9,8 @@ use deepfield::palette::Rgb;
 use deepfield::sliders::SliderSpec;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
+use gpui_kit::component::date_picker::{DatePicker, DatePickerEvent, DatePickerState};
+use gpui_kit::component::time_field::TimePrecision;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
@@ -109,7 +111,7 @@ pub fn group_header(title: &str) -> Stateful<Div> {
 /// The group title's look alone, for a header that's a button of its own.
 pub fn caps_header(title: &str) -> Div {
     div()
-        .font_family(theme::MONO)
+        .font_family(crate::platform::fonts::MONO)
         .text_size(px(10.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::secondary())
@@ -252,6 +254,41 @@ fn close(a: Rgb, b: Rgb) -> bool {
     (a.r - b.r).abs() < 0.004 && (a.g - b.g).abs() < 0.004 && (a.b - b.b).abs() < 0.004
 }
 
+/// Live Earth's moment (Unix seconds) as the picker's local date and time, to the minute.
+mod moment {
+    use chrono::{Local, NaiveDateTime, TimeZone as _, Timelike as _, Weekday};
+
+    pub fn local(unix: f64) -> Option<NaiveDateTime> {
+        let t = Local.timestamp_opt(unix.floor() as i64, 0).single()?.naive_local();
+        t.with_second(0)
+    }
+
+    /// A local time back as Unix seconds. One in the hour skipped in spring moves on by the
+    /// gap, as the schedule's times do; one in the repeated autumn hour is its first time.
+    pub fn unix(t: NaiveDateTime) -> Option<f64> {
+        let at = |t: NaiveDateTime| Local.from_local_datetime(&t).earliest();
+        at(t).or_else(|| at(t + chrono::Duration::hours(1))).map(|d| d.timestamp() as f64)
+    }
+
+    /// The schedule's day number (1 = Sunday) as chrono's.
+    pub fn weekday(day: i64) -> Weekday {
+        [Weekday::Sun, Weekday::Mon, Weekday::Tue, Weekday::Wed, Weekday::Thu, Weekday::Fri, Weekday::Sat]
+            [((day - 1).rem_euclid(7)) as usize]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn a_moment_comes_back_to_the_minute() {
+            // 2024-03-20 12:00:42 UTC, away from any zone's clock change
+            let t = 1_710_936_042.0;
+            assert_eq!(super::unix(super::local(t).unwrap()), Some(t - 42.0));
+            assert_eq!(super::weekday(1), chrono::Weekday::Sun);
+            assert_eq!(super::weekday(7), chrono::Weekday::Sat);
+        }
+    }
+}
+
 pub struct Swatch {
     pub name: &'static str,
     pub colors: Vec<Rgb>,
@@ -260,6 +297,13 @@ pub struct Swatch {
 }
 
 impl Settings {
+    /// Renders the window again whenever `state` changes. The window's view is cached
+    /// (`preview.rs`), so a control whose state lives in an entity of its own (a slider being
+    /// dragged, a color picker opening) shows its change only when its view is told.
+    pub fn redraw_with<T: 'static>(&mut self, state: &Entity<T>, cx: &mut Context<Self>) {
+        self.subscriptions.push(cx.observe(state, |_, _, cx| cx.notify()));
+    }
+
     /// A slider the config can't hide. One it can goes through `push_slider` instead; the core's
     /// test `the_apps_name_real_sliders` checks every call site, so this only guards new code in
     /// debug builds.
@@ -306,6 +350,7 @@ impl Settings {
             }
             None => {
                 let e = cx.new(|_| SliderState::new().min(lo).max(hi).step(step).default_value(value as f32));
+                self.redraw_with(&e, cx);
                 self.subscriptions.push(cx.subscribe(&e, move |this: &mut Settings, _, ev: &SliderEvent, cx| {
                     // the slider works in f32; four decimals keep the saved file readable
                     let v = match ev {
@@ -480,6 +525,7 @@ impl Settings {
             }
             None => {
                 let e = cx.new(|cx| ColorPickerState::new(window, cx).default_value(to_hsla(value)));
+                self.redraw_with(&e, cx);
                 self.subscriptions.push(cx.subscribe(&e, move |this: &mut Settings, _, ev: &ColorPickerEvent, cx| {
                     if let ColorPickerEvent::Change(Some(h)) = ev {
                         let v = from_hsla(*h);
@@ -556,6 +602,53 @@ impl Settings {
             .into_any_element()
     }
 
+    /// Live Earth's frozen moment, picked as a local date and time, with Now beside it.
+    pub fn moment_row(&mut self, unix: f64, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let local = moment::local(unix);
+        let state = match &self.moment {
+            Some(e) => {
+                let e = e.clone();
+                // a moment set elsewhere (Now, a preset) shows here; the picker works in minutes
+                if e.read(cx).date_time().start() != local {
+                    if let Some(v) = local {
+                        e.update(cx, |st, cx| st.set_date_time(v, window, cx));
+                    }
+                }
+                e
+            }
+            None => {
+                let first = moment::weekday(crate::platform::first_weekday());
+                let e = cx.new(|cx| {
+                    let mut st = DatePickerState::new(window, cx).time_precision(TimePrecision::Minute).first_day_of_week(first);
+                    if let Some(v) = local {
+                        st.set_date_time(v, window, cx);
+                    }
+                    st
+                });
+                self.redraw_with(&e, cx);
+                self.subscriptions.push(cx.subscribe(&e, |this: &mut Settings, _, ev: &DatePickerEvent, cx| {
+                    let DatePickerEvent::Change(v) = ev;
+                    // a minute the setting already shows (seconds left out) isn't a change
+                    let Some(picked) = v.start().filter(|p| moment::local(this.config().earth_frozen_time) != Some(*p)) else { return };
+                    if let Some(t) = moment::unix(picked) {
+                        this.edit(cx, |c| c.earth_frozen_time = t);
+                    }
+                }));
+                self.moment = Some(e.clone());
+                e
+            }
+        };
+        let now = Button::new("earth-now")
+            .label("Now")
+            .small()
+            .accessibility_label("Set Moment to Now")
+            .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, _, cx| {
+                this.edit(cx, |c| c.earth_frozen_time = deepfield::scenes::live_earth::now().round());
+            }));
+        let control = div().flex().items_center().gap(px(6.0)).child(DatePicker::new(&state).small().w(px(170.0))).child(now);
+        row("Moment", None, control)
+    }
+
     /// A row of small buttons after a title (framing presets, shuffles, seeds).
     pub fn buttons_row(&mut self, title: impl Into<SharedString>, buttons: Vec<(&'static str, Rc<dyn Fn(&mut Settings, &mut Context<Settings>)>)>,
                        cx: &mut Context<Self>) -> AnyElement {
@@ -575,7 +668,7 @@ impl Settings {
     /// be hidden right now (behind the scene's bodies, or in too bright a sky) instead.
     pub fn show_me(&mut self, kind: deepfield::events::Kind, started: String) {
         let c = self.config().clone();
-        let aspects = deepfield::wallpaper::monitor_aspects();
+        let aspects = crate::platform::monitor_aspects();
         // the moment the wallpaper is showing, or the preview's when it isn't running
         let at = deepfield::demo::wallpaper_elapsed().unwrap_or(300.0);
         match deepfield::sky_cover::hidden_reason(kind, &c, &aspects, at) {

@@ -56,12 +56,10 @@ pub fn control_selected() -> Hsla {
     white(0.24)
 }
 
-pub const MONO: &str = "Cascadia Mono";
-
 pub fn apply(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |t| {
-        t.font_family = "Segoe UI".into();
+        t.font_family = crate::platform::fonts::UI.into();
         t.font_size = px(13.0);
         t.radius = px(5.0);
         t.radius_lg = px(8.0);
