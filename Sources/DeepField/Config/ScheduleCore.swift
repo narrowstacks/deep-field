@@ -5,37 +5,29 @@ import Foundation
 /// shares; the schedule crosses as its saved JSON, and the local calendar (time zone, daylight
 /// saving, how a time reads) is this app's, through callbacks.
 extension WallpaperSchedule {
+    /// No entry due if the core couldn't answer.
     func coreSlot(at date: Date, calendar: Calendar = .current) -> Slot? {
-        guard let json = try? JSONEncoder().encode(self), let text = String(data: json, encoding: .utf8) else { return nil }
+        guard let text = CoreCall.json(self) else { return nil }
         let out = CalendarBox.with(calendar) { cal in text.withCString { df_schedule_slot($0, date.timeIntervalSinceReferenceDate, cal) } }
-        guard let out else { return nil }
-        defer { df_string_free(out) }
         struct Found: Decodable { let entry: ScheduleEntry; let key: String; let next: Double? }
-        guard let found = try? JSONDecoder().decode(Found?.self, from: Data(bytes: out, count: strlen(out))) else { return nil }
+        // "null" (no entry due) decodes as nil inside the answer, so only a failure is the outer nil
+        guard let found = CoreCall.decode(Found?.self, out, "schedule slot"), let found else { return nil }
         return Slot(entry: found.entry, key: found.key, next: found.next.map(Date.init(timeIntervalSinceReferenceDate:)))
     }
 
+    /// `self` as it is if the core couldn't answer.
     func coreContinued(from old: WallpaperSchedule, at now: Date) -> WallpaperSchedule {
-        guard let a = try? JSONEncoder().encode(self), let b = try? JSONEncoder().encode(old),
-              let new = String(data: a, encoding: .utf8), let prev = String(data: b, encoding: .utf8) else { return self }
-        guard let out = new.withCString({ n in prev.withCString { o in df_schedule_continued(n, o, now.timeIntervalSinceReferenceDate) } })
-        else { return self }
-        defer { df_string_free(out) }
-        return (try? JSONDecoder().decode(WallpaperSchedule.self, from: Data(bytes: out, count: strlen(out)))) ?? self
+        guard let new = CoreCall.json(self), let prev = CoreCall.json(old) else { return self }
+        let out = new.withCString { n in prev.withCString { df_schedule_continued(n, $0, now.timeIntervalSinceReferenceDate) } }
+        return CoreCall.decode(WallpaperSchedule.self, out, "continued schedule") ?? self
     }
 }
 
 extension ScheduleStatus {
+    /// Empty if the core couldn't answer.
     func coreText(at now: Date, calendar: Calendar) -> String {
-        // all Codable with no failing values, so the core always reads them; a refusal is a bug
-        func json<T: Encodable>(_ v: T) -> String {
-            guard let text = (try? JSONEncoder().encode(v)).flatMap({ String(data: $0, encoding: .utf8) }) else {
-                fatalError("\(T.self) couldn't be encoded for the core")
-            }
-            return text
-        }
-        let s = json(schedule), c = json(config), p = json(presets)
-        let look = lastLook.map(json)
+        guard let s = CoreCall.json(schedule), let c = CoreCall.json(config), let p = CoreCall.json(presets) else { return "" }
+        let look = lastLook.flatMap { CoreCall.json($0) }
         let out = CalendarBox.with(calendar) { cal in
             s.withCString { s in c.withCString { c in p.withCString { p in
                 withOptionalCString(lastSlot) { slot in withOptionalCString(look) { look in
@@ -43,9 +35,11 @@ extension ScheduleStatus {
                 } }
             } } }
         }
-        guard let out else { fatalError("the core couldn't read the schedule, config or last look for the status line") }
-        defer { df_string_free(out) }
-        return String(cString: out)
+        guard let text = CoreCall.text(out) else {
+            Log.error("the core couldn't make the schedule's status line")
+            return ""
+        }
+        return text
     }
 }
 

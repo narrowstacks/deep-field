@@ -30,7 +30,7 @@ enum Log {
     /// Starts the file. Only the app itself calls this, so the command line and the dev flags
     /// don't add to someone's log.
     static func start() {
-        _ = CLICore.take(df_log_start("app", verbose))
+        _ = CoreCall.text(df_log_start("app", verbose))
         event("Deep Field \(CLI.version) started on \(system)")
     }
 
@@ -61,7 +61,7 @@ enum Log {
 
     // MARK: Troubleshooting
 
-    static var folder: URL? { CLICore.take(df_log_dir()).map { URL(fileURLWithPath: $0, isDirectory: true) } }
+    static var folder: URL? { CoreCall.text(df_log_dir()).map { URL(fileURLWithPath: $0, isDirectory: true) } }
 
     /// Opens the log folder in Finder with the current file selected.
     static func show() {
@@ -97,7 +97,7 @@ enum Log {
             info["config"] = object
         }
         guard let json = try? JSONSerialization.data(withJSONObject: info),
-              let text = CLICore.take(df_log_diagnostics(String(decoding: json, as: UTF8.self))) else {
+              let text = CoreCall.text(df_log_diagnostics(String(decoding: json, as: UTF8.self))) else {
             warning("couldn't make the diagnostics")
             return
         }
