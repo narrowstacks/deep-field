@@ -3,5 +3,5 @@
 #![windows_subsystem = "windows"]
 
 fn main() {
-    deepfield::run_with_big_stack(deepfield::run_wallpaper)
+    deepfield::run_with_big_stack(deepfield::run_wallpaper, deepfield::wallpaper_crashed)
 }

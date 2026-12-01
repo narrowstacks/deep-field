@@ -3,12 +3,17 @@
 //! `deepfield-wallpaper` (a windowed program: the live wallpaper and its tray icon), the way the
 //! macOS app pairs DeepField.app with its `deepfield` command.
 
+// the core's log_warn! and the other log macros, everywhere in this crate
+#[macro_use]
+extern crate deepfield_core;
+
 // The scene logic (deepfield-core) and the renderer (deepfield-render) are crates of their own;
 // their modules are re-exported here, so `deepfield::config` and `crate::config` read as before.
 // Where this crate adds Windows' side to one (app_state, schedule, lock_screen, mobile_export,
 // capture), its module re-exports the shared part first.
 pub use deepfield_core::{
-    astronomy, camera, catalog, color_presets, config, config_store, customization, demo, events, frame, gpu_types, math, palette,
+    astronomy, camera, catalog, color_presets, config, config_store, customization, demo, diagnostics, events, frame, gpu_types, log, math,
+    palette,
     planets, presets, scene_params, scenes, sky_cover, sky_planets, sliders, star_system, store, transition, tweaks,
 };
 pub use deepfield_render::{blue_noise, earth_maps, historical_clouds, live_earth_feeds, recovery, renderer, shader, uniform_tap, view};
@@ -36,6 +41,8 @@ pub mod path_list;
 pub mod schedule;
 #[cfg(windows)]
 pub mod tray;
+#[cfg(windows)]
+pub mod troubleshooting;
 #[cfg(windows)]
 pub mod updater;
 #[cfg(windows)]
@@ -70,14 +77,60 @@ pub fn dev_usage() -> &'static str {
 
 /// Runs `f` on a thread with a 64 MB stack and exits with its code. Shader translation recurses
 /// deeply on big shaders, past the 1 MB main-thread stack Windows gives.
-pub fn run_with_big_stack(f: fn() -> i32) -> ! {
-    let code = std::thread::Builder::new()
-        .stack_size(64 << 20)
-        .spawn(f)
-        .expect("main thread")
-        .join()
-        .unwrap_or(1);
+///
+/// Every panic is logged where it happens (`install_panic_hook`). Most are caught on the way (the
+/// wallpaper's frame and screen guards turn one into a GPU recovery); one that ends the thread
+/// isn't, and `crashed` gets its message before the process exits.
+pub fn run_with_big_stack(f: fn() -> i32, crashed: fn(&str)) -> ! {
+    install_panic_hook();
+    let code = match std::thread::Builder::new().stack_size(64 << 20).spawn(f).expect("main thread").join() {
+        Ok(code) => code,
+        Err(payload) => {
+            let what = panic_text(payload.as_ref());
+            log_error!("Deep Field stopped after an internal error: {what}");
+            crashed(&what);
+            1
+        }
+    };
     std::process::exit(code);
+}
+
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "(no message)".into())
+}
+
+/// Logs each panic with the file and line it happened at, the rate limit keyed by that place, so
+/// one repeating every frame can't fill the log. In the windowed processes there's no stderr for
+/// Rust's own hook to print to. With RUST_BACKTRACE set, the log line carries the backtrace and
+/// Rust's hook prints it as usual.
+fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let at = info.location().map_or_else(|| "?".to_string(), |l| format!("{}:{}", l.file(), l.line()));
+        let mut line = format!("panic at {at}: {}", panic_text(info.payload()));
+        let backtrace = std::env::var_os("RUST_BACKTRACE").is_some_and(|v| v != "0");
+        if backtrace {
+            line += &format!("
+{}", std::backtrace::Backtrace::force_capture());
+            previous(info);
+            log::write_file_only(log::Level::Error, &at, &line);
+        } else {
+            log::write_str(log::Level::Error, &at, &line);
+        }
+    }));
+}
+
+/// Starts this process's log file, with Verbose Logging as the tray menu last left it.
+pub fn start_log(process: &str) {
+    log::set_verbose(app_state::AppState::load().verbose_logging);
+    match log::start(process, true) {
+        Ok(_) => log_info!("Deep Field {} started ({process}, {})", env!("DEEPFIELD_VERSION"), std::env::consts::ARCH),
+        Err(e) => log_warn!("no log file: {e}"),
+    }
 }
 
 /// The command line; returns the exit code.
@@ -113,7 +166,9 @@ pub fn run_dev(args: &[String]) -> i32 {
 /// The live wallpaper; errors show in a message box, since it has no console.
 #[cfg(windows)]
 pub fn run_wallpaper() -> i32 {
+    start_log("wallpaper");
     if let Err(e) = wallpaper::run() {
+        log_error!("{e}");
         error_box(&e);
         return 1;
     }
@@ -125,6 +180,18 @@ pub fn run_wallpaper() -> i32 {
     eprintln!("deepfield-wallpaper: the live wallpaper runs on Windows only");
     1
 }
+
+/// The wallpaper stopped on a panic nothing caught: the desktop picture comes back (Explorer
+/// would otherwise keep the last frame), and a message says where the log is.
+#[cfg(windows)]
+pub fn wallpaper_crashed(what: &str) {
+    wallpaper::restore_desktop();
+    let at = log::path().map_or_else(String::new, |p| format!("\n\nThe log, for a bug report, is {}", p.display()));
+    error_box(&format!("Deep Field stopped after an internal error and put your desktop picture back.\n\n{what}{at}"));
+}
+
+#[cfg(not(windows))]
+pub fn wallpaper_crashed(_what: &str) {}
 
 #[cfg(windows)]
 pub fn error_box(msg: &str) {

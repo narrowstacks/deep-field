@@ -79,7 +79,7 @@ fn serve(tx: Sender<(Request, Sender<Value>)>, thread: u32) {
                              PIPE_UNLIMITED_INSTANCES, 1 << 16, 1 << 16, 0, None)
         };
         if pipe.is_invalid() {
-            eprintln!("deepfield: the command line pipe couldn't be created");
+            log_error!("the command line pipe couldn't be created");
             return;
         }
         let connected = unsafe { ConnectNamedPipe(pipe, None) };

@@ -1406,10 +1406,12 @@ fn dx12_compiler() -> wgpu::Dx12Compiler {
     wgpu::Dx12Compiler::Fxc
 }
 
-/// Startup progress on stderr when DEEPFIELD_TRACE is set.
+/// Startup progress: verbose logging's detail, and on stderr when DEEPFIELD_TRACE is set.
 fn trace(what: &str) {
     if std::env::var_os("DEEPFIELD_TRACE").is_some() {
         eprintln!("deepfield: {what}");
+    } else {
+        deepfield_core::log_debug!("{what}");
     }
 }
 

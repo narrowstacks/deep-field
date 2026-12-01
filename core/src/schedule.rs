@@ -627,7 +627,7 @@ impl ScheduleStore {
                 self.save_error = None;
             }
             Err(e) => {
-                eprintln!("deepfield: couldn't save {}: {e}", self.watch.path().display());
+                crate::log_warn!("couldn't save {}: {e}", self.watch.path().display());
                 self.save_error = Some(e.to_string());
             }
         }

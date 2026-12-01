@@ -26,6 +26,7 @@ _deepfield() {
     login) COMPREPLY=($(compgen -W "status on off" -- "$cur")) ;;
     completion) COMPREPLY=($(compgen -W "zsh bash fish" -- "$cur")) ;;
     customize) COMPREPLY=($(compgen -W "--section" -- "$cur")) ;;
+    logs) COMPREPLY=($(compgen -W "--verbose --follow --path --with-settings" -- "$cur")) ;;
     render)
       if [[ $cur == -* ]]; then
         COMPREPLY=($(compgen -W "--scene --preset --defaults --config --smooth --no-events --demo --size --scale --time --duration --fps --speed --loop --codec --bitrate --open --quiet" -- "$cur"))

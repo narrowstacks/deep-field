@@ -175,6 +175,105 @@ pub extern "C" fn df_image_size_ok(width: u32, height: u32) -> bool {
     guard_or("df_image_size_ok", false, || deepfield_core::download_limits::image_size_ok(width, height))
 }
 
+/// Whether a cached history file's bytes (`size` of them) are whole: a map (`map` true, see
+/// cloud_history::map_file_ok) or a flow (cloud_history::flow_file_ok). False for a NULL pointer,
+/// which with any `size` is never read; a file that isn't whole is removed and made again.
+///
+/// # Safety
+/// `data` is NULL or holds `size` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn df_clouds_cache_file_ok(data: *const u8, size: usize, map: bool) -> bool {
+    guard_or("df_clouds_cache_file_ok", false, || {
+        if data.is_null() {
+            return false;
+        }
+        let bytes = std::slice::from_raw_parts(data, size);
+        if map { ch::map_file_ok(bytes) } else { ch::flow_file_ok(bytes) }
+    })
+}
+
+/// Keeps the history folder `dir` under cloud_history::CACHE_MAX_BYTES (see cloud_history::trim),
+/// keeping frames from `keep_from` to `keep_to` (Unix seconds; NaN for none) whatever their age.
+/// Returns how many files went; 0 for a NULL or non-UTF-8 `dir`.
+///
+/// # Safety
+/// `dir` is NULL or a NUL-terminated path.
+#[no_mangle]
+pub unsafe extern "C" fn df_clouds_trim_cache(dir: *const c_char, keep_from: f64, keep_to: f64) -> usize {
+    guard_or("df_clouds_trim_cache", 0, || match arg(dir) {
+        Some(d) => {
+            let keep = (keep_from.is_finite() && keep_to.is_finite()).then_some((keep_from, keep_to));
+            ch::trim(std::path::Path::new(d), keep)
+        }
+        None => 0,
+    })
+}
+
+/// Where a GIBS map's partial note lives, relative to the history folder (see
+/// cloud_history::Partial).
+#[no_mangle]
+pub extern "C" fn df_clouds_partial_file_name(t: f64) -> *mut c_char {
+    guard("df_clouds_partial_file_name", || out(Some(ch::partial_file_name(ch::Source::Gibs, t))))
+}
+
+/// The note for a GIBS map missing the satellites in `missing` (bit i for the i-th of
+/// df_clouds_gibs_urls), fetched `tries` times. NULL when `missing` is 0: a complete map has no
+/// note.
+#[no_mangle]
+pub extern "C" fn df_clouds_partial_note(missing: u32, tries: u32) -> *mut c_char {
+    guard("df_clouds_partial_note", || out((missing != 0).then(|| ch::Partial { missing, tries }.to_text())))
+}
+
+/// Reads a saved note into `missing` and `tries`. False, leaving both untouched, for a NULL or
+/// unreadable note or a NULL out pointer.
+///
+/// # Safety
+/// `note` is NULL or a NUL-terminated string; `missing` and `tries` are NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn df_clouds_partial_read(note: *const c_char, missing: *mut u32, tries: *mut u32) -> bool {
+    guard_or("df_clouds_partial_read", false, || {
+        if missing.is_null() || tries.is_null() {
+            return false;
+        }
+        match arg(note).and_then(ch::Partial::parse) {
+            Some(p) => {
+                *missing = p.missing;
+                *tries = p.tries;
+                true
+            }
+            None => false,
+        }
+    })
+}
+
+/// Seconds until a partial map is fetched again, given its note's age; negative when it has been
+/// tried enough (and -1 on failure, so a failure never starts a fetch).
+#[no_mangle]
+pub extern "C" fn df_clouds_partial_retry_in(missing: u32, tries: u32, age_seconds: f64) -> f64 {
+    guard_or("df_clouds_partial_retry_in", -1.0, || ch::Partial { missing, tries }.retry_in(age_seconds).unwrap_or(-1.0))
+}
+
+/// After fetching a partial map again with `missing_now` satellites not answering (`none_answered`
+/// when none did): whether to replace the saved map, and the note to keep in `next_missing` and
+/// `next_tries` (`next_missing` 0: the map is complete, remove the note). False, leaving both
+/// untouched, for a NULL out pointer.
+///
+/// # Safety
+/// `next_missing` and `next_tries` are NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn df_clouds_partial_retried(missing: u32, tries: u32, missing_now: u32, none_answered: bool,
+                                                   next_missing: *mut u32, next_tries: *mut u32) -> bool {
+    guard_or("df_clouds_partial_retried", false, || {
+        if next_missing.is_null() || next_tries.is_null() {
+            return false;
+        }
+        let (replace, note) = ch::Partial { missing, tries }.retried((!none_answered).then_some(missing_now));
+        *next_missing = note.map_or(0, |n| n.missing);
+        *next_tries = note.map_or(0, |n| n.tries);
+        replace
+    })
+}
+
 pub struct Colormap(HashMap<u32, f32>);
 
 /// GIBS's colormap XML, read; NULL if it doesn't look like one (100 entries or fewer).
@@ -184,9 +283,9 @@ pub struct Colormap(HashMap<u32, f32>);
 #[no_mangle]
 pub unsafe extern "C" fn df_clouds_colormap_new(xml: *const c_char) -> *mut Colormap {
     guard("df_clouds_colormap_new", || {
-        match arg(xml).map(ch::parse_colormap) {
-            Some(m) if m.len() > 100 => Box::into_raw(Box::new(Colormap(m))),
-            _ => std::ptr::null_mut(),
+        match arg(xml).and_then(|x| ch::colormap(x.as_bytes())) {
+            Some(m) => Box::into_raw(Box::new(Colormap(m))),
+            None => std::ptr::null_mut(),
         }
     })
 }
@@ -361,6 +460,45 @@ mod tests {
             assert!(is_empty(df_clouds_gridsat_map(byte.as_ptr(), 0, 0.0)));
             assert!(is_empty(df_clouds_gridsat_map(std::ptr::null(), 16, 0.0)));
         }
+    }
+
+    #[test]
+    fn partial_notes_round_trip_and_decide_the_retry() {
+        let p = df_clouds_partial_note(0b010, 3);
+        let (mut missing, mut tries) = (0, 0);
+        assert!(unsafe { df_clouds_partial_read(p, &mut missing, &mut tries) });
+        assert_eq!((missing, tries), (0b010, 3));
+        unsafe { crate::df_string_free(p) };
+        assert_eq!(df_clouds_partial_retry_in(0b010, 3, 600.0), 3000.0);
+        assert!(df_clouds_partial_retry_in(0b010, ch::PARTIAL_MAX_TRIES, 1e9) < 0.0);
+        let (mut nm, mut nt) = (9, 9);
+        assert!(unsafe { df_clouds_partial_retried(0b010, 3, 0, false, &mut nm, &mut nt) });
+        assert_eq!((nm, nt), (0, 0));
+        assert!(!unsafe { df_clouds_partial_retried(0b010, 3, 0, true, &mut nm, &mut nt) });
+        assert_eq!((nm, nt), (0b010, 4));
+    }
+
+    #[test]
+    fn cache_and_partial_calls_refuse_null_and_bad_input() {
+        let (mut missing, mut tries) = (7u32, 7u32);
+        let junk = std::ffi::CString::new("<html>").unwrap();
+        let note = df_clouds_partial_note(0b001, 1);
+        unsafe {
+            assert!(!df_clouds_cache_file_ok(std::ptr::null(), 16, true));
+            assert!(!df_clouds_cache_file_ok([0u8; 4].as_ptr(), 0, false));
+            assert!(!df_clouds_cache_file_ok([0u8; 4].as_ptr(), 4, true));
+            assert_eq!(df_clouds_trim_cache(std::ptr::null(), f64::NAN, f64::NAN), 0);
+            assert!(!df_clouds_partial_read(std::ptr::null(), &mut missing, &mut tries));
+            assert!(!df_clouds_partial_read(junk.as_ptr(), &mut missing, &mut tries));
+            assert!(!df_clouds_partial_read(note, std::ptr::null_mut(), &mut tries));
+            assert!(!df_clouds_partial_read(note, &mut missing, std::ptr::null_mut()));
+            assert_eq!((missing, tries), (7, 7));
+            assert!(!df_clouds_partial_retried(1, 1, 0, false, std::ptr::null_mut(), &mut tries));
+            assert!(!df_clouds_partial_retried(1, 1, 0, false, &mut missing, std::ptr::null_mut()));
+            assert_eq!((missing, tries), (7, 7));
+            crate::df_string_free(note);
+        }
+        assert!(df_clouds_partial_note(0, 1).is_null());
     }
 
     #[test]

@@ -80,7 +80,7 @@ impl Updater {
                 set_url(url.as_ptr());
                 let key = format!("{PUBLIC_ED_KEY}\0");
                 if set_key(key.as_ptr()) != 1 {
-                    eprintln!("deepfield: WinSparkle refused the update key; updates are off");
+                    log_error!("WinSparkle refused the update key; updates are off");
                     return None;
                 }
                 let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();

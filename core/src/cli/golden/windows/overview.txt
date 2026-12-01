@@ -25,6 +25,7 @@ Usage: deepfield COMMAND [ARGS]
   launch      Start Deep Field
   quit        Quit Deep Field
   install     Put `deepfield` on your PATH
+  logs        Print the log, for a bug report
   completion  Print a shell completion script
   version     Print the version
   help        Help for a command

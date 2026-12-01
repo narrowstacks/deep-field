@@ -12,6 +12,7 @@ mod events;
 mod frame;
 mod guard;
 mod keys;
+mod log;
 mod presets;
 mod schedule;
 mod still;

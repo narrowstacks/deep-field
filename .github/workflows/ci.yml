@@ -157,6 +157,9 @@ jobs:
         if: needs.changes.outputs.parity == 'true'
         run: build/DeepField.app/Contents/MacOS/DeepField --check-core
 
+      - name: Every dev flag is one the launch check knows
+        run: python3 scripts/check-dev-flags.py
+
       - name: Core and ffi tests on macOS
         # the platform that links the core; --release reuses the core built above
         if: needs.changes.outputs.parity == 'true'

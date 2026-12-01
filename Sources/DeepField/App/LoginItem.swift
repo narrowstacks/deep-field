@@ -14,7 +14,7 @@ enum LoginItem {
                 try service.unregister()
             }
         } catch {
-            NSLog("DeepField: login item change failed: \(error)")
+            Log.error("login item change failed: \(error)")
         }
     }
 }
