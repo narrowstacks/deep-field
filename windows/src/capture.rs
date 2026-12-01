@@ -175,22 +175,27 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
     r.earth.feeds.allow_network.set(false);
     r.earth.feeds.use_cache.set(o.live_earth_cache);
     r.earth.history.blocking.set(true);
+    // GPU errors are logged rather than panicking, so a render that hit one fails here
+    render(&r, &o, &c).and_then(|()| r.check())
+}
+
+fn render(r: &Renderer, o: &Opts, c: &WallpaperConfig) -> Result<(), String> {
     if let Some(out) = &o.mobile_export {
-        return mobile_export(&r, &c, &o, std::path::Path::new(out));
+        return mobile_export(r, c, o, std::path::Path::new(out));
     }
     if let (Some(path), Some(smooth)) = (&o.snapshot, o.lock_screen) {
         let mut c = c.clone();
         c.lock_screen_smooth = smooth;
-        let img = crate::lock_screen::render_still(&r, &c, o.size);
+        let img = crate::lock_screen::render_still(r, &c, o.size);
         write_png(path, o.size.0, o.size.1, &img)?;
         return Ok(());
     }
     if let Some(path) = &o.snapshot {
-        let transition = o.transition_from.as_deref().map(|s| transition_from(s, &c)).transpose()?;
+        let transition = o.transition_from.as_deref().map(|s| transition_from(s, c)).transpose()?;
         if o.uniforms.is_some() {
             crate::uniform_tap::start();
         }
-        let img = snapshot(&r, &c, o.size, o.time, o.events, &o.demo, transition.as_ref());
+        let img = snapshot(r, c, o.size, o.time, o.events, &o.demo, transition.as_ref());
         write_png(path, o.size.0, o.size.1, &img)?;
         if let Some(u) = &o.uniforms {
             crate::uniform_tap::write(u)?;
@@ -198,7 +203,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     if o.benchmark {
-        return benchmark(&r, &c, o.size, o.frames);
+        return benchmark(r, c, o.size, o.frames);
     }
     Err("usage: nothing to do".into())
 }

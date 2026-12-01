@@ -12,6 +12,7 @@ use crate::camera::Camera;
 use crate::config::{BakeKey, SceneKind, WallpaperConfig};
 use crate::events::EventSchedule;
 use crate::gpu_types::*;
+use crate::recovery::GpuHealth;
 use crate::scene_params::needs_shells;
 use crate::shader;
 
@@ -79,6 +80,8 @@ pub struct Renderer {
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
     start: Instant,
+    /// The device's errors and loss, logged rather than panicking (wgpu's default).
+    health: Arc<GpuHealth>,
 
     bake_layout: wgpu::BindGroupLayout,
     sky_layout: wgpu::BindGroupLayout,
@@ -251,6 +254,8 @@ impl Renderer {
             None,
         ))
         .map_err(|e| format!("could not open the GPU: {e}"))?;
+        // before any pipeline is made, so a failing one is reported, not a panic
+        let health = GpuHealth::watch(&device);
         let device = Arc::new(device);
 
         let module = |label: &str, parts| {
@@ -469,6 +474,7 @@ impl Renderer {
             instance,
             adapter,
             start: Instant::now(),
+            health,
             bake_layout,
             sky_layout,
             frame_layout,
@@ -495,6 +501,33 @@ impl Renderer {
     /// Seconds since the renderer started (f64, so long orbital periods stay precise).
     pub fn elapsed(&self) -> f64 {
         self.start.elapsed().as_secs_f64()
+    }
+
+    /// The instant `elapsed` counts from.
+    pub fn clock_start(&self) -> Instant {
+        self.start
+    }
+
+    /// Continues another renderer's clock, so a renderer made again after a lost device carries
+    /// the scenes (and Show Me's events, timed on this clock) on where they were.
+    pub fn set_clock_start(&mut self, start: Instant) {
+        self.start = start;
+    }
+
+    /// The GPU device was lost (driver update or reset, adapter removed): nothing drawn with this
+    /// renderer shows any more, and some wgpu calls on it panic. Make a new one.
+    pub fn is_lost(&self) -> bool {
+        self.health.is_lost()
+    }
+
+    /// Fails with the first error the GPU reported, for a one-off render whose output is wrong
+    /// after any error.
+    pub fn check(&self) -> Result<(), String> {
+        match self.health.first_error() {
+            Some(e) => Err(format!("the GPU reported an error: {e}")),
+            None if self.is_lost() => Err("the GPU device was lost".into()),
+            None => Ok(()),
+        }
     }
 
     fn render_pipeline(device: &wgpu::Device, module: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout,

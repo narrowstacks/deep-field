@@ -138,13 +138,18 @@ impl LockScreenStill {
             self.due = Some((Instant::now(), true));
         }
         let Some((when, force)) = self.due else { return };
-        if Instant::now() < when || !c.lock_screen_still {
+        // a lost GPU renders nothing worth keeping: wait for the wallpaper to make a new one
+        if Instant::now() < when || !c.lock_screen_still || r.is_lost() {
             return;
         }
         self.due = None;
         let _ = self.jobs.send(Job::Busy);
         let (tw, th) = (screen.0.max(1), screen.1.max(1));
         let rgba = render_still(r, c, (tw, th));
+        if r.is_lost() {
+            self.due = Some((Instant::now(), force));
+            return;
+        }
         let _ = self.jobs.send(Job::Set { rgba, width: tw, height: th, force });
     }
 }

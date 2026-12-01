@@ -16,6 +16,7 @@ pub mod historical_clouds;
 pub mod live_earth_feeds;
 pub mod lock_screen;
 pub mod mobile_export;
+pub mod recovery;
 pub mod renderer;
 pub mod shader;
 pub mod uniform_tap;

@@ -96,6 +96,8 @@ pub fn run(argv: &[String]) -> Result<(), String> {
         let rgba = render_still(&r, &p.config, size, p.time, p.events, &p.demo, p.smooth);
         write_still(&p.out, format, size, &rgba)?;
     }
+    // GPU errors are logged rather than panicking, so a render that hit one fails here
+    r.check()?;
     if !p.quiet {
         eprintln!("Wrote {}", p.out.display());
     }
