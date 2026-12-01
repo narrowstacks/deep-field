@@ -1,5 +1,5 @@
-//! Black hole merger, plus the published
-//! detections the Customize window offers as presets (BlackHoleDetection in Config/Options.swift).
+//! Black hole merger. The published detections the settings offer as presets are
+//! `catalog::Detection`.
 
 use std::f64::consts::PI;
 
@@ -35,75 +35,6 @@ pub fn model_title(m: BlackHoleMergerModel) -> &'static str {
         BlackHoleMergerModel::Supermassive => "Supermassive, with a gas disk",
     }
 }
-
-/// A binary black hole merger heard by LIGO, Virgo and KAGRA, as published (median values,
-/// rounded). Applying one sets the black hole merger's mass ratio, remnant spin, precession,
-/// viewing angle and size class.
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug)]
-pub struct BlackHoleDetection {
-    pub name: &'static str,
-    /// solar masses
-    pub m1: f64,
-    pub m2: f64,
-    pub remnant: f64,
-    /// the remnant's dimensionless spin
-    pub spin: f64,
-    /// 0 for spins along the orbit's axis, 1 for strongly tilted ones
-    pub precession: f64,
-    /// angle between the orbit's axis and our line of sight, degrees
-    pub view: f64,
-    pub model: BlackHoleMergerModel,
-    pub eccentric: bool,
-    pub note: &'static str,
-}
-
-#[allow(dead_code)]
-impl BlackHoleDetection {
-    pub fn ratio(&self) -> f64 {
-        ((self.m2 / self.m1) * 100.0).round() / 100.0
-    }
-
-    pub fn matches(&self, c: &WallpaperConfig) -> bool {
-        c.bbh_mass_ratio == self.ratio() && c.bbh_spin == self.spin && c.bbh_precession == self.precession
-            && c.bbh_view == self.view && c.bbh_model == self.model && c.bbh_eccentric == self.eccentric
-    }
-
-    pub fn apply(&self, c: &mut WallpaperConfig) {
-        c.bbh_mass_ratio = self.ratio();
-        c.bbh_spin = self.spin;
-        c.bbh_precession = self.precession;
-        c.bbh_view = self.view;
-        c.bbh_model = self.model;
-        c.bbh_eccentric = self.eccentric;
-    }
-}
-
-const fn det(name: &'static str, m1: f64, m2: f64, remnant: f64, spin: f64, precession: f64, view: f64,
-             model: BlackHoleMergerModel, eccentric: bool, note: &'static str) -> BlackHoleDetection {
-    BlackHoleDetection { name, m1, m2, remnant, spin, precession, view, model, eccentric, note }
-}
-
-#[allow(dead_code)]
-pub const DETECTIONS: &[BlackHoleDetection] = {
-    use BlackHoleMergerModel::*;
-    &[
-        det("GW150914", 36.0, 31.0, 63.0, 0.69, 0.15, 30.0, Stellar, false,
-            "The first gravitational waves ever detected, on 14 September 2015."),
-        det("GW170814", 31.0, 25.0, 53.0, 0.72, 0.2, 50.0, Stellar, false,
-            "The first heard by three detectors, which pinned down the waves' polarization."),
-        det("GW190412", 30.0, 8.0, 37.0, 0.67, 0.3, 45.0, Stellar, false,
-            "The first clearly unequal pair. Its waves carry a higher harmonic, a third arm in the ripples."),
-        det("GW190521", 85.0, 66.0, 142.0, 0.72, 0.7, 50.0, AgnDisk, true,
-            "The first intermediate-mass black hole, from holes too heavy for single stars. It may have merged on an eccentric orbit inside a quasar's disk, where a flare was seen a month later."),
-        det("GW190814", 23.0, 2.6, 26.0, 0.28, 0.05, 45.0, Stellar, false,
-            "A 9 to 1 pair. The light partner is the lightest black hole or the heaviest neutron star known."),
-        det("GW231123", 137.0, 103.0, 225.0, 0.85, 0.8, 40.0, Intermediate, false,
-            "The most massive merger yet, of two black holes spinning close to the limit."),
-        det("GW250114", 34.0, 32.0, 63.0, 0.68, 0.1, 30.0, Stellar, false,
-            "The clearest signal yet. Its ringdown confirmed Hawking's area theorem."),
-    ]
-};
 
 /// The pair's chirp for mass ratio q, with the heavier hole's mass M setting the scale. With
 /// eta the symmetric mass ratio, the phase left before the merger goes as eta^(-3/8) tau^(5/8)

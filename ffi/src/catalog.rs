@@ -97,6 +97,19 @@ pub unsafe extern "C" fn df_tweak_toggle(id: *const c_char, config: *const c_cha
     config_out(&c)
 }
 
+/// `config` with tweak `id` on, whether or not it was; NULL if either doesn't parse or there's no
+/// such tweak.
+///
+/// # Safety
+/// Both are NUL-terminated strings.
+#[no_mangle]
+pub unsafe extern "C" fn df_tweak_apply(id: *const c_char, config: *const c_char) -> *mut c_char {
+    let (Some(mut c), Some(id)) = (live_config(config), arg(id)) else { return std::ptr::null_mut() };
+    let Some(t) = tweaks::ALL.iter().find(|t| t.id == id) else { return std::ptr::null_mut() };
+    (t.apply)(&mut c);
+    config_out(&c)
+}
+
 /// `config` with every tweak's settings back at `base`'s; NULL if either doesn't parse.
 ///
 /// # Safety
@@ -170,6 +183,8 @@ mod tests {
         let state = json_of(unsafe { df_tweaks(on.as_ptr(), b.as_ptr()) });
         assert_eq!(state["canUndo"], true);
         assert!(state["tweaks"].as_array().unwrap().iter().any(|t| t["id"] == "glow" && t["on"] == true));
+        let again = text(unsafe { df_tweak_apply(glow.as_ptr(), on.as_ptr()) }).unwrap();
+        assert_eq!(serde_json::from_str::<WallpaperConfig>(&again).unwrap().bloom, 1.2, "applying keeps a tweak on");
         let undone: WallpaperConfig = serde_json::from_str(&text(unsafe { df_tweaks_undo_all(on.as_ptr(), b.as_ptr()) }).unwrap()).unwrap();
         assert!(undone == base);
 

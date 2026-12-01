@@ -194,6 +194,8 @@ char *df_named_choice_apply(const char *list, const char *name, const char *conf
 char *df_tweaks(const char *config_json, const char *base_json);
 /// The config with tweak `id` turned on, or off back to `base`'s settings.
 char *df_tweak_toggle(const char *id, const char *config_json, const char *base_json);
+/// The config with tweak `id` on, whether or not it was.
+char *df_tweak_apply(const char *id, const char *config_json);
 /// The config with every tweak's settings back at `base`'s.
 char *df_tweaks_undo_all(const char *config_json, const char *base_json);
 /// The style a switch draws for `style` (Random picks one of the others), as a raw name.

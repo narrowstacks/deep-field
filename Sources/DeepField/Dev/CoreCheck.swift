@@ -44,6 +44,7 @@ enum CoreCheck {
         failures += colorPresets(varied)
         failures += events()
         failures += liveEarthFeeds()
+        failures += catalog()
 
         for f in failures { print("FAIL \(f)") }
         print(failures.isEmpty ? "core OK" : "\(failures.count) failures")
@@ -155,5 +156,32 @@ enum CoreCheck {
         default:
             if "\(a)" != "\(b)" { failures.append("\(path): \(a) vs \(b)") }
         }
+    }
+
+    /// The settings' words (core/src/catalog.rs): the catalog decodes, and every case of every
+    /// option enum the Mac shows, every scene, transition and tweak has its entry.
+    private static func catalog() -> [String] {
+        var failures: [String] = []
+        let cat = UICatalog.shared
+        func titles<E: CaseIterable & CatalogTitled>(_: E.Type) {
+            for e in E.allCases where cat.options[E.catalogKey]?[e.rawValue]?.isEmpty ?? true {
+                failures.append("catalog: no title for \(E.catalogKey).\(e.rawValue)")
+            }
+        }
+        titles(SceneKind.self); titles(StarType.self); titles(Frequency.self); titles(GalaxyType.self)
+        titles(NebulaType.self); titles(RingStyle.self); titles(DitherPattern.self); titles(ProtoDiskLook.self)
+        titles(EclipseMotion.self); titles(EclipseWorld.self); titles(EclipseSkyBody.self)
+        titles(BlackHoleMergerModel.self); titles(TDEDiskColors.self); titles(PulsarBeams.self)
+        titles(PulsarFieldStyle.self); titles(WallpaperSchedule.Mode.self); titles(TransitionStyle.self)
+        for s in SceneKind.allCases where cat.scenes[s.rawValue]?.blurb.isEmpty ?? true {
+            failures.append("catalog: no blurb for \(s.rawValue)")
+        }
+        if cat.transitions.map(\.id) != TransitionStyle.allCases.map(\.rawValue) {
+            failures.append("catalog: transitions \(cat.transitions.map(\.id))")
+        }
+        if Set(cat.tweaks.map(\.id)) != Set(Tweak.all.map(\.id)) || cat.tweaks.isEmpty {
+            failures.append("catalog: tweaks \(cat.tweaks.map(\.id))")
+        }
+        return failures
     }
 }

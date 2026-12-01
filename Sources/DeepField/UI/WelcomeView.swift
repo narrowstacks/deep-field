@@ -228,6 +228,12 @@ struct Tweak: Identifiable {
         }, "config with tweak \(id)")
     }
 
+    /// `c` with the tweak on, whether or not it was.
+    static func applying(_ id: String, _ c: WallpaperConfig) -> WallpaperConfig {
+        CoreText.decode(WallpaperConfig.self, id.withCString { i in CoreText.json(c).withCString { df_tweak_apply(i, $0) } },
+                        "config with tweak \(id) on")
+    }
+
     static func undoingAll(_ c: WallpaperConfig, to base: WallpaperConfig) -> WallpaperConfig {
         CoreText.decode(WallpaperConfig.self, CoreText.json(c).withCString { t in
             CoreText.json(base).withCString { df_tweaks_undo_all(t, $0) }
@@ -363,7 +369,7 @@ final class WelcomeWindowController {
         }
         if let tweaks = UserDefaults.standard.string(forKey: "captureTweaks") {
             var c = ConfigStore.shared.config
-            for id in tweaks.split(separator: ",") { c = Tweak.toggling(String(id), c, base: c) }
+            for id in tweaks.split(separator: ",") { c = Tweak.applying(String(id), c) }
             ConfigStore.shared.config = c
         }
         show(startAt: WelcomeView.Step(rawValue: step) ?? .hello) { _ in }

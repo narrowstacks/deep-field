@@ -73,12 +73,33 @@ impl TransitionStyle {
         if self != TransitionStyle::Random {
             return self;
         }
-        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
-        Self::CONCRETE[n as usize % Self::CONCRETE.len()]
+        // the OS's randomness, not the clock: clock nanoseconds come in steps of 1000 on macOS and
+        // 100 on Windows, so taking them modulo 6 would only ever reach some of the styles
+        let mut b = [0u8; 4];
+        if getrandom::getrandom(&mut b).is_err() {
+            return TransitionStyle::Dissolve;
+        }
+        Self::CONCRETE[u32::from_le_bytes(b) as usize % Self::CONCRETE.len()]
     }
 
     /// Which effect `transitionFragment` draws: the place among the concrete styles.
     pub fn shader_index(self) -> f32 {
         Self::CONCRETE.iter().position(|&t| t == self).unwrap_or(0) as f32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn random_reaches_every_style() {
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..600 {
+            let t = TransitionStyle::Random.resolved();
+            assert_ne!(t, TransitionStyle::Random);
+            seen.insert(t);
+        }
+        assert_eq!(seen.len(), TransitionStyle::CONCRETE.len(), "Random only picked {seen:?}");
     }
 }

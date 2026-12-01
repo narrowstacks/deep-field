@@ -1,5 +1,6 @@
-//! The welcome guide's example looks, for both apps (the Mac's `Tweak` in WelcomeView.swift calls
-//! these through the C interface): each a name, what it does, and how to turn it on and back off. Off puts the fields it touches back to what they were when
+//! The welcome guide's example looks, for both apps (the Mac's `Tweak` in WelcomeView.swift
+//! calls these through the C interface): each a name, what it does, and how to turn it on and
+//! back off. Off puts the fields it touches back to what they were when
 //! the guide opened, so trying one never loses a setting made before.
 
 use crate::config::{DitherPattern, Frequency, SceneKind, WallpaperConfig};

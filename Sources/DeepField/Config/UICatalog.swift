@@ -4,7 +4,8 @@ import Foundation
 /// The settings windows' words and named choices: option titles, scene blurbs and notes, the black
 /// hole merger's detections, the eclipse air presets, the welcome guide's tweaks and the
 /// schedule's transitions. They come from the Rust core (`core/src/catalog.rs`), which the Windows
-/// port shares, read once. The core always hands them over (--check-core), so a failure is a bug.
+/// port shares, read once. `--check-core` decodes the catalog and checks every case the Mac shows
+/// has its entry, so a failure here is a bug.
 struct UICatalog: Decodable {
     struct Scene: Decodable {
         let blurb: String
@@ -56,16 +57,11 @@ struct UICatalog: Decodable {
     // MARK: answers for a config
 
     /// The note under the scene's own controls, if it has one.
-    static func sceneNote(_ c: WallpaperConfig) -> String? {
-        struct Note: Decodable { let note: String? }
-        return CoreText.decode(Note.self, CoreText.json(c).withCString { df_scene_note($0) }, "scene note").note
-    }
+    static func sceneNote(_ c: WallpaperConfig) -> String? { ConfigAnswers.for(c).note }
 
     /// The detection or air preset ("detection" or "air") the config shows, if any.
     static func namedChoice(_ list: String, in c: WallpaperConfig) -> String? {
-        struct Name: Decodable { let name: String? }
-        return CoreText.decode(Name.self, list.withCString { l in CoreText.json(c).withCString { df_named_choice(l, $0) } },
-                               "\(list) choice").name
+        list == "air" ? ConfigAnswers.for(c).air : ConfigAnswers.for(c).detection
     }
 
     /// `c` with the detection or air preset `name` applied; unchanged for a name not in the list.
@@ -73,6 +69,40 @@ struct UICatalog: Decodable {
         let out = list.withCString { l in name.withCString { n in CoreText.json(c).withCString { df_named_choice_apply(l, n, $0) } } }
         guard out != nil else { return c }
         return CoreText.decode(WallpaperConfig.self, out, "config with \(name)")
+    }
+}
+
+/// The core's answers about one config, each asked for once. The settings redraw often with the
+/// same config (and SwiftUI asks for each answer on every redraw), while encoding it for the core
+/// takes about 100 us, so the last config's answers are kept until it changes.
+final class ConfigAnswers {
+    let config: WallpaperConfig
+    private lazy var json = CoreText.json(config)
+
+    private init(_ c: WallpaperConfig) { config = c }
+
+    private static var last: ConfigAnswers?
+    private static let lock = NSLock()
+
+    static func `for`(_ c: WallpaperConfig) -> ConfigAnswers {
+        lock.lock()
+        defer { lock.unlock() }
+        if let last, last.config == c { return last }
+        let made = ConfigAnswers(c)
+        last = made
+        return made
+    }
+
+    private struct Note: Decodable { let note: String? }
+    private struct Name: Decodable { let name: String? }
+
+    private(set) lazy var note: String? =
+        CoreText.decode(Note.self, json.withCString { df_scene_note($0) }, "scene note").note
+    private(set) lazy var detection: String? = choice("detection")
+    private(set) lazy var air: String? = choice("air")
+
+    private func choice(_ list: String) -> String? {
+        CoreText.decode(Name.self, list.withCString { l in json.withCString { df_named_choice(l, $0) } }, "\(list) choice").name
     }
 }
 

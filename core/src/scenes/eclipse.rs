@@ -1,6 +1,6 @@
-//! The eclipse scene's SceneParams builder, with the
-//! option data it needs that config.rs doesn't carry (EclipseWorld/EclipseSkyBody's shader
-//! values, EclipseAirPreset from Config/Options.swift).
+//! The eclipse scene's SceneParams builder, with the option data it needs that config.rs doesn't
+//! carry (EclipseWorld/EclipseSkyBody's shader values) and the air presets both settings windows
+//! offer.
 #![allow(dead_code)]
 
 use std::f64::consts::PI;
@@ -15,7 +15,7 @@ use crate::gpu_types::SceneParamsGpu;
 use crate::math::{normalize, smoothstep, v4w};
 use crate::palette::{level, rgb, Rgb, Tuned};
 
-// MARK: Option data (Config/Options.swift)
+// MARK: Option data
 
 fn world_shader_index(w: EclipseWorld) -> f32 {
     match w {
