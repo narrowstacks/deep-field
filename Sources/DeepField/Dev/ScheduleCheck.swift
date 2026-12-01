@@ -227,6 +227,22 @@ enum ScheduleCheck {
         dst.entries = [early, noonEntry]
         expect(dst.slot(at: utc(2024, 11, 3, 7, 30), calendar: la)?.next == utc(2024, 11, 3, 8, 30), "autumn overlap start")
         expect(dst.slot(at: utc(2024, 11, 3, 9, 0), calendar: la)?.entry.id == early.id, "held through the second pass")
+        // zones whose jump isn't an hour or doesn't fall at 2:00 get the same rule: Lord Howe skips
+        // 2:00 to 2:30 on 2024-10-06 (2:15 starts at 2:45), Nuuk skips 23:00 to 0:00 on 2024-03-30
+        for (zone, y, m, d, minute, start, before) in [
+            ("Australia/Lord_Howe", 2024, 10, 6, 2 * 60 + 15, utc(2024, 10, 5, 15, 45), utc(2024, 10, 5, 12, 0)),
+            ("America/Nuuk", 2024, 3, 30, 23 * 60 + 30, utc(2024, 3, 31, 1, 30), utc(2024, 3, 30, 20, 0))] {
+            var zc = Calendar(identifier: .gregorian)
+            zc.timeZone = TimeZone(identifier: zone)!
+            var e = a
+            e.minute = minute
+            var other = b
+            other.minute = 12 * 60
+            var z = WallpaperSchedule()
+            z.mode = .timed
+            z.entries = [e, other]
+            expect(z.slot(at: before, calendar: zc)?.next == start, "\(zone) \(y)-\(m)-\(d) start")
+        }
 
         var only = WallpaperSchedule()
         only.mode = .timed
