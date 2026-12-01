@@ -79,36 +79,6 @@ pub fn dark_title_bar() {
     }
 }
 
-/// Gives the window the app icon (resource 1, `assets/icon.rs`) at the system's small and large
-/// icon sizes, for the title bar and the taskbar. GPUI sets only its window class's large icon
-/// and gives no sign if it can't load one, so the window gets both sizes from us.
-pub fn window_icon() {
-    use windows::Win32::Foundation::{HINSTANCE, LPARAM, WPARAM};
-    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED, SM_CXICON,
-        SM_CXSMICON, WM_SETICON,
-    };
-    let warn = |what: &str| {
-        deepfield::log::write(deepfield::log::Level::Warn, concat!(file!(), ":", line!()), format_args!("no window icon: {what}"))
-    };
-    let Some(hwnd) = window() else { return warn("the window wasn't found by its title") };
-    let module = match unsafe { GetModuleHandleW(PCWSTR::null()) } {
-        Ok(m) => HINSTANCE(m.0),
-        Err(e) => return warn(&e.to_string()),
-    };
-    for (which, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
-        let n = unsafe { GetSystemMetrics(metric) };
-        // LR_SHARED: the system owns the icon, so it is never destroyed while the window shows it
-        match unsafe { LoadImageW(module, PCWSTR(1 as _), IMAGE_ICON, n, n, LR_SHARED) } {
-            Ok(icon) => unsafe {
-                SendMessageW(hwnd, WM_SETICON, WPARAM(which as usize), LPARAM(icon.0 as isize));
-            },
-            Err(e) => warn(&format!("{n} px: {e}")),
-        }
-    }
-}
-
 pub fn is_minimized(hwnd: HWND) -> bool {
     unsafe { IsIconic(hwnd).as_bool() }
 }

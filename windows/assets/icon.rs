@@ -3,9 +3,8 @@
 use std::path::Path;
 
 /// Embeds the .ico as icon resource 1 in every program the crate builds. Windows shows a
-/// program's first icon in Explorer; the Customize window sets it on its title bar and taskbar
-/// button (settings/src/system.rs), and the tray loads it by number. CI checks every program
-/// loads it (scripts/check-icon.ps1).
+/// program's first icon in Explorer and on the taskbar; GPUI sets resource 1 as the Customize
+/// window's icon, and the tray loads it by number.
 pub fn embed(ico: &Path) {
     println!("cargo:rerun-if-changed={}", ico.display());
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
