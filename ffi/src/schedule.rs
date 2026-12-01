@@ -111,17 +111,19 @@ pub extern "C" fn df_days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     guard_or("df_days_from_civil", 0, || deepfield_core::schedule::days_from_civil(year, month, day))
 }
 
-/// The Gregorian date of a day counted from 1970-01-01.
+/// The Gregorian date of a day counted from 1970-01-01. An out pointer may be NULL.
 ///
 /// # Safety
-/// The out pointers are writable.
+/// The out pointers are NULL or writable.
 #[no_mangle]
 pub unsafe extern "C" fn df_civil_from_days(days: i64, year: *mut i64, month: *mut i64, day: *mut i64) {
     guard("df_civil_from_days", || {
         let (y, m, d) = deepfield_core::schedule::civil_from_days(days);
-        *year = y;
-        *month = m;
-        *day = d;
+        for (p, v) in [(year, y), (month, m), (day, d)] {
+            if !p.is_null() {
+                *p = v;
+            }
+        }
     })
 }
 
@@ -132,6 +134,17 @@ mod tests {
 
     use deepfield_core::config::{SceneKind, WallpaperConfig};
     use deepfield_core::schedule::{FixedOffset, ScheduleEntry, ScheduleTarget};
+
+    #[test]
+    fn civil_from_days_skips_null_outputs() {
+        let (mut y, mut m, mut d) = (0, 0, 0);
+        unsafe {
+            df_civil_from_days(0, &mut y, std::ptr::null_mut(), &mut d);
+            assert_eq!((y, m, d), (1970, 0, 1));
+            df_civil_from_days(0, std::ptr::null_mut(), &mut m, std::ptr::null_mut());
+            assert_eq!(m, 1);
+        }
+    }
 
     // A UTC calendar whose times read as their seconds, to see the next switch in the line.
     extern "C" fn local_day(_: *mut c_void, t: f64) -> i64 {

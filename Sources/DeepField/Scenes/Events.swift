@@ -72,7 +72,8 @@ struct EventSchedule {
     static func hiddenReason(_ k: Kind, config c: WallpaperConfig, aspects: [Double], at t: Double) -> String? {
         guard let json = try? JSONEncoder().encode(c), let text = String(data: json, encoding: .utf8) else { return nil }
         return text.withCString { cfg in
-            guard let s = df_event_hidden_reason(k.id, cfg, aspects, aspects.count, t) else { return nil }
+            var answered = false
+            guard let s = df_event_hidden_reason(k.id, cfg, aspects, aspects.count, t, &answered), answered else { return nil }
             defer { df_string_free(s) }
             return String(cString: s)
         }

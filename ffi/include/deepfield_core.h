@@ -67,9 +67,11 @@ void df_sky_at(double latitude, double longitude, double unix_time, double *sun_
 char *df_event_kinds(void);
 
 /// Why event kind `id` started at `t` couldn't be seen on a screen of any of `aspects` (the
-/// config's sky is covered or too bright), or NULL if it could.
+/// config's sky is covered or too bright), or NULL if it could. NULL is also the failure value
+/// (unknown `id`, a config that doesn't parse, `aspects` NULL with a nonzero count); `*ok` (may be
+/// NULL) is true only when the question was answered.
 char *df_event_hidden_reason(uint64_t id, const char *config_json, const double *aspects,
-                             size_t aspect_count, double t);
+                             size_t aspect_count, double t, bool *ok);
 
 /// When each event kind starts in the first `minutes`, as JSON [[id, name, [seconds]]] (`--list-events`).
 char *df_events_list(uint64_t seed, double minutes, const char *config_json);
@@ -83,7 +85,11 @@ typedef struct {
     size_t size;
 } DFBuffer;
 
+/// Frees a buffer a call below returned; the empty one (NULL, 0) is fine to free.
 void df_buffer_free(DFBuffer b);
+
+// Every call below that takes `data`/`size` bytes returns the empty buffer (NULL, 0) for a NULL
+// `data`, a zero `size` or bytes that aren't the format it reads.
 
 /// Live feed 0 (clouds) or 1 (aurora) as JSON {"url", "file_name", "fallback_name",
 /// "refresh_seconds", "max_bytes"}; NULL for another index.
@@ -115,10 +121,18 @@ bool df_image_size_ok(uint32_t width, uint32_t height);
 typedef struct DFColormap DFColormap;
 DFColormap *df_clouds_colormap_new(const char *xml);
 void df_clouds_colormap_free(DFColormap *c);
-/// The frames that downloaded (map-size RGBA each, with their longitudes) as one gray map.
+/// The map's size in pixels, and the flow's in vectors (two float32 each); either out pointer may
+/// be NULL. Callers size their buffers from these rather than keeping their own copy.
+void df_clouds_map_size(size_t *width, size_t *height);
+void df_clouds_flow_size(size_t *width, size_t *height);
+/// The frames that downloaded (map-size RGBA each, `frame_len` = width * height * 4 bytes, with
+/// their longitudes) as one gray map. Empty (NULL, 0) for a NULL handle or pointer, a zero
+/// `count`, or a `frame_len` that isn't a map's.
 DFBuffer df_clouds_gibs_map(const DFColormap *cmap, double t, size_t count, const double *lons,
-                            const uint8_t *const *frames);
-DFBuffer df_clouds_flow(const uint8_t *a, const uint8_t *b);
+                            const uint8_t *const *frames, size_t frame_len);
+/// The flow from gray map `a` to `b` (width * height bytes each). Empty (NULL, 0) for a NULL
+/// pointer or a length that isn't the map's pixel count.
+DFBuffer df_clouds_flow(const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len);
 
 // User presets (ffi/src/presets.rs), as JSON {"id", "name", "config", "includesPlace"}.
 
@@ -191,7 +205,8 @@ char *df_schedule_status(const char *schedule_json, const char *config_json, con
                          DFCalendar cal);
 /// Days from 1970-01-01 for a Gregorian date (0 after a panic).
 int64_t df_days_from_civil(int64_t year, int64_t month, int64_t day);
-/// The Gregorian date of a day from 1970-01-01. After a panic the outputs are left as they were.
+/// The Gregorian date of a day from 1970-01-01; any out pointer may be NULL. After a panic the
+/// outputs are left as they were.
 void df_civil_from_days(int64_t days, int64_t *year, int64_t *month, int64_t *day);
 
 // Per-scene settings (ffi/src/customization.rs). Configs are JSON, read as is; scenes are raw
@@ -246,8 +261,9 @@ int64_t df_phone_auto_pixel_size(int64_t desktop);
 /// "nearest", "stillTime", "loop": {"duration", "fps", "fade", "speed"}, "baseName"}.
 char *df_phone_plan(const char *config_json, const char *options_json);
 /// Moves 4-byte pixels `a` (rows `width` wide, color first) towards `b` by `weight`, in place:
-/// cell by cell along a Bayer threshold when `cells`, else a cross-fade. After a panic `a` may
-/// be partly moved.
+/// cell by cell along a Bayer threshold when `cells`, else a cross-fade. `a` and `b` each hold
+/// `len` bytes; nothing changes for a NULL pointer or a zero `width`. After a panic `a` may be
+/// partly moved.
 void df_phone_dissolve(uint8_t *a, const uint8_t *b, size_t len, uint32_t width, double weight, bool cells);
 /// What the lock screen still depends on, as a config's JSON: equal looks need no new still.
 char *df_lock_still_look(const char *config_json);
@@ -273,7 +289,7 @@ typedef struct {
 /// A config held in memory, as saved-format JSON read as is (no migrations); NULL if it doesn't parse.
 DFConfig *df_config_new(const char *config_json);
 void df_config_free(DFConfig *c);
-/// Whether a bake for this config traces the orbit shells (lensed scenes with planets).
+/// Whether a bake for this config traces the orbit shells (lensed scenes with planets); false for NULL.
 bool df_config_needs_shells(const DFConfig *c);
 
 /// An event schedule; `enabled` false stops the shared sky events only.
@@ -283,6 +299,7 @@ void df_events_free(DFEvents *e);
 /// Dev: Live Earth's clock runs `rate` Earth seconds per scene second from its moment (0: real time).
 void df_set_earth_time_lapse(double rate);
 
+/// NULL for a NULL `c`. The getters below return empty bytes (NULL, 0) or false for a NULL `b`.
 DFBake *df_bake(const DFConfig *c, uint32_t width, uint32_t height);
 DFBytes df_bake_params(const DFBake *b);   // BakeParams
 DFBytes df_bake_scene(const DFBake *b);    // SceneParamsGPU (the star meets black hole's disk)
@@ -291,6 +308,8 @@ void df_bake_free(DFBake *b);
 
 /// A desktop's shader clock, shared by its screens: where the looks' clocks count from, restarted
 /// only where nobody sees the jump (DesktopClock in core/src/scene_params.rs).
+/// A NULL clock or config is ignored: `df_clock_base` gives 0 (a render's base), `df_clock_seen` and
+/// `df_clock_cut` do nothing, `df_clock_transition` gives 0 and sets `before` to 0.
 typedef struct DFClock DFClock;
 DFClock *df_clock_new(void);
 void df_clock_free(DFClock *k);
@@ -307,11 +326,14 @@ double df_clock_transition(DFClock *k, uint64_t id, double start, const DFConfig
 
 /// The frame at `elapsed` seconds over `bake`, the shaders' clock counted from `clock_base`
 /// (df_clock_rebase; 0 for a render). The demo arrays (`demo_count` each, or NULL) are the events
-/// started by hand: kind id and start. A negative `orbit_time` means none.
+/// started by hand: kind id and start (a NULL array means none). A negative `orbit_time` means
+/// none. NULL if `c`, `bake` or `events` is NULL.
 DFFrame *df_frame(const DFConfig *c, double elapsed, double clock_base, uint32_t width, uint32_t height,
                   const DFBake *bake, const DFEvents *events, const uint64_t *demo_ids,
                   const double *demo_starts, size_t demo_count, double orbit_time, bool bloom_on);
 
+/// Values for `df_frame_buffer`'s `which`, which is a plain `uint32_t` so a stray value is never
+/// an invalid enum.
 typedef enum {
     DFFrameParams,
     DFFramePalette,
@@ -325,7 +347,8 @@ typedef enum {
     DFFrameLabels,
 } DFFrameBuffer;
 
-DFBytes df_frame_buffer(const DFFrame *f, DFFrameBuffer which);
+/// Empty (NULL, 0) for a NULL `f` or a `which` that names no buffer.
+DFBytes df_frame_buffer(const DFFrame *f, uint32_t which);
 void df_frame_free(DFFrame *f);
 
 #ifdef __cplusplus

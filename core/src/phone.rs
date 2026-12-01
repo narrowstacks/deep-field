@@ -184,6 +184,9 @@ const BAYER8: [u8; 64] = [
 /// keeps a palette color), a plain cross-fade of every byte when smooth.
 pub fn dissolve(a: &mut [u8], b: &[u8], w: u32, weight: f64, cells: bool) {
     if cells {
+        if w == 0 {
+            return;
+        }
         // a cell switches to b once the weight passes its threshold
         let level = (weight * 64.0) as u8;
         for (i, (pa, pb)) in a.chunks_exact_mut(4).zip(b.chunks_exact(4)).enumerate() {
@@ -237,6 +240,13 @@ mod tests {
         assert_ne!(still_time(&c), still::representative_time(&c));
         c.set_scene(SceneKind::BlackHole);
         assert_eq!(still_time(&c), still::representative_time(&c));
+    }
+
+    #[test]
+    fn dissolve_by_cells_with_no_width_changes_nothing() {
+        let mut a = vec![0u8; 64];
+        dissolve(&mut a, &[200u8; 64], 0, 1.0, true);
+        assert!(a.iter().all(|&v| v == 0));
     }
 
     #[test]

@@ -230,15 +230,15 @@ extension Core {
     }
 
     private static func buffers(_ f: OpaquePointer) -> FrameBuffers {
-        FrameBuffers(frame: value(df_frame_buffer(f, DFFrameParams)),
-                     palette: value(df_frame_buffer(f, DFFramePalette)),
-                     events: value(df_frame_buffer(f, DFFrameEvents)),
-                     galaxy: value(df_frame_buffer(f, DFFrameGalaxy)),
-                     scene: value(df_frame_buffer(f, DFFrameScene)),
-                     planets: list(df_frame_buffer(f, DFFramePlanets)),
-                     stars: list(df_frame_buffer(f, DFFrameStars)),
-                     lights: list(df_frame_buffer(f, DFFrameLights)),
-                     skyPlanets: list(df_frame_buffer(f, DFFrameSkyPlanets)),
-                     labels: list(df_frame_buffer(f, DFFrameLabels)))
+        FrameBuffers(frame: value(df_frame_buffer(f, DFFrameParams.rawValue)),
+                     palette: value(df_frame_buffer(f, DFFramePalette.rawValue)),
+                     events: value(df_frame_buffer(f, DFFrameEvents.rawValue)),
+                     galaxy: value(df_frame_buffer(f, DFFrameGalaxy.rawValue)),
+                     scene: value(df_frame_buffer(f, DFFrameScene.rawValue)),
+                     planets: list(df_frame_buffer(f, DFFramePlanets.rawValue)),
+                     stars: list(df_frame_buffer(f, DFFrameStars.rawValue)),
+                     lights: list(df_frame_buffer(f, DFFrameLights.rawValue)),
+                     skyPlanets: list(df_frame_buffer(f, DFFrameSkyPlanets.rawValue)),
+                     labels: list(df_frame_buffer(f, DFFrameLabels.rawValue)))
     }
 }

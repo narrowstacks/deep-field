@@ -202,38 +202,70 @@ pub unsafe extern "C" fn df_clouds_colormap_free(c: *mut Colormap) {
     })
 }
 
-/// The satellites' frames at `t` that downloaded (each RGBA, map size, with its subsatellite
-/// longitude) as the stored gray map; empty for none.
+/// The map's size in pixels, so callers needn't keep a copy of it. Each out pointer may be NULL.
 ///
 /// # Safety
-/// `cmap` is live; `lons` and `frames` hold `count` items, each frame map-size RGBA.
+/// The out pointers are NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn df_clouds_map_size(width: *mut usize, height: *mut usize) {
+    guard("df_clouds_map_size", || write_size(width, height, ch::MAP_WIDTH, ch::MAP_HEIGHT))
+}
+
+/// The flow's size in vectors, each two float32s. Each out pointer may be NULL.
+///
+/// # Safety
+/// The out pointers are NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn df_clouds_flow_size(width: *mut usize, height: *mut usize) {
+    guard("df_clouds_flow_size", || write_size(width, height, ch::FLOW_WIDTH, ch::FLOW_HEIGHT))
+}
+
+unsafe fn write_size(width: *mut usize, height: *mut usize, w: usize, h: usize) {
+    if !width.is_null() {
+        *width = w;
+    }
+    if !height.is_null() {
+        *height = h;
+    }
+}
+
+/// The satellites' frames at `t` that downloaded (each RGBA, map size, with its subsatellite
+/// longitude) as the stored gray map. Empty for none, for a NULL handle or pointer, or if
+/// `frame_len` isn't a map's RGBA byte count (width * height * 4, `df_clouds_map_size`).
+///
+/// # Safety
+/// `cmap` is NULL or live; `lons` and `frames` hold `count` items, each frame `frame_len` bytes.
 #[no_mangle]
 pub unsafe extern "C" fn df_clouds_gibs_map(cmap: *const Colormap, t: f64, count: usize, lons: *const f64,
-                                            frames: *const *const u8) -> DFBuffer {
+                                            frames: *const *const u8, frame_len: usize) -> DFBuffer {
     guard("df_clouds_gibs_map", || {
-        if cmap.is_null() || count == 0 || lons.is_null() || frames.is_null() {
+        let size = ch::MAP_WIDTH * ch::MAP_HEIGHT * 4;
+        if cmap.is_null() || count == 0 || lons.is_null() || frames.is_null() || frame_len != size {
             return buffer(None);
         }
-        let size = ch::MAP_WIDTH * ch::MAP_HEIGHT * 4;
         let lons = std::slice::from_raw_parts(lons, count);
         let ptrs = std::slice::from_raw_parts(frames, count);
+        if ptrs.iter().any(|p| p.is_null()) {
+            return buffer(None);
+        }
         let list: Vec<(f64, &[u8])> = lons.iter().zip(ptrs).map(|(&l, &p)| (l, std::slice::from_raw_parts(p, size))).collect();
         buffer(ch::gibs_cover(&list, &(*cmap).0, t).map(ch::finish_map))
     })
 }
 
-/// The motion from gray map `a` to `b` (both map size), as the stored flow: float32 pairs,
-/// little-endian, flow size.
+/// The motion from gray map `a` to `b` (both map size, `a_len` and `b_len` bytes), as the stored
+/// flow: float32 pairs, little-endian, flow size. Empty for a NULL pointer or a length that isn't
+/// the map's pixel count.
 ///
 /// # Safety
-/// `a` and `b` each hold a map's bytes.
+/// `a` and `b` are NULL or hold `a_len` and `b_len` bytes.
 #[no_mangle]
-pub unsafe extern "C" fn df_clouds_flow(a: *const u8, b: *const u8) -> DFBuffer {
+pub unsafe extern "C" fn df_clouds_flow(a: *const u8, a_len: usize, b: *const u8, b_len: usize) -> DFBuffer {
     guard("df_clouds_flow", || {
-        if a.is_null() || b.is_null() {
+        let n = ch::MAP_WIDTH * ch::MAP_HEIGHT;
+        if a.is_null() || b.is_null() || a_len != n || b_len != n {
             return buffer(None);
         }
-        let n = ch::MAP_WIDTH * ch::MAP_HEIGHT;
         let flow = ch::optical_flow(std::slice::from_raw_parts(a, n), std::slice::from_raw_parts(b, n));
         buffer(Some(flow.iter().flat_map(|v| v.to_le_bytes()).collect()))
     })
@@ -263,6 +295,72 @@ mod tests {
         assert_eq!(aurora["refresh_seconds"], 1200);
         assert!(df_live_earth_feed(2).is_null());
         assert!(df_live_earth_feed(-1).is_null());
+    }
+
+    #[test]
+    fn map_and_flow_sizes_come_from_the_core() {
+        let (mut w, mut h) = (0usize, 0usize);
+        unsafe { df_clouds_map_size(&mut w, &mut h) };
+        assert_eq!((w, h), (ch::MAP_WIDTH, ch::MAP_HEIGHT));
+        unsafe { df_clouds_flow_size(&mut w, &mut h) };
+        assert_eq!((w, h), (ch::FLOW_WIDTH, ch::FLOW_HEIGHT));
+        unsafe {
+            df_clouds_map_size(std::ptr::null_mut(), std::ptr::null_mut());
+            df_clouds_flow_size(std::ptr::null_mut(), &mut h);
+        }
+    }
+
+    fn is_empty(b: DFBuffer) -> bool {
+        b.data.is_null() && b.size == 0
+    }
+
+    #[test]
+    fn flow_rejects_null_and_mismatched_lengths() {
+        let n = ch::MAP_WIDTH * ch::MAP_HEIGHT;
+        let map = vec![0u8; n];
+        unsafe {
+            assert!(is_empty(df_clouds_flow(std::ptr::null(), n, map.as_ptr(), n)));
+            assert!(is_empty(df_clouds_flow(map.as_ptr(), n, std::ptr::null(), n)));
+            assert!(is_empty(df_clouds_flow(map.as_ptr(), 0, map.as_ptr(), 0)));
+            assert!(is_empty(df_clouds_flow(map.as_ptr(), n - 1, map.as_ptr(), n)));
+            assert!(is_empty(df_clouds_flow(map.as_ptr(), n, map.as_ptr(), n + 1)));
+            let ok = df_clouds_flow(map.as_ptr(), n, map.as_ptr(), n);
+            assert_eq!(ok.size, ch::FLOW_WIDTH * ch::FLOW_HEIGHT * 8);
+            df_buffer_free(ok);
+        }
+    }
+
+    #[test]
+    fn gibs_map_rejects_null_and_mismatched_lengths() {
+        let size = ch::MAP_WIDTH * ch::MAP_HEIGHT * 4;
+        let lons = [0.0f64];
+        let frame = vec![0u8; size];
+        let frames = [frame.as_ptr()];
+        let null_frames = [std::ptr::null::<u8>()];
+        unsafe {
+            // every rejection below happens before the colormap is read, so a dangling handle is never used
+            let c = std::ptr::NonNull::<Colormap>::dangling().as_ptr().cast_const();
+            assert!(is_empty(df_clouds_gibs_map(std::ptr::null(), 0.0, 1, lons.as_ptr(), frames.as_ptr(), size)));
+            assert!(is_empty(df_clouds_gibs_map(c, 0.0, 0, lons.as_ptr(), frames.as_ptr(), size)));
+            assert!(is_empty(df_clouds_gibs_map(c, 0.0, 1, std::ptr::null(), frames.as_ptr(), size)));
+            assert!(is_empty(df_clouds_gibs_map(c, 0.0, 1, lons.as_ptr(), std::ptr::null(), size)));
+            assert!(is_empty(df_clouds_gibs_map(c, 0.0, 1, lons.as_ptr(), null_frames.as_ptr(), size)));
+            assert!(is_empty(df_clouds_gibs_map(c, 0.0, 1, lons.as_ptr(), frames.as_ptr(), 0)));
+            assert!(is_empty(df_clouds_gibs_map(c, 0.0, 1, lons.as_ptr(), frames.as_ptr(), size - 4)));
+        }
+    }
+
+    #[test]
+    fn zero_length_and_null_inputs_are_empty() {
+        let byte = [0u8; 1];
+        unsafe {
+            assert!(is_empty(df_star_map(byte.as_ptr(), 0)));
+            assert!(is_empty(df_star_map(std::ptr::null(), 16)));
+            assert!(is_empty(df_aurora_grid(byte.as_ptr(), 0)));
+            assert!(is_empty(df_aurora_grid(std::ptr::null(), 16)));
+            assert!(is_empty(df_clouds_gridsat_map(byte.as_ptr(), 0, 0.0)));
+            assert!(is_empty(df_clouds_gridsat_map(std::ptr::null(), 16, 0.0)));
+        }
     }
 
     #[test]
