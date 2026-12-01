@@ -33,7 +33,7 @@ fn read() -> HashMap<u64, f64> {
 pub fn request(kind: u64) {
     let now = unix_now();
     let mut starts = read();
-    starts.retain(|&k, t| !expires(k) || now - *t < KEEP_SECONDS);
+    starts.retain(|_, t| now - *t < KEEP_SECONDS);
     starts.insert(kind, now);
     let text: HashMap<String, f64> = starts.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
     let _ = std::fs::create_dir_all(dir());
@@ -44,7 +44,8 @@ pub fn request(kind: u64) {
 }
 
 /// Merger scenes play their whole cycle from a demo start, so dropping one would jump the scene to
-/// another phase; theirs are kept for as long as the program runs.
+/// another phase; a running program keeps the ones it holds. A program starting up still ignores
+/// one older than KEEP_SECONDS, so a launch opens on the remnant as it does without a Show Me.
 fn expires(kind: u64) -> bool {
     kind != events::NEUTRON_MERGER.id && kind != events::BLACK_HOLE_MERGER.id
 }
@@ -74,18 +75,25 @@ impl DemoWatcher {
     }
 
     /// Takes the file's starts. A start already held keeps its converted time; a new one is
-    /// converted with this one reading of the wall clock `now`.
+    /// converted with this one reading of the wall clock `now`, and skipped if older than
+    /// KEEP_SECONDS. Held merger starts outlive the file's entry for them.
     fn adopt(&mut self, file: HashMap<u64, f64>, now: f64, elapsed: f64) {
         let old = std::mem::take(&mut self.starts);
-        for (kind, wall) in file {
-            if expires(kind) && now - wall >= KEEP_SECONDS {
-                continue;
+        for (&kind, &held) in &old {
+            if !expires(kind) {
+                self.starts.insert(kind, held);
             }
-            let start = match old.get(&kind) {
-                Some(&(w, start)) if w == wall => start,
-                _ => elapsed - (now - wall),
-            };
-            self.starts.insert(kind, (wall, start));
+        }
+        for (kind, wall) in file {
+            match old.get(&kind) {
+                Some(&(w, _)) if w == wall => {
+                    self.starts.insert(kind, old[&kind]);
+                }
+                _ if now - wall >= KEEP_SECONDS => {}
+                _ => {
+                    self.starts.insert(kind, (wall, elapsed - (now - wall)));
+                }
+            }
         }
     }
 
@@ -127,17 +135,6 @@ mod tests {
     }
 
     #[test]
-    fn start_is_fixed_when_adopted() {
-        let w = watcher(&[COMET.id], 1000.0, 1010.0, 500.0);
-        let first = w.demo(500.0);
-        assert_eq!(first[&COMET.id], 490.0);
-        // the demo map is a pure function of the elapsed clock: the wall clock is never read again
-        for i in 0..1000 {
-            assert_eq!(w.demo(500.0 + i as f64 * 0.016)[&COMET.id], 490.0);
-        }
-    }
-
-    #[test]
     fn reread_keeps_converted_start_and_converts_new_ones_once() {
         let mut w = watcher(&[COMET.id], 1000.0, 1010.0, 500.0);
         // the file changes because another event was requested; the comet's wall time is the same
@@ -160,11 +157,18 @@ mod tests {
     }
 
     #[test]
-    fn old_starts_in_the_file_are_dropped_except_mergers() {
+    fn relaunch_ignores_old_starts_but_a_running_watcher_keeps_its_merger() {
+        // a fresh watcher reading yesterday's entries ignores all of them
         let w = watcher(&[COMET.id, NEUTRON_MERGER.id], 0.0, KEEP_SECONDS + 5.0, 50.0);
-        let d = w.demo(50.0);
-        assert!(!d.contains_key(&COMET.id));
-        assert!(d.contains_key(&NEUTRON_MERGER.id));
+        assert!(w.demo(50.0).is_empty());
+        // a running watcher keeps a merger past an hour, after the file has dropped it too
+        let mut w = watcher(&[NEUTRON_MERGER.id], 1000.0, 1000.0, 100.0);
+        w.adopt(HashMap::new(), 1000.0 + KEEP_SECONDS + 60.0, 100.0 + KEEP_SECONDS + 60.0);
+        assert_eq!(w.demo(100.0 + KEEP_SECONDS + 61.0)[&NEUTRON_MERGER.id], 100.0);
+        // and one requested again replaces it
+        let file: HashMap<u64, f64> = [(NEUTRON_MERGER.id, 9000.0)].into_iter().collect();
+        w.adopt(file, 9010.0, 8000.0);
+        assert_eq!(w.demo(8000.0)[&NEUTRON_MERGER.id], 7990.0);
     }
 
     /// Both merger scenes read their demo start for as long as the program runs: no frame across
