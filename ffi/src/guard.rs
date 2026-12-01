@@ -211,8 +211,10 @@ mod tests {
         df_set_log(None);
         let logged = LOGGED.lock().unwrap();
         assert!(
-            logged.iter().any(|l| l.starts_with("core panic in df_panic_for_test at ffi/src/guard.rs:")
-                && l.contains("panicked on purpose")),
+            // Windows writes the location with backslashes
+            logged.iter().map(|l| l.replace('\\', "/")).any(|l| {
+                l.starts_with("core panic in df_panic_for_test at ffi/src/guard.rs:") && l.contains("panicked on purpose")
+            }),
             "{logged:?}"
         );
     }
@@ -260,7 +262,8 @@ mod tests {
             if path.extension().is_none_or(|e| e != "rs") {
                 continue;
             }
-            let text = std::fs::read_to_string(&path).unwrap();
+            // a Windows checkout may have CRLF line ends
+            let text = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
             for (at, _) in text.match_indices("\n#[no_mangle]\n") {
                 let rest = &text[at..];
                 let name_at = rest.find("fn df_").unwrap_or_else(|| panic!("{path:?}: #[no_mangle] without an fn df_")) + 3;
