@@ -22,6 +22,7 @@ final class Scheduler: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
+        // iOS and tvOS still get the clock, time zone and day changes below; wake is left to that app
         #if os(macOS)
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
