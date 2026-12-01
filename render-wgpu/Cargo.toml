@@ -9,8 +9,7 @@ license-file = "../LICENSE"
 deepfield-core = { path = "../core" }
 # the shaders: translated from the Metal by build.rs, or at run time with DEEPFIELD_METAL
 msl2wgsl = { path = "../shaders/msl2wgsl" }
-# naga-ir: the shaders go to wgpu as the module naga parsed, not WGSL text it would parse again
-wgpu = { workspace = true, features = ["naga-ir"] }
+wgpu.workspace = true
 pollster.workspace = true
 glam.workspace = true
 naga.workspace = true

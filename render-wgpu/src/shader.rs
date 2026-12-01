@@ -17,7 +17,7 @@ macro_rules! generated {
     };
 }
 
-type Part = (&'static str, &'static str);
+pub type Part = (&'static str, &'static str);
 
 /// The bake kernels and the sky pass.
 pub const BAKE: &[Part] = &[wgsl!("bake.bindings.wgsl"), generated!("bake")];
@@ -108,13 +108,6 @@ fn locate(parts: &[Part], line: usize) -> String {
         start += n;
     }
     format!("line {line}")
-}
-
-/// Parses a module into naga's IR, which the renderer hands wgpu as it is (wgpu validates it, so
-/// a validation error only needs `validate` for its readable report). Err holds a readable
-/// report with file names and lines.
-pub fn parse(label: &str, parts: &[Part]) -> Result<naga::Module, String> {
-    parse_source(label, parts, &join(parts))
 }
 
 fn parse_source(label: &str, parts: &[Part], src: &str) -> Result<naga::Module, String> {

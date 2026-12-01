@@ -150,8 +150,12 @@ pub fn write_gray_png(path: &Path, w: u32, h: u32, px: &[u8]) -> bool {
 /// The widest or tallest texture the device makes, so an image it can't hold is refused rather
 /// than panicking in `create_texture`.
 pub fn fits_device(device: &wgpu::Device, img: &Image) -> bool {
+    fits_size(device, img.width, img.height)
+}
+
+fn fits_size(device: &wgpu::Device, width: u32, height: u32) -> bool {
     let max = device.limits().max_texture_dimension_2d;
-    img.width <= max && img.height <= max
+    width <= max && height <= max
 }
 
 /// An image and its mip chain, made on the CPU on any thread and uploaded by `Mips::upload`.
@@ -213,8 +217,7 @@ fn mips(img: Image, mipmapped: bool) -> Mips {
 impl Mips {
     /// Whether the device makes a texture this big (see `fits_device`).
     fn fits(&self, device: &wgpu::Device) -> bool {
-        let max = device.limits().max_texture_dimension_2d;
-        self.width <= max && self.height <= max
+        fits_size(device, self.width, self.height)
     }
 
     fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
@@ -356,8 +359,10 @@ impl<T: From<Vec<wgpu::Texture>>> Loaded<T> {
                             *reading = Some(rx);
                             return None;
                         }
-                        // the worker panicked
-                        Err(mpsc::TryRecvError::Disconnected) => None,
+                        // the worker couldn't start or panicked: a one-off render reads the maps
+                        // itself, and a view asks again on its next frame
+                        Err(mpsc::TryRecvError::Disconnected) if background => return None,
+                        Err(mpsc::TryRecvError::Disconnected) => read_set(set),
                     }
                 }
             }

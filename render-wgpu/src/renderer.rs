@@ -308,10 +308,9 @@ const FILTERABLE: wgpu::TextureSampleType = wgpu::TextureSampleType::Float { fil
 impl Renderer {
     /// Picks the high-performance GPU and compiles every pipeline, for offscreen work and for
     /// hosts whose every adapter presents to every window (Direct3D 12 and HWNDs). Shader errors
-    /// are reported through naga first, so they name the WGSL file and line.
+    /// are reported through naga, so they name the WGSL file and line.
     pub fn new() -> Result<Renderer, String> {
-        let modules = Self::parse()?;
-        Self::with_instance(Self::instance(), None, modules)
+        Self::with_instance(Self::instance(), None)
     }
 
     /// A renderer on an adapter that can present to the surface `make` creates from its instance
@@ -319,23 +318,10 @@ impl Renderer {
     /// `view::View`. Further surfaces come from `instance` and are checked by `View::new`.
     pub fn for_surface(make: impl FnOnce(&wgpu::Instance) -> Result<wgpu::Surface<'static>, String>)
                        -> Result<(Renderer, wgpu::Surface<'static>), String> {
-        let modules = Self::parse()?;
         let instance = Self::instance();
         let surface = make(&instance)?;
-        let r = Self::with_instance(instance, Some(&surface), modules)?;
+        let r = Self::with_instance(instance, Some(&surface))?;
         Ok((r, surface))
-    }
-
-    /// Every shader module in naga's IR, by label. Only parsed: wgpu validates each module it is
-    /// handed, so validating here too would do the frame module's ~6000 lines twice.
-    fn parse() -> Result<HashMap<&'static str, naga::Module>, String> {
-        let mut modules = HashMap::new();
-        for (label, parts) in shader::MODULES {
-            let module = shader::parse(label, parts).map_err(|e| format!("shader module {label} failed to compile:\n{e}"))?;
-            modules.insert(label, module);
-        }
-        trace("parsed");
-        Ok(modules)
     }
 
     fn instance() -> wgpu::Instance {
@@ -349,8 +335,7 @@ impl Renderer {
         })
     }
 
-    fn with_instance(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>,
-                     mut modules: HashMap<&'static str, naga::Module>) -> Result<Renderer, String> {
+    fn with_instance(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<Renderer, String> {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: surface,
@@ -389,32 +374,32 @@ impl Renderer {
         let health = GpuHealth::watch(&device);
         let device = Arc::new(device);
 
-        // wgpu validates the IR as it makes the module; on an error, naga's own report names the
-        // WGSL file and line
-        let mut module = |label: &'static str| -> Result<wgpu::ShaderModule, String> {
+        // wgpu parses and validates each module (so it isn't done here first as well, twice over
+        // the frame module's ~6000 lines); on an error, naga's own report names the WGSL file and
+        // line. WGSL text rather than naga's IR: given IR, wgpu 23 panics on a validation error.
+        let module = |label: &'static str, parts: &[shader::Part]| -> Result<wgpu::ShaderModule, String> {
             device.push_error_scope(wgpu::ErrorFilter::Validation);
             let m = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
-                source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(modules.remove(label).expect("parsed"))),
+                source: wgpu::ShaderSource::Wgsl(shader::join(parts).into()),
             });
             match pollster::block_on(device.pop_error_scope()) {
                 None => Ok(m),
                 Some(e) => {
-                    let parts = shader::MODULES.iter().find(|(l, _)| *l == label).expect("a module").1;
                     let report = shader::validate(label, parts).err().unwrap_or_else(|| e.to_string());
                     Err(format!("shader module {label} failed to compile:\n{report}"))
                 }
             }
         };
         trace("device");
-        let bake_module = module("bake")?;
+        let bake_module = module("bake", shader::BAKE)?;
         trace("bake module");
-        let frame_module = module("frame")?;
-        let bloom_module = module("bloom")?;
-        let present_module = module("present")?;
-        let aurora_lut_module = module("auroraLUT")?;
-        let label_module = module("labels")?;
-        let transition_module = module("transition")?;
+        let frame_module = module("frame", shader::FRAME)?;
+        let bloom_module = module("bloom", shader::BLOOM)?;
+        let present_module = module("present", shader::PRESENT)?;
+        let aurora_lut_module = module("auroraLUT", shader::AURORA_LUT)?;
+        let label_module = module("labels", shader::LABELS)?;
+        let transition_module = module("transition", shader::TRANSITION)?;
         trace("modules");
 
         let cs = wgpu::ShaderStages::COMPUTE;
@@ -765,8 +750,8 @@ impl Renderer {
     /// Compiles every listed scene's pipeline in each format on `threads` background threads, so
     /// switching scenes or drawing a gallery doesn't wait about half a second per scene for
     /// shader translation. `first` in the first format is compiled alone before the rest start,
-    /// so the first frame doesn't share the CPU (or Metal's device lock) with the others; the
-    /// later formats come last. Returns at once; a scene asked for meanwhile waits only for its
+    /// so the first frame's pipeline doesn't share the CPU with the others (on Metal, wgpu also
+    /// holds a device lock through each compile); the later formats come last. Returns at once; a scene asked for meanwhile waits only for its
     /// own.
     pub fn warm(&self, first: SceneKind, formats: &[wgpu::TextureFormat], threads: usize) {
         let mut scenes: Vec<SceneKind> = SceneKind::listed().into_iter().filter(|s| s.is_ported()).collect();
@@ -782,7 +767,7 @@ impl Renderer {
         }
         let frames = self.frames.clone();
         let threads = threads.max(1);
-        // shader translation recurses deeply, past a default thread stack
+        // shader translation recurses deeply, past a default thread stack (here and in the pool)
         let _ = std::thread::Builder::new().name("shader warmup".into()).stack_size(64 << 20).spawn(move || {
             if let Some(k) = keys.first() {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frames.get(*k)));
@@ -790,7 +775,6 @@ impl Renderer {
             let next = std::sync::atomic::AtomicUsize::new(1);
             std::thread::scope(|s| {
                 for _ in 0..threads {
-                    // shader translation recurses deeply, past a default thread stack
                     let _ = std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, || loop {
                         // a renderer dropped (one made again after a lost device) stops its warm-up
                         if frames.cancelled.load(std::sync::atomic::Ordering::Relaxed) {
