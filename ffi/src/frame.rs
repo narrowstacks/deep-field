@@ -15,13 +15,13 @@ use crate::guard::{guard, guard_or};
 /// Bytes the caller copies out; valid until the handle they came from is freed.
 #[repr(C)]
 pub struct DFBytes {
-    pub data: *const u8,
+    pub data: *const std::ffi::c_void,
     pub size: usize,
 }
 
 fn bytes<T: bytemuck::Pod>(items: &[T]) -> DFBytes {
     let b: &[u8] = bytemuck::cast_slice(items);
-    DFBytes { data: b.as_ptr(), size: b.len() }
+    DFBytes { data: b.as_ptr().cast(), size: b.len() }
 }
 
 fn boxed<T>(v: T) -> *mut T {
@@ -418,7 +418,7 @@ mod tests {
                                       &[(1, 10.0)].into_iter().collect(), None, false);
             let got = df_frame_buffer(f, FrameBuffer::Scene as u32);
             assert_eq!(got.size, std::mem::size_of::<SceneParamsGpu>());
-            assert_eq!(std::slice::from_raw_parts(got.data, got.size), bytemuck::bytes_of(&direct.scene));
+            assert_eq!(std::slice::from_raw_parts(got.data.cast::<u8>(), got.size), bytemuck::bytes_of(&direct.scene));
             let sky = df_frame_buffer(f, FrameBuffer::SkyPlanets as u32);
             assert_eq!(sky.size, direct.sky_planets.len() * std::mem::size_of::<SkyPlanetGpu>());
 
