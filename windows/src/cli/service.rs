@@ -134,9 +134,12 @@ impl Service {
             warn("Deep Field isn't running; saved for its next launch.");
         }
         let mut store = ConfigStore::load();
+        if let Some(e) = &store.unreadable {
+            warn(&format!("{} doesn't read ({e}); keeping a copy as {}", store.path().display(),
+                          store.invalid_path().display()));
+        }
         store.config = new;
-        store.save();
-        Ok(())
+        store.save().map_err(|e| format!("couldn't save the settings: {e}"))
     }
 
     /// What `status` shows that only this side knows.

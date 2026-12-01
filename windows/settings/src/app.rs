@@ -118,6 +118,12 @@ pub struct Settings {
     focus: FocusHandle,
 }
 
+/// What to show when config.json doesn't read: the settings in use stay as they were, and the
+/// file is copied aside before the next change replaces it.
+fn unreadable_note(e: &str) -> String {
+    format!("The settings file doesn't read ({e}); the next change keeps a copy as config.invalid.json")
+}
+
 impl Settings {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Settings {
         let (out_tx, out_rx) = mpsc::channel();
@@ -133,9 +139,11 @@ impl Settings {
         cx.on_release(|this: &mut Settings, _| this.flush()).detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let store = ConfigStore::load();
+        let status = store.unreadable.as_deref().map(|e| (unreadable_note(e), Instant::now()));
         Settings {
             focus,
-            store: ConfigStore::load(),
+            store,
             presets: deepfield::presets::PresetStore::load(),
             schedule: deepfield::schedule::ScheduleStore::load(),
             section: Section::Scene,
@@ -168,7 +176,7 @@ impl Settings {
             login_item: system::login_item().is_some(),
             display_rates: deepfield::wallpaper::display_rates(),
             confirm_reset_until: None,
-            status: None,
+            status,
         }
     }
 
@@ -192,34 +200,14 @@ impl Settings {
         cx.notify();
     }
 
-    /// Writes the config beside the real file and renames it into place, so the wallpaper (which
-    /// re-reads on every change of the file's time) never reads a half-written file.
     pub fn flush(&mut self) {
         if !self.dirty {
             return;
         }
         self.dirty = false;
         self.last_save = Instant::now();
-        let path = self.store.path().clone();
-        let tmp = path.with_extension("json.saving");
-        let written = serde_json::to_string_pretty(&self.store.config)
-            .map_err(|e| e.to_string())
-            .and_then(|text| {
-                if let Some(dir) = path.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                }
-                std::fs::write(&tmp, text).map_err(|e| e.to_string())
-            })
-            .and_then(|_| std::fs::rename(&tmp, &path).map_err(|e| e.to_string()));
-        match written {
-            // take in the file's new time, so our own write doesn't read as an outside change
-            Ok(()) => {
-                self.store.reload_if_changed();
-            }
-            Err(e) => {
-                let _ = std::fs::remove_file(&tmp);
-                self.flash(format!("Couldn't save the settings: {e}"));
-            }
+        if let Err(e) = self.store.save() {
+            self.flash(format!("Couldn't save the settings: {e}"));
         }
     }
 
@@ -296,10 +284,17 @@ impl Settings {
         // the tray menu or a text editor may change the file underneath
         if !self.dirty && self.last_reload_check.elapsed() >= Duration::from_millis(500) {
             self.last_reload_check = Instant::now();
-            if self.store.reload_if_changed() {
-                self.thumbs_due = Some(Instant::now());
-                self.flash("Settings changed outside this window");
-                changed = true;
+            match self.store.reload_if_changed() {
+                Ok(true) => {
+                    self.thumbs_due = Some(Instant::now());
+                    self.flash("Settings changed outside this window");
+                    changed = true;
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    self.flash(unreadable_note(&e));
+                    changed = true;
+                }
             }
             // the schedule turned on or skipped from the tray menu
             if self.schedule.reload_if_changed().is_some() {

@@ -32,6 +32,7 @@ pub mod sky_planets;
 pub mod sliders;
 pub mod star_map;
 pub mod star_system;
+pub mod store;
 pub mod still;
 pub mod transition;
 pub mod tweaks;

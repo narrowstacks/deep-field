@@ -12,6 +12,7 @@ use serde_json::{Map, Value};
 
 use crate::config::WallpaperConfig;
 use crate::config_store::dir;
+use crate::store::{write_atomic, Watcher};
 
 pub const FILE_EXTENSION: &str = "deepfield";
 
@@ -150,12 +151,20 @@ pub fn named<'a>(list: &'a [UserPreset], name: &str) -> Option<&'a UserPreset> {
 /// tray menu and the Customize window see each other's edits.
 pub struct PresetStore {
     pub presets: Vec<UserPreset>,
-    path: PathBuf,
-    modified: Option<SystemTime>,
+    watch: Watcher,
 }
 
-fn mtime(p: &Path) -> Option<SystemTime> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+/// The list, one entry at a time so a bad entry is dropped alone; none when there is no file.
+fn parse(text: std::io::Result<String>) -> Result<Vec<UserPreset>, String> {
+    let text = match text {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.to_string()),
+    };
+    match serde_json::from_str::<Value>(&text).map_err(|e| e.to_string())? {
+        Value::Array(a) => Ok(a.iter().filter_map(|v| v.as_object().and_then(UserPreset::from_json)).collect()),
+        _ => Err("it isn't a list of presets".into()),
+    }
 }
 
 impl PresetStore {
@@ -164,40 +173,31 @@ impl PresetStore {
     }
 
     pub fn at(path: PathBuf) -> PresetStore {
-        let mut s = PresetStore { presets: Vec::new(), path, modified: None };
-        s.read();
-        s
+        let mut watch = Watcher::new(path);
+        let presets = watch.read(parse).ok().flatten().unwrap_or_default();
+        PresetStore { presets, watch }
     }
 
-    fn read(&mut self) {
-        self.modified = mtime(&self.path);
-        let list = std::fs::read_to_string(&self.path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
-        // one by one, so a bad entry is dropped alone
-        self.presets = match list {
-            Some(Value::Array(a)) => a.iter().filter_map(|v| v.as_object().and_then(UserPreset::from_json)).collect(),
-            _ => Vec::new(),
-        };
-    }
-
-    /// Picks up changes another program made; true when the list changed.
+    /// Picks up changes another program made; true when the list changed. A file that doesn't
+    /// read keeps the list as it was and is read again next time.
     pub fn reload_if_changed(&mut self) -> bool {
-        if mtime(&self.path) == self.modified {
-            return false;
+        match self.watch.read(parse) {
+            Ok(Some(list)) if list != self.presets => {
+                self.presets = list;
+                true
+            }
+            _ => false,
         }
-        let before = self.presets.clone();
-        self.read();
-        self.presets != before
     }
 
-    /// Written beside the real file and renamed into place, so a reader never sees half of it.
     fn save(&mut self) {
-        let _ = std::fs::create_dir_all(self.path.parent().unwrap_or(Path::new(".")));
-        let Ok(text) = serde_json::to_string_pretty(&self.presets) else { return };
-        let tmp = self.path.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, &self.path);
+        let written = serde_json::to_string_pretty(&self.presets)
+            .map_err(std::io::Error::other)
+            .and_then(|text| write_atomic(self.watch.path(), &text));
+        match written {
+            Ok(()) => self.watch.mark_seen(),
+            Err(e) => eprintln!("deepfield: couldn't save {}: {e}", self.watch.path().display()),
         }
-        self.modified = mtime(&self.path);
     }
 
     /// Saves `config` under `name`, replacing a preset of the same name (which keeps its place
@@ -388,5 +388,27 @@ mod tests {
         s.delete(&a.id);
         assert_eq!(PresetStore::at(path.clone()).presets.len(), 1);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_reload_that_fails_keeps_the_list_and_tries_again() {
+        let dir = crate::store::tests::temp_dir("presets-reload");
+        let path = dir.join("presets.json");
+        let mut s = PresetStore::at(path.clone());
+        s.save_current("Night", &WallpaperConfig::default(), None);
+        let mut other = PresetStore::at(path.clone());
+        other.save_current("Day", &WallpaperConfig::default(), None);
+        let good = std::fs::read_to_string(&path).unwrap();
+        // caught partway through a write, then the whole file, both at the same time
+        let t = SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::write(&path, format!("{}x", &good[..good.len() - 1])).unwrap();
+        crate::store::tests::set_mtime(&path, t);
+        assert!(!s.reload_if_changed());
+        assert_eq!(s.presets.len(), 1);
+        std::fs::write(&path, &good).unwrap();
+        crate::store::tests::set_mtime(&path, t);
+        assert!(s.reload_if_changed());
+        assert_eq!(s.presets, other.presets);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
