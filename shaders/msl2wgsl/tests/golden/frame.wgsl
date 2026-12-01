@@ -4761,7 +4761,15 @@ fn blackHoleMergerFragment(in: VOut) -> @location(0) vec4<f32> {
     return finalize(col, vec2<u32>(in.pos.xy));
 }
 
-// dyson.metal:24
+// dyson.metal:26
+fn dsOrbit(k: i32) -> f32 {
+    let q = k / 4;
+    let c = k - 4 * q;
+    let v = select(select(select(select(S.l, S.k, q == 3), S.j, q == 2), S.i, q == 1), S.h, q == 0);
+    return select(select(select(v.w, v.z, c == 2), v.y, c == 1), v.x, c == 0);
+}
+
+// dyson.metal:32
 fn dsRing(k: i32, count: f32) -> DSRing {
     var g: DSRing;
     let seed = S.d.w;
@@ -4772,19 +4780,19 @@ fn dsRing(k: i32, count: f32) -> DSRing {
     let az = fk * 2.39996 + seed * 5.1;
     let s = sqrt(max(1.0 - z * z, 0.0));
     g.n = vec3<f32>(s * cos(az), s * sin(az), z);
-    g.phase = S.c.w * (S.e.w / g.r) * sqrt(S.e.w / g.r);
+    g.phase = dsOrbit(k);
     g.hw = mix(0.05, 0.24, S.c.y) * (0.75 + 0.5 * hash13(vec3<f32>(fk, seed, 7.9)));
     return g;
 }
 
-// dyson.metal:41
+// dyson.metal:49
 fn dsFrame(g: ptr<function, DSRing>, k: i32) {
     (*g).a1 = normalize(cross((*g).n, select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs((*g).n.y) < 0.9)));
     (*g).a2 = cross((*g).n, (*g).a1);
     (*g).hue = hash13(vec3<f32>(f32(k), S.d.w, 4.2));
 }
 
-// dyson.metal:49
+// dyson.metal:57
 fn dsPresence(g: DSRing, k: i32, lon: f32, lat: f32, density: f32) -> f32 {
     let band = 1.0 - smoothstep(0.35 * g.hw, g.hw, abs(lat));
     if (band <= 0.0) {
@@ -4796,7 +4804,7 @@ fn dsPresence(g: DSRing, k: i32, lon: f32, lat: f32, density: f32) -> f32 {
     return band * smoothstep(a - 0.1, a + 0.1, cl);
 }
 
-// dyson.metal:61
+// dyson.metal:69
 fn dsBlock(g_in: DSRing, k: i32, u: vec3<f32>, density: f32) -> f32 {
     var g = g_in;
     let z = dot(u, g.n);
@@ -4808,7 +4816,7 @@ fn dsBlock(g_in: DSRing, k: i32, u: vec3<f32>, density: f32) -> f32 {
     return dsPresence(g, k, lon, asin(z), density) * DS_FILL * DS_FILL;
 }
 
-// dyson.metal:70
+// dyson.metal:78
 fn dsPanels(g_in: DSRing, k: i32, rd: vec3<f32>, t: f32, T: f32) -> vec4<f32> {
     var g = g_in;
     let C = S.a.xyz;
@@ -4882,7 +4890,7 @@ fn dsPanels(g_in: DSRing, k: i32, rd: vec3<f32>, t: f32, T: f32) -> vec4<f32> {
     return vec4<f32>(col, cov);
 }
 
-// dyson.metal:136
+// dyson.metal:144
 fn dysonScene(in: VOut, T: f32) -> vec3<f32> {
     let p = vec2<u32>(in.pos.xy);
     let rdw = octDecode(textureLoad(dirTex, vec2<i32>(p), 0).xy);
@@ -4975,7 +4983,7 @@ fn dysonScene(in: VOut, T: f32) -> vec3<f32> {
     return col;
 }
 
-// dyson.metal:227
+// dyson.metal:235
 @fragment
 fn dysonFragment(in: VOut) -> @location(0) vec4<f32> {
     var col = vec3<f32>(0.0);
