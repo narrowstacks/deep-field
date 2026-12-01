@@ -86,10 +86,12 @@ and Photos code:
   events are the Rust core's (`core/src/`); the renderer binds its buffers
   (`Rendering/FrameBuffers.swift`).
 - `Rendering/`: `Renderer` (pipelines, bake, frame encoding), `FrameCapture`, the Live Earth maps
-  and feeds, and the uniform layouts (all Kit, with `FrameBuffers` and `BoundedDownload`), and the
-  app's `WallpaperView`: `GPULayouts.swift` is generated from `shaders/gpu_layouts.def` by
-  `shaders/generate_layouts.py` (which also writes the Metal structs and the Windows port's
-  `gpu_types.rs`), and `GPUTypes.swift` adds helpers.
+  and feeds, and the uniform layouts (all Kit, with `FrameBuffers` and `BoundedDownload`), plus
+  `SceneLayerDriver` (Kit), which draws the live wallpaper and preview into a `CAMetalLayer`: bakes,
+  transitions, the shader clock, frame pacing. The app's `WallpaperView` hosts it in AppKit
+  (occlusion, display link, the preview's 1:1 pan). `GPULayouts.swift` is generated from
+  `shaders/gpu_layouts.def` by `shaders/generate_layouts.py` (which also writes the Metal structs
+  and the Windows port's `gpu_types.rs`), and `GPUTypes.swift` adds helpers.
 - `Schedule/` (Kit): the schedule model, its store, status line and `Scheduler`, which runs it (the
   app adds waking from sleep).
 - `Stills/` (Kit): the phone export's and lock screen still's plans from the core, and the phone

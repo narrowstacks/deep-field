@@ -24,7 +24,7 @@ enum PickerCheck {
         store.config = WallpaperConfig()
 
         var previewFrames: [WallpaperConfig] = []
-        WallpaperView.debugRenderHook = { previewFrames.append($0) }
+        SceneLayerDriver.debugRenderHook = { previewFrames.append($0) }
         var notifications = 0
         NotificationCenter.default.addObserver(forName: ConfigStore.changed, object: nil, queue: .main) { _ in
             notifications += 1
