@@ -11,6 +11,11 @@ use std::time::{Duration, SystemTime};
 /// Writes `text` to a temporary file beside `path` and renames it into place, so a reader sees the
 /// old file or the new one, never a truncated one, and a crash mid-write leaves the old file whole.
 pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
+    write_atomic_bytes(path, text.as_bytes())
+}
+
+/// `write_atomic` for binary files (cached maps and flows).
+pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let name = path.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
@@ -21,7 +26,7 @@ pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
                                COUNT.fetch_add(1, Ordering::Relaxed)));
     let written = File::create(&tmp)
         .and_then(|mut f| {
-            f.write_all(text.as_bytes())?;
+            f.write_all(bytes)?;
             // on disk before the rename, so a power cut can't leave the new name on empty data
             f.sync_all()
         })
@@ -46,6 +51,67 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
             r => return r,
         }
     }
+}
+
+/// Marks a cache file as just used, so `trim_cache` keeps it over ones not used for longer. A
+/// failure only makes the file look older.
+pub fn touch(path: &Path) {
+    let _ = File::options().write(true).open(path).and_then(|f| f.set_modified(SystemTime::now()));
+}
+
+/// Keeps a cache folder (and its subfolders) to `max_bytes`. Only files `evictable` accepts count
+/// or go. Files with the same name before the extension, in the same folder, are one entry (a
+/// frame's map, flow and note go together); the entries used longest ago go first, judged by
+/// their newest file (`touch` moves a file's time on each use). A temporary file from a write
+/// that never finished (a crash, a power cut) is removed once it is an hour old; a younger one may
+/// still be being written, so it is left alone. Returns how many files went.
+pub fn trim_cache(dir: &Path, max_bytes: u64, evictable: impl Fn(&Path) -> bool) -> usize {
+    use std::collections::HashMap;
+    type Groups = HashMap<(PathBuf, std::ffi::OsString), (SystemTime, u64, Vec<PathBuf>)>;
+    fn walk(dir: &Path, depth: u32, evictable: &dyn Fn(&Path) -> bool, groups: &mut Groups, stale: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            let path = entry.path();
+            if meta.is_dir() {
+                if depth < 4 {
+                    walk(&path, depth + 1, evictable, groups, stale);
+                }
+                continue;
+            }
+            let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            if path.extension().is_some_and(|e| e == "tmp") {
+                let age = SystemTime::now().duration_since(modified).unwrap_or_default();
+                if age > Duration::from_secs(3600) {
+                    stale.push(path);
+                }
+                continue;
+            }
+            let Some(stem) = path.file_stem().map(|s| s.to_os_string()) else { continue };
+            if !evictable(&path) {
+                continue;
+            }
+            let g = groups.entry((dir.to_path_buf(), stem)).or_insert((SystemTime::UNIX_EPOCH, 0, Vec::new()));
+            g.0 = g.0.max(modified);
+            g.1 += meta.len();
+            g.2.push(path);
+        }
+    }
+    let (mut groups, mut stale) = (Groups::new(), Vec::new());
+    walk(dir, 0, &evictable, &mut groups, &mut stale);
+    let mut removed = stale.iter().filter(|p| std::fs::remove_file(p).is_ok()).count();
+    let mut total: u64 = groups.values().map(|g| g.1).sum();
+    let mut groups: Vec<_> = groups.into_values().collect();
+    groups.sort_by_key(|g| g.0);
+    for (_, len, paths) in &groups {
+        if total <= max_bytes {
+            break;
+        }
+        removed += paths.iter().filter(|p| std::fs::remove_file(p).is_ok()).count();
+        // counted as gone either way: one that can't be removed now shouldn't empty the rest
+        total = total.saturating_sub(*len);
+    }
+    removed
 }
 
 /// A file's modification time and length, what tells a new version from the one already read.
@@ -166,6 +232,75 @@ pub(crate) mod tests {
         std::fs::write(dir.join("not-a-folder"), "x").unwrap();
         assert!(write_atomic(&dir.join("not-a-folder").join("a.json"), "{}").is_err());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trimming_a_cache_removes_the_longest_unused_files_first() {
+        let dir = temp_dir("trim");
+        let sub = dir.join("gibs");
+        let base = SystemTime::now() - Duration::from_secs(100_000);
+        // five 1000-byte files, file k last used k hours after `base`, two of them in a subfolder
+        let paths: Vec<PathBuf> = (0..5).map(|k| if k % 2 == 0 { dir.join(format!("{k}.png")) } else { sub.join(format!("{k}.flow")) }).collect();
+        for (k, p) in paths.iter().enumerate() {
+            write_atomic_bytes(p, &[k as u8; 1000]).unwrap();
+            set_mtime(p, base + Duration::from_secs(3600 * k as u64));
+        }
+        // one the caller keeps, oldest of all, which neither counts nor goes
+        let kept = dir.join("colormap.xml");
+        std::fs::write(&kept, [0u8; 5000]).unwrap();
+        set_mtime(&kept, base - Duration::from_secs(3600));
+        let all = |p: &Path| p.extension().is_some_and(|e| e != "xml");
+        // under the cap: nothing goes
+        assert_eq!(trim_cache(&dir, 5000, all), 0);
+        // using the oldest makes it the newest
+        touch(&paths[0]);
+        assert_eq!(trim_cache(&dir, 3000, all), 2);
+        let left: Vec<bool> = paths.iter().map(|p| p.exists()).collect();
+        assert_eq!(left, [true, false, false, true, true]);
+        assert!(kept.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trimming_removes_a_frames_files_together() {
+        let dir = temp_dir("trim-group");
+        let base = SystemTime::now() - Duration::from_secs(100_000);
+        for (k, t) in [(0u64, "100"), (1, "200")] {
+            for ext in ["png", "flow", "partial"] {
+                let p = dir.join(format!("{t}.{ext}"));
+                std::fs::write(&p, [0u8; 100]).unwrap();
+                set_mtime(&p, base + Duration::from_secs(3600 * k));
+            }
+        }
+        // a frame's newest file sets its age: 100's map was used last, so 200 goes
+        touch(&dir.join("100.png"));
+        assert_eq!(trim_cache(&dir, 400, |_| true), 3);
+        assert!(dir.join("100.partial").exists() && !dir.join("200.partial").exists() && !dir.join("200.png").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trimming_removes_only_abandoned_temporary_files() {
+        let dir = temp_dir("trim-tmp");
+        let old = dir.join(".1.png.99-0.tmp");
+        let young = dir.join("2.png.tmp");
+        std::fs::write(&old, [0u8; 10]).unwrap();
+        std::fs::write(&young, [0u8; 10]).unwrap();
+        set_mtime(&old, SystemTime::now() - Duration::from_secs(7200));
+        assert_eq!(trim_cache(&dir, 1 << 30, |_| true), 1);
+        assert!(!old.exists() && young.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn binary_writes_leave_only_the_file() {
+        let dir = temp_dir("atomic-bytes");
+        let path = dir.join("sub").join("1.flow");
+        write_atomic_bytes(&path, &[1, 2, 3]).unwrap();
+        write_atomic_bytes(&path, &[4, 5]).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), [4, 5]);
+        assert_eq!(std::fs::read_dir(dir.join("sub")).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

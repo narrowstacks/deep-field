@@ -118,6 +118,28 @@ size_t df_clouds_download_limit(int32_t kind);
 /// Whether an image of this size may be decoded.
 bool df_image_size_ok(uint32_t width, uint32_t height);
 
+/// Whether a cached history file's `size` bytes are whole: a map (`map` true) or a flow. Remove
+/// and remake one that isn't. False for a NULL `data`, which is then never read.
+bool df_clouds_cache_file_ok(const uint8_t *data, size_t size, bool map);
+/// Keeps the history folder at `dir` under its size cap, oldest used frames first, keeping frames
+/// from `keep_from` to `keep_to` (NaN for none); files removed, 0 for a NULL `dir`.
+size_t df_clouds_trim_cache(const char *dir, double keep_from, double keep_to);
+/// A GIBS map made while some satellites didn't answer has a note beside it (its name, under the
+/// history folder): the missing ones (bit i for the i-th of df_clouds_gibs_urls) and the tries.
+char *df_clouds_partial_file_name(double t);
+/// The note's text; NULL when `missing` is 0 (a complete map has no note).
+char *df_clouds_partial_note(uint32_t missing, uint32_t tries);
+/// Reads a note into `missing` and `tries`; false, leaving them untouched, for a NULL or
+/// unreadable note or a NULL out pointer.
+bool df_clouds_partial_read(const char *note, uint32_t *missing, uint32_t *tries);
+/// Seconds until it's fetched again given the note's age; negative: tried enough, keep it (-1 on
+/// failure too, so a failure never starts a fetch).
+double df_clouds_partial_retry_in(uint32_t missing, uint32_t tries, double age_seconds);
+/// After fetching it again: whether to replace the saved map; the note to keep (missing 0: none).
+/// False, leaving the outs untouched, for a NULL out pointer.
+bool df_clouds_partial_retried(uint32_t missing, uint32_t tries, uint32_t missing_now, bool none_answered,
+                               uint32_t *next_missing, uint32_t *next_tries);
+
 typedef struct DFColormap DFColormap;
 DFColormap *df_clouds_colormap_new(const char *xml);
 void df_clouds_colormap_free(DFColormap *c);
