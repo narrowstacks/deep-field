@@ -4,7 +4,7 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
-- Windows: `deepfield install` and `uninstall` no longer risk replacing your PATH. If the user PATH can't be read, they stop with an error and change nothing, instead of writing back only Deep Field's folder.
+- Windows: `deepfield install` and `install --remove` (which the uninstaller runs) no longer risk replacing your PATH. If the user PATH can't be read, they stop with an error and change nothing, instead of writing back only Deep Field's folder.
 - Command line: zsh, bash and fish completion of command names now works (the `deepfield help --commands` it asks failed on the Mac), and bash and fish complete `customize --section`.
 - Command line on the Mac: `render --config` also takes a file holding the JSON. `~name/` in a path no longer means another user's home folder. `preset import` and `preset export` word their errors differently (for example "can't read FILE: No such file or directory").
 - Command line: `--demo` refuses a start time that isn't a finite number, and a preset name typed with spaces around it still finds the preset. On Windows, saved preset names match the way they do on the Mac (`STRASSE` finds `Straße`) in the menus, Customize and the command line.
