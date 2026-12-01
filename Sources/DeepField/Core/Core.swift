@@ -129,6 +129,49 @@ final class CoreEvents {
     deinit { df_events_free(handle) }
 }
 
+/// A shader clock base shared by the views of one desktop (the core's DesktopClock), so screens
+/// showing one scene stay in step; the core decides when it restarts. Each view reports whether
+/// it shows, and the clock hears whether any does.
+final class CoreClock {
+    /// The wallpaper's, for every screen; the Customize preview keeps its own.
+    static let desktop = CoreClock()
+
+    private let handle: OpaquePointer?
+    private var hidden: [ObjectIdentifier: Bool] = [:]
+
+    init() { handle = df_clock_new() }
+
+    deinit { if let handle { df_clock_free(handle) } }
+
+    /// Where the look on screen counts its shader clock from.
+    var base: Double { handle.map { df_clock_base($0) } ?? 0 }
+
+    /// Whether `view` shows now, and whether the displays sleep or the session isn't active.
+    func seen(_ view: AnyObject, onScreen: Bool, asleep: Bool, now: Double) {
+        hidden[ObjectIdentifier(view)] = !onScreen
+        guard let handle else { return }
+        df_clock_seen(handle, now, hidden.values.contains(false), asleep)
+    }
+
+    /// `view` is gone, so it no longer counts as showing.
+    func forget(_ view: AnyObject) { hidden[ObjectIdentifier(view)] = nil }
+
+    /// `config`'s scene cutting in at `now`; nothing if the clock last restarted for that scene.
+    func cut(now: Double, config: WallpaperConfig) {
+        if let handle { df_clock_cut(handle, now, CoreConfig.for(config).handle) }
+    }
+
+    /// Transition `id` starting at `start`: the outgoing look's base and the incoming one's, the
+    /// same for every view asking with the same id.
+    func transition(id: Int, start: Double, to config: WallpaperConfig) -> (before: Double, after: Double) {
+        guard let handle else { return (0, 0) }
+        var before = 0.0
+        let after = df_clock_transition(handle, UInt64(bitPattern: Int64(id)), start, CoreConfig.for(config).handle,
+                                        &before)
+        return (before, after)
+    }
+}
+
 /// A bake's parameters from the core, and the camera it keeps for the frames drawn over it.
 final class CoreBake {
     fileprivate let handle: OpaquePointer
@@ -173,10 +216,10 @@ extension Core {
     /// The frame's buffers from the core. If the core panics, the last frame built over `bake`
     /// is drawn again, so the wallpaper holds still rather than the app quitting; nil if there's
     /// none yet.
-    static func frame(_ c: CoreConfig, elapsed: Double, width: Int, height: Int, bake: CoreBake, events: CoreEvents,
-                      demo: [UInt64: Double], orbitTime: Double?, bloomOn: Bool) -> FrameBuffers? {
+    static func frame(_ c: CoreConfig, elapsed: Double, clockBase: Double = 0, width: Int, height: Int, bake: CoreBake,
+                      events: CoreEvents, demo: [UInt64: Double], orbitTime: Double?, bloomOn: Bool) -> FrameBuffers? {
         let ids = Array(demo.keys), starts = ids.map { demo[$0]! }
-        let f = df_frame(c.handle, elapsed, UInt32(max(width, 1)), UInt32(max(height, 1)), bake.handle, events.handle,
+        let f = df_frame(c.handle, elapsed, clockBase, UInt32(max(width, 1)), UInt32(max(height, 1)), bake.handle, events.handle,
                          ids, starts, ids.count, orbitTime ?? -1, bloomOn)
         let built = f.map(buffers)
         if let f { df_frame_free(f) }

@@ -756,15 +756,24 @@ impl Renderer {
     /// image itself.
     pub fn encode_frame(&self, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture, baked: &Baked, elapsed: f64,
                         c: &WallpaperConfig, events: &EventSchedule, demo: &HashMap<u64, f64>) {
-        self.encode_frame_orbit(enc, target, baked, elapsed, c, events, demo, None);
+        self.encode_frame_orbit(enc, target, baked, elapsed, 0.0, c, events, demo, None);
+    }
+
+    /// `encode_frame` for a look on screen, its shaders' clock counted from `clock_base`
+    /// (`rebase_clock`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_frame_clocked(&self, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture, baked: &Baked,
+                                elapsed: f64, clock_base: f64, c: &WallpaperConfig, events: &EventSchedule,
+                                demo: &HashMap<u64, f64>) {
+        self.encode_frame_orbit(enc, target, baked, elapsed, clock_base, c, events, demo, None);
     }
 
     /// `encode_frame`, with planets and star orbits held at `orbit_time` if given (phone loops,
     /// which are too short for an orbit to read as motion and have to come round to the start).
     #[allow(clippy::too_many_arguments)]
     pub fn encode_frame_orbit(&self, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture, baked: &Baked,
-                              elapsed: f64, c: &WallpaperConfig, events: &EventSchedule, demo: &HashMap<u64, f64>,
-                              orbit_time: Option<f64>) {
+                              elapsed: f64, clock_base: f64, c: &WallpaperConfig, events: &EventSchedule,
+                              demo: &HashMap<u64, f64>, orbit_time: Option<f64>) {
         let (tw, th) = (target.width(), target.height());
         let bloom_amount = c.bloom + c.scene.extra_bloom();
         let bloom = bloom_amount > 0.0;
@@ -773,7 +782,7 @@ impl Renderer {
         }
         let crate::frame::Frame { camera: _, frame: mut f, palette, events: ev, galaxy, mut scene, planets, stars, lights,
                                   sky_planets, labels } =
-            crate::frame::frame(c, elapsed, tw, th, &baked.camera, baked.shells, events, demo, orbit_time, bloom);
+            crate::frame::frame(c, elapsed, clock_base, tw, th, &baked.camera, baked.shells, events, demo, orbit_time, bloom);
         // the Earth maps and live layers the scene has (the flags in its parameters say which)
         let mut maps: Vec<Option<std::rc::Rc<wgpu::Texture>>> = vec![None; 13];
         match c.scene {

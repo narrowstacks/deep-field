@@ -4,12 +4,13 @@ use std::f64::consts::PI;
 
 use glam::DQuat;
 
-use crate::camera::{Camera, SceneGeometry};
+use crate::camera::Camera;
 use crate::config::WallpaperConfig;
 use crate::events::{self, DemoMap, EventSchedule};
 use crate::gpu_types::SceneParamsGpu;
 use crate::math::{normalize, v3w, v4w};
 use crate::palette::level;
+use crate::scene_params::ShaderClock;
 
 struct Moon {
     orbit: f64,
@@ -20,7 +21,7 @@ struct Moon {
 }
 
 #[allow(unused_variables)]
-pub fn build(c: &WallpaperConfig, t: f64, cam: &Camera, width: u32, height: u32,
+pub fn build(c: &WallpaperConfig, t: f64, clock: ShaderClock, cam: &Camera, width: u32, height: u32,
              events: &EventSchedule, demo: &DemoMap) -> SceneParamsGpu {
     let mut p = SceneParamsGpu::default();
     let to_cam = -cam.center();
@@ -75,8 +76,8 @@ pub fn build(c: &WallpaperConfig, t: f64, cam: &Camera, width: u32, height: u32,
     // rides the band.
     if let Some((age, mut rng)) = events.active(events::WHITE_STORM, c.ringed_events.rate(), t, demo) {
         let lat: f64 = 0.52;
-        let wrap = SceneGeometry::FLOW_PERIOD as f64 * 1000.0;
-        let start = (t - age) % wrap;
+        // the start on the shaders' clock, which may be before it was last re-based (negative)
+        let start = clock.now - age;
         let drift = start * c.ringed_wind * (0.0025 + 0.004 * (lat * 19.0).cos());
         let view = normalize(to_cam - axis * to_cam.dot(axis));
         let lon_view = view.dot(e2).atan2(view.dot(e1));

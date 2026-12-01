@@ -66,6 +66,7 @@ struct FrameParams as FrameParams / FrameParams in common.metal
     float4 camUp;        // w = drawable height
     float4 image;        // contrast, black point, highlight rolloff, vignette
     float4 bloom;        // amount, threshold, 1 = the scene pass writes linear light for the bloom passes, radius (glow scale in imageFragment)
+    float4 clock;        // while a forced wrap of `time` cross-fades: the clock before the wrap, its weight (0 otherwise), Black Hole Merger's own clock before the wrap
 
 struct Palette as PaletteGPU / PaletteGpu in common.metal
     float4 receding;

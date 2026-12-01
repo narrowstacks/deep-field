@@ -11,7 +11,7 @@ static float3 shadeStar(Star st, float3 N, float3 rd, float time) {
     return st.color.rgb * 0.8 * limb * (0.7 + 0.6 * gran) * (1.0 - 0.7 * spots);
 }
 
-fragment float4 systemFragment(FRAME_INPUTS)
+static float3 systemScene(FRAME_ARGS, float T)
 {
     uint2 p = uint2(in.pos.xy);
     float3 rd = octDecode(dirTex.read(p).xy);
@@ -47,7 +47,7 @@ fragment float4 systemFragment(FRAME_INPUTS)
     if (hitStar >= 0) {
         Star st = stars[hitStar];
         float3 P = ro + rd * tBest;
-        col = shadeStar(st, normalize(P - st.pos.xyz), rd, F.time);
+        col = shadeStar(st, normalize(P - st.pos.xyz), rd, T);
     } else if (hitPlanet >= 0) {
         Planet pl = planets[hitPlanet];
         float3 P = ro + rd * tBest;
@@ -70,11 +70,19 @@ fragment float4 systemFragment(FRAME_INPUTS)
         float x = max(dperp - R, 0.0);
         if (x > scale * 14.0) continue;            // glow below e^-14
         float ang = atan2(dot(w, F.camUp.xyz), dot(w, F.camRight.xyz));
-        float rays = 0.7 + 0.45 * noise3(float3(cos(ang) * 3.0, sin(ang) * 3.0, F.time * 0.08 + st.misc.y));
+        float rays = 0.7 + 0.45 * noise3(float3(cos(ang) * 3.0, sin(ang) * 3.0, T * 0.08 + st.misc.y));
         float glow = (0.55 * exp(-x / (scale * 0.3)) + 0.12 * exp(-x / scale)) * rays;
         col += st.color.rgb * glow;
     }
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 systemFragment(FRAME_INPUTS)
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * systemScene(FRAME_PASS, clockTime(F, k));
+    return finalize(col, uint2(in.pos.xy), F);
 }
 
 // ---------- per-frame: star close-up ----------
@@ -258,12 +266,11 @@ static float loopFamily(float2 L, float W, float Hh, int n, float fanChance, flo
     return (em * 1.4 + haze) * exp(-L.y / (0.8 * Hh + 0.02)) * smoothstep(0.0, 0.004, L.y);
 }
 
-fragment float4 stellarFragment(FRAME_INPUTS)
+static float3 stellarScene(FRAME_ARGS, float T)
 {
     uint2 p = uint2(in.pos.xy);
     float3 col;
     float W = F.camRight.w, H = F.camUp.w;
-    float T = F.time;
     float2 q = float2((float(p.x) + 0.5 - W * 0.5) / (H * 0.5), -(float(p.y) + 0.5 - H * 0.5) / (H * 0.5));
     q *= F.screenScale;
     float2 C = S.a.xy;
@@ -558,5 +565,13 @@ fragment float4 stellarFragment(FRAME_INPUTS)
             }
         }
     }
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 stellarFragment(FRAME_INPUTS)
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * stellarScene(FRAME_PASS, clockTime(F, k));
+    return finalize(col, uint2(in.pos.xy), F);
 }

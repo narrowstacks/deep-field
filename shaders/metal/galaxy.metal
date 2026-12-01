@@ -62,7 +62,7 @@ static float satellite(float3 ro, float3 rd, float R, float orbit, float incl, f
                    : exp(-s * s * 0.7) * 0.07 + exp(-s * 2.5) * 0.12;
 }
 
-fragment float4 galaxyFragment(FRAME_INPUTS)
+static float3 galaxyScene(FRAME_ARGS, float T)
 {
     uint2 p = uint2(in.pos.xy);
     float3 rd = octDecode(dirTex.read(p).xy);
@@ -141,8 +141,8 @@ fragment float4 galaxyFragment(FRAME_INPUTS)
             float omega = G.motion.y * galaxyVelocity(r, dm) / max(r, 0.01);
             float a = phi - G.motion.x;                 // angle in the pattern's rotating frame
             float tanp = G.shape.z, m = G.shape.y;
-            float clumps = flowingDisk(r, phi, omega, F.time, G.motion.w, 9.0, fp * 9.0);
-            float fine = flowingDisk(r, phi, omega, F.time, G.motion.w, 26.0, fp * 26.0);
+            float clumps = flowingDisk(r, phi, omega, T, G.motion.w, 9.0, fp * 9.0);
+            float fine = flowingDisk(r, phi, omega, T, G.motion.w, 26.0, fp * 26.0);
             float smoothDisk = exp(-r / 0.24) * (1.0 - smoothstep(0.7, 1.1, r));
 
             float arm = 0.0, ring = 0.0, bar = 0.0, knotsBand = 0.0, irrGate = 0.0;
@@ -192,17 +192,17 @@ fragment float4 galaxyFragment(FRAME_INPUTS)
                 float env_a = phi - G.misc.y * 0.25;
                 float2 e = float2(cos(env_a), sin(env_a)) * r;
                 float envelope = exp(-length(e / float2(0.75, 0.45)) * 2.2)
-                               * (0.7 + 0.6 * fbmLOD(float3(e * 1.8, 2.0 + F.time * 0.003), fp * 2.0))
+                               * (0.7 + 0.6 * fbmLOD(float3(e * 1.8, 2.0 + T * 0.003), fp * 2.0))
                                * (1.0 - smoothstep(0.85, 1.3, r));
                 float omIrr = G.motion.y * min(r / 0.45, 1.0) * 0.8 / max(r, 0.05);
-                float T = G.motion.w;
-                float ph = fract(F.time / T);
+                float Tf = G.motion.w;
+                float ph = fract(T / Tf);
                 float w0 = 1.0 - abs(2.0 * ph - 1.0);
                 float lumps = 0.0;
                 for (int k = 0; k < 2; k++) {
-                    float tk = (k == 0 ? ph : fract(ph + 0.5)) * T;
+                    float tk = (k == 0 ? ph : fract(ph + 0.5)) * Tf;
                     float ak = phi - omIrr * tk;
-                    float3 qk = float3(cos(ak) * r, sin(ak) * r, 0.0) * 3.2 + float3(0.0, 0.0, F.time * 0.006 + float(k) * 7.0);
+                    float3 qk = float3(cos(ak) * r, sin(ak) * r, 0.0) * 3.2 + float3(0.0, 0.0, T * 0.006 + float(k) * 7.0);
                     float3 warp = float3(fbm(qk * 0.7 + 3.0), fbm(qk * 0.7 - 5.0), 0.0) - 0.5;
                     float v = fbmLOD(qk + warp * 1.6, fp * 3.2);
                     lumps += v * (k == 0 ? w0 : 1.0 - w0);
@@ -210,7 +210,7 @@ fragment float4 galaxyFragment(FRAME_INPUTS)
                 smoothDisk = envelope * smoothstep(0.3, 0.7, lumps) * 1.2;
                 arm = smoothstep(0.55, 0.8, lumps) * envelope * 3.0;
                 // star-forming bursts: knots brighten and fade on their own clocks
-                float burst = 0.5 + 0.5 * sin(F.time * 0.15 + hash13(floor(float3(e * 14.0, 1.0))) * 6.283);
+                float burst = 0.5 + 0.5 * sin(T * 0.15 + hash13(floor(float3(e * 14.0, 1.0))) * 6.283);
                 knotsBand = arm * (0.3 + 1.2 * burst * burst);
                 irrGate = smoothstep(0.42, 0.7, lumps) * saturate(envelope * 4.0) * (0.5 + burst);
                 dustOpacity = smoothDisk * smoothstep(0.62, 0.8, fine) * 0.35;
@@ -233,7 +233,7 @@ fragment float4 galaxyFragment(FRAME_INPUTS)
             // discrete star-forming regions in the arms (or the ring, or the irregular's clumps)
             float gate = type == 3 ? irrGate : smoothstep(0.2, 0.75, knotsBand);
             if (gate > 0.01 && r > 0.1) {
-                float2 sf = starFormingRegions(r, phi, F.time, gate, G, dm, type == 3);
+                float2 sf = starFormingRegions(r, phi, T, gate, G, dm, type == 3);
                 emission += (G.nebula.rgb * sf.x * (0.55 + 0.6 * fine) * 1.1
                            + mix(G.arms.rgb, float3(1.0), 0.6) * sf.y * 2.0) * mix(1.0, path, 0.35);
             }
@@ -242,7 +242,7 @@ fragment float4 galaxyFragment(FRAME_INPUTS)
             float ri = floor(r * 160.0);
             float rc = (ri + 0.5) / 160.0;
             float om = G.motion.y * galaxyVelocity(rc, dm) / max(rc, 0.01);
-            float cellAng = (phi - om * F.time) * rc * 160.0;
+            float cellAng = (phi - om * T) * rc * 160.0;
             float h = hash13(float3(ri, floor(cellAng), 5.0));
             if (h > 0.985 - 0.05 * young) emission += mix(G.core.rgb, G.arms.rgb, saturate(young * 2.0)) * (0.5 + young) * smoothDisk * 3.0;
 
@@ -267,5 +267,13 @@ fragment float4 galaxyFragment(FRAME_INPUTS)
     if (diskHit && tSat0 > t) behind += satFront; else inFront += satFront;
     if (diskHit && tSat1 > t) behind += satBack; else inFront += satBack;
     col = behind * dusty + emission * (1.0 - 0.8 * dustOpacity) + inFront;
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 galaxyFragment(FRAME_INPUTS)
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * galaxyScene(FRAME_PASS, clockTime(F, k));
+    return finalize(col, uint2(in.pos.xy), F);
 }

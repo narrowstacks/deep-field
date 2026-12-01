@@ -52,6 +52,7 @@ struct FrameParams {
     camUp: vec4<f32>,
     image: vec4<f32>,
     bloom: vec4<f32>,
+    clock: vec4<f32>,
 }
 
 struct Palette {
@@ -174,7 +175,7 @@ struct DSRing {
 }
 
 
-// common.metal:147
+// common.metal:148
 fn hash13(p_in: vec3<f32>) -> f32 {
     var p = p_in;
     p = fract(p * 0.1031);
@@ -182,7 +183,7 @@ fn hash13(p_in: vec3<f32>) -> f32 {
     return fract((p.x + p.y) * p.z);
 }
 
-// common.metal:153
+// common.metal:154
 fn noise3(x: vec3<f32>) -> f32 {
     let i = floor(x);
     var f = fract(x);
@@ -196,6 +197,21 @@ fn noise3(x: vec3<f32>) -> f32 {
     let n011 = hash13(i + vec3<f32>(0.0, 1.0, 1.0));
     let n111 = hash13(i + vec3<f32>(1.0, 1.0, 1.0));
     return mix(mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y), mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
+}
+
+// common.metal:269
+fn clockPasses() -> i32 {
+    return select(1, 2, F.clock.y > 0.0);
+}
+
+// common.metal:270
+fn clockTime(k: i32) -> f32 {
+    return select(F.clock.x, F.time, k == 0);
+}
+
+// common.metal:271
+fn clockWeight(k: i32) -> f32 {
+    return select(F.clock.y, 1.0 - F.clock.y, k == 0);
 }
 
 // aurora.metal:35
@@ -214,17 +230,24 @@ fn auroraLUT(@builtin(global_invocation_id) gid3: vec3<u32>) {
         return;
     }
     let psi = ((f32(gid.x) + 0.5) / f32(textureDimensions(dst).x) * 2.0 - 1.0) * 3.14159265358979;
-    let T = F.time;
     let act = S.c.w;
     let sub = S.d.w;
     let seed = S.g.y;
-    let r1 = noise3(vec3<f32>(psi * 220.0 + T * 0.6 * act, T * 0.7 * act, seed));
-    let r2 = noise3(vec3<f32>(psi * 70.0 - T * 0.25 * act, T * 0.35 * act, seed + 9.0));
-    var patches = 0.6 + 0.9 * smoothstep(0.25, 0.75, noise3(vec3<f32>(psi * 7.0, T * 0.06 * act, seed + 4.0)));
-    patches *= 0.8 + 0.6 * smoothstep(0.0, 1.0, sin(psi * 12.0 - T * 0.45 * act + 2.0 * noise3(vec3<f32>(psi * 3.0, T * 0.02, seed))));
-    let topH = 0.03 + 0.012 * noise3(vec3<f32>(psi * 16.0, T * 0.03 * act, seed + 6.0));
-    let hue = smoothstep(0.25, 0.75, noise3(vec3<f32>(psi * 5.0, T * 0.04 * act, seed + 12.0)));
-    textureStore(dst, vec2<i32>(vec2<u32>(gid.x, 0u)), vec4<f32>(auWiggle(psi, T, act, sub, S.h.x, seed), r1, r2, patches));
-    textureStore(dst, vec2<i32>(vec2<u32>(gid.x, 1u)), vec4<f32>(topH, hue, pow(max(r1, 0.0), 2.5), pow(max(r2, 0.0), 3.0)));
+    var row0 = vec4<f32>(0.0);
+    var row1 = vec4<f32>(0.0);
+    for (var k = 0; k < clockPasses(); k++) {
+        let T = clockTime(k);
+        let w = clockWeight(k);
+        let r1 = noise3(vec3<f32>(psi * 220.0 + T * 0.6 * act, T * 0.7 * act, seed));
+        let r2 = noise3(vec3<f32>(psi * 70.0 - T * 0.25 * act, T * 0.35 * act, seed + 9.0));
+        var patches = 0.6 + 0.9 * smoothstep(0.25, 0.75, noise3(vec3<f32>(psi * 7.0, T * 0.06 * act, seed + 4.0)));
+        patches *= 0.8 + 0.6 * smoothstep(0.0, 1.0, sin(psi * 12.0 - T * 0.45 * act + 2.0 * noise3(vec3<f32>(psi * 3.0, T * 0.02, seed))));
+        let topH = 0.03 + 0.012 * noise3(vec3<f32>(psi * 16.0, T * 0.03 * act, seed + 6.0));
+        let hue = smoothstep(0.25, 0.75, noise3(vec3<f32>(psi * 5.0, T * 0.04 * act, seed + 12.0)));
+        row0 += w * vec4<f32>(auWiggle(psi, T, act, sub, S.h.x, seed), r1, r2, patches);
+        row1 += w * vec4<f32>(topH, hue, pow(max(r1, 0.0), 2.5), pow(max(r2, 0.0), 3.0));
+    }
+    textureStore(dst, vec2<i32>(vec2<u32>(gid.x, 0u)), row0);
+    textureStore(dst, vec2<i32>(vec2<u32>(gid.x, 1u)), row1);
 }
 

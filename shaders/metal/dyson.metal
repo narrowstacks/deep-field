@@ -67,7 +67,7 @@ static float dsBlock(DSRing g, int k, float3 u, float density, constant ScenePar
 }
 
 // A ring's panels where the view ray crosses its sphere at t: color, and coverage in w.
-static float4 dsPanels(DSRing g, int k, float3 rd, float t, constant SceneParams& S, constant FrameParams& F) {
+static float4 dsPanels(DSRing g, int k, float3 rd, float t, constant SceneParams& S, constant FrameParams& F, float T) {
     float3 C = S.a.xyz;
     float3 u = (rd * t - C) / g.r;
     float z = dot(u, g.n);
@@ -92,7 +92,6 @@ static float4 dsPanels(DSRing g, int k, float3 rd, float t, constant SceneParams
 
     // each panel faces the star, wobbling slowly as its attitude control hunts
     float3 elon = normalize(cross(g.n, u)), elat = cross(u, elon);
-    float T = F.time;
     float w1 = sin(T * (0.12 + 0.2 * hp) + hp * 40.0), w2 = sin(T * (0.09 + 0.17 * fract(hp * 7.3)) + hp * 91.0);
     float3 L = -u, V = -rd;
     float3 nrm = normalize(L + 0.2 * (w1 * elon + w2 * elat));
@@ -134,7 +133,7 @@ static float4 dsPanels(DSRing g, int k, float3 rd, float t, constant SceneParams
     return float4(col, cov);
 }
 
-fragment float4 dysonFragment(FRAME_INPUTS)
+static float3 dysonScene(FRAME_ARGS, float T)
 {
     uint2 p = uint2(in.pos.xy);
     float3 rdw = octDecode(dirTex.read(p).xy);
@@ -155,7 +154,7 @@ fragment float4 dysonFragment(FRAME_INPUTS)
     if (hitStar) {
         float3 N3 = normalize(rd * ss.x - C);
         float mu = saturate(dot(N3, -rd));
-        float gran = fbm(N3 * 11.0 + float3(0.0, 0.0, F.time * 0.05) + S.d.w);
+        float gran = fbm(N3 * 11.0 + float3(0.0, 0.0, T * 0.05) + S.d.w);
         float limb = 0.3 + 0.7 * pow(mu, 0.55);
         // limb darkening is stronger in the blue, so the edge runs redder
         float3 tint = mix(star * float3(1.0, 0.55, 0.35), star, smoothstep(0.0, 0.7, mu));
@@ -189,7 +188,7 @@ fragment float4 dysonFragment(FRAME_INPUTS)
         if (hitStar) continue;
         float2 s = sphereSpan(-C, rd, g.r);
         if (s.x >= s.y) continue;
-        float4 pc = dsPanels(g, k, rd, s.y, S, F);
+        float4 pc = dsPanels(g, k, rd, s.y, S, F, T);
         col = mix(col, pc.rgb, pc.w);
     }
 
@@ -197,7 +196,7 @@ fragment float4 dysonFragment(FRAME_INPUTS)
     float x = max(b - R, 0.0);
     if (tc > 0.0) {
         float ang = atan2(dot(rd * tc - C, float3(0.0, 1.0, 0.0)), dot(rd * tc - C, float3(1.0, 0.0, 0.0)));
-        float rays = 0.75 + 0.4 * noise3(float3(cos(ang) * 4.0, sin(ang) * 4.0, F.time * 0.06 + S.d.w));
+        float rays = 0.75 + 0.4 * noise3(float3(cos(ang) * 4.0, sin(ang) * 4.0, T * 0.06 + S.d.w));
         col += star * I * (0.22 * exp(-x / (0.08 * R)) + 0.07 * exp(-x / (0.45 * R))) * rays;
 
         float glow = 0.0;
@@ -207,7 +206,7 @@ fragment float4 dysonFragment(FRAME_INPUTS)
         // the dust thins out slowly past the swarm, so the beams reach well beyond it
         float fall = exp(-max(bb - R, 0.0) / (1.0 * S.f.w)) / (pow(bb / R, 1.3) + 0.6);
         // the leaking light flickers a little as panels sweep across the gaps
-        float flick = 0.9 + 0.1 * noise3(float3(F.time * 0.6, b * 2.0, 3.0));
+        float flick = 0.9 + 0.1 * noise3(float3(T * 0.6, b * 2.0, 3.0));
         // deeper in hue than the star, and redder farther out
         float3 deep = star * star;
         float3 dustCol = mix(deep, deep * float3(1.0, 0.5, 0.35), smoothstep(R, 1.5 * S.f.w, bb));
@@ -219,8 +218,16 @@ fragment float4 dysonFragment(FRAME_INPUTS)
         DSRing g = dsRing(k, float(N), S);
         float2 s = sphereSpan(-C, rd, g.r);
         if (s.x >= s.y || s.x <= 0.0) continue;
-        float4 pc = dsPanels(g, k, rd, s.x, S, F);
+        float4 pc = dsPanels(g, k, rd, s.x, S, F, T);
         col = mix(col, pc.rgb, pc.w);
     }
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 dysonFragment(FRAME_INPUTS)
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * dysonScene(FRAME_PASS, clockTime(F, k));
+    return finalize(col, uint2(in.pos.xy), F);
 }

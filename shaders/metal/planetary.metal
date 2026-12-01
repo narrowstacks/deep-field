@@ -162,12 +162,11 @@ static float4 pnKnots(float3 X, float3 v, float3 ap, float3 bp, float sa, float 
     return float4(light, absorb);
 }
 
-fragment float4 planetaryFragment(FRAME_INPUTS)
+static float3 planetaryScene(FRAME_ARGS, float T)
 {
     uint2 p = uint2(in.pos.xy);
     float3 rd = octDecode(dirTex.read(p).xy);
     float3 ro = F.camPos.xyz;
-    float T = F.time;
     float3 ax = S.a.xyz;
     float R = S.a.w, el = S.b.w, seed = S.e.y;
     float3 colIn = S.b.rgb, colRim = S.c.rgb, colHalo = S.d.rgb;
@@ -251,5 +250,13 @@ fragment float4 planetaryFragment(FRAME_INPUTS)
     // the white dwarf: tiny and very hot, with a soft blue glow of its own
     float core = max(pixW * 0.9, R * 0.006);
     col += S.f.rgb * S.f.w * (exp(-(dmin * dmin) / (core * core)) * 5.0 + exp(-dmin / (R * 0.05)) * 0.35 + exp(-dmin / (R * 0.25)) * 0.05);
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 planetaryFragment(FRAME_INPUTS)
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * planetaryScene(FRAME_PASS, clockTime(F, k));
+    return finalize(col, uint2(in.pos.xy), F);
 }

@@ -52,6 +52,7 @@ struct FrameParams {
     camUp: vec4<f32>,
     image: vec4<f32>,
     bloom: vec4<f32>,
+    clock: vec4<f32>,
 }
 
 struct Palette {
@@ -174,7 +175,7 @@ struct DSRing {
 }
 
 
-// common.metal:147
+// common.metal:148
 fn hash13(p_in: vec3<f32>) -> f32 {
     var p = p_in;
     p = fract(p * 0.1031);
@@ -182,7 +183,7 @@ fn hash13(p_in: vec3<f32>) -> f32 {
     return fract((p.x + p.y) * p.z);
 }
 
-// common.metal:153
+// common.metal:154
 fn noise3(x: vec3<f32>) -> f32 {
     let i = floor(x);
     var f = fract(x);
@@ -198,7 +199,7 @@ fn noise3(x: vec3<f32>) -> f32 {
     return mix(mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y), mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
 }
 
-// common.metal:180
+// common.metal:181
 fn fbmLOD(p_in: vec3<f32>, fp: f32) -> f32 {
     var p = p_in;
     var s = 0.0;
@@ -220,7 +221,7 @@ fn fbmLOD(p_in: vec3<f32>, fp: f32) -> f32 {
     return s / 0.9375;
 }
 
-// common.metal:194
+// common.metal:195
 fn octEncode(n_in: vec3<f32>) -> vec2<f32> {
     var n = n_in;
     n /= abs(n.x) + abs(n.y) + abs(n.z);
@@ -231,7 +232,7 @@ fn octEncode(n_in: vec3<f32>) -> vec2<f32> {
     return e;
 }
 
-// common.metal:201
+// common.metal:202
 fn octDecode(e: vec2<f32>) -> vec3<f32> {
     var n = vec3<f32>(e.x, 1.0 - abs(e.x) - abs(e.y), e.y);
     if (n.y < 0.0) {

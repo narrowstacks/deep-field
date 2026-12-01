@@ -52,6 +52,7 @@ struct FrameParams {
     camUp: vec4<f32>,
     image: vec4<f32>,
     bloom: vec4<f32>,
+    clock: vec4<f32>,
 }
 
 struct Palette {
@@ -174,7 +175,7 @@ struct DSRing {
 }
 
 
-// common.metal:225
+// common.metal:226
 @vertex
 fn fullscreenVertex(@builtin(vertex_index) vid: u32) -> VOut {
     let p = vec2<f32>(f32((vid << 1u) & 2u), f32(vid & 2u));

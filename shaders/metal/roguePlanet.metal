@@ -119,13 +119,12 @@ static float3 rpAurora(float3 x, float3 m, float3 m1, float3 m2, float T, consta
     return bright * (lc * low + S.e.rgb * high);
 }
 
-fragment float4 rogueFragment(FRAME_INPUTS)
+static float3 rogueScene(FRAME_ARGS, float T)
 {
     uint2 p = uint2(in.pos.xy);
     float3 rdw = octDecode(dirTex.read(p).xy);
     float3 right = F.camRight.xyz, up = F.camUp.xyz, fwd = cross(right, up);
     float3 rd = float3(dot(rdw, right), dot(rdw, up), dot(rdw, fwd));
-    float T = F.time;
     float pa = F.pixelAngle;
     float3 C = S.a.xyz;
     float3 axis = S.b.xyz, m = S.c.xyz;
@@ -283,5 +282,13 @@ fragment float4 rogueFragment(FRAME_INPUTS)
         gcol = mix(gcol, float3(1.0, 0.3, 0.6), smoothstep(0.5, 1.5, dphi) * depth * 0.6);
         col += gcol * S.h.z * amp * arc * radial * 1.2;
     }
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 rogueFragment(FRAME_INPUTS)
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * rogueScene(FRAME_PASS, clockTime(F, k));
+    return finalize(col, uint2(in.pos.xy), F);
 }

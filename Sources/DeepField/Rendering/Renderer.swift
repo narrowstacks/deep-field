@@ -211,14 +211,16 @@ final class Renderer {
     /// `demo` holds the events started by hand (Show Me, `--demo`): event kind id to start time.
     /// False when nothing was drawn to `target`, so the caller mustn't show or sample it.
     @discardableResult
+    /// `clockBase` is where the look's shader clock counts from (CoreClock).
     func encodeFrame(_ cb: MTLCommandBuffer, target: MTLTexture, baked: Baked, elapsed: Double,
-                     config c: WallpaperConfig, events: EventSchedule, orbitTime: Double? = nil,
-                     demo: [UInt64: Double] = ConfigStore.shared.demoEvents) -> Bool {
+                     clockBase: Double = 0, config c: WallpaperConfig, events: EventSchedule,
+                     orbitTime: Double? = nil, demo: [UInt64: Double] = ConfigStore.shared.demoEvents) -> Bool {
         let bloomAmount = c.bloom + c.scene.extraBloom
         let bloom = bloomAmount > 0 ? bloomResources(for: c.scene, width: target.width, height: target.height) : nil
 
         // nil only when the core failed this view's first frame; nothing to draw until it doesn't
-        guard let built = Core.frame(CoreConfig.for(c), elapsed: elapsed, width: target.width, height: target.height,
+        guard let built = Core.frame(CoreConfig.for(c), elapsed: elapsed, clockBase: clockBase, width: target.width,
+                                     height: target.height,
                                      bake: baked.core, events: events.core, demo: demo, orbitTime: orbitTime,
                                      bloomOn: bloom != nil) else { return false }
         var f = built.frame, palette = built.palette, ev = built.events, galaxy = built.galaxy

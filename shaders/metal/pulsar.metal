@@ -67,12 +67,11 @@ static float2 beamLight(float3 ro, float3 rd, float3 axis, float3 spin, float w,
     return float2(glow, core);
 }
 
-fragment float4 pulsarFragment(FRAME_INPUTS)
+static float3 pulsarScene(FRAME_ARGS, float T)
 {
     uint2 p = uint2(in.pos.xy);
     float3 rd = octDecode(dirTex.read(p).xy);
     float3 ro = F.camPos.xyz;
-    float T = F.time;
 
     float3 m = S.a.xyz, spin = S.b.xyz;
     float3 b1 = normalize(cross(spin, m) + float3(1e-6, 0.0, 0.0)), b2 = cross(m, b1);
@@ -232,5 +231,13 @@ fragment float4 pulsarFragment(FRAME_INPUTS)
         float spikes = exp(-wy / 0.04) * exp(-wx / 1.6) + exp(-wx / 0.04) * exp(-wy / 1.1);
         col += (beamCol * (exp(-dmin / 1.1) * 1.8 + exp(-dmin / 2.5) * 0.15) + mix(beamCol, float3(1.0), 0.5) * spikes * 1.2) * fl * starVis;
     }
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 pulsarFragment(FRAME_INPUTS)
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * pulsarScene(FRAME_PASS, clockTime(F, k));
+    return finalize(col, uint2(in.pos.xy), F);
 }

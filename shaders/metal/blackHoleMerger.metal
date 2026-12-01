@@ -19,7 +19,8 @@
 // S.m = disk normal (the total angular momentum, or the quasar disk's), the binary's angle in the orbital plane (for the gas)
 // S.n = periapsis angle, eccentricity kept through the chirp, rosette rate, lobes (1 for the pair, fading after the merger)
 // S.o = system center (the recoil kick moves it), flags (1 strain trace, 2 background galaxy)
-// S.p = remnant velocity, the scene's own time (its Speed applied)
+// S.p = remnant velocity, the scene's own time (its Speed applied; F.clock.z holds it from before
+// a forced wrap of the shaders' clock, for the cross-fade)
 // (S.j.w is the supermassive disk's refill glow, or the quasar disk's flare)
 
 constant float BBH_V = 0.6;        // wave speed
@@ -246,12 +247,11 @@ static float bbhStrain(float tr, constant SceneParams& S) {
     return sig.w * cos(2.0 * sig.y) + noise;
 }
 
-fragment float4 blackHoleMergerFragment(FRAME_INPUTS)
+static float3 blackHoleMergerScene(FRAME_ARGS, float T, float Tm)
 {
     uint2 p = uint2(in.pos.xy);
     float3 rd = octDecode(dirTex.read(p).xy);
     float3 ro = F.camPos.xyz;
-    float T = S.p.w;
     int flags = int(S.o.w + 0.5);
 
     float3 cA = S.a.xyz, cB = S.b.xyz, n = S.c.xyz, e1 = S.d.xyz, e2 = cross(n, e1);
@@ -365,7 +365,7 @@ fragment float4 blackHoleMergerFragment(FRAME_INPUTS)
         for (int L = 0; L < 3; L++) {
             // each layer of orbits turns its own way: a cluster's stars move every which way
             float om = L == 0 ? 0.012 : (L == 1 ? -0.008 : 0.005);
-            float ca = cos(om * T), sa = sin(om * T);
+            float ca = cos(om * Tm), sa = sin(om * Tm);
             float2 wr = float2(ca * w2.x - sa * w2.y, sa * w2.x + ca * w2.y);
             float2 cell = floor(wr / cs);
             float3 hs = float3(cell, float(L) * 17.0 + 3.0);
@@ -399,15 +399,15 @@ fragment float4 blackHoleMergerFragment(FRAME_INPUTS)
             if (tg > 0.0) {
                 float3 X = ro + rg * tg - O;
                 float4 g = model == 2
-                    ? bbhGas(X, rg, nD, cA - O, cB - O, rA, rB, cos(S.m.w) * e1 + sin(S.m.w) * e2, presence, sep, cavity, afterglow, hotCol, coolCol, T)
-                    : bbhAgn(X + O, nD, cA, rA, cB, pair ? rB : 0.0, afterglow, S.p.xyz, hotCol, coolCol, T);
+                    ? bbhGas(X, rg, nD, cA - O, cB - O, rA, rB, cos(S.m.w) * e1 + sin(S.m.w) * e2, presence, sep, cavity, afterglow, hotCol, coolCol, Tm)
+                    : bbhAgn(X + O, nD, cA, rA, cB, pair ? rB : 0.0, afterglow, S.p.xyz, hotCol, coolCol, Tm);
                 if (dot(X, toCam) > 0.0) front = g;
                 else col = col * (1.0 - g.a) + g.rgb * crush;
             }
         }
         // jets along the remnant's spin, and the fading ones of the remnant before it
-        float jn = S.k.w > 0.0 ? bbhJet(ro, rd, cA, S.k.xyz, T, pixW) * S.k.w : 0.0;
-        float jo = S.l.w > 0.0 ? bbhJet(ro, rd, cA, S.l.xyz, T, pixW) * S.l.w : 0.0;
+        float jn = S.k.w > 0.0 ? bbhJet(ro, rd, cA, S.k.xyz, Tm, pixW) * S.k.w : 0.0;
+        float jo = S.l.w > 0.0 ? bbhJet(ro, rd, cA, S.l.xyz, Tm, pixW) * S.l.w : 0.0;
         col += mix(hotCol, float3(dot(hotCol, float3(0.33))), 0.3) * (jn + jo) * 0.6;
         if (model == 3 && afterglow > 0.0) {
             // the flare's light, a soft glow round the remnant
@@ -443,5 +443,13 @@ fragment float4 blackHoleMergerFragment(FRAME_INPUTS)
             col += ringCol * exp(-sq(dd / 0.8)) * fade;
         }
     }
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 blackHoleMergerFragment(FRAME_INPUTS)
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * blackHoleMergerScene(FRAME_PASS, clockTime(F, k), k == 0 ? S.p.w : F.clock.z);
+    return finalize(col, uint2(in.pos.xy), F);
 }

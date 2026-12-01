@@ -57,6 +57,7 @@ struct FrameParams {
     var camUp = SIMD4<Float>(repeating: 0)   // w = drawable height
     var image = SIMD4<Float>(repeating: 0)   // contrast, black point, highlight rolloff, vignette
     var bloom = SIMD4<Float>(repeating: 0)   // amount, threshold, 1 = the scene pass writes linear light for the bloom passes, radius (glow scale in imageFragment)
+    var clock = SIMD4<Float>(repeating: 0)   // while a forced wrap of `time` cross-fades: the clock before the wrap, its weight (0 otherwise), Black Hole Merger's own clock before the wrap
 }
 
 struct PaletteGPU {

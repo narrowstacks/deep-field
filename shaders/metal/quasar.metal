@@ -2,16 +2,36 @@
 // An active galaxy: a spiral disk around a blazing nucleus, a clumpy dusty torus, and two
 // relativistic jets along the spin axis ending in radio lobes. World space, nucleus at the origin.
 // S.a = jet axis (toward the approaching jet), jet length; S.b = disk axis e1, approaching knot travel;
-// S.c = jet color, receding knot travel; S.d = lobe color, jet brightness;
+// S.c = jet color, receding knot travel (each past the whole knot cells in S.i); S.d = lobe color, jet brightness;
 // S.e = approaching beaming, receding beaming, galaxy brightness, arm pattern angle;
 // S.f = core flare boost, flare knot position (approaching), flare knot brightness, flare knot position (receding);
-// S.g = helix phase, lobe drift, hot spot boost, torus transmission toward us.
+// S.g = helix phase, lobe drift, hot spot boost, torus transmission toward us;
+// S.h = approaching and receding knot travel, lobe drift, on the clock before a forced wrap;
+// S.i = approaching and receding whole knot cells travelled (multiples of 1000); S.j = the same
+// before a forced wrap.
 
 constant float QSR_GALAXY_R = 4.4;
 constant float QSR_TORUS_R = 0.55;
 constant float QSR_TORUS_A = 0.22;
 constant float QSR_TORUS_K = 5.0;
 constant float QSR_KNOT_GAP = 1.4;
+
+// noise3 at x + cell, for a whole-number `cell` too large to add to x without losing its fraction.
+static float qsrNoise(float3 x, float3 cell) {
+    float3 i = floor(x) + cell;
+    float3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = hash13(i);
+    float n100 = hash13(i + float3(1, 0, 0));
+    float n010 = hash13(i + float3(0, 1, 0));
+    float n110 = hash13(i + float3(1, 1, 0));
+    float n001 = hash13(i + float3(0, 0, 1));
+    float n101 = hash13(i + float3(1, 0, 1));
+    float n011 = hash13(i + float3(0, 1, 1));
+    float n111 = hash13(i + float3(1, 1, 1));
+    return mix(mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
+               mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
+}
 
 // Dust density of the clumpy torus at P (axis n): a ring of clouds orbiting the nucleus.
 static float qsrTorus(float3 P, float3 n, float3 e1, float3 e2, float time) {
@@ -47,7 +67,7 @@ static float qsrLobe(float3 X, float3 J, float L, float drift, float side) {
     return shape * smoothstep(0.3, 0.85, tex) * (0.3 + 1.2 * tex);
 }
 
-fragment float4 quasarFragment(FRAME_INPUTS)
+static float3 quasarScene(FRAME_ARGS, float T, bool before)
 {
     uint2 p = uint2(in.pos.xy);
     float3 rd = octDecode(dirTex.read(p).xy);
@@ -59,7 +79,7 @@ fragment float4 quasarFragment(FRAME_INPUTS)
     float3 jetCol = S.c.rgb, lobeCol = S.d.rgb;
     float jetB = S.d.w, galB = S.e.z;
     float coreBoost = S.f.x;
-    float time = F.time;
+    float time = T;
     float R = QSR_GALAXY_R;
     float tClose = -dot(ro, rd);
     float dCore = length(ro + rd * tClose);
@@ -135,7 +155,8 @@ fragment float4 quasarFragment(FRAME_INPUTS)
         float side = j == 0 ? 1.0 : -1.0;
         float3 J = n * side;
         float beam = j == 0 ? S.e.x : S.e.y;
-        float travel = j == 0 ? S.b.w : S.c.w;
+        float travel = before ? (j == 0 ? S.h.x : S.h.y) : (j == 0 ? S.b.w : S.c.w);
+        float cells = before ? (j == 0 ? S.j.x : S.j.y) : (j == 0 ? S.i.x : S.i.y);
         // closest approach between the ray and the jet's axis line
         float b = dot(rd, J), e = dot(J, ro), dd = dot(rd, ro);
         float den = max(1.0 - b * b, 1e-4);
@@ -154,9 +175,10 @@ fragment float4 quasarFragment(FRAME_INPUTS)
                 float cell = floor(u);
                 float knot = 0.0;
                 for (int k = -1; k <= 1; k++) {
-                    float ck = cell + float(k);
+                    float cl = cell + float(k);
+                    float ck = cl - cells;      // the knot's own cell, counted from the jet's start
                     float h = hash13(float3(ck, side * 7.0, 3.0));
-                    float c0 = ck + 0.15 + 0.7 * h;
+                    float c0 = cl + 0.15 + 0.7 * h;
                     float len = (0.1 + 0.025 * zc) / QSR_KNOT_GAP;
                     float g = (u - c0) / len;
                     float strength = 0.3 + 1.3 * hash13(float3(ck, side * 7.0, 9.0));
@@ -171,7 +193,8 @@ fragment float4 quasarFragment(FRAME_INPUTS)
                 float along = (exp(-zc / 1.1) * 2.2 + 0.5 * exp(-zc / (0.55 * L)) + 0.14)
                             * smoothstep(-0.02, 0.25, z) * (1.0 - smoothstep(0.93 * L, 1.03 * L, zc))
                             * (1.0 + coreBoost * 0.4 * exp(-zc / 1.5));
-                float ripple = 0.8 + 0.4 * noise3(float3(zc * 2.2 - travel * 2.2, dist / w, side * 5.0));
+                float ripple = 0.8 + 0.4 * qsrNoise(float3(zc * 2.2 - travel * 2.2, dist / w, side * 5.0),
+                                                    float3(-floor(cells * 3.08 + 0.5), 0.0, 0.0));
                 float x = dist / w;
                 float prof = exp(-x * x) + 0.35 * exp(-x * 1.1) + 0.08 * exp(-x * 0.3);
                 // knots sit inside the jet, so they skip its wide halo (the bloom glows them)
@@ -201,7 +224,7 @@ fragment float4 quasarFragment(FRAME_INPUTS)
             for (int k = 0; k < N; k++) {
                 float tk = tl + half_ * ((float(k) + 0.5) / float(N) * 2.0 - 1.0);
                 float3 X = ro + rd * tk;
-                float d = qsrLobe(X, J, L, S.g.y, side);
+                float d = qsrLobe(X, J, L, before ? S.h.z : S.g.y, side);
                 acc += d;
                 head += d * smoothstep(0.55 * L, 0.98 * L, dot(X, J));
             }
@@ -256,5 +279,13 @@ fragment float4 quasarFragment(FRAME_INPUTS)
     float3 behind = col + bulge * (1.0 - frontFrac) + jetLight[1] * exp(-tauR);
     col = behind * dusty * transAll + emission * (1.0 - 0.8 * dustOpacity) * mix(1.0, transAll, 0.5)
         + bulge * frontFrac + jetLight[0] * exp(-tauA) + coreSeen + torusGlow;
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 quasarFragment(FRAME_INPUTS)
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * quasarScene(FRAME_PASS, clockTime(F, k), k == 1);
+    return finalize(col, uint2(in.pos.xy), F);
 }

@@ -51,7 +51,7 @@ impl SkyCover {
             return None;
         }
         let quiet = EventSchedule::with_enabled(0, false);
-        let p = scene_params::build(c, t, cam, 0, 0, &quiet, &DemoMap::new());
+        let p = scene_params::build(c, t, scene_params::ShaderClock::at(t, 0.0), cam, 0, 0, &quiet, &DemoMap::new());
         Some(SkyCover { scene: c.scene, cam: *cam, p, margin: EDGE * cam.tan_half })
     }
 
@@ -371,7 +371,7 @@ mod tests {
         c.ringed_tilt = 40.0;
         c.ringed_ring_width = 1.6;
         let cam = Camera::new(&c, 2.4);
-        let a = scene_params::build(&c, 0.0, &cam, 0, 0, &EventSchedule::new(0), &DemoMap::new()).a;
+        let a = scene_params::build(&c, 0.0, Default::default(), &cam, 0, 0, &EventSchedule::new(0), &DemoMap::new()).a;
         let n = xyz(a);
         let e = normalize(n.cross(cam.fwd));
         let spot = e * a[3] as f64 * (1.24 + (1.75 - 1.24) * 1.6);

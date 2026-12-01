@@ -57,6 +57,7 @@ struct FrameParams {
     float4 camUp;   // w = drawable height
     float4 image;   // contrast, black point, highlight rolloff, vignette
     float4 bloom;   // amount, threshold, 1 = the scene pass writes linear light for the bloom passes, radius (glow scale in imageFragment)
+    float4 clock;   // while a forced wrap of `time` cross-fades: the clock before the wrap, its weight (0 otherwise), Black Hole Merger's own clock before the wrap
 };
 
 struct Palette {
@@ -249,6 +250,25 @@ vertex VOut fullscreenVertex(uint vid [[vertex_id]]) {
     constant Light* lights    [[buffer(5)]], \
     constant Galaxy& G        [[buffer(6)]], \
     constant SceneParams& S   [[buffer(7)]]
+
+// A scene's body as a function of its clock T: FRAME_ARGS are its parameters, FRAME_PASS the
+// arguments a fragment with FRAME_INPUTS hands it.
+#define FRAME_ARGS \
+    VOut in, texture2d<float> hitA, texture2d<float> hitB, texture2d<float> skyTex, \
+    texture2d<float> shell0P, texture2d<float> shell0D, texture2d<float> shell1P, texture2d<float> shell1D, \
+    texture2d<float> dirTex, texture2d<float> infoTex, texture2d<uint> idTex, \
+    constant FrameParams& F, constant Planet* planets, constant Events& E, constant Palette& Pal, \
+    constant Star* stars, constant Light* lights, constant Galaxy& G, constant SceneParams& S
+#define FRAME_PASS in, hitA, hitB, skyTex, shell0P, shell0D, shell1P, shell1D, dirTex, infoTex, idTex, \
+    F, planets, E, Pal, stars, lights, G, S
+
+// The clock (FrameParams.time) stays short for float precision. The app restarts it where nobody
+// sees (scene_params.rs), but a look seen 16 h without that wraps on screen; most motion isn't
+// periodic, so for two minutes after, a scene is drawn at both clocks and cross-faded from the old
+// one (F.clock) to the new: pass k of clockPasses runs at clockTime and counts clockWeight.
+static int clockPasses(constant FrameParams& F) { return F.clock.y > 0.0 ? 2 : 1; }
+static float clockTime(constant FrameParams& F, int k) { return k == 0 ? F.time : F.clock.x; }
+static float clockWeight(constant FrameParams& F, int k) { return k == 0 ? 1.0 - F.clock.y : F.clock.y; }
 
 // ---------- per-frame output: tone map, saturate, posterize with ordered dither ----------
 

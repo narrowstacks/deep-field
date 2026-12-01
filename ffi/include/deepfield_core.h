@@ -285,9 +285,26 @@ DFBytes df_bake_scene(const DFBake *b);    // SceneParamsGPU (the star meets bla
 bool df_bake_shells(const DFBake *b);      // whether the bake traced the orbit shells
 void df_bake_free(DFBake *b);
 
-/// The frame at `elapsed` seconds over `bake`. The demo arrays (`demo_count` each, or NULL) are
-/// the events started by hand: kind id and start. A negative `orbit_time` means none.
-DFFrame *df_frame(const DFConfig *c, double elapsed, uint32_t width, uint32_t height,
+/// A desktop's shader clock, shared by its screens: where the looks' clocks count from, restarted
+/// only where nobody sees the jump (DesktopClock in core/src/scene_params.rs).
+typedef struct DFClock DFClock;
+DFClock *df_clock_new(void);
+void df_clock_free(DFClock *k);
+double df_clock_base(const DFClock *k);
+/// At `now`: whether any of the desktop's screens shows, whether the displays sleep or the
+/// session isn't active.
+void df_clock_seen(DFClock *k, double now, bool any_shows, bool asleep);
+/// `c`'s scene cutting in at `now`; nothing if the clock last restarted for that scene (a new
+/// monitor or pixel size baking again for the scene already showing).
+void df_clock_cut(DFClock *k, double now, const DFConfig *c);
+/// Transition `id` to `c`'s look starting at `start`: returns the incoming look's base and puts
+/// the outgoing look's in `before`; the same for every screen asking with the same id.
+double df_clock_transition(DFClock *k, uint64_t id, double start, const DFConfig *c, double *before);
+
+/// The frame at `elapsed` seconds over `bake`, the shaders' clock counted from `clock_base`
+/// (df_clock_rebase; 0 for a render). The demo arrays (`demo_count` each, or NULL) are the events
+/// started by hand: kind id and start. A negative `orbit_time` means none.
+DFFrame *df_frame(const DFConfig *c, double elapsed, double clock_base, uint32_t width, uint32_t height,
                   const DFBake *bake, const DFEvents *events, const uint64_t *demo_ids,
                   const double *demo_starts, size_t demo_count, double orbit_time, bool bloom_on);
 
