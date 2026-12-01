@@ -140,7 +140,7 @@ impl LiveEarthFeeds {
         if let Some(img) = st.ready.take() {
             // too big for this GPU: keep the texture already showing
             if earth_maps::fits_device(device, &img) {
-                self.textures.borrow_mut()[i] = Some(Rc::new(earth_maps::upload(device, queue, &img, true)));
+                self.textures.borrow_mut()[i] = Some(Rc::new(earth_maps::upload(device, queue, img, true)));
             } else {
                 deepfield_core::log_warn!("the new Live Earth {} map is too big for this GPU, keeping the old one", feed.name());
             }

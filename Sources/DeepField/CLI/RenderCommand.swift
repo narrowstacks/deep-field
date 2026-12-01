@@ -87,8 +87,6 @@ enum RenderCommand {
         let size = (width: p.width, height: p.height)
 
         if let m = p.motion {
-            // Live Earth's clock follows the scene's, so a time-lapse shows the day going by
-            if p.config.scene == .liveEarth { LiveEarthClock.timeLapse = 1 }
             let movie = MotionPlan(config: p.config, width: size.width, height: size.height, smooth: p.smooth,
                                    start: p.time, duration: m.duration, fps: m.fps, speed: m.speed, blend: m.blend, events: p.events)
             let sink: FrameSink
@@ -179,7 +177,10 @@ struct MotionPlan {
     func render(into sink: FrameSink, progress: ((Int) -> Void)?) throws {
         let px = config.pixelSize
         let sw = (width + px - 1) / px, sh = (height + px - 1) / px
-        guard let seq = FrameCapture.Sequence(config: config, width: sw, height: sh, eventsEnabled: events) else {
+        // Live Earth's clock follows the scene's, so a time-lapse shows the day going by
+        let lapse = config.scene == .liveEarth ? 1.0 : 0.0
+        guard let seq = FrameCapture.Sequence(config: config, width: sw, height: sh, eventsEnabled: events,
+                                              earthTimeLapse: lapse) else {
             throw CLIError("couldn't set up the scene")
         }
         let n = frames

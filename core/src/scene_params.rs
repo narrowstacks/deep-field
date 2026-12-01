@@ -14,10 +14,11 @@ use crate::math::{normalize, v3w, v4w};
 use crate::palette::level;
 
 /// Builds the per-frame `SceneParamsGpu` slots for the scenes whose state is computed on the CPU.
-/// Scenes without CPU state (black hole, binary, ...) get the zeroed default.
+/// Scenes without CPU state (black hole, binary, ...) get the zeroed default. `earth_date` is the
+/// moment Live Earth shows (`live_earth::date`); no other scene reads it.
 #[allow(clippy::too_many_arguments)]
-pub fn build(c: &WallpaperConfig, elapsed: f64, clock: ShaderClock, cam: &Camera, width: u32, height: u32,
-             events: &EventSchedule, demo: &DemoMap) -> SceneParamsGpu {
+pub fn build(c: &WallpaperConfig, elapsed: f64, clock: ShaderClock, earth_date: f64, cam: &Camera, width: u32,
+             height: u32, events: &EventSchedule, demo: &DemoMap) -> SceneParamsGpu {
     use crate::scenes::*;
     let t = elapsed;
     let (w, h) = (width, height);
@@ -38,7 +39,7 @@ pub fn build(c: &WallpaperConfig, elapsed: f64, clock: ShaderClock, cam: &Camera
         SceneKind::Quasar => quasar::build(c, t, clock, cam, w, h, events, demo),
         SceneKind::Galaxy => galaxy::build(c, t, cam, w, h, events, demo),
         SceneKind::AuroraOrbit => aurora_orbit::build(c, t, cam, w, h, events, demo),
-        SceneKind::LiveEarth => live_earth::build(c, t, cam, w, h),
+        SceneKind::LiveEarth => live_earth::build(c, earth_date, cam, w, h),
         SceneKind::Nebula => nebula(c),
         // no CPU-side scene state in Swift either
         SceneKind::BlackHole | SceneKind::Wormhole | SceneKind::Binary | SceneKind::Trinary => SceneParamsGpu::default(),
@@ -377,7 +378,7 @@ mod tests {
         c.scene = SceneKind::GasGiant;
         let cam = Camera::new(&c, 1720.0 / 720.0);
         let ev = EventSchedule::new(1);
-        let p = build(&c, 300.0, ShaderClock::at(300.0, 0.0), &cam, 1720, 720, &ev, &DemoMap::new());
+        let p = build(&c, 300.0, ShaderClock::at(300.0, 0.0), 0.0, &cam, 1720, 720, &ev, &DemoMap::new());
         assert_eq!(p.a[3], 1.0);
         assert_eq!(p.e[3], 40.0);
         assert_eq!(p.i[0], 4.3);
@@ -385,7 +386,7 @@ mod tests {
         assert!(p.g[3] > 0.0);
         // a demo impact lands on the planet's surface (unit vector)
         let demo: DemoMap = [(events::COMET_IMPACT.id, 290.0)].into_iter().collect();
-        let p = build(&c, 300.0, ShaderClock::at(300.0, 0.0), &cam, 1720, 720, &ev, &demo);
+        let p = build(&c, 300.0, ShaderClock::at(300.0, 0.0), 0.0, &cam, 1720, 720, &ev, &demo);
         let s = DVec3::new(p.h[0] as f64, p.h[1] as f64, p.h[2] as f64);
         assert!((s.length() - 1.0).abs() < 1e-5);
         assert!((p.h[3] - (10.0 / 360.0) as f32).abs() < 1e-6);

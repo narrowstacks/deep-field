@@ -61,7 +61,7 @@ pub fn run(argv: &[String]) -> Result<(), String> {
     if let Some(m) = &p.motion {
         // Live Earth's clock follows the scene's, so a time-lapse shows the day going by
         if p.config.scene == crate::config::SceneKind::LiveEarth {
-            crate::scenes::live_earth::set_time_lapse(1.0);
+            r.earth.time_lapse.set(1.0);
         }
         let mut sink: Box<dyn FrameSink> = match format {
             Format::Frames => Box::new(PngSequence::new(&p.out, size)?),

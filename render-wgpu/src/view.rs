@@ -270,6 +270,8 @@ impl View {
         let clock_base = clock.as_deref().map_or(0.0, DesktopClock::base);
         let res = self.res.get_or_insert_with(|| r.frame_resources());
         let mut enc = r.device.create_command_encoder(&Default::default());
+        // the clock, read once: both looks of a transition show Live Earth at the same moment
+        let now = crate::scenes::live_earth::now();
         let progress = self.fade.as_ref().and_then(|f| f.progress(elapsed));
         match (progress, &mut self.fade) {
             (Some(progress), Some(f)) => {
@@ -281,13 +283,13 @@ impl View {
                 }
                 let (a, b, pass) = f.targets.as_ref().unwrap();
                 let from_res = f.res.get_or_insert_with(|| r.frame_resources());
-                r.encode_frame_clocked(from_res, &mut enc, a, &f.baked, elapsed, f.clock_base, &f.config, events, demo);
-                r.encode_frame_clocked(res, &mut enc, b, baked, elapsed, clock_base, c, events, demo);
+                r.encode_frame_clocked(from_res, &mut enc, a, &f.baked, elapsed, f.clock_base, now, &f.config, events, demo);
+                r.encode_frame_clocked(res, &mut enc, b, baked, elapsed, clock_base, now, c, events, demo);
                 r.encode_transition_pass(&mut enc, pass, cells, progress, f.seed, f.style, &f.config, c);
             }
             _ => {
                 self.fade = None;
-                r.encode_frame_clocked(res, &mut enc, cells, baked, elapsed, clock_base, c, events, demo);
+                r.encode_frame_clocked(res, &mut enc, cells, baked, elapsed, clock_base, now, c, events, demo);
             }
         }
         match (frame, &self.presenter) {
@@ -389,7 +391,8 @@ mod tests {
             let baked = r.bake(w, h, c, None);
             let target = r.make_target(w, h, wgpu::TextureUsages::COPY_SRC);
             let mut enc = r.device.create_command_encoder(&Default::default());
-            r.encode_frame_clocked(&mut r.frame_resources(), &mut enc, &target, &baked, t, base, c, &events, &demo);
+            let now = crate::scenes::live_earth::now();
+            r.encode_frame_clocked(&mut r.frame_resources(), &mut enc, &target, &baked, t, base, now, c, &events, &demo);
             r.queue.submit([enc.finish()]);
             r.read_rgba(&target)
         };
@@ -447,6 +450,48 @@ mod tests {
         assert!(view.draw(&r, &to, &events, 503.0, &demo, None).unwrap());
         assert!(view.fading_config().is_none(), "over after its duration");
         assert_eq!(r.read_rgba(view.cells().unwrap()), direct(&to, 503.0, 0.0));
+        r.check().unwrap();
+    }
+
+    /// A view reads the Earth maps in the background and then draws what a one-off render does,
+    /// which waits for the read the view started.
+    #[test]
+    #[ignore = "needs a GPU: cargo test -p deepfield-render --lib -- --ignored"]
+    fn a_view_shows_the_earth_maps_once_read() {
+        use crate::config::SceneKind;
+        if crate::earth_maps::directory().is_none() {
+            return;
+        }
+        let r = Renderer::new().expect("a GPU");
+        r.earth.feeds.allow_network.set(false);
+        r.earth.feeds.use_cache.set(false);
+        let events = EventSchedule::new(1);
+        let demo = DemoMap::new();
+        let mut c = WallpaperConfig::default();
+        c.set_scene(SceneKind::LiveEarth);
+        // a moment far ahead keeps the bundled clouds
+        c.earth_freeze_time = true;
+        c.earth_frozen_time = 4_102_444_800.0;
+        let screen = (301, 170);
+        let mut view = View::offscreen(screen);
+        assert!(view.draw(&r, &c, &events, 300.0, &demo, None).unwrap());
+        let one_off = {
+            let (w, h) = cell_size(screen, c.pixel_size);
+            let baked = r.bake(w, h, &c, None);
+            let target = r.make_target(w, h, wgpu::TextureUsages::COPY_SRC);
+            let mut enc = r.device.create_command_encoder(&Default::default());
+            r.encode_frame(&mut enc, &target, &baked, 300.0, &c, &events, &demo);
+            r.queue.submit([enc.finish()]);
+            r.read_rgba(&target)
+        };
+        let start = std::time::Instant::now();
+        loop {
+            assert!(view.draw(&r, &c, &events, 300.0, &demo, None).unwrap());
+            if r.read_rgba(view.cells().unwrap()) == one_off {
+                break;
+            }
+            assert!(start.elapsed().as_secs() < 20, "the view never drew the maps");
+        }
         r.check().unwrap();
     }
 

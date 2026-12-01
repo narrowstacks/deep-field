@@ -17,7 +17,7 @@ macro_rules! generated {
     };
 }
 
-type Part = (&'static str, &'static str);
+pub type Part = (&'static str, &'static str);
 
 /// The bake kernels and the sky pass.
 pub const BAKE: &[Part] = &[wgsl!("bake.bindings.wgsl"), generated!("bake")];
@@ -39,6 +39,10 @@ pub const TRANSITION: &[Part] = &[wgsl!("transition.bindings.wgsl"), generated!(
 
 /// The nearest-neighbor upscale onto a screen (Windows only: the macOS compositor does this).
 pub const PRESENT: &[Part] = &[wgsl!("present.wgsl"), generated!("present")];
+
+/// Every module, by the label the renderer and `check` know it by.
+pub const MODULES: [(&str, &[Part]); 7] = [("bake", BAKE), ("frame", FRAME), ("auroraLUT", AURORA_LUT), ("labels", LABELS),
+                                           ("bloom", BLOOM), ("transition", TRANSITION), ("present", PRESENT)];
 
 /// Each part's source: the copy built into the binary, or while developing, fresh copies so a
 /// shader edit shows up without a rebuild. DEEPFIELD_SHADERS names a folder of bindings files
@@ -106,16 +110,20 @@ fn locate(parts: &[Part], line: usize) -> String {
     format!("line {line}")
 }
 
-/// Parses and validates a module; Err holds a readable report with file names and lines.
-pub fn validate(label: &str, parts: &[Part]) -> Result<(), String> {
-    let src = join(parts);
-    let module = naga::front::wgsl::parse_str(&src).map_err(|e| {
-        let mut msg = e.emit_to_string_with_path(&src, label);
-        if let Some(loc) = e.location(&src) {
+fn parse_source(label: &str, parts: &[Part], src: &str) -> Result<naga::Module, String> {
+    naga::front::wgsl::parse_str(src).map_err(|e| {
+        let mut msg = e.emit_to_string_with_path(src, label);
+        if let Some(loc) = e.location(src) {
             msg.push_str(&format!("\n  -> in {}\n", locate(parts, loc.line_number as usize)));
         }
         msg
-    })?;
+    })
+}
+
+/// Parses and validates a module; Err holds a readable report with file names and lines.
+pub fn validate(label: &str, parts: &[Part]) -> Result<(), String> {
+    let src = join(parts);
+    let module = parse_source(label, parts, &src)?;
     let mut v = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
     v.validate(&module).map_err(|e| {
         let mut msg = e.emit_to_string_with_path(&src, label);
@@ -131,7 +139,7 @@ pub fn validate(label: &str, parts: &[Part]) -> Result<(), String> {
 /// `--check-shaders`: validates every module, printing each error.
 pub fn check() -> bool {
     let mut ok = true;
-    for (label, parts) in [("bake", BAKE), ("frame", FRAME), ("auroraLUT", AURORA_LUT), ("labels", LABELS), ("bloom", BLOOM), ("transition", TRANSITION), ("present", PRESENT)] {
+    for (label, parts) in MODULES {
         match validate(label, parts) {
             Ok(()) => println!("{label}: ok"),
             Err(e) => {

@@ -209,20 +209,27 @@ final class Renderer {
     /// and the final tone map and dither (`imageFragment`) follow; with it off (the default) the
     /// scene pass finishes the image itself and nothing else runs.
     /// `demo` holds the events started by hand (Show Me, `--demo`): event kind id to start time.
+    /// `earthTimeLapse` runs Live Earth's clock that many Earth seconds per scene second.
+    /// `wallClock` is now (Unix seconds); a caller drawing two looks at once reads it once for both.
     /// False when nothing was drawn to `target`, so the caller mustn't show or sample it.
     @discardableResult
     /// `clockBase` is where the look's shader clock counts from (CoreClock).
     func encodeFrame(_ cb: MTLCommandBuffer, target: MTLTexture, baked: Baked, elapsed: Double,
                      clockBase: Double = 0, config c: WallpaperConfig, events: EventSchedule,
-                     orbitTime: Double? = nil, demo: [UInt64: Double] = ConfigStore.shared.demoEvents) -> Bool {
+                     orbitTime: Double? = nil, demo: [UInt64: Double] = ConfigStore.shared.demoEvents,
+                     earthTimeLapse: Double = LiveEarthClock.timeLapse,
+                     wallClock: Double = Date().timeIntervalSince1970) -> Bool {
         let bloomAmount = c.bloom + c.scene.extraBloom
         let bloom = bloomAmount > 0 ? bloomResources(for: c.scene, width: target.width, height: target.height) : nil
+        // the core's Live Earth and the past clouds below see the same moment
+        let now = wallClock
 
         // nil only when the core failed this view's first frame; nothing to draw until it doesn't
         guard let built = Core.frame(CoreConfig.for(c), elapsed: elapsed, clockBase: clockBase, width: target.width,
                                      height: target.height,
                                      bake: baked.core, events: events.core, demo: demo, orbitTime: orbitTime,
-                                     bloomOn: bloom != nil) else { return false }
+                                     bloomOn: bloom != nil, wallClock: now,
+                                     earthTimeLapse: earthTimeLapse) else { return false }
         var f = built.frame, palette = built.palette, ev = built.events, galaxy = built.galaxy
         var sceneParams = built.scene
         var planets = built.planets, stars = built.stars, lights = built.lights
@@ -252,7 +259,7 @@ final class Renderer {
         }
         var labels: [SIMD4<Float>] = []
         if c.scene == .liveEarth {
-            bindLiveEarth(enc, c, elapsed: elapsed, &sceneParams)
+            bindLiveEarth(enc, c, elapsed: elapsed, now: now, timeLapse: earthTimeLapse, &sceneParams)
             var planets = built.skyPlanets
             labels = built.labels
             UniformTap.record("skyPlanets", planets)
@@ -338,7 +345,8 @@ final class Renderer {
 
     /// Live Earth's maps (slots 10 to 22, see ShaderSource) and the live layers that are on; the
     /// flags in S.h tell the shader which ones it got.
-    private func bindLiveEarth(_ enc: MTLRenderCommandEncoder, _ c: WallpaperConfig, elapsed: Double, _ s: inout SceneParamsGPU) {
+    private func bindLiveEarth(_ enc: MTLRenderCommandEncoder, _ c: WallpaperConfig, elapsed: Double, now: Double,
+                               timeLapse: Double, _ s: inout SceneParamsGPU) {
         let night = EarthMaps.textures(device, queue)
         let day = EarthMaps.dayTextures(device, queue)
         let feeds = LiveEarthFeeds.shared
@@ -356,9 +364,10 @@ final class Renderer {
         // clouds, moving between frames; anything else keeps the live map.
         var moment: HistoricalClouds.Moment?
         if c.earthClouds && c.earthFreezeTime {
-            let date = LiveEarthClock.date(c, elapsed: elapsed)
+            let date = LiveEarthClock.date(c, elapsed: elapsed, now: now, timeLapse: timeLapse)
             let home = HistoricalClouds.point(latitude: c.homeLatitude, longitude: c.homeLongitude)
-            if let source = HistoricalClouds.source(for: date, home: home, distance: c.earthDistance) {
+            if let source = HistoricalClouds.source(for: date, home: home, distance: c.earthDistance,
+                                                    now: Date(timeIntervalSince1970: now)) {
                 moment = HistoricalClouds.shared.moment(date, source: source, device: device, queue: queue)
             }
         }
