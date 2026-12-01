@@ -476,7 +476,8 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
             let running = deepfield::app_state::wallpaper_running();
             if c.home_from_device {
                 let updating = location.updating && running;
-                let mut coords = format!("{}, {}", lat(c.home_latitude), lon(c.home_longitude));
+                let mut coords = format!("{}, {}", deepfield::sliders::Format::Latitude.text(c.home_latitude),
+                    deepfield::sliders::Format::Longitude.text(c.home_longitude));
                 if updating {
                     coords.push_str("  Updating...");
                 }
