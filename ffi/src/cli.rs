@@ -235,7 +235,9 @@ mod tests {
         let r = call(|| unsafe { df_cli_render_plan(argv.as_ptr(), ctx.as_ptr()) }).unwrap();
         assert_eq!(r["notes"].as_array().unwrap().len(), 1);
         let p = &r["plan"];
-        assert_eq!((p["out"].as_str(), p["output"].as_str(), p["width"].as_u64()), (Some("/Users/me/a.mp4"), Some("video"), Some(800)));
+        // the home folder is joined with the platform's own separator (a backslash on Windows)
+        let out = std::path::Path::new("/Users/me").join("a.mp4");
+        assert_eq!((p["out"].as_str(), p["output"].as_str(), p["width"].as_u64()), (out.to_str(), Some("video"), Some(800)));
         assert_eq!(p["motion"]["blend"], 1.0);
         assert_eq!(p["demo"].as_object().unwrap().len(), 1);
         let bad = text(r#"["a.txt"]"#);
