@@ -88,7 +88,7 @@ fn rust_base(name: &str) -> String {
         "Frame" => "DFFrame",
         "DesktopClock" => "DFClock",
         "Colormap" => "DFColormap",
-        "DFBytes" | "DFBuffer" | "DFCalendar" | "DFFrameInput" => name,
+        "DFBytes" | "DFBuffer" | "DFCalendar" | "DFCliApp" | "DFFrameInput" => name,
         other => panic!("header_check doesn't know the Rust type {other}; add it to rust_base"),
     }
     .to_string()

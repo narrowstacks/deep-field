@@ -214,12 +214,19 @@ char *df_cli_number(const char *option, const char *text, bool whole);
 /// `deepfield render`'s plan: {"notes", "plan"} or {"notes", "error"}. The context is {"cwd",
 /// "home", "display": [w, h], "presets", "base"}, base being the settings without --defaults.
 char *df_cli_render_plan(const char *args_json, const char *context_json);
-/// A config, preset or event verb: {"out", "err", "code"} plus what the app then does ("commit":
-/// {"config", "fade", "style"}, "presets", "event": {"id", "note"}). The context is {"running",
-/// "config", "presets", "cwd", "home", "status"} (ffi/src/cli.rs lists status's fields).
+/// The app, as the command verbs see it: `call` takes a request, JSON {"do": what, ...}, carries
+/// it out and returns the answer as JSON in a string from malloc (the core frees it), with
+/// {"error": message} for a change that failed. ffi/src/cli.rs lists the requests.
+typedef struct {
+    void *ctx;
+    char *(*call)(void *ctx, const char *request);
+} DFCliApp;
+
+/// A verb that reads or changes the wallpaper: {"out", "err", "code"}. The context is {"running",
+/// "config", "presets", "cwd", "home"}; the rest the app answers through `app`, during the call.
 /// Both return NULL for unreadable input, including any saved preset that doesn't read: the
-/// preset list a verb hands back replaces the app's, so none may be dropped on the way in.
-char *df_cli_service(const char *name, const char *args_json, const char *context_json);
+/// preset list a verb saves replaces the app's, so none may be dropped on the way in.
+char *df_cli_service(const char *name, const char *args_json, const char *context_json, DFCliApp app);
 
 // The command line's settings by key (ffi/src/keys.rs), for what the Mac still does itself.
 // Configs are their saved JSON; lists are JSON lists of strings. A call that can fail returns
