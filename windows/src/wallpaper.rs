@@ -14,7 +14,6 @@
 //! lost GPU device (driver update or reset) gets a new renderer, with backoff.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -31,13 +30,14 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::config::{SceneKind, WallpaperConfig};
 use crate::config_store::ConfigStore;
 use crate::events::EventSchedule;
-use crate::recovery::{Recovery, Step, SurfaceAction, SurfaceRecovery, RENDERER_ATTEMPTS};
-use crate::renderer::{Baked, Renderer};
+use crate::recovery::{Recovery, Step, RENDERER_ATTEMPTS};
+use crate::renderer::Renderer;
 use crate::scene_params::DesktopClock;
 use crate::transition::TransitionStyle;
 use crate::presets::PresetStore;
 use crate::schedule::{self, ScheduleState, ScheduleStore, SystemCalendar, WallpaperSchedule};
 use crate::tray::{Tray, TrayAction};
+use crate::view::{self, View};
 
 /// Where wallpaper windows go: the window to parent to, and (24H2+) the icon view to stay below.
 struct DesktopHost {
@@ -156,52 +156,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
 }
 
-/// A transition in progress on one screen (WallpaperView.Fade): the look being left, drawn from
-/// its own bake and mixed with the new look by `Renderer::encode_transition`.
-pub struct Fade {
-    baked: Rc<Baked>,
-    config: WallpaperConfig,
-    /// the outgoing look keeps its own shader clock while it shows
-    clock_base: f64,
-    /// `Renderer::elapsed` when it began
-    start: f64,
-    duration: f64,
-    seed: f32,
-    style: TransitionStyle,
-    /// the two frames' targets, at the shaded size, made once per fade
-    targets: Option<(wgpu::Texture, wgpu::Texture)>,
-}
-
-impl Fade {
-    /// Eased progress, or None once it's over.
-    fn progress(&self, now: f64) -> Option<f64> {
-        let u = (now - self.start) / self.duration.max(0.001);
-        if u >= 1.0 {
-            return None;
-        }
-        let x = u.max(0.0);
-        Some(x * x * (3.0 - 2.0 * x))
-    }
-}
-
-/// One monitor's wallpaper: its window, swap chain, bake and frame target.
+/// One monitor's wallpaper: its window, and the view that draws to it (swap chain, bake, frame
+/// target and transition).
 pub struct Screen {
     /// the monitor's rectangle in virtual-screen pixels, for whether windows cover it
     monitor: RECT,
     /// Whether some of the monitor shows the desktop. Drawing stops while it's covered.
     uncovered: bool,
-    surface: wgpu::Surface<'static>,
-    /// After `surface`, so the surface is dropped before the window it draws to is destroyed.
+    view: View,
+    /// After `view`, so its surface is dropped before the window it draws to is destroyed.
     window: OwnedWindow,
-    /// kept to configure the surface again when its swap chain is lost or outdated
-    config: wgpu::SurfaceConfiguration,
-    recovery: SurfaceRecovery,
-    size: (u32, u32),
-    cells: Option<wgpu::Texture>,
-    /// Shared with a fade while the outgoing look is drawn from it, so a re-bake then makes new
-    /// textures instead of overwriting the ones the outgoing frame still reads.
-    baked: Option<Rc<Baked>>,
-    fade: Option<Fade>,
 }
 
 impl Screen {
@@ -239,27 +203,8 @@ impl Screen {
                     raw_window_handle: RawWindowHandle::Win32(handle),
                 })
                 .ok()?;
-            let caps = surface.get_capabilities(&r.adapter);
-            // the frame is already gamma encoded by the shaders, so the swap chain must not encode again
-            let format = caps.formats.iter().copied().find(|f| !f.is_srgb()).unwrap_or(caps.formats[0]);
-            let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
-                wgpu::PresentMode::Mailbox
-            } else {
-                wgpu::PresentMode::Fifo
-            };
-            let config = wgpu::SurfaceConfiguration {
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                format,
-                width: w.max(1),
-                height: h.max(1),
-                present_mode,
-                desired_maximum_frame_latency: 2,
-                alpha_mode: wgpu::CompositeAlphaMode::Auto,
-                view_formats: vec![],
-            };
-            surface.configure(&r.device, &config);
-            Some(Screen { monitor: rect, uncovered: true, surface, window, config, recovery: SurfaceRecovery::default(),
-                          size: (w, h), cells: None, baked: None, fade: None })
+            let view = View::new(r, surface, (w, h)).map_err(|e| eprintln!("deepfield: {e}")).ok()?;
+            Some(Screen { monitor: rect, uncovered: true, view, window })
         }
     }
 
@@ -280,82 +225,15 @@ impl Screen {
         // A scene pipeline that failed would draw black, and a presented black frame looks
         // healthy to the recovery. Keep the last frame instead and try a new renderer, whose
         // empty pipeline cache tries again; after RENDERER_ATTEMPTS the desktop picture shows.
-        let fading = self.fade.as_ref().map(|f| &f.config);
+        let fading = self.view.fading_config();
         if let Err(e) = r.scene_pipeline(c).and_then(|()| fading.map_or(Ok(()), |f| r.scene_pipeline(f))) {
             log_error!("{e}");
             return Err(Rebuild::Renderer);
         }
-        let px = c.pixel_size.max(1) as u32;
-        let (cw, ch) = (self.size.0.div_ceil(px), self.size.1.div_ceil(px));
-        if self.cells.as_ref().map(|t| (t.width(), t.height())) != Some((cw, ch)) {
-            self.cells = Some(r.make_target(cw, ch, wgpu::TextureUsages::empty()));
-            self.baked = None;
-        }
-        if let Some(f) = &mut self.fade {
-            if (f.baked.width, f.baked.height) != (cw, ch) {
-                // a different pixel size (or a resize) needs the outgoing look traced at the new size
-                f.baked = Rc::new(r.bake(cw, ch, &f.config, None));
-                f.targets = None;
-            }
-        }
-        let stale = match &self.baked {
-            Some(b) => !b.matches(c) || (b.width, b.height) != (cw, ch),
-            None => true,
-        };
-        if stale {
-            // a new scene cuts in on a fresh clock (a transition has restarted it already); the
-            // clock ignores a screen baking again for the scene the others already show
-            if self.fade.is_none() && self.baked.as_ref().map(|b| b.key.scene) != Some(c.scene) {
-                desktop_clock(|k| k.cut(elapsed, c.scene));
-            }
-            // while fading, the outgoing frame may still be drawing from the current textures, and
-            // then the Rc is shared, so nothing is reused
-            let old = self.baked.take().and_then(|b| Rc::try_unwrap(b).ok());
-            self.baked = Some(Rc::new(r.bake(cw, ch, c, old)));
-        }
-        let frame = match self.surface.get_current_texture() {
-            Ok(f) => {
-                self.recovery.acquired();
-                f
-            }
-            Err(e) => {
-                return match self.recovery.failed(&e) {
-                    SurfaceAction::Skip => Ok(false),
-                    SurfaceAction::Reconfigure => {
-                        self.surface.configure(&r.device, &self.config);
-                        Ok(false)
-                    }
-                    SurfaceAction::RebuildSurface => Err(Rebuild::Screens),
-                    SurfaceAction::RebuildRenderer => Err(Rebuild::Renderer),
-                };
-            }
-        };
-        let cells = self.cells.as_ref().unwrap();
-        let baked = self.baked.as_ref().unwrap();
-        let clock_base = desktop_clock(|k| k.base());
-        let mut enc = r.device.create_command_encoder(&Default::default());
-        let progress = self.fade.as_ref().and_then(|f| f.progress(elapsed));
-        match (progress, &mut self.fade) {
-            (Some(progress), Some(f)) => {
-                if f.targets.is_none() {
-                    f.targets = Some((r.make_target(cw, ch, wgpu::TextureUsages::empty()),
-                                      r.make_target(cw, ch, wgpu::TextureUsages::empty())));
-                }
-                let (a, b) = f.targets.as_ref().unwrap();
-                r.encode_frame_clocked(&mut enc, a, &f.baked, elapsed, f.clock_base, &f.config, events, &demo);
-                r.encode_frame_clocked(&mut enc, b, baked, elapsed, clock_base, c, events, &demo);
-                r.encode_transition(&mut enc, cells, a, b, progress, f.seed, f.style, &f.config, c);
-            }
-            _ => {
-                self.fade = None;
-                r.encode_frame_clocked(&mut enc, cells, baked, elapsed, clock_base, c, events, &demo);
-            }
-        }
-        let view = frame.texture.create_view(&Default::default());
-        r.encode_present(&mut enc, cells, &view, self.config.format, self.size, px);
-        r.queue.submit([enc.finish()]);
-        frame.present();
-        Ok(true)
+        desktop_clock(|k| self.view.draw(r, c, events, elapsed, demo, Some(k))).map_err(|e| match e {
+            view::Rebuild::Surface => Rebuild::Screens,
+            view::Rebuild::Renderer => Rebuild::Renderer,
+        })
     }
 
     /// `draw`, with a panic counted as a GPU failure: wgpu 23 panics rather than returning an
@@ -366,35 +244,10 @@ impl Screen {
         catch_unwind(AssertUnwindSafe(|| self.draw(r, store, events, elapsed, demo))).unwrap_or(Err(Rebuild::Renderer))
     }
 
-    /// Keeps the bake on screen as the outgoing frame (WallpaperView.startFade). With nothing of
-    /// the old look on screen yet, there's nothing to fade from, so the switch just cuts.
-    fn start_fade(&mut self, from: &WallpaperConfig, clock_base: f64, start: f64, seconds: f64, style: TransitionStyle) {
-        self.fade = match &self.baked {
-            Some(old) if seconds > 0.0 && old.matches(from) => Some(Fade {
-                baked: old.clone(),
-                config: from.clone(),
-                clock_base,
-                start,
-                duration: seconds,
-                seed: random_seed(),
-                style,
-                targets: None,
-            }),
-            _ => None,
-        };
-    }
-
     /// Paused partway through a transition: ends it, so the next frame drawn is the new look.
     fn end_fade(&mut self) -> bool {
-        self.fade.take().is_some()
+        self.view.end_fade()
     }
-}
-
-/// A different pattern or direction for each screen's transition, 0 to 100 like the Mac's.
-fn random_seed() -> f32 {
-    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
-    // spread the clock's low bits over the range with a multiplicative hash
-    (n.wrapping_mul(2_654_435_761) % 100_000) as f32 / 1000.0
 }
 
 /// Starts a schedule transition from `from` on every screen, over `seconds` (0 cuts). Call it
@@ -407,7 +260,7 @@ pub fn start_transition(screens: &mut [Screen], r: &Renderer, from: &WallpaperCo
     // the incoming look starts on a fresh clock, which the switch itself hides
     let (before, _) = desktop_clock(|k| k.transition(start.to_bits(), start, to));
     for s in screens {
-        s.start_fade(from, before, start, seconds, style);
+        s.view.start_fade(from, before, start, seconds, style);
     }
 }
 
