@@ -62,6 +62,7 @@ fn main() {
             return;
         }
         system::dark_title_bar();
+        system::window_icon();
         // closing the window ends the app; the view saves any pending change as it goes
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.activate(true);
