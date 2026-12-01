@@ -35,12 +35,20 @@ Check for Updates. Uninstall from Settings > Apps; your settings in `%APPDATA%\D
 You need Rust (stable, MSVC toolchain).
 
 ```powershell
+windows\scripts\dev.ps1 -Run      # build everything, restart the wallpaper (-Debug, -Test too)
+```
+
+The repo has two Cargo workspaces, and building one never rebuilds the other: `Cargo.toml` at the
+repo root holds this crate, the scene logic (`core/`) and the renderer (`render-wgpu/`), and builds
+into the root's `target` folder; the Customize window (below) is `windows\settings`, with a
+`target` folder of its own. `dev.ps1` builds both with the same profile (release, or debug with
+`-Debug`), prints each program's path and timestamp, and fails if either build does. To build just
+the root workspace:
+
+```powershell
 cargo build --release
 .\target\release\deepfield.exe launch
 ```
-
-From the repo root: `Cargo.toml` there is the Rust workspace, with this crate, the scene logic
-(`core/`) and the renderer (`render-wgpu/`), and builds into the root's `target` folder.
 
 That builds two programs: `deepfield.exe`, the command line (a console program), and
 `deepfield-wallpaper.exe`, the wallpaper itself (a windowed program, so starting it at login opens
@@ -92,7 +100,9 @@ copy runs; opening it again brings the window forward. Ctrl+1 to Ctrl+6 pick a s
 Ctrl+[ and Ctrl+] step through the scenes.
 
 The tray menu's Customize item starts `deepfield-settings.exe` from the wallpaper's own folder,
-falling back to `windows\settings\target\<profile>` while developing. The installer puts
+falling back to `windows\settings\target\<profile>` of the same profile while developing (a debug
+wallpaper never opens a release Customize window; when that copy is older than the wallpaper, the
+log says so, and `dev.ps1` rebuilds both). The installer puts
 `deepfield.exe`, `deepfield-wallpaper.exe` and `deepfield-settings.exe` side by side. The
 System section's start-at-login switch adds a `Deep Field` value under
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` pointing at `deepfield-wallpaper.exe`
