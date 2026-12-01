@@ -6,6 +6,7 @@ use std::ffi::c_char;
 
 use deepfield_core::catalog::{self, Detection};
 use deepfield_core::scenes::eclipse::EclipseAirPreset;
+use deepfield_core::sliders::{self, SLIDERS};
 use deepfield_core::transition::TransitionStyle;
 use deepfield_core::tweaks;
 use serde_json::json;
@@ -120,6 +121,24 @@ pub unsafe extern "C" fn df_tweaks_undo_all(config: *const c_char, base: *const 
     config_out(&tweaks::undoing_all(&c, &b))
 }
 
+/// How slider `id`'s value `value` reads beside it; NULL for no such slider.
+///
+/// # Safety
+/// `id` is a NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn df_slider_text(id: *const c_char, value: f64) -> *mut c_char {
+    out(arg(id).and_then(|id| SLIDERS.iter().find(|s| s.id == id)).map(|s| s.text(value)))
+}
+
+/// The ids of the sliders the config hides, as a JSON array; NULL if it doesn't parse.
+///
+/// # Safety
+/// `config` is a NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn df_sliders_hidden(config: *const c_char) -> *mut c_char {
+    out(live_config(config).and_then(|c| serde_json::to_string(&sliders::hidden(&c)).ok()))
+}
+
 /// The transition style a schedule switch draws for `style` (Random picks one of the others);
 /// NULL for no such style.
 ///
@@ -202,6 +221,18 @@ mod tests {
         assert!(t != "random" && TransitionStyle::from_raw(&t).is_some());
         let warp = CString::new("warp").unwrap();
         assert_eq!(text(unsafe { df_transition_resolved(warp.as_ptr()) }).unwrap(), "warp");
+    }
+
+    #[test]
+    fn sliders_read_and_hide() {
+        let id = CString::new("pulsarAxisTilt").unwrap();
+        assert_eq!(text(unsafe { df_slider_text(id.as_ptr(), -12.4) }).unwrap(), "-12\u{b0}");
+        let nope = CString::new("nope").unwrap();
+        assert!(unsafe { df_slider_text(nope.as_ptr(), 1.0) }.is_null());
+        let mut c = WallpaperConfig::default();
+        c.twinkles = deepfield_core::config::Frequency::Off;
+        let hidden = json_of(unsafe { df_sliders_hidden(cfg(&c).as_ptr()) });
+        assert!(hidden.as_array().unwrap().contains(&"twinkleSpeed".into()));
     }
 
     #[test]

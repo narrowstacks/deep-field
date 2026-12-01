@@ -1,6 +1,6 @@
 //! The words and named choices the settings windows show, written once for both apps: option
 //! titles, scene blurbs and notes, the black hole merger's detections, and (from their own
-//! modules) the eclipse air presets, welcome tweaks and transition styles. Each app lays them out
+//! modules) the eclipse air presets, welcome tweaks, transition styles and sliders. Each app lays them out
 //! in its own views; the Mac reads `json()` once through the C interface.
 
 use serde_json::{json, Map, Value};
@@ -8,6 +8,7 @@ use serde_json::{json, Map, Value};
 use crate::config::*;
 use crate::scenes::eclipse::EclipseAirPreset;
 use crate::schedule::Mode;
+use crate::sliders;
 use crate::transition::TransitionStyle;
 use crate::tweaks;
 
@@ -344,6 +345,7 @@ pub fn json() -> Value {
         "airPresets": air,
         "tweaks": tweaks,
         "transitions": transitions,
+        "sliders": sliders::json(),
     })
 }
 

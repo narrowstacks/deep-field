@@ -7,10 +7,8 @@ struct PlanetsGroup: View {
 
     var body: some View {
         Stepper("Planets: \(store.config.planetCount)", value: $store.config.planetCount, in: 0...6)
-        SliderRow(title: "Size", value: $store.config.planetSize, range: 0.4...2)
-        SliderRow(title: "Outer orbit period", value: $store.config.planetOrbitMinutes, range: 2...120) {
-            String(format: "%.0f min", $0)
-        }
+        SliderRow("planetSize", value: $store.config.planetSize)
+        SliderRow("planetOrbitMinutes", value: $store.config.planetOrbitMinutes)
         LabeledContent("Arrangement") {
             Button("Shuffle") { store.config.planetSeed += 1 }
         }

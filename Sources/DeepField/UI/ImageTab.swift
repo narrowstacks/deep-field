@@ -18,12 +18,12 @@ struct ImageTab: View {
                     : "These settings are shared by every scene that doesn't have its own.")
             }
             Section {
-                SliderRow(title: "Saturation", value: c.saturation, range: 0...2.5)
-                SliderRow(title: "Exposure", value: c.brightness, range: WallpaperConfig.exposureRange)
-                SliderRow(title: "Contrast", value: c.contrast, range: WallpaperConfig.contrastRange)
-                SliderRow(title: "Black point", value: c.blackPoint, range: WallpaperConfig.blackPointRange)
-                SliderRow(title: "Highlight rolloff", value: c.highlights, range: 0...1)
-                SliderRow(title: "Vignette", value: c.vignette, range: 0...1)
+                SliderRow("saturation", value: c.saturation)
+                SliderRow("brightness", value: c.brightness)
+                SliderRow("contrast", value: c.contrast)
+                SliderRow("blackPoint", value: c.blackPoint)
+                SliderRow("highlights", value: c.highlights)
+                SliderRow("vignette", value: c.vignette)
             } header: {
                 HStack {
                     GroupHeader(title: "Tone")
@@ -38,13 +38,9 @@ struct ImageTab: View {
                 GroupFooter("Applied before the dither, so the result stays pixel-dithered.")
             }
             Section {
-                SliderRow(title: "Bloom", value: c.bloom, range: WallpaperConfig.bloomRange,
-                          format: { $0 == 0 ? "Off" : String(format: "%.2f", $0) })
-                if store.config.bloom > 0 {
-                    SliderRow(title: "Bloom radius", value: c.bloomRadius, range: WallpaperConfig.bloomRadiusRange,
-                              format: { String(format: "%.1f%%", $0 * 100) })
-                    SliderRow(title: "Bloom threshold", value: c.bloomThreshold, range: 0...1)
-                }
+                SliderRow("bloom", value: c.bloom)
+                SliderRow("bloomRadius", value: c.bloomRadius)
+                SliderRow("bloomThreshold", value: c.bloomThreshold)
             } header: {
                 GroupHeader(title: "Glow")
             } footer: {
@@ -82,5 +78,6 @@ struct ImageTab: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .sliderVisibility(for: store.config)
     }
 }

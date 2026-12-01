@@ -70,15 +70,10 @@ struct LiveEarthSections: View {
 
         Section {
             Toggle("Live clouds", isOn: $store.config.earthClouds)
-            if store.config.earthClouds {
-                SliderRow(title: "Cloud cover", value: $store.config.earthCloudAmount, range: 0...1.5)
-            }
+            SliderRow("earthCloudAmount", value: $store.config.earthCloudAmount)
             Toggle("Aurora forecast", isOn: $store.config.earthAurora)
-            if store.config.earthAurora {
-                SliderRow(title: "Aurora brightness", value: $store.config.earthAuroraBrightness, range: 0...3)
-                SliderRow(title: "Aurora speed", value: $store.config.earthAuroraSpeed, range: 0.1...2)
-                    .help("How fast the curtains ripple and drift")
-            }
+            SliderRow("earthAuroraBrightness", value: $store.config.earthAuroraBrightness)
+            SliderRow("earthAuroraSpeed", value: $store.config.earthAuroraSpeed)
         } header: {
             GroupHeader(title: "Live data")
         } footer: {
@@ -86,9 +81,8 @@ struct LiveEarthSections: View {
         }
 
         Section {
-            SliderRow(title: "City lights", value: $store.config.earthCityLights, range: 0...2.5)
-            SliderRow(title: "Moonlight", value: $store.config.earthMoonlight, range: 0...3)
-                .help("How brightly the Moon lights the night side; it follows the Moon's phase")
+            SliderRow("earthCityLights", value: $store.config.earthCityLights)
+            SliderRow("earthMoonlight", value: $store.config.earthMoonlight)
         } header: {
             GroupHeader(title: "Night side")
         }

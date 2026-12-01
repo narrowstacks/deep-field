@@ -182,7 +182,7 @@ char *df_unused_in_stills(const char *scene);
 
 // The settings windows' words and named choices (ffi/src/catalog.rs). Configs are JSON, read as is.
 
-/// Option titles, scene blurbs and notes, detections, air presets, tweaks and transitions, as JSON.
+/// Option titles, scene blurbs and notes, detections, air presets, tweaks, transitions and sliders, as JSON.
 char *df_ui_catalog(void);
 /// The note under the scene's own controls, as JSON {"note": text or null}.
 char *df_scene_note(const char *config_json);
@@ -198,6 +198,10 @@ char *df_tweak_toggle(const char *id, const char *config_json, const char *base_
 char *df_tweak_apply(const char *id, const char *config_json);
 /// The config with every tweak's settings back at `base`'s.
 char *df_tweaks_undo_all(const char *config_json, const char *base_json);
+/// How slider `id`'s value reads beside it ("4.0 min").
+char *df_slider_text(const char *id, double value);
+/// The ids of the sliders the config hides, as a JSON array.
+char *df_sliders_hidden(const char *config_json);
 /// The style a switch draws for `style` (Random picks one of the others), as a raw name.
 char *df_transition_resolved(const char *style);
 

@@ -28,6 +28,20 @@ struct UICatalog: Decodable {
         let shaderIndex: Float
     }
 
+    /// A slider (`core/src/sliders.rs`); its value text and whether it shows come from the core
+    /// apart, as they change with the config.
+    struct Slider: Decodable {
+        let id: String
+        let key: String
+        let title: String
+        let lo: Double
+        let hi: Double
+        let step: Double?
+        let help: String?
+        /// Whether the config can hide it.
+        let conditional: Bool
+    }
+
     /// Each option enum's titles by raw value, under the enum's `catalogKey`.
     let options: [String: [String: String]]
     let scenes: [String: Scene]
@@ -35,6 +49,30 @@ struct UICatalog: Decodable {
     let airPresets: [Named]
     let tweaks: [Tweak]
     let transitions: [Transition]
+    let sliders: [Slider]
+
+    private enum CodingKeys: String, CodingKey {
+        case options, scenes, detections, airPresets, tweaks, transitions, sliders
+    }
+
+    private var slidersByID: [String: Slider] = [:]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        options = try c.decode([String: [String: String]].self, forKey: .options)
+        scenes = try c.decode([String: Scene].self, forKey: .scenes)
+        detections = try c.decode([Named].self, forKey: .detections)
+        airPresets = try c.decode([Named].self, forKey: .airPresets)
+        tweaks = try c.decode([Tweak].self, forKey: .tweaks)
+        transitions = try c.decode([Transition].self, forKey: .transitions)
+        sliders = try c.decode([Slider].self, forKey: .sliders)
+        slidersByID = Dictionary(uniqueKeysWithValues: sliders.map { ($0.id, $0) })
+    }
+
+    func slider(_ id: String) -> Slider {
+        guard let s = slidersByID[id] else { fatalError("the core has no slider \(id)") }
+        return s
+    }
 
     static let shared: UICatalog = {
         guard let data = CoreText.take(df_ui_catalog(), "UI catalog"),
@@ -63,6 +101,17 @@ struct UICatalog: Decodable {
     static func namedChoice(_ list: String, in c: WallpaperConfig) -> String? {
         list == "air" ? ConfigAnswers.for(c).air : ConfigAnswers.for(c).detection
     }
+
+    /// How slider `id`'s value reads beside it.
+    static func sliderText(_ id: String, _ value: Double) -> String {
+        guard let data = CoreText.take(id.withCString { df_slider_text($0, value) }, "slider text") else {
+            fatalError("the core has no slider \(id)")
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// The ids of the sliders the config hides.
+    static func hiddenSliders(_ c: WallpaperConfig) -> Set<String> { ConfigAnswers.for(c).hiddenSliders }
 
     /// `c` with the detection or air preset `name` applied; unchanged for a name not in the list.
     static func applyingNamedChoice(_ list: String, _ name: String, to c: WallpaperConfig) -> WallpaperConfig {
@@ -100,6 +149,8 @@ final class ConfigAnswers {
         CoreText.decode(Note.self, json.withCString { df_scene_note($0) }, "scene note").note
     private(set) lazy var detection: String? = choice("detection")
     private(set) lazy var air: String? = choice("air")
+    private(set) lazy var hiddenSliders: Set<String> =
+        CoreText.decode(Set<String>.self, json.withCString { df_sliders_hidden($0) }, "hidden sliders")
 
     private func choice(_ list: String) -> String? {
         CoreText.decode(Name.self, list.withCString { l in json.withCString { df_named_choice(l, $0) } }, "\(list) choice").name
