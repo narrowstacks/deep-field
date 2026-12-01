@@ -324,9 +324,9 @@ fn load_cached(dir: &Path, kind: Kind, source: Source, t: f64, device: &wgpu::De
         view_formats: &[],
     });
     queue.write_texture(
-        wgpu::ImageCopyTexture { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
         bytemuck::cast_slice(&half),
-        wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(FLOW_WIDTH as u32 * 4), rows_per_image: Some(FLOW_HEIGHT as u32) },
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(FLOW_WIDTH as u32 * 4), rows_per_image: Some(FLOW_HEIGHT as u32) },
         wgpu::Extent3d { width: FLOW_WIDTH as u32, height: FLOW_HEIGHT as u32, depth_or_array_layers: 1 },
     );
     Cached::Ready(tex)

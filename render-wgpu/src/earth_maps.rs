@@ -246,9 +246,9 @@ pub fn upload(device: &wgpu::Device, queue: &wgpu::Queue, img: Image, mipmapped:
 
 fn write_level(queue: &wgpu::Queue, tex: &wgpu::Texture, mip: u32, w: u32, h: u32, channels: u32, data: &[u8]) {
     queue.write_texture(
-        wgpu::ImageCopyTexture { texture: tex, mip_level: mip, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        wgpu::TexelCopyTextureInfo { texture: tex, mip_level: mip, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
         data,
-        wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(w * channels), rows_per_image: Some(h) },
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * channels), rows_per_image: Some(h) },
         wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
     );
 }

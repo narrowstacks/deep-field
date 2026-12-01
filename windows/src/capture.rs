@@ -248,7 +248,7 @@ fn benchmark(r: &Renderer, c: &WallpaperConfig, size: (u32, u32), frames: u32) -
     let (w, h) = (size.0.div_ceil(px), size.1.div_ceil(px));
     let t0 = Instant::now();
     let baked = r.bake(w, h, c, None);
-    r.device.poll(wgpu::Maintain::Wait);
+    r.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
     let bake_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let target = r.make_target(w, h, wgpu::TextureUsages::empty());
     let events = EventSchedule::new(1);
@@ -280,12 +280,12 @@ fn benchmark(r: &Renderer, c: &WallpaperConfig, size: (u32, u32), frames: u32) -
             enc.copy_buffer_to_buffer(&resolve, 0, &readback, 0, 16);
         }
         r.queue.submit([enc.finish()]);
-        r.device.poll(wgpu::Maintain::Wait);
+        r.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
         if queries.is_some() {
             let slice = readback.slice(..);
             slice.map_async(wgpu::MapMode::Read, |_| {});
-            r.device.poll(wgpu::Maintain::Wait);
-            let ts: [u64; 2] = bytemuck::pod_read_unaligned(&slice.get_mapped_range()[..16]);
+            r.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
+            let ts: [u64; 2] = bytemuck::pod_read_unaligned(&slice.get_mapped_range().map_err(|e| e.to_string())?[..16]);
             readback.unmap();
             if i >= 10 {
                 gpu_ms.push(ts[1].wrapping_sub(ts[0]) as f64 * period / 1e6);

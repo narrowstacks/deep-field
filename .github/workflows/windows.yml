@@ -47,6 +47,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Dry-run dev.ps1 under both PowerShells
+        # catches a script that fails to start (a duplicate parameter, a bad argument list) in
+        # Windows PowerShell 5.1 and in pwsh, without building anything
+        run: |
+          # a failure prints the script's own output first, since a long throw message is cut off
+          function Fail($text, $output) { Write-Host $output; throw $text }
+          foreach ($shell in 'powershell', 'pwsh') {
+            $release = & $shell -NoProfile -File windows/scripts/dev.ps1 -DryRun 2>&1 | Out-String
+            if ($LASTEXITCODE) { Fail "${shell}: dev.ps1 -DryRun failed ($LASTEXITCODE)" $release }
+            if ($release -notmatch 'cargo build --release') { Fail "${shell}: the release build lacks --release" $release }
+            $debug = & $shell -NoProfile -File windows/scripts/dev.ps1 -DryRun -DebugBuild -Test -Run 2>&1 | Out-String
+            if ($LASTEXITCODE) { Fail "${shell}: dev.ps1 -DryRun -DebugBuild -Test -Run failed ($LASTEXITCODE)" $debug }
+            if ($debug -notmatch 'cargo build' -or $debug -match '--release') { Fail "${shell}: the debug build has --release or no build" $debug }
+            if ($debug -notmatch 'cargo test --workspace --lib' -or $debug -notmatch 'quit') { Fail "${shell}: -Test or -Run missing" $debug }
+          }
+
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
@@ -69,10 +85,19 @@ jobs:
 
       - name: Render a frame
         # hosted runners have no GPU; Direct3D 12 falls back to WARP, its software rasterizer
+        # (the trace logs the adapter and which shader compiler, DXC or FXC, was used)
+        env:
+          DEEPFIELD_TRACE: 1
         run: |
           .\target\ci\deepfield.exe --snapshot "$env:RUNNER_TEMP\frame.png" --scene blackHole --size 640x360 --defaults
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ((Get-Item "$env:RUNNER_TEMP\frame.png").Length -eq 0) { throw 'empty frame' }
+          # a DXC that can't load must fall back to FXC and still draw
+          $env:DEEPFIELD_DXC_PATH = 'C:\nowhere\dxcompiler.dll'
+          $log = .\target\ci\deepfield.exe --snapshot "$env:RUNNER_TEMP\fxc.png" --scene blackHole --size 640x360 --defaults 2>&1 | Out-String
+          if ($LASTEXITCODE) { $log; exit $LASTEXITCODE }
+          if ($log -notmatch 'FXC \(DXC failed to load\)') { $log; throw 'no FXC fallback in the trace' }
+          if ((Get-Item "$env:RUNNER_TEMP\fxc.png").Length -eq 0) { throw 'empty FXC frame' }
 
   customize:
     runs-on: windows-latest
