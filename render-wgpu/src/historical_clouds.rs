@@ -102,7 +102,7 @@ fn read_cached(path: &Path, kind: Kind) -> Cached<Contents> {
             Cached::Ready(contents)
         }
         None => {
-            eprintln!("deepfield: {} is damaged, fetching it again", path.display());
+            deepfield_core::log_warn!("cloud history file {} is damaged, fetching it again", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
             let _ = std::fs::remove_file(path);
             Cached::Damaged
         }
@@ -624,7 +624,7 @@ fn download(url: &str, max_bytes: usize) -> Option<Vec<u8>> {
     if let Some(why) = last {
         static LOGGED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
         if LOGGED.lock().unwrap().get_or_insert_with(HashSet::new).insert(url.to_string()) {
-            eprintln!("deepfield: couldn't download a cloud history frame: {why}");
+            deepfield_core::log_warn!("couldn't download a cloud history frame: {why}");
         }
     }
     None

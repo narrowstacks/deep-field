@@ -23,6 +23,7 @@ fn main() {
     if !system::claim_single_instance() {
         return;
     }
+    deepfield::start_log("settings");
     // Opened for the welcome guide (the wallpaper's first launch, or the tray's Welcome Guide
     // while this wasn't running): the window starts at the guide's size, as the guide.
     let request = deepfield::tray::customize_request_path();

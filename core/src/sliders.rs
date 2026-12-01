@@ -421,6 +421,15 @@ pub fn range(key: &str) -> Option<Range> {
     ranges().get(key).copied()
 }
 
+/// The range of the number or whole-number setting `key`: its sliders', or its stepper's, where
+/// the command line may go up to the stepper's `max`.
+pub fn limits(key: &str) -> Option<Range> {
+    range(key).or_else(|| {
+        STEPPERS.iter().find(|s| s.key == key)
+            .map(|s| Range { ui: (s.lo as f64, s.hi as f64), allowed: (s.lo as f64, s.max as f64) })
+    })
+}
+
 /// The sliders the config hides.
 pub fn hidden(c: &WallpaperConfig) -> Vec<&'static str> {
     SLIDERS.iter().filter(|s| !s.is_shown(c)).map(|s| s.id).collect()

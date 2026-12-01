@@ -26,6 +26,27 @@ macro_rules! raw_enum {
         impl RawEnum for $name {
             fn raws() -> Vec<&'static str> { vec![$($raw),*] }
         }
+        impl $crate::settings::Field for $name {
+            const KIND: $crate::settings::Kind = $crate::settings::Kind::Choice;
+            fn typed(&self) -> $crate::settings::Typed {
+                $crate::settings::Typed::Choice(self.raw())
+            }
+            fn from_typed(v: &$crate::settings::Typed) -> Option<Self> {
+                match v {
+                    $crate::settings::Typed::Choice(s) => Self::from_raw(s),
+                    _ => None,
+                }
+            }
+            fn read(v: &Value) -> Option<Self> {
+                Self::deserialize(v).ok()
+            }
+            fn saved(&self) -> Value {
+                Value::String(self.raw().to_string())
+            }
+            fn choices() -> Option<Vec<&'static str>> {
+                Some(Self::raws())
+            }
+        }
     };
 }
 
@@ -33,24 +54,6 @@ macro_rules! raw_enum {
 pub trait RawEnum {
     fn raws() -> Vec<&'static str>;
 }
-
-/// Picks `RawEnum::raws` for a field type that has it and None otherwise, by method lookup
-/// order (the by-value impl wins over the one on a reference), since Rust has no reflection.
-pub struct ChoiceProbe<T>(pub std::marker::PhantomData<T>);
-pub trait EnumChoices {
-    fn choices(&self) -> Option<Vec<&'static str>>;
-}
-impl<T: RawEnum> EnumChoices for ChoiceProbe<T> {
-    fn choices(&self) -> Option<Vec<&'static str>> {
-        Some(T::raws())
-    }
-}
-pub trait NoChoices {
-    fn choices(&self) -> Option<Vec<&'static str>> {
-        None
-    }
-}
-impl<T> NoChoices for &ChoiceProbe<T> {}
 
 /// A field's saved key: serde's camelCase of its Rust name.
 pub fn camel_case(snake: &str) -> String {
@@ -567,26 +570,59 @@ pub fn kept_longitude(x: f64) -> f64 {
     }
 }
 
-/// Declares the config struct and its Default from one list, so each default is written once.
+macro_rules! saved_key {
+    () => {
+        None
+    };
+    ($key:literal) => {
+        Some($key)
+    };
+}
+
+/// Declares the config struct and its Default from one list, so each default is written once,
+/// and the settings table's fields (`settings::FieldDef`) from the same list. A field saved under
+/// a key other than its camelCase name gives it as `field as "key"`.
 macro_rules! config_struct {
-    ($($(#[$m:meta])* $field:ident : $ty:ty = $def:expr),* $(,)?) => {
+    ($($(#[$m:meta])* $field:ident $(as $key:literal)? : $ty:ty = $def:expr),* $(,)?) => {
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
         #[serde(default, rename_all = "camelCase")]
-        pub struct WallpaperConfig { $($(#[$m])* pub $field: $ty),* }
+        pub struct WallpaperConfig { $($(#[$m])* $(#[serde(rename = $key)])? pub $field: $ty),* }
         impl Default for WallpaperConfig {
             fn default() -> Self { WallpaperConfig { $($field: $def),* } }
         }
         impl WallpaperConfig {
+            /// Every field in declaration order, reached through its type's `settings::Field`.
+            pub(crate) const FIELDS: &'static [$crate::settings::FieldDef] = &[$(
+                $crate::settings::FieldDef {
+                    name: stringify!($field),
+                    rename: saved_key!($($key)?),
+                    kind: <$ty as $crate::settings::Field>::KIND,
+                    choices: <$ty as $crate::settings::Field>::choices,
+                    get: |c| $crate::settings::Field::typed(&c.$field),
+                    set: |c, v| match <$ty as $crate::settings::Field>::from_typed(v) {
+                        Some(x) => {
+                            c.$field = x;
+                            true
+                        }
+                        None => false,
+                    },
+                    saved: |c| $crate::settings::Field::saved_unless_skipped(&c.$field),
+                    read: |c, v| match <$ty as $crate::settings::Field>::read(v) {
+                        Some(x) => {
+                            c.$field = x;
+                            true
+                        }
+                        None => false,
+                    },
+                    copy: |c, from| c.$field = from.$field.clone(),
+                    same: |a, b| a.$field == b.$field,
+                    finite: |c| $crate::settings::Field::finite(&c.$field),
+                }
+            ),*];
+
             /// The allowed values of a choice setting, by its saved key.
             pub fn choices(key: &str) -> Option<Vec<&'static str>> {
-                #[allow(unused_imports)]
-                use $crate::config::{EnumChoices, NoChoices};
-                $(
-                    if camel_case(stringify!($field)) == key {
-                        return (&ChoiceProbe::<$ty>(std::marker::PhantomData)).choices();
-                    }
-                )*
-                None
+                $crate::settings::find(key).and_then(|s| s.choices.clone())
             }
 
             /// Every field of type `T`, by its Rust name, in declaration order.
@@ -711,10 +747,8 @@ config_struct! {
     nebula_seed: i64 = 1,
     nebula_flow: f64 = 1.0,
     nebula_ha: Rgb = rgb(1.0, 0.22, 0.35),
-    #[serde(rename = "nebulaOIII")]
-    nebula_oiii: Rgb = rgb(0.15, 0.85, 0.9),
-    #[serde(rename = "nebulaSII")]
-    nebula_sii: Rgb = rgb(1.0, 0.65, 0.2),
+    nebula_oiii as "nebulaOIII": Rgb = rgb(0.15, 0.85, 0.9),
+    nebula_sii as "nebulaSII": Rgb = rgb(1.0, 0.65, 0.2),
 
     // Planetary nebula
     planetary_size: f64 = 1.0,
@@ -971,6 +1005,12 @@ config_struct! {
     comets: Frequency = Frequency::Normal,
     wormhole_events: Frequency = Frequency::Normal,
 }
+
+/// The saved settings `bake_key` reads, for the settings table. A change to any other one leaves
+/// the bake as it is (`settings` tests both ways).
+pub const BAKE_KEYS: [&str; 17] = ["scene", "tilt", "galaxyView", "tdeView", "diskSize", "throat", "starDensity", "galaxies",
+                                   "milkyWay", "skySeed", "pixelSize", "nebulaType", "nebulaSeed", "tdeStar",
+                                   "tdeStarSize", "tdeStarDistance", "phoneFraming"];
 
 /// Anything that changes the precomputed ray lookups; other changes apply on the next frame.
 /// Settings only one scene's bake reads are left at a fixed value for the other scenes.

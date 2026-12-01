@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 use serde_json::{Map, Value};
 
 use crate::config::*;
+use crate::settings;
 
 /// Saved keys that belong to a scene's own settings: its Scene tab controls, colors and events.
 /// A new scene's config keys go here, or under its prefix, for Reset to cover them. A prefix
@@ -82,6 +83,32 @@ fn value(c: &WallpaperConfig) -> Map<String, Value> {
 /// `c` with `kind`'s own settings put back to their defaults; the sky, image, system settings
 /// and the other scenes stay as they are.
 pub fn resetting_scene(c: &WallpaperConfig, kind: SceneKind) -> WallpaperConfig {
+    // a NaN or infinity reads back from JSON as something else, or not at all, so that config
+    // takes the JSON way, which is what this always did
+    if !settings::exact_in_json(c) {
+        return resetting_scene_json(c, kind);
+    }
+    let defaults = settings::defaults();
+    let mut out = c.clone();
+    for s in settings::all() {
+        // `tilt` is the active scene's; another scene's is parked
+        if s.owned_by(kind) && (s.key != "tilt" || kind == c.scene) {
+            s.copy(&mut out, defaults);
+        }
+    }
+    parked_tilt_reset(out, kind, c.scene)
+}
+
+fn parked_tilt_reset(mut out: WallpaperConfig, kind: SceneKind, active: SceneKind) -> WallpaperConfig {
+    if kind.has_tilt() && kind != active {
+        out.scene_tilt.insert(kind.raw().to_string(), DEFAULT_TILT);
+        out.normalize_tilts();
+    }
+    out
+}
+
+/// `resetting_scene` through the saved JSON, as a map of values.
+fn resetting_scene_json(c: &WallpaperConfig, kind: SceneKind) -> WallpaperConfig {
     static DEFAULTS: OnceLock<Map<String, Value>> = OnceLock::new();
     let defaults = DEFAULTS.get_or_init(|| value(&WallpaperConfig::default()));
     let mut dict = value(c);
@@ -103,12 +130,8 @@ pub fn resetting_scene(c: &WallpaperConfig, kind: SceneKind) -> WallpaperConfig 
             dict.insert("palette".into(), Value::Object(p));
         }
     }
-    let Ok(mut out) = serde_json::from_value::<WallpaperConfig>(Value::Object(dict)) else { return c.clone() };
-    if kind.has_tilt() && kind != c.scene {
-        out.scene_tilt.insert(kind.raw().to_string(), DEFAULT_TILT);
-        out.normalize_tilts();
-    }
-    out
+    let Ok(out) = serde_json::from_value::<WallpaperConfig>(Value::Object(dict)) else { return c.clone() };
+    parked_tilt_reset(out, kind, c.scene)
 }
 
 pub fn is_customized(c: &WallpaperConfig, kind: SceneKind) -> bool {
@@ -170,10 +193,16 @@ pub fn visible_settings(c: &WallpaperConfig) -> Value {
     Value::Object(dict)
 }
 
+/// Every saved key the default config writes (the optional ones it leaves out are no scene's).
+fn top_level_keys() -> impl Iterator<Item = String> {
+    let d = settings::defaults();
+    settings::all().iter().filter(|s| !s.is_part() && s.saved(d).is_some()).map(|s| s.key.clone())
+}
+
 /// `kind`'s own saved keys, sorted, then its palette colors as `palette.<color>`, for the
 /// command line.
 pub fn scene_keys(kind: SceneKind) -> Vec<String> {
-    let mut keys: Vec<String> = json(&WallpaperConfig::default()).into_iter().map(|(k, _)| k).filter(|k| owns(kind, k)).collect();
+    let mut keys: Vec<String> = top_level_keys().filter(|k| owns(kind, k)).collect();
     keys.sort();
     keys.extend(own_keys(kind).2.iter().map(|c| format!("palette.{c}")));
     keys
@@ -182,7 +211,7 @@ pub fn scene_keys(kind: SceneKind) -> Vec<String> {
 /// Saved keys and palette colors that can't change a still of `kind`. Anything not known to be
 /// unused counts, so a key no scene claims costs extra renders, never a stale still.
 pub fn unused_in_stills(kind: SceneKind) -> (BTreeSet<String>, BTreeSet<String>) {
-    let all: Vec<String> = json(&WallpaperConfig::default()).into_iter().map(|(k, _)| k).collect();
+    let all: Vec<String> = top_level_keys().collect();
     let reads = |k: SceneKind| -> BTreeSet<String> {
         all.iter().filter(|key| owns(k, key)).cloned().chain(also_draws(k).iter().map(|s| s.to_string())).collect()
     };
@@ -262,6 +291,33 @@ mod tests {
         // the active scene's
         let r = resetting_scene(&c, SceneKind::BlackHole);
         assert_eq!((r.tilt, r.scene_tilt.get("comet")), (DEFAULT_TILT, Some(&20.0)));
+    }
+
+    /// The settings table's reset gives what the JSON one does, for every scene of many configs.
+    #[test]
+    fn reset_by_field_matches_the_json_way() {
+        let mut r = crate::settings::testing::Seeded(7);
+        let (mut cases, mut customized) = (0, 0);
+        for _ in 0..400 {
+            let c = crate::settings::testing::config(&mut r);
+            for &k in SceneKind::ALL {
+                let want = resetting_scene_json(&c, k);
+                // then as text, where a NaN kept by both equals itself
+                let got = resetting_scene(&c, k);
+                if got != want {
+                    assert_eq!(format!("{got:?}"), format!("{want:?}"), "{k:?} in {c:?}");
+                }
+                cases += 1;
+                customized += usize::from(want != c);
+            }
+        }
+        // both answers come up often
+        assert!(customized > cases / 20 && customized < cases / 2, "{customized} of {cases}");
+        // a NaN takes the JSON way, which can't read the config back and leaves it as it was
+        let mut c = WallpaperConfig::default();
+        c.gas_wind = f64::NAN;
+        c.comet_activity = 2.0;
+        assert_eq!(resetting_scene(&c, SceneKind::Comet).comet_activity, 2.0);
     }
 
     #[test]
