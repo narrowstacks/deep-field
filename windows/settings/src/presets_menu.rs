@@ -60,6 +60,7 @@ impl Settings {
         let name = preset_name.map_or_else(|| "Presets".to_string(), |n| crate::controls::menu_name("Presets", &n));
         let list: Rc<Vec<(String, String, bool)>> =
             Rc::new(self.presets.presets.iter().map(|p| (p.id.clone(), p.name.clone(), p.includes_place)).collect());
+        let problem = self.presets.problem();
         let view = cx.entity().downgrade();
         // each entry runs `f` on the window's view, with the window
         let act = move |f: Rc<dyn Fn(&mut Settings, &mut Window, &mut Context<Settings>)>| {
@@ -85,6 +86,10 @@ impl Settings {
                     menu = menu.item(PopupMenuItem::new(name.clone()).checked(current.as_ref() == Some(&id)).on_click(act(Rc::new(
                         move |this, _, cx| this.apply_preset(&id, cx),
                     ))));
+                }
+                // entries or a whole file this version can't read, which saving leaves alone
+                if let Some(p) = &problem {
+                    menu = menu.item(PopupMenuItem::label(p.clone()));
                 }
                 menu = menu.separator();
                 menu = menu.item(PopupMenuItem::new("Save Current Settings as Preset\u{2026}").on_click(act(Rc::new(|this, w, cx| this.prompt_save_preset(w, cx)))));
@@ -115,7 +120,9 @@ impl Settings {
                         for (id, name, on) in l.iter() {
                             let (id, on) = (id.clone(), *on);
                             m = m.item(PopupMenuItem::new(name.clone()).checked(on).on_click(a(Rc::new(move |this, _, cx| {
-                                this.presets.set_includes_place(&id, !on);
+                                if let Err(e) = this.presets.set_includes_place(&id, !on) {
+                                    this.flash(e);
+                                }
                                 cx.notify();
                             }))));
                         }
@@ -199,8 +206,10 @@ impl Settings {
 
     fn save_preset(&mut self, name: &str, include_place: bool, cx: &mut Context<Self>) {
         let c = self.config().clone();
-        let p = self.presets.save_current(name, &c, Some(include_place));
-        self.flash(format!("Saved \u{201C}{}\u{201D}", p.name));
+        match self.presets.save_current(name, &c, Some(include_place)) {
+            Ok(p) => self.flash(format!("Saved \u{201C}{}\u{201D}", p.name)),
+            Err(e) => self.flash(format!("Couldn't save the preset: {e}")),
+        }
         cx.notify();
     }
 
@@ -238,9 +247,12 @@ impl Settings {
                 let name = input.read(cx).value().to_string();
                 let renamed = view
                     .update(cx, |this, cx| {
-                        let ok = this.presets.rename(&id, &name);
-                        if !ok {
-                            problem.set(Some(if this.presets.named(&name).is_none() {
+                        let result = this.presets.rename(&id, &name);
+                        let ok = matches!(result, Ok(true));
+                        if let Err(e) = result {
+                            this.flash(format!("Couldn't rename the preset: {e}"));
+                        } else if !ok {
+                            problem.set(Some(if name.trim().is_empty() {
                                 "Enter a name for the preset."
                             } else {
                                 "Another preset already has that name."
@@ -288,7 +300,9 @@ impl Settings {
         let delete: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |window, cx| {
             window.close_dialog(cx);
             let _ = view.update(cx, |this, cx| {
-                this.presets.delete(&id);
+                if let Err(e) = this.presets.delete(&id) {
+                    this.flash(format!("Couldn't delete the preset: {e}"));
+                }
                 cx.notify();
             });
         });
@@ -330,7 +344,7 @@ impl Settings {
         for path in &paths {
             match self.presets.import_file(path) {
                 Ok(p) => last = Some(p),
-                Err(_) => failed.push(path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned())),
+                Err(e) => failed.push((path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()), e)),
             }
         }
         if paths.len() == 1 {
@@ -339,7 +353,9 @@ impl Settings {
             }
         }
         if !failed.is_empty() {
-            self.flash(format!("Couldn't import {}: not a Deep Field preset", failed.join(", ")));
+            let names: Vec<_> = failed.iter().map(|f| f.0.as_str()).collect();
+            // the first reason: a file that isn't a preset, or a list that can't be saved
+            self.flash(format!("Couldn't import {}: {}", names.join(", "), failed[0].1));
         }
         cx.notify();
     }

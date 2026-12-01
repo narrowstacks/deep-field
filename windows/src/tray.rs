@@ -211,6 +211,10 @@ impl Tray {
         for (_, item) in &self.presets {
             let _ = self.presets_menu.append(item);
         }
+        // entries or a whole file this version can't read, which saving leaves alone
+        if let Some(p) = store.problem() {
+            let _ = self.presets_menu.append(&MenuItem::new(p, false, None));
+        }
         let _ = self.presets_menu.append(&PredefinedMenuItem::separator());
         self.requests = [("save-preset", "Save Current Settings as Preset..."), ("import-preset", "Import Preset..."),
                          ("export-preset", "Export Current Settings...")]
