@@ -1,10 +1,13 @@
 //! The Earth maps, made by `Design/Earth/make_earth_maps.py` (after Rendering/EarthMaps.swift):
 //! NASA's Black Marble city lights and the dim ground under them (Aurora from Orbit and Live
 //! Earth), Live Earth's daytime maps, the Moon, the bright star catalog and the Milky Way. Each
-//! set is loaded on first use and kept by the renderer, since they're the same for every screen.
+//! set is loaded on first use (on a worker thread for a view, see `Loaded`) and kept by the
+//! renderer, since they're the same for every screen.
 //! Also the image decoding and texture upload the live and past cloud maps share.
 
+use std::cell::{OnceCell, RefCell};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 
 /// An 8-bit image: one channel (gray) or four (RGBA), rows top to bottom.
 pub struct Image {
@@ -147,36 +150,38 @@ pub fn write_gray_png(path: &Path, w: u32, h: u32, px: &[u8]) -> bool {
 /// The widest or tallest texture the device makes, so an image it can't hold is refused rather
 /// than panicking in `create_texture`.
 pub fn fits_device(device: &wgpu::Device, img: &Image) -> bool {
-    let max = device.limits().max_texture_dimension_2d;
-    img.width <= max && img.height <= max
+    fits_size(device, img.width, img.height)
 }
 
-/// Uploads an image with a full mip chain: gray into r8, color into sRGB rgba8 (so sampling
-/// returns linear light). The mips are box filtered on the CPU, color in linear light (Metal's
-/// generateMipmaps does the same for an sRGB texture).
-pub fn upload(device: &wgpu::Device, queue: &wgpu::Queue, img: &Image, mipmapped: bool) -> wgpu::Texture {
+fn fits_size(device: &wgpu::Device, width: u32, height: u32) -> bool {
+    let max = device.limits().max_texture_dimension_2d;
+    width <= max && height <= max
+}
+
+/// An image and its mip chain, made on the CPU on any thread and uploaded by `Mips::upload`.
+struct Mips {
+    label: &'static str,
+    format: wgpu::TextureFormat,
+    channels: u32,
+    width: u32,
+    height: u32,
+    /// level 0 first, each half the size of the one before
+    levels: Vec<Vec<u8>>,
+}
+
+/// An image with a full mip chain: gray for r8, color for sRGB rgba8 (so sampling returns
+/// linear light). The mips are box filtered, color in linear light (Metal's generateMipmaps
+/// does the same for an sRGB texture).
+fn mips(img: Image, mipmapped: bool) -> Mips {
     let color = img.channels == 4;
-    let levels = if mipmapped { 32 - img.width.max(img.height).leading_zeros() } else { 1 };
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("earth map"),
-        size: wgpu::Extent3d { width: img.width, height: img.height, depth_or_array_layers: 1 },
-        mip_level_count: levels,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: if color { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::R8Unorm },
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
+    let count = if mipmapped { 32 - img.width.max(img.height).leading_zeros() } else { 1 };
     let to_linear: Vec<f32> = (0..256).map(|i| srgb_to_linear(i as f32 / 255.0)).collect();
     let (mut w, mut h) = (img.width, img.height);
-    let mut level = img.data.clone();
-    for mip in 0..levels {
-        write_level(queue, &tex, mip, w, h, img.channels, &level);
-        if mip + 1 == levels {
-            break;
-        }
+    let ch = img.channels as usize;
+    let mut levels = vec![img.data];
+    while (levels.len() as u32) < count {
+        let level = levels.last().unwrap();
         let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-        let ch = img.channels as usize;
         let mut next = vec![0u8; nw as usize * nh as usize * ch];
         for y in 0..nh as usize {
             let (y0, y1) = ((2 * y).min(h as usize - 1), (2 * y + 1).min(h as usize - 1));
@@ -195,11 +200,48 @@ pub fn upload(device: &wgpu::Device, queue: &wgpu::Queue, img: &Image, mipmapped
                 }
             }
         }
-        level = next;
+        levels.push(next);
         w = nw;
         h = nh;
     }
-    tex
+    Mips {
+        label: "earth map",
+        format: if color { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::R8Unorm },
+        channels: img.channels,
+        width: img.width,
+        height: img.height,
+        levels,
+    }
+}
+
+impl Mips {
+    /// Whether the device makes a texture this big (see `fits_device`).
+    fn fits(&self, device: &wgpu::Device) -> bool {
+        fits_size(device, self.width, self.height)
+    }
+
+    fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(self.label),
+            size: wgpu::Extent3d { width: self.width, height: self.height, depth_or_array_layers: 1 },
+            mip_level_count: self.levels.len() as u32,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for (mip, level) in self.levels.iter().enumerate() {
+            let (w, h) = ((self.width >> mip).max(1), (self.height >> mip).max(1));
+            write_level(queue, &tex, mip as u32, w, h, self.channels, level);
+        }
+        tex
+    }
+}
+
+/// Uploads an image, with a full mip chain if `mipmapped` (see `mips`).
+pub fn upload(device: &wgpu::Device, queue: &wgpu::Queue, img: Image, mipmapped: bool) -> wgpu::Texture {
+    mips(img, mipmapped).upload(device, queue)
 }
 
 fn write_level(queue: &wgpu::Queue, tex: &wgpu::Texture, mip: u32, w: u32, h: u32, channels: u32, data: &[u8]) {
@@ -220,14 +262,118 @@ fn linear_to_srgb(c: f32) -> f32 {
     if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
 }
 
-/// A file into a mipmapped texture, or None when it's missing or unreadable.
+/// A file read and mipmapped, or None when it's missing or unreadable.
+fn read_mips(path: &Path, color: bool) -> Option<Mips> {
+    Some(mips(read(path, color)?, true))
+}
+
+/// A file into a mipmapped texture, or None when it's missing, unreadable or too big.
 pub fn load(device: &wgpu::Device, queue: &wgpu::Queue, path: &Path, color: bool) -> Option<wgpu::Texture> {
-    let img = read(path, color)?;
-    if !fits_device(device, &img) {
-        deepfield_core::log_warn!("{} is {}x{}, more than this GPU's textures hold", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(), img.width, img.height);
+    let m = read_mips(path, color)?;
+    if !m.fits(device) {
+        deepfield_core::log_warn!("{} is {}x{}, more than this GPU's textures hold", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(), m.width, m.height);
         return None;
     }
-    Some(upload(device, queue, &img, true))
+    Some(m.upload(device, queue))
+}
+
+/// The maps a scene loads together.
+#[derive(Clone, Copy, Debug)]
+pub enum Set {
+    /// `NightTextures`
+    Night,
+    /// `DayTextures`
+    Day,
+    /// `SkyTextures`
+    Sky,
+}
+
+/// Reads and mipmaps a set's files, on any thread; None, after saying so, when one is missing.
+fn read_set(set: Set) -> Option<Vec<Mips>> {
+    let maps = directory().and_then(|d| match set {
+        Set::Night => Some(vec![read_mips(&d.join("night-lights.png"), false)?, read_mips(&d.join("night-ground.png"), false)?]),
+        Set::Day => Some(vec![
+            read_mips(&d.join("day-jan.jpg"), true)?,
+            read_mips(&d.join("day-jul.jpg"), true)?,
+            read_mips(&d.join("water.png"), false)?,
+            read_mips(&d.join("moon.png"), false)?,
+        ]),
+        Set::Sky => Some(vec![star_map(&d.join("stars.bin"))?, read_mips(&d.join("milkyway.jpg"), true)?]),
+    });
+    if maps.is_none() {
+        deepfield_core::log_warn!("{}", match set {
+            Set::Night => "Earth maps not found, the Aurora scene draws a made-up Earth",
+            Set::Day => "daytime Earth maps not found, Live Earth draws a made-up Earth",
+            Set::Sky => "star catalog not found, Live Earth shows the usual starfield",
+        });
+    }
+    maps
+}
+
+/// A set's textures, or None when one of its maps is more than the GPU's textures hold.
+fn upload_set(device: &wgpu::Device, queue: &wgpu::Queue, maps: &[Mips]) -> Option<Vec<wgpu::Texture>> {
+    if let Some(m) = maps.iter().find(|m| !m.fits(device)) {
+        deepfield_core::log_warn!("an Earth map is {}x{}, more than this GPU's textures hold", m.width, m.height);
+        return None;
+    }
+    Some(maps.iter().map(|m| m.upload(device, queue)).collect())
+}
+
+/// A set of maps, loaded once. Asked for in the background (by a view drawing frame after
+/// frame), it's read on a worker thread and uploaded at the first ask after that's done; until
+/// then (and for good when a file is missing) there's none, and the scene draws its made-up
+/// stand-in. Asked for otherwise (a one-off render), it waits for the read.
+pub struct Loaded<T> {
+    maps: OnceCell<Option<T>>,
+    reading: RefCell<Option<mpsc::Receiver<Option<Vec<Mips>>>>>,
+}
+
+impl<T> Default for Loaded<T> {
+    fn default() -> Self {
+        Loaded { maps: OnceCell::new(), reading: RefCell::new(None) }
+    }
+}
+
+impl<T: From<Vec<wgpu::Texture>>> Loaded<T> {
+    pub fn get(&self, set: Set, device: &wgpu::Device, queue: &wgpu::Queue, background: bool) -> Option<&T> {
+        if let Some(maps) = self.maps.get() {
+            return maps.as_ref();
+        }
+        let read = {
+            let mut reading = self.reading.borrow_mut();
+            if background && reading.is_none() {
+                let (tx, rx) = mpsc::channel();
+                // a thread that can't start drops the sender, which reads as no maps below
+                let _ = std::thread::Builder::new().name("earth maps".into()).spawn(move || {
+                    let _ = tx.send(read_set(set));
+                });
+                *reading = Some(rx);
+            }
+            match reading.take() {
+                None => read_set(set),
+                Some(rx) => {
+                    let got = if background { rx.try_recv() } else { rx.recv().map_err(|_| mpsc::TryRecvError::Disconnected) };
+                    match got {
+                        Ok(read) => read,
+                        Err(mpsc::TryRecvError::Empty) => {
+                            *reading = Some(rx);
+                            return None;
+                        }
+                        // the worker couldn't start or panicked: a one-off render reads the maps
+                        // itself, and a view asks again on its next frame
+                        Err(mpsc::TryRecvError::Disconnected) if background => return None,
+                        Err(mpsc::TryRecvError::Disconnected) => read_set(set),
+                    }
+                }
+            }
+        };
+        self.maps.get_or_init(|| read.and_then(|m| upload_set(device, queue, &m)).map(T::from)).as_ref()
+    }
+
+    /// The set, if it's uploaded, without asking for it.
+    pub fn ready(&self) -> Option<&T> {
+        self.maps.get().and_then(|m| m.as_ref())
+    }
 }
 
 /// City lights and the ground under them.
@@ -236,16 +382,11 @@ pub struct NightTextures {
     pub ground: wgpu::Texture,
 }
 
-pub fn night(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<NightTextures> {
-    let dir = directory();
-    let maps = dir.as_ref().and_then(|d| Some(NightTextures {
-        lights: load(device, queue, &d.join("night-lights.png"), false)?,
-        ground: load(device, queue, &d.join("night-ground.png"), false)?,
-    }));
-    if maps.is_none() {
-        deepfield_core::log_warn!("Earth maps not found, the Aurora scene draws a made-up Earth");
+impl From<Vec<wgpu::Texture>> for NightTextures {
+    fn from(t: Vec<wgpu::Texture>) -> Self {
+        let [lights, ground] = <[_; 2]>::try_from(t).expect("the night maps");
+        NightTextures { lights, ground }
     }
-    maps
 }
 
 /// Live Earth's daytime surface (January and July), open water and the Moon.
@@ -256,18 +397,11 @@ pub struct DayTextures {
     pub moon: wgpu::Texture,
 }
 
-pub fn day(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<DayTextures> {
-    let dir = directory();
-    let maps = dir.as_ref().and_then(|d| Some(DayTextures {
-        january: load(device, queue, &d.join("day-jan.jpg"), true)?,
-        july: load(device, queue, &d.join("day-jul.jpg"), true)?,
-        water: load(device, queue, &d.join("water.png"), false)?,
-        moon: load(device, queue, &d.join("moon.png"), false)?,
-    }));
-    if maps.is_none() {
-        deepfield_core::log_warn!("daytime Earth maps not found, Live Earth draws a made-up Earth");
+impl From<Vec<wgpu::Texture>> for DayTextures {
+    fn from(t: Vec<wgpu::Texture>) -> Self {
+        let [january, july, water, moon] = <[_; 4]>::try_from(t).expect("the day maps");
+        DayTextures { january, july, water, moon }
     }
-    maps
 }
 
 /// The real sky for Live Earth: the bright star catalog splatted into an equirectangular map
@@ -278,35 +412,25 @@ pub struct SkyTextures {
     pub milky_way: wgpu::Texture,
 }
 
-pub use deepfield_core::star_map::{star_pixels, STAR_MAP_WIDTH};
-
-pub fn sky(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<SkyTextures> {
-    let dir = directory();
-    let maps = dir.as_ref().and_then(|d| Some(SkyTextures {
-        stars: star_map(device, queue, &d.join("stars.bin"))?,
-        milky_way: load(device, queue, &d.join("milkyway.jpg"), true)?,
-    }));
-    if maps.is_none() {
-        deepfield_core::log_warn!("star catalog not found, Live Earth shows the usual starfield");
+impl From<Vec<wgpu::Texture>> for SkyTextures {
+    fn from(t: Vec<wgpu::Texture>) -> Self {
+        let [stars, milky_way] = <[_; 2]>::try_from(t).expect("the sky maps");
+        SkyTextures { stars, milky_way }
     }
-    maps
 }
 
-fn star_map(device: &wgpu::Device, queue: &wgpu::Queue, path: &Path) -> Option<wgpu::Texture> {
+pub use deepfield_core::star_map::{star_pixels, STAR_MAP_WIDTH};
+
+fn star_map(path: &Path) -> Option<Mips> {
     let pixels = star_pixels(&std::fs::read(path).ok()?)?;
-    let (w, h) = (STAR_MAP_WIDTH as u32, STAR_MAP_WIDTH as u32 / 2);
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("star map"),
-        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
+    Some(Mips {
+        label: "star map",
         format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    write_level(queue, &tex, 0, w, h, 4, &pixels);
-    Some(tex)
+        channels: 4,
+        width: STAR_MAP_WIDTH as u32,
+        height: STAR_MAP_WIDTH as u32 / 2,
+        levels: vec![pixels],
+    })
 }
 
 #[cfg(test)]

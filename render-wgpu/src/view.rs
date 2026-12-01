@@ -450,6 +450,48 @@ mod tests {
         r.check().unwrap();
     }
 
+    /// A view reads the Earth maps in the background and then draws what a one-off render does,
+    /// which waits for the read the view started.
+    #[test]
+    #[ignore = "needs a GPU: cargo test -p deepfield-render --lib -- --ignored"]
+    fn a_view_shows_the_earth_maps_once_read() {
+        use crate::config::SceneKind;
+        if crate::earth_maps::directory().is_none() {
+            return;
+        }
+        let r = Renderer::new().expect("a GPU");
+        r.earth.feeds.allow_network.set(false);
+        r.earth.feeds.use_cache.set(false);
+        let events = EventSchedule::new(1);
+        let demo = DemoMap::new();
+        let mut c = WallpaperConfig::default();
+        c.set_scene(SceneKind::LiveEarth);
+        // a moment far ahead keeps the bundled clouds
+        c.earth_freeze_time = true;
+        c.earth_frozen_time = 4_102_444_800.0;
+        let screen = (301, 170);
+        let mut view = View::offscreen(screen);
+        assert!(view.draw(&r, &c, &events, 300.0, &demo, None).unwrap());
+        let one_off = {
+            let (w, h) = cell_size(screen, c.pixel_size);
+            let baked = r.bake(w, h, &c, None);
+            let target = r.make_target(w, h, wgpu::TextureUsages::COPY_SRC);
+            let mut enc = r.device.create_command_encoder(&Default::default());
+            r.encode_frame(&mut enc, &target, &baked, 300.0, &c, &events, &demo);
+            r.queue.submit([enc.finish()]);
+            r.read_rgba(&target)
+        };
+        let start = std::time::Instant::now();
+        loop {
+            assert!(view.draw(&r, &c, &events, 300.0, &demo, None).unwrap());
+            if r.read_rgba(view.cells().unwrap()) == one_off {
+                break;
+            }
+            assert!(start.elapsed().as_secs() < 20, "the view never drew the maps");
+        }
+        r.check().unwrap();
+    }
+
     #[test]
     fn an_offscreen_view_keeps_a_readable_size() {
         let v = View::offscreen((0, 300));
