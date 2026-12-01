@@ -156,9 +156,25 @@ impl Field for Rgb {
     }
 }
 
+/// Every f64 in a scene's image settings (a test checks none is missing).
+fn image_floats(s: &mut ImageSettings) -> [&mut f64; 9] {
+    [&mut s.saturation, &mut s.brightness, &mut s.contrast, &mut s.black_point, &mut s.highlights, &mut s.vignette,
+     &mut s.bloom, &mut s.bloom_radius, &mut s.bloom_threshold]
+}
+
+/// Every f64 in the phone framing (a test checks none is missing).
+fn framing_floats(f: &mut PhoneFraming) -> [&mut f64; 2] {
+    [&mut f.zoom, &mut f.shift]
+}
+
 fn image_finite(s: &ImageSettings) -> bool {
-    [s.saturation, s.brightness, s.contrast, s.black_point, s.highlights, s.vignette, s.bloom, s.bloom_radius,
-     s.bloom_threshold].iter().all(|x| x.is_finite())
+    let mut s = *s;
+    image_floats(&mut s).iter().all(|x| x.is_finite())
+}
+
+fn framing_finite(f: &PhoneFraming) -> bool {
+    let mut f = *f;
+    framing_floats(&mut f).iter().all(|x| x.is_finite())
 }
 
 /// Field types held as their saved JSON, with what makes each finite.
@@ -199,7 +215,7 @@ json_fields! {
     BTreeMap<String, ImageSettings>, skip: |_| false, finite: |m| m.values().all(image_finite);
     Option<ImageSettings>, skip: Option::is_none, finite: |s| s.as_ref().is_none_or(image_finite);
     BTreeMap<String, f64>, skip: |_| false, finite: |m| m.values().all(|x| x.is_finite());
-    Option<PhoneFraming>, skip: Option::is_none, finite: |f| f.is_none_or(|f| f.zoom.is_finite() && f.shift.is_finite());
+    Option<PhoneFraming>, skip: Option::is_none, finite: |f| f.as_ref().is_none_or(framing_finite);
 }
 
 /// The palette's colors, each a setting of its own as `palette.<key>`.
@@ -475,7 +491,39 @@ pub(crate) mod testing {
             };
             s.set(&mut c, &v);
         }
-        if r.below(2) == 0 { c.sanitized() } else { c }
+        let mut c = if r.below(2) == 0 { c.sanitized() } else { c };
+        // now and then a NaN or infinity, which only a config built in memory can hold and the
+        // JSON ways read back as something else
+        if r.below(6) == 0 {
+            let odd = *r.pick(&[f64::NAN, f64::INFINITY, f64::NEG_INFINITY]);
+            match r.below(5) {
+                0 => {
+                    let numbers: Vec<&&Setting> = plain.iter().filter(|s| s.kind == Kind::Number).collect();
+                    r.pick(&numbers).set(&mut c, &Typed::Number(odd));
+                }
+                1 => {
+                    let key = *r.pick(PALETTE_COLORS);
+                    if let Some(p) = palette_color_mut(&mut c.palette, key) {
+                        p.g = odd as f32;
+                    }
+                }
+                2 => {
+                    let mut img = c.image();
+                    let n = r.below(9);
+                    *image_floats(&mut img)[n] = odd;
+                    c.scene_image.insert(r.pick(SceneKind::ALL).raw().to_string(), img);
+                }
+                3 => {
+                    c.scene_tilt.insert(r.pick(SceneKind::ALL).raw().to_string(), odd);
+                }
+                _ => {
+                    let mut f = PhoneFraming::default();
+                    *framing_floats(&mut f)[r.below(2)] = odd;
+                    c.phone_framing = Some(f);
+                }
+            }
+        }
+        c
     }
 }
 
@@ -551,6 +599,36 @@ mod tests {
         assert!(find("bloom").unwrap().set(&mut c, &Typed::Number(0.7)) && c.bloom == 0.7);
         assert!(find("palette.core").unwrap().set(&mut c, &Typed::Color(Rgb { r: 1.0, g: 0.0, b: 0.0 })));
         assert_eq!(c.palette.core, Rgb { r: 1.0, g: 0.0, b: 0.0 });
+    }
+
+    /// The finiteness checks of the image settings and the phone framing reach every f64 they
+    /// hold, and each one they reach doesn't survive JSON as a NaN, so a new field can't slip by.
+    #[test]
+    fn the_finite_checks_cover_every_float() {
+        fn check<T: Serialize + serde::de::DeserializeOwned + Copy + PartialEq + std::fmt::Debug, const N: usize>(
+            sample: T, floats: fn(&mut T) -> [&mut f64; N], finite: fn(&T) -> bool) {
+            // every f64 the JSON holds, each given its own value, comes back through the accessor
+            let Value::Object(mut m) = serde_json::to_value(sample).unwrap() else { panic!() };
+            let mut want = Vec::new();
+            for (i, v) in m.values_mut().filter(|v| v.is_f64()).enumerate() {
+                *v = serde_json::json!(0.5 + i as f64);
+                want.push(0.5 + i as f64);
+            }
+            let mut t: T = serde_json::from_value(Value::Object(m)).unwrap();
+            let mut got: Vec<f64> = floats(&mut t).iter().map(|x| **x).collect();
+            got.sort_by(f64::total_cmp);
+            assert_eq!(got, want, "{sample:?}");
+            // and each one, made a NaN, is caught and doesn't come back from JSON
+            for i in 0..N {
+                let mut t = sample;
+                *floats(&mut t)[i] = f64::NAN;
+                assert!(!finite(&t) && finite(&sample), "{i}");
+                let back: Option<T> = serde_json::from_str(&serde_json::to_string(&t).unwrap()).ok();
+                assert!(back.is_none_or(|b| format!("{b:?}") != format!("{t:?}")), "{i}");
+            }
+        }
+        check(ImageSettings::default(), image_floats, image_finite);
+        check(PhoneFraming { zoom: 1.2, shift: 0.1 }, framing_floats, framing_finite);
     }
 
     #[test]

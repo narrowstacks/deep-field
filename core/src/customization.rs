@@ -302,7 +302,8 @@ mod tests {
             let c = crate::settings::testing::config(&mut r);
             for &k in SceneKind::ALL {
                 let want = resetting_scene_json(&c, k);
-                assert_eq!(resetting_scene(&c, k), want, "{k:?} in {c:?}");
+                // compared as text, where a NaN kept by both equals itself
+                assert_eq!(format!("{:?}", resetting_scene(&c, k)), format!("{want:?}"), "{k:?} in {c:?}");
                 cases += 1;
                 customized += usize::from(want != c);
             }

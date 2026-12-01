@@ -340,26 +340,22 @@ pub const IMAGE_KEYS: [&str; 12] = ["saturation", "brightness", "contrast", "bla
 
 /// Every settable key path: top-level keys, plus `palette.<color>` for the palette's colors. The
 /// same for every config, since only internal keys are ever left out of the saved JSON.
-pub fn all_paths(_c: &WallpaperConfig) -> Vec<String> {
+pub fn all_paths() -> Vec<String> {
     let mut out: Vec<String> =
         settings::all().iter().filter(|s| !s.internal && !s.has_parts).map(|s| s.key.clone()).collect();
     out.sort();
     out
 }
 
-/// `kind`'s own saved keys, with its palette colors as `palette.<color>`.
+/// `kind`'s own saved keys that can be set by name, with its palette colors as `palette.<color>`.
 pub fn scene_keys(kind: SceneKind) -> Vec<String> {
-    let mut keys: Vec<String> = settings::all().iter()
-        .filter(|s| !s.is_part() && s.owned_by(kind) && !s.internal).map(|s| s.key.clone()).collect();
-    keys.sort();
-    keys.extend(crate::customization::own_keys(kind).2.into_iter().map(|k| format!("palette.{k}")));
-    keys
+    crate::customization::scene_keys(kind).into_iter().filter(|k| !INTERNAL_KEYS.contains(&k.as_str())).collect()
 }
 
 /// The keys `deepfield keys` lists: every one, or the scene's own and the image settings.
 pub fn listed_keys(c: &WallpaperConfig, all: bool) -> Vec<String> {
     if all {
-        all_paths(c)
+        all_paths()
     } else {
         scene_keys(c.scene).into_iter().chain(IMAGE_KEYS.iter().map(|k| k.to_string())).collect()
     }
@@ -463,7 +459,7 @@ pub fn get(c: &WallpaperConfig, keys: &[String]) -> Result<Vec<(String, Value)>,
         let path = split(key);
         let v = if path.is_empty() { Some(Value::Object(look.dict().clone())) } else { look.value(&path) };
         v.map(|v| (key.clone(), v)).ok_or_else(|| {
-            format!("unknown setting \u{201C}{key}\u{201D}{}", did_you_mean(&suggestions(key, &all_paths(c))))
+            format!("unknown setting \u{201C}{key}\u{201D}{}", did_you_mean(&suggestions(key, &all_paths())))
         })
     }).collect()
 }
@@ -619,7 +615,7 @@ fn apply_by(list: &[Assignment], config: &WallpaperConfig, listed_only: bool, ty
 /// The assignments merged into the saved format and read back with the lenient loader, which
 /// falls back to the default for a value that doesn't read.
 fn set_through_json<'a>(rest: &[&'a Assignment], base: &WallpaperConfig) -> Result<(WallpaperConfig, Wanted<'a>), String> {
-    let paths = all_paths(base);
+    let paths = all_paths();
     let mut dict = object(base);
     let mut wanted = Vec::new();
     for a in rest {
@@ -860,7 +856,7 @@ mod tests {
 
     #[test]
     fn every_scene_key_exists() {
-        let paths = all_paths(&WallpaperConfig::default());
+        let paths = all_paths();
         for &k in SceneKind::ALL {
             for key in scene_keys(k) {
                 assert!(paths.contains(&key), "{k:?}: {key}");
@@ -883,7 +879,7 @@ mod tests {
         let raws = ["0.6", "4", "4.5", "-3", "1e300", "0x10", "99", "abc", "true", "off", "yes", "#ffd27a", "abc", "#12",
                     r#"{"r":1,"g":0,"b":0.5}"#, r#"{"r":1e-300,"g":0,"b":0}"#, r#"{"r":1,"g":0}"#, "plaid", "blueNoise",
                     "yellow", r#"["yellow","redDwarf"]"#, "{}", "null", "comet", "\"barred\"", "9.3e18"];
-        let (mut fast, mut errors, mut warned) = (0, 0, 0);
+        let (mut fast, mut errors, mut warned, mut odd) = (0, 0, 0, 0);
         for i in 0..3000 {
             let c = config(&mut r);
             let list: Vec<Assignment> = (0..1 + r.below(3)).map(|_| {
@@ -904,7 +900,9 @@ mod tests {
                 Assignment { key, raw }
             }).collect();
             let want = apply_by(&list, &c, i % 2 == 0, false);
-            assert_eq!(apply_by(&list, &c, i % 2 == 0, true), want, "{list:?}");
+            // compared as text, where a NaN kept by both equals itself
+            assert_eq!(format!("{:?}", apply_by(&list, &c, i % 2 == 0, true)), format!("{want:?}"), "{list:?} on {c:?}");
+            odd += usize::from(!crate::settings::exact_in_json(&c));
             let base = if list.iter().any(|a| a.key == "scene") { None } else { Some(&c) };
             fast += usize::from(base.is_some_and(|b| {
                 let rest: Vec<&Assignment> = list.iter().collect();
@@ -916,7 +914,8 @@ mod tests {
             }
         }
         // each way and each outcome comes up often
-        assert!(fast > 900 && errors > 300 && warned > 300, "{fast} set by field, {errors} errors, {warned} warned");
+        assert!(fast > 900 && errors > 300 && warned > 300 && odd > 200,
+                "{fast} set by field, {errors} errors, {warned} warned, {odd} with a NaN or infinity");
     }
 
     /// The listings read through the settings table give what reading the config's JSON gives.
@@ -936,7 +935,7 @@ mod tests {
                 }
             }
             paths.sort();
-            assert_eq!(all_paths(&c), paths);
+            assert_eq!(all_paths(), paths);
             let keys: Vec<String> = paths.iter().cloned().chain(["", ".bloom", "palette", "sceneTilt", "sharedImage",
                 "phoneFraming", "sceneImage.blackHole.bloom", "palette.nope", "nosuch"].map(String::from)).collect();
             let want: Vec<(String, String, String)> = keys.iter().filter_map(|k| {
@@ -976,7 +975,7 @@ mod tests {
 
     #[test]
     fn suggestions_by_part_then_by_spelling() {
-        let paths = all_paths(&WallpaperConfig::default());
+        let paths = all_paths();
         assert_eq!(suggestions("bloomz", &paths), ["bloom"]);
         assert!(suggestions("BLOOM", &paths).contains(&"bloom".to_string()));
         assert!(suggestions("palete.core", &paths).contains(&"palette.core".to_string()));
