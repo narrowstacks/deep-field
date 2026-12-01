@@ -1,4 +1,5 @@
 import AppKit
+import CDeepFieldCore
 
 /// The `deepfield` command. It's the app's own executable: `deepfield install` links it onto
 /// the PATH, and running it under that name (or with a command as the first argument) runs the
@@ -6,111 +7,6 @@ import AppKit
 /// to the running app over a local message port, so they show at once; when the app isn't
 /// running they work on the saved settings instead.
 enum CLI {
-    struct Command {
-        let name: String
-        let summary: String
-        let usage: String
-        /// Runs in the app when it's running (CLIService); otherwise right here.
-        let service: Bool
-    }
-
-    static let commands: [Command] = [
-        Command(name: "status", summary: "What's showing, and whether Deep Field is running", usage: """
-            deepfield status [--json]
-            """, service: true),
-        Command(name: "scene", summary: "Show the current scene, or switch to one", usage: """
-            deepfield scene [NAME|random] [KEY=VALUE...] [--preset NAME] [--fade SECONDS] [--style STYLE]
-
-            Switches the wallpaper to a scene with the settings it had last, plus any changes given.
-            NAME is an id or title from `deepfield scenes` ("ringedPlanet", "ringed planet").
-              deepfield scene galaxy galaxyType=barred darkMatter=false
-              deepfield scene random --fade 4 --style warp
-            """, service: true),
-        Command(name: "scenes", summary: "List the scenes (* marks the current one)", usage: """
-            deepfield scenes [--names|--json]
-            """, service: true),
-        Command(name: "get", summary: "Print settings", usage: """
-            deepfield get [KEY...] [--json]
-
-            With no keys, prints every setting as JSON. One key prints just its value (colors as hex),
-            so it works in scripts: bloom=$(deepfield get bloom)
-            """, service: true),
-        Command(name: "set", summary: "Change settings of the current wallpaper", usage: """
-            deepfield set KEY=VALUE... [--preset NAME] [--fade SECONDS] [--style STYLE]
-
-            Keys are the saved settings' names; `deepfield keys` lists the current scene's and
-            `deepfield keys --all` every one. Numbers, true/false (or on/off), hex colors and choices:
-              deepfield set bloom=0.6 pixelSize=4 dither=blueNoise
-              deepfield set palette.core=#ffd27a diskSpeed=1.5
-            tilt is the current scene's own; with scene=NAME in the same command, before or after it, the
-            new scene's.
-            """, service: true),
-        Command(name: "keys", summary: "List settings with their values and types", usage: """
-            deepfield keys [--scene NAME] [--all] [--names] [--json]
-
-            Without --all: the scene's own settings plus the image settings.
-            """, service: true),
-        Command(name: "reset", summary: "Put settings back to their defaults", usage: """
-            deepfield reset [KEY...] [--scene NAME] [--all] [--fade SECONDS]
-
-            No arguments resets the current scene's own settings (like Customize's Reset); KEYs reset
-            just those; --all resets everything but frame rate and lock screen settings.
-            """, service: true),
-        Command(name: "presets", summary: "List saved, scene color and palette presets", usage: """
-            deepfield presets [--scene NAME] [--names|--json]
-            """, service: true),
-        Command(name: "preset", summary: "Apply, save, delete, rename, export or import presets", usage: """
-            deepfield preset apply NAME|FILE.deepfield [KEY=VALUE...] [--fade SECONDS] [--style STYLE]
-            deepfield preset save NAME [--with-place]
-            deepfield preset delete NAME
-            deepfield preset rename OLD NEW
-            deepfield preset export [NAME] FILE.deepfield [--with-place]    (the current settings without NAME)
-            deepfield preset import FILE.deepfield...
-
-            apply also takes a palette preset ("Synthwave") or one of the scene's color presets.
-            --with-place includes Live Earth's latitude and longitude, left out otherwise.
-            """, service: true),
-        Command(name: "events", summary: "List events you can trigger", usage: """
-            deepfield events [--all] [--names|--json]
-            """, service: true),
-        Command(name: "event", summary: "Trigger an event now", usage: """
-            deepfield event NAME|ID
-              deepfield event supernova
-            """, service: true),
-        Command(name: "on", summary: "Show the scene on the desktop", usage: "deepfield on", service: true),
-        Command(name: "off", summary: "Hide it, leaving your own desktop picture", usage: "deepfield off", service: true),
-        Command(name: "toggle", summary: "Switch between on and off", usage: "deepfield toggle", service: true),
-        Command(name: "pause", summary: "Pause the animation", usage: "deepfield pause", service: true),
-        Command(name: "resume", summary: "Resume the animation", usage: "deepfield resume", service: true),
-        Command(name: "schedule", summary: "Schedule status, on, off, or skip to the next entry", usage: """
-            deepfield schedule [status|on|off|next] [--json]
-            """, service: true),
-        Command(name: "login", summary: "Launch at login: status, on or off", usage: """
-            deepfield login [status|on|off]
-            """, service: true),
-        Command(name: "customize", summary: "Open the Customize window", usage: """
-            deepfield customize [--section scene|sky|image|system|phone|schedule]
-            """, service: true),
-        Command(name: "render", summary: "Render an image, video, time-lapse, GIF or frames", usage: RenderCommand.usage, service: false),
-        Command(name: "launch", summary: "Start Deep Field", usage: "deepfield launch [--customize]", service: false),
-        Command(name: "quit", summary: "Quit Deep Field", usage: "deepfield quit", service: true),
-        Command(name: "install", summary: "Link `deepfield` into a folder on your PATH", usage: """
-            deepfield install [--dir FOLDER] [--force]
-
-            Links /usr/local/bin/deepfield (or /opt/homebrew/bin, or ~/.local/bin, the first one you
-            can write to) to this copy of the app. Run it again if you move the app.
-            """, service: false),
-        Command(name: "completion", summary: "Print a shell completion script", usage: """
-            deepfield completion zsh|bash|fish
-
-              zsh:  deepfield completion zsh > ~/.zfunc/_deepfield   (with ~/.zfunc on fpath)
-              bash: deepfield completion bash > ~/.local/share/bash-completion/completions/deepfield
-              fish: deepfield completion fish > ~/.config/fish/completions/deepfield.fish
-            """, service: false),
-        Command(name: "version", summary: "Print the version", usage: "deepfield version", service: false),
-        Command(name: "help", summary: "Help for a command", usage: "deepfield help [COMMAND]", service: false),
-    ]
-
     static var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     }
@@ -122,7 +18,7 @@ enum CLI {
         let invokedAs = URL(fileURLWithPath: argv.first ?? "").lastPathComponent
         let args = Array(argv.dropFirst())
         let named = invokedAs == "deepfield"
-        guard named || args.first.map({ a in commands.contains { $0.name == a } }) == true else { return }
+        guard named || args.first.map({ df_cli_is_command($0) }) == true else { return }
         // Started through the `deepfield` link, Foundation takes the link's folder for the bundle,
         // so settings would go to the wrong defaults domain. Run the real path instead, keeping
         // the name.
@@ -135,51 +31,29 @@ enum CLI {
         exit(run(args))
     }
 
+    /// Help, the version, completion scripts and unknown commands are the core's (shared with
+    /// Windows); the rest run here or, for the service commands, in the app.
     static func run(_ args: [String]) -> Int32 {
-        guard let name = args.first, !["-h", "--help"].contains(name) else {
-            print(overview)
-            return 0
+        guard let r = CLICore.object(CLICore.list(args).flatMap { CLICore.take(df_cli_route($0, version)) }) else {
+            stderr("deepfield: the command line couldn't be read")
+            return 1
         }
-        if name == "--version" || name == "-v" { print(version); return 0 }
-        guard let command = commands.first(where: { $0.name == name }) else {
-            let near = commands.map(\.name).filter { $0.hasPrefix(String(name.prefix(2))) }
-            stderr("deepfield: unknown command \u{201C}\(name)\u{201D}" + (near.isEmpty ? "" : " (did you mean \(near.joined(separator: ", "))?)"))
-            stderr("Run `deepfield help` for the list.")
-            return 2
-        }
-        if args.contains("--help") || args.contains("-h") {
-            print("\(command.summary).\n\n\(command.usage)")
-            return 0
-        }
+        guard let name = r["run"] as? String else { return emit(CLICore.output(r)) }
         let cwd = FileManager.default.currentDirectoryPath
-        if command.service {
+        if r["service"] as? Bool == true {
             let out = CLIClient.send(args, cwd: cwd) ?? {
                 if name == "customize" { return launch(["--customize"]) }
                 let o = CLIService.run(args, cwd: cwd, inApp: false)
                 UserDefaults.standard.synchronize()
                 return o
             }()
-            FileHandle.standardOutput.write(Data(out.out.utf8))
-            FileHandle.standardError.write(Data(out.err.utf8))
-            return out.code
+            return emit(out)
         }
         do {
             switch name {
             case "render": return try RenderCommand.run(Array(args.dropFirst()), cwd: cwd)
             case "launch": return emit(launch(Array(args.dropFirst())))
             case "install": return try install(Array(args.dropFirst()))
-            case "completion": return try completion(Array(args.dropFirst()))
-            case "version": print(version); return 0
-            case "help":
-                if let topic = args.dropFirst().first {
-                    guard let c = commands.first(where: { $0.name == topic }) else { throw CLIError("no command \(topic)") }
-                    print("\(c.summary).\n\n\(c.usage)")
-                } else if args.contains("--commands") {
-                    commands.forEach { print("\($0.name):\($0.summary)") }
-                } else {
-                    print(overview)
-                }
-                return 0
             default: return 2
             }
         } catch let e as CLIError {
@@ -191,24 +65,9 @@ enum CLI {
         }
     }
 
-    static var overview: String {
-        let w = commands.map(\.name.count).max() ?? 0
-        let list = commands.map { "  \($0.name.padding(toLength: w + 2, withPad: " ", startingAt: 0))\($0.summary)" }
-        return """
-            Deep Field \(version): animated space wallpapers from the command line.
-
-            Usage: deepfield COMMAND [ARGS]
-
-            \(list.joined(separator: "\n"))
-
-            `deepfield help COMMAND` (or COMMAND --help) explains one. Changes go to the running app and
-            show at once; when it isn't running they're saved for its next launch.
-            """
-    }
-
     static func stderr(_ s: String) { FileHandle.standardError.write(Data((s + "\n").utf8)) }
 
-    private static func emit(_ o: CLIOutput) -> Int32 {
+    static func emit(_ o: CLIOutput) -> Int32 {
         FileHandle.standardOutput.write(Data(o.out.utf8))
         FileHandle.standardError.write(Data(o.err.utf8))
         return o.code
@@ -287,24 +146,11 @@ enum CLI {
         print("Shell completion: `deepfield completion --help`")
         return 0
     }
-
-    // MARK: completion
-
-    private static func completion(_ args: [String]) throws -> Int32 {
-        guard let shell = args.first else { throw CLIError("usage: deepfield completion zsh|bash|fish") }
-        switch shell {
-        case "zsh": print(Completions.zsh)
-        case "bash": print(Completions.bash)
-        case "fish": print(Completions.fish)
-        default: throw CLIError("no completion for \(shell) (zsh, bash, fish)")
-        }
-        return 0
-    }
 }
 
-/// Options for one command: `--name value` (or `--name=value`) for those in `values`, bare
-/// flags for those in `flags`, and everything else positional. An option given more than once
-/// keeps its last value in `options`, and every value in order in `allOptions`.
+/// Options for one command, parsed by the core: `--name value` (or `--name=value`) for those in
+/// `values`, bare flags for those in `flags`, and everything else positional. An option given more
+/// than once keeps its last value in `options`, and every value in order in `allOptions`.
 struct ParsedArgs {
     var positional: [String] = []
     var options: [String: String] = [:]
@@ -312,44 +158,13 @@ struct ParsedArgs {
     var flags: Set<String> = []
 
     init(_ args: [String], values: Set<String> = [], flags allowed: Set<String> = []) throws {
-        var i = 0
-        while i < args.count {
-            let a = args[i]
-            if a == "--" {
-                positional += args[(i + 1)...]
-                break
-            }
-            if a.hasPrefix("--") {
-                var name = a
-                var inline: String?
-                if let eq = a.firstIndex(of: "=") {
-                    name = String(a[..<eq])
-                    inline = String(a[a.index(after: eq)...])
-                }
-                if values.contains(name) {
-                    let value: String
-                    if let inline {
-                        value = inline
-                    } else {
-                        guard i + 1 < args.count else { throw CLIError("\(name) needs a value") }
-                        value = args[i + 1]
-                        i += 1
-                    }
-                    options[name] = value
-                    allOptions[name, default: []].append(value)
-                } else if allowed.contains(name) {
-                    // a flag can carry an optional value as --flag=value (render's --loop=2)
-                    flags.insert(name)
-                    if let inline { options[name] = inline }
-                } else {
-                    let known = (values.union(allowed)).sorted()
-                    throw CLIError("unknown option \(name)" + (known.isEmpty ? "" : " (this command takes \(known.joined(separator: ", ")))"))
-                }
-            } else {
-                positional.append(a)
-            }
-            i += 1
-        }
+        let lists = (CLICore.list(args), CLICore.list(values.sorted()), CLICore.list(allowed.sorted()))
+        guard let a = lists.0, let v = lists.1, let f = lists.2 else { throw CLIError("the command line couldn't be read") }
+        let r = try CLICore.result(CLICore.take(df_cli_parse(a, v, f)))
+        positional = r["positional"] as? [String] ?? []
+        options = r["options"] as? [String: String] ?? [:]
+        allOptions = r["all"] as? [String: [String]] ?? [:]
+        flags = Set(r["flags"] as? [String] ?? [])
     }
 
     func has(_ flag: String) -> Bool { flags.contains(flag) }
@@ -357,16 +172,57 @@ struct ParsedArgs {
     /// Every value given for a repeatable option, in order.
     func values(_ option: String) -> [String] { allOptions[option] ?? [] }
 
+    // The core says whether the text is a number (and words the error); Swift reads it, since a
+    // number crossing as JSON would come back through Foundation, which rounds 17-digit values.
     func double(_ option: String) throws -> Double? {
-        guard let s = options[option] else { return nil }
+        guard let s = try checked(option, whole: false) else { return nil }
         guard let x = Double(s), x.isFinite else { throw CLIError("\(option) takes a number, got \u{201C}\(s)\u{201D}") }
         return x
     }
 
     func int(_ option: String) throws -> Int? {
-        guard let s = options[option] else { return nil }
+        guard let s = try checked(option, whole: true) else { return nil }
         guard let x = Int(s) else { throw CLIError("\(option) takes a whole number, got \u{201C}\(s)\u{201D}") }
         return x
+    }
+
+    /// The option's text, once the core has found it to be a number.
+    private func checked(_ option: String, whole: Bool) throws -> String? {
+        guard let s = options[option] else { return nil }
+        _ = try CLICore.result(CLICore.take(df_cli_number(option, s, whole)))
+        return s
+    }
+}
+
+/// Calls into the core's command line, which crosses as JSON.
+enum CLICore {
+    static func take(_ s: UnsafeMutablePointer<CChar>?) -> String? {
+        guard let s else { return nil }
+        defer { df_string_free(s) }
+        return String(cString: s)
+    }
+
+    static func list(_ items: [String]) -> String? {
+        (try? JSONSerialization.data(withJSONObject: items)).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    static func object(_ text: String?) -> [String: Any]? {
+        text.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+    }
+
+    /// The core's answer, or its error thrown.
+    static func result(_ text: String?) throws -> [String: Any] {
+        guard let r = object(text) else { throw CLIError("the command line couldn't be read") }
+        if let e = r["error"] as? String { throw CLIError(e) }
+        return r
+    }
+
+    static func output(_ r: [String: Any]) -> CLIOutput {
+        let o = CLIOutput()
+        o.out = r["out"] as? String ?? ""
+        o.err = r["err"] as? String ?? ""
+        o.code = Int32(r["code"] as? Int ?? 1)
+        return o
     }
 }
 

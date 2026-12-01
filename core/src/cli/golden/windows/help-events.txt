@@ -1,0 +1,3 @@
+List events you can trigger.
+
+deepfield events [--all] [--names|--json]

@@ -1,0 +1,2 @@
+# Golden CLI output is compared byte for byte, so Windows checkouts must keep LF line endings.
+core/src/cli/golden/** text eol=lf

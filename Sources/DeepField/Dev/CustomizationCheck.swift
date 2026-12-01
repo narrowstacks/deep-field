@@ -175,6 +175,12 @@ enum CustomizationCheck {
         expect(demos == [EventSchedule.supernova.id: 310, EventSchedule.cometOutburst.id: 20, EventSchedule.comet.id: 40],
                "render's --demo flags: \(demos.map { "\($0)" } ?? "error")")
 
+        // option numbers keep every digit (they once came back through Foundation's JSON, which rounds)
+        let long = (try? RenderCommand.arguments(["out.png", "--time", "0.013448320764660961", "--fps", "9007199254740993"]))
+        expect((try? long?.double("--time")) == 0.013448320764660961, "--time lost digits")
+        expect((try? long?.int("--fps")) == 9007199254740993, "--fps lost digits")
+        expect((try? RenderCommand.arguments(["out.png", "--time", " 1"]).double("--time")) == nil, "--time took a space")
+
         // Reset Framing keeps a hidden Subject height, and has nothing to do for it alone
         let framed = PhoneFraming(zoom: 1.5, shift: 0.2), shifted = PhoneFraming(shift: 0.2)
         expect(framed.reset(in: .liveEarth) == shifted && shifted.reset(in: .liveEarth) == shifted, "Reset Framing changed a hidden Subject height")

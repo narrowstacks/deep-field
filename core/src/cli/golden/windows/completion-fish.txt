@@ -1,0 +1,14 @@
+function __deepfield_cmds; deepfield help --commands 2>/dev/null | string trim -r -c \r | string replace ':' \t; end
+complete -c deepfield -f
+complete -c deepfield -n __fish_use_subcommand -a '(__deepfield_cmds)'
+complete -c deepfield -n '__fish_seen_subcommand_from scene' -a 'random (deepfield scenes --names 2>/dev/null | string trim -r -c \r)'
+complete -c deepfield -n '__fish_seen_subcommand_from get reset' -a '(deepfield keys --all --names 2>/dev/null | string trim -r -c \r)'
+complete -c deepfield -n '__fish_seen_subcommand_from set' -a '(deepfield keys --all --names 2>/dev/null | string trim -r -c \r | string replace -r \'$\' =)'
+complete -c deepfield -n '__fish_seen_subcommand_from preset' -a 'apply save delete rename export import (deepfield presets --names 2>/dev/null | string trim -r -c \r)'
+complete -c deepfield -n '__fish_seen_subcommand_from event' -a '(deepfield events --all --names 2>/dev/null | string trim -r -c \r)'
+complete -c deepfield -n '__fish_seen_subcommand_from schedule' -a 'status on off next'
+complete -c deepfield -n '__fish_seen_subcommand_from login' -a 'status on off'
+complete -c deepfield -n '__fish_seen_subcommand_from completion' -a 'powershell bash zsh fish'
+complete -c deepfield -n '__fish_seen_subcommand_from customize' -l section -x -a 'scene sky image system phone schedule'
+complete -c deepfield -n '__fish_seen_subcommand_from render' -F -a 'image video timelapse'
+complete -c deepfield -n '__fish_seen_subcommand_from render keys presets' -l scene -x -a '(deepfield scenes --names 2>/dev/null | string trim -r -c \r)'

@@ -1,0 +1,37 @@
+_deepfield() {
+  local cur=${COMP_WORDS[COMP_CWORD]} prev=${COMP_WORDS[COMP_CWORD-1]}
+  if (( COMP_CWORD == 1 )); then
+    COMPREPLY=($(compgen -W "$(deepfield help --commands 2>/dev/null | tr -d '\r' | cut -d: -f1)" -- "$cur"))
+    return
+  fi
+  case $prev in
+    --scene) COMPREPLY=($(compgen -W "$(deepfield scenes --names 2>/dev/null | tr -d '\r')" -- "$cur")); return ;;
+    --codec) COMPREPLY=($(compgen -W "h264 hevc" -- "$cur")); return ;;
+    --section) COMPREPLY=($(compgen -W "scene sky image system phone schedule" -- "$cur")); return ;;
+  esac
+  case ${COMP_WORDS[1]} in
+    scene)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=($(compgen -W "random $(deepfield scenes --names 2>/dev/null | tr -d '\r')" -- "$cur"))
+      else
+        compopt -o nospace; COMPREPLY=($(compgen -S = -W "$(deepfield keys --all --names 2>/dev/null | tr -d '\r')" -- "$cur"))
+      fi ;;
+    set) compopt -o nospace; COMPREPLY=($(compgen -S = -W "$(deepfield keys --all --names 2>/dev/null | tr -d '\r')" -- "$cur")) ;;
+    get|reset) COMPREPLY=($(compgen -W "$(deepfield keys --all --names 2>/dev/null | tr -d '\r')" -- "$cur")) ;;
+    preset)
+      if (( COMP_CWORD == 2 )); then COMPREPLY=($(compgen -W "apply save delete rename export import" -- "$cur"))
+      else COMPREPLY=($(compgen -f -- "$cur")); fi ;;
+    event) COMPREPLY=($(compgen -W "$(deepfield events --all --names 2>/dev/null | tr -d '\r')" -- "$cur")) ;;
+    schedule) COMPREPLY=($(compgen -W "status on off next" -- "$cur")) ;;
+    login) COMPREPLY=($(compgen -W "status on off" -- "$cur")) ;;
+    completion) COMPREPLY=($(compgen -W "powershell bash zsh fish" -- "$cur")) ;;
+    customize) COMPREPLY=($(compgen -W "--section" -- "$cur")) ;;
+    render)
+      if [[ $cur == -* ]]; then
+        COMPREPLY=($(compgen -W "--scene --preset --defaults --config --smooth --no-events --demo --size --scale --time --duration --fps --speed --loop --codec --bitrate --open --quiet" -- "$cur"))
+      else
+        COMPREPLY=($(compgen -W "image video timelapse" -- "$cur") $(compgen -f -- "$cur"))
+      fi ;;
+  esac
+}
+complete -F _deepfield deepfield deepfield.exe

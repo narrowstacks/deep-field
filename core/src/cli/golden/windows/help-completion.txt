@@ -1,0 +1,8 @@
+Print a shell completion script.
+
+deepfield completion powershell|bash|zsh|fish
+
+  PowerShell: deepfield completion powershell >> $PROFILE   (then open a new terminal)
+  bash:       deepfield completion bash > ~/.local/share/bash-completion/completions/deepfield
+  zsh:        deepfield completion zsh > ~/.zfunc/_deepfield   (with ~/.zfunc on fpath)
+  fish:       deepfield completion fish > ~/.config/fish/completions/deepfield.fish

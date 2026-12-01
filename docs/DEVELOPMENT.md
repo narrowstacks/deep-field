@@ -190,6 +190,12 @@ link `deepfield install` makes) or its first argument is a command name, and the
 Started through the link, it re-executes the real path so `Bundle.main` and the defaults domain
 are the app's.
 
+The argument parser, the command table and help text, and the completion scripts are the core's
+(`core/src/cli/`, shared with the Windows command, the Mac calling it through `ffi/src/cli.rs`):
+`CLI.run` asks it first, and it prints help, the version, a completion script or an unknown
+command's message itself, or names the command for the app to run. Text that differs between the
+platforms (PowerShell, `install`, the formats `render` writes) is chosen there by `Platform`.
+
 Commands that read or change state (`CLIService`) are sent as JSON to the running app over a
 `CFMessagePort` (`CLIServer`, started at launch) and run on its main thread, so changes show at
 once and `--fade` can use the schedule's transitions. When nothing answers, the same code runs

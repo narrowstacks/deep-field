@@ -1,0 +1,57 @@
+# Deep Field: tab completion for `deepfield`
+Register-ArgumentCompleter -Native -CommandName deepfield, deepfield.exe -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
+    $words = @($commandAst.CommandElements | ForEach-Object { $_.ToString() })
+    # the word being completed, when the cursor is past the last one, is a new empty word
+    if ($wordToComplete -eq '') { $words += '' }
+    $index = $words.Count - 1
+    $prev = if ($index -ge 1) { $words[$index - 1] } else { '' }
+    $ask = { param($a) & deepfield @a 2>$null }
+    $candidates = @()
+    $suffix = ''
+    if ($index -eq 1) {
+        $candidates = & $ask @('help', '--commands') | ForEach-Object { ($_ -split ':', 2)[0] }
+    } elseif ($prev -eq '--scene') {
+        $candidates = & $ask @('scenes', '--names')
+    } elseif ($prev -eq '--preset') {
+        $candidates = & $ask @('presets', '--names')
+    } elseif ($prev -eq '--codec') {
+        $candidates = 'h264', 'hevc'
+    } elseif ($prev -eq '--section') {
+        $candidates = 'scene', 'sky', 'image', 'system', 'phone', 'schedule'
+    } elseif ($prev -eq '--style') {
+        $candidates = 'dissolve', 'crossfade', 'pan', 'driftAway', 'warp', 'blackHole', 'random'
+    } else {
+        switch ($words[1]) {
+            'scene' {
+                if ($index -eq 2) { $candidates = @('random') + @(& $ask @('scenes', '--names')) }
+                else { $candidates = & $ask @('keys', '--all', '--names'); $suffix = '=' }
+            }
+            'set' { $candidates = & $ask @('keys', '--all', '--names'); $suffix = '=' }
+            { $_ -in 'get', 'reset' } { $candidates = & $ask @('keys', '--all', '--names') }
+            'preset' {
+                if ($index -eq 2) { $candidates = 'apply', 'save', 'delete', 'rename', 'export', 'import' }
+                elseif ($words[2] -notin 'import', 'export') { $candidates = & $ask @('presets', '--names') }
+            }
+            'event' { $candidates = & $ask @('events', '--all', '--names') }
+            'schedule' { $candidates = 'status', 'on', 'off', 'next' }
+            'login' { $candidates = 'status', 'on', 'off' }
+            'completion' { $candidates = 'powershell', 'bash', 'zsh', 'fish' }
+            'help' { $candidates = @(& $ask @('help', '--commands') | ForEach-Object { ($_ -split ':', 2)[0] }) + 'dev' }
+            'customize' { $candidates = '--section' }
+            'render' {
+                if ($wordToComplete -like '-*') {
+                    $candidates = '--scene', '--preset', '--defaults', '--config', '--smooth', '--no-events', '--demo',
+                        '--size', '--scale', '--time', '--duration', '--fps', '--speed', '--loop', '--codec', '--bitrate',
+                        '--open', '--quiet'
+                } elseif ($index -eq 2) { $candidates = 'image', 'video', 'timelapse' }
+            }
+        }
+    }
+    @($candidates) | Where-Object { $_ -and $_ -like "$wordToComplete*" } | ForEach-Object {
+        $text = "$_$suffix"
+        # names with spaces (preset names) need quotes
+        if ($text -match '\s') { $text = "'$text'" }
+        [System.Management.Automation.CompletionResult]::new($text, $_, 'ParameterValue', $_)
+    }
+}

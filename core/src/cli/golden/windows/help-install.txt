@@ -1,0 +1,6 @@
+Put `deepfield` on your PATH.
+
+deepfield install [--remove]
+
+Adds the folder this copy is in to your user PATH, so new terminals find `deepfield`. Run it
+again if you move the folder; --remove takes it off. The installer does this for you.

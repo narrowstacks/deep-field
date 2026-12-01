@@ -1,0 +1,3 @@
+What's showing, and whether Deep Field is running.
+
+deepfield status [--json]

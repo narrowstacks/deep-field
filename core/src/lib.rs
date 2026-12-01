@@ -15,6 +15,7 @@ pub mod customization;
 pub mod demo;
 pub mod events;
 pub mod frame;
+pub mod cli;
 pub mod keys;
 pub mod gpu_types;
 pub mod live_earth_feeds;

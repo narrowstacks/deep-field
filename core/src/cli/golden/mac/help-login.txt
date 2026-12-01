@@ -1,0 +1,3 @@
+Launch at login: status, on or off.
+
+deepfield login [status|on|off]

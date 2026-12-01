@@ -1,0 +1,33 @@
+Deep Field VERSION: animated space wallpapers from the command line.
+
+Usage: deepfield COMMAND [ARGS]
+
+  status      What's showing, and whether Deep Field is running
+  scene       Show the current scene, or switch to one
+  scenes      List the scenes (* marks the current one)
+  get         Print settings
+  set         Change settings of the current wallpaper
+  keys        List settings with their values and types
+  reset       Put settings back to their defaults
+  presets     List saved, scene color and palette presets
+  preset      Apply, save, delete, rename, export or import presets
+  events      List events you can trigger
+  event       Trigger an event now
+  on          Show the scene on the desktop
+  off         Hide it, leaving your own desktop picture
+  toggle      Switch between on and off
+  pause       Pause the animation
+  resume      Resume the animation
+  schedule    Schedule status, on, off, or skip to the next entry
+  login       Start at login: status, on or off
+  customize   Open the Customize window
+  render      Render an image, video, time-lapse, GIF or frames
+  launch      Start Deep Field
+  quit        Quit Deep Field
+  install     Put `deepfield` on your PATH
+  completion  Print a shell completion script
+  version     Print the version
+  help        Help for a command
+
+`deepfield help COMMAND` (or COMMAND --help) explains one. Changes go to the running wallpaper
+and show at once; when it isn't running they're saved for its next launch.

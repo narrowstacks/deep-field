@@ -1,0 +1,3 @@
+List the scenes (* marks the current one).
+
+deepfield scenes [--names|--json]

@@ -4,6 +4,7 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+- Command line: zsh, bash and fish completion of command names now works (the `deepfield help --commands` it asks failed on the Mac), and bash and fish complete `customize --section`.
 - Command line: JSON output (`get` with no key, `--json`, `--raw`) shows numbers short (0.3, not 0.29999999999999999), and `keys` no longer lists the Tidal Disruption cycle, which can't be set.
 - Command line: `--preset` and `preset apply` take a saved preset even when a folder has its name, and read `.DEEPFIELD` and `.JSON` files whatever the case of the extension. `reset` puts a color back exactly, not rounded to the nearest hex value.
 - Comet's Rose colors now stay Rose after Deep Field restarts; its dust tail used to come back in the default color.

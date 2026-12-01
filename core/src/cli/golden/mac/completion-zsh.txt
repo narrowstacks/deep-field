@@ -1,0 +1,57 @@
+#compdef deepfield
+
+_deepfield() {
+  local -a cmds
+  if (( CURRENT == 2 )); then
+    cmds=(${(f)"$(deepfield help --commands 2>/dev/null)"})
+    _describe 'command' cmds
+    return
+  fi
+  local cmd=$words[2]
+  case $cmd in
+    scene)
+      if (( CURRENT == 3 )); then
+        compadd -- random ${(f)"$(deepfield scenes --names 2>/dev/null)"}
+      else
+        compadd -S '=' -- ${(f)"$(deepfield keys --all --names 2>/dev/null)"}
+      fi ;;
+    set)
+      compadd -S '=' -- ${(f)"$(deepfield keys --all --names 2>/dev/null)"} ;;
+    get|reset)
+      compadd -- ${(f)"$(deepfield keys --all --names 2>/dev/null)"} ;;
+    keys|presets)
+      [[ $words[CURRENT-1] == --scene ]] && compadd -- ${(f)"$(deepfield scenes --names 2>/dev/null)"} ;;
+    preset)
+      if (( CURRENT == 3 )); then
+        compadd -- apply save delete rename export import
+      elif [[ $words[3] == (import|export) ]]; then
+        _files
+      else
+        compadd -- ${(f)"$(deepfield presets --names 2>/dev/null)"}
+        _files -g '*.deepfield'
+      fi ;;
+    event)
+      compadd -- ${(f)"$(deepfield events --all --names 2>/dev/null)"} ;;
+    schedule) compadd -- status on off next ;;
+    login) compadd -- status on off ;;
+    completion) compadd -- zsh bash fish ;;
+    help) compadd -- ${${(f)"$(deepfield help --commands 2>/dev/null)"}%%:*} ;;
+    customize) compadd -- --section scene sky image system phone schedule ;;
+    render)
+      case $words[CURRENT-1] in
+        --scene) compadd -- ${(f)"$(deepfield scenes --names 2>/dev/null)"} ;;
+        --preset) compadd -- ${(f)"$(deepfield presets --names 2>/dev/null)"}; _files -g '*.deepfield' ;;
+        --codec) compadd -- h264 hevc prores ;;
+        *)
+          if [[ $PREFIX == -* ]]; then
+            compadd -- --scene --preset --defaults --config --smooth --no-events --demo --size --scale \
+              --time --duration --fps --speed --loop --codec --bitrate --open --quiet
+          else
+            compadd -- image video timelapse
+            _files
+          fi ;;
+      esac ;;
+  esac
+}
+
+compdef _deepfield deepfield

@@ -114,6 +114,22 @@ char *df_preset_file(const char *preset_json, bool include_place);
 /// A preset from a saved list entry or a `.deepfield` file's JSON, read leniently; NULL if it isn't one.
 char *df_preset_read(const char *json);
 
+// The command line's parser, help and completion scripts (ffi/src/cli.rs). Argument lists are
+// JSON lists of strings. A call that can fail returns {"error": message} instead of its result.
+// df_cli_route, df_cli_parse and df_cli_number return NULL when an argument is NULL, isn't UTF-8
+// or isn't the JSON expected.
+
+/// What `deepfield ARGS` does first: {"out", "err", "code"} when that's all (help, the version, a
+/// completion script, an unknown command), or {"run": name, "service": bool} for the app to run.
+char *df_cli_route(const char *args_json, const char *version);
+/// Whether `name` is one of the commands.
+bool df_cli_is_command(const char *name);
+/// One command's options: {"positional", "options" (last value each), "all" (every value), "flags"}.
+char *df_cli_parse(const char *args_json, const char *values_json, const char *flags_json);
+/// {} if an option's value is a number (a whole one with `whole`), else {"error"}. It only checks;
+/// the caller reads the text, since Foundation's JSON reader rounds 17-digit numbers.
+char *df_cli_number(const char *option, const char *text, bool whole);
+
 // The command line's settings by key (ffi/src/keys.rs). Configs are their saved JSON; lists are
 // JSON lists of strings. A call that can fail returns {"error": message} instead of its result.
 
