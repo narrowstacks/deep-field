@@ -11,7 +11,7 @@ use std::rc::Rc;
 use crate::config::WallpaperConfig;
 use crate::events::{DemoMap, EventSchedule};
 use crate::recovery::{SurfaceAction, SurfaceRecovery};
-use crate::renderer::{Baked, Renderer};
+use crate::renderer::{Baked, FrameResources, PresentPass, Renderer, TransitionPass};
 use crate::scene_params::DesktopClock;
 use crate::transition::TransitionStyle;
 
@@ -36,8 +36,10 @@ struct Fade {
     duration: f64,
     seed: f32,
     style: TransitionStyle,
-    /// the two frames' targets, at the shaded size, made once per fade
-    targets: Option<(wgpu::Texture, wgpu::Texture)>,
+    /// the two frames' targets, at the shaded size, and the pass mixing them, made once per fade
+    targets: Option<(wgpu::Texture, wgpu::Texture, TransitionPass)>,
+    /// the outgoing frame's buffers: it goes into the same submit as the new look's frame
+    res: Option<FrameResources>,
 }
 
 impl Fade {
@@ -73,6 +75,10 @@ pub struct View {
     /// textures instead of overwriting the ones the outgoing frame still reads.
     baked: Option<Rc<Baked>>,
     fade: Option<Fade>,
+    /// the frame's buffers and bind groups, kept between frames
+    res: Option<FrameResources>,
+    /// the present pass's bind group for `cells`
+    present: Option<PresentPass>,
 }
 
 /// The swap chain's format: the frame is already gamma encoded by the shaders, so the swap chain
@@ -141,6 +147,8 @@ impl View {
             cells: None,
             baked: None,
             fade: None,
+            res: None,
+            present: None,
         })
     }
 
@@ -154,6 +162,8 @@ impl View {
             cells: None,
             baked: None,
             fade: None,
+            res: None,
+            present: None,
         }
     }
 
@@ -208,6 +218,7 @@ impl View {
         let (cw, ch) = cell_size(self.size, c.pixel_size);
         if self.cells.as_ref().map(|t| (t.width(), t.height())) != Some((cw, ch)) {
             self.cells = Some(r.make_target(cw, ch, self.cell_usage));
+            self.present = None;
             self.baked = None;
         }
         if let Some(f) = &mut self.fade {
@@ -257,28 +268,33 @@ impl View {
         let cells = self.cells.as_ref().unwrap();
         let baked = self.baked.as_ref().unwrap();
         let clock_base = clock.as_deref().map_or(0.0, DesktopClock::base);
+        let res = self.res.get_or_insert_with(|| r.frame_resources());
         let mut enc = r.device.create_command_encoder(&Default::default());
         let progress = self.fade.as_ref().and_then(|f| f.progress(elapsed));
         match (progress, &mut self.fade) {
             (Some(progress), Some(f)) => {
                 if f.targets.is_none() {
-                    f.targets = Some((r.make_target(cw, ch, wgpu::TextureUsages::empty()),
-                                      r.make_target(cw, ch, wgpu::TextureUsages::empty())));
+                    let a = r.make_target(cw, ch, wgpu::TextureUsages::empty());
+                    let b = r.make_target(cw, ch, wgpu::TextureUsages::empty());
+                    let pass = r.transition_pass(&a, &b);
+                    f.targets = Some((a, b, pass));
                 }
-                let (a, b) = f.targets.as_ref().unwrap();
-                r.encode_frame_clocked(&mut enc, a, &f.baked, elapsed, f.clock_base, &f.config, events, demo);
-                r.encode_frame_clocked(&mut enc, b, baked, elapsed, clock_base, c, events, demo);
-                r.encode_transition(&mut enc, cells, a, b, progress, f.seed, f.style, &f.config, c);
+                let (a, b, pass) = f.targets.as_ref().unwrap();
+                let from_res = f.res.get_or_insert_with(|| r.frame_resources());
+                r.encode_frame_clocked(from_res, &mut enc, a, &f.baked, elapsed, f.clock_base, &f.config, events, demo);
+                r.encode_frame_clocked(res, &mut enc, b, baked, elapsed, clock_base, c, events, demo);
+                r.encode_transition_pass(&mut enc, pass, cells, progress, f.seed, f.style, &f.config, c);
             }
             _ => {
                 self.fade = None;
-                r.encode_frame_clocked(&mut enc, cells, baked, elapsed, clock_base, c, events, demo);
+                r.encode_frame_clocked(res, &mut enc, cells, baked, elapsed, clock_base, c, events, demo);
             }
         }
         match (frame, &self.presenter) {
             (Some(frame), Some(p)) => {
                 let view = frame.texture.create_view(&Default::default());
-                r.encode_present(&mut enc, cells, &view, p.config.format, self.size, px);
+                let present = self.present.get_or_insert_with(|| r.present_pass(cells));
+                r.encode_present(&mut enc, present, &view, p.config.format, self.size, px);
                 r.queue.submit([enc.finish()]);
                 frame.present();
             }
@@ -303,6 +319,7 @@ impl View {
                 seed: random_seed(),
                 style,
                 targets: None,
+                res: None,
             }),
             _ => None,
         };
@@ -372,7 +389,7 @@ mod tests {
             let baked = r.bake(w, h, c, None);
             let target = r.make_target(w, h, wgpu::TextureUsages::COPY_SRC);
             let mut enc = r.device.create_command_encoder(&Default::default());
-            r.encode_frame_clocked(&mut enc, &target, &baked, t, base, c, &events, &demo);
+            r.encode_frame_clocked(&mut r.frame_resources(), &mut enc, &target, &baked, t, base, c, &events, &demo);
             r.queue.submit([enc.finish()]);
             r.read_rgba(&target)
         };
@@ -412,6 +429,21 @@ mod tests {
         assert_eq!(view.fading_config().map(|c| c.scene), Some(SceneKind::RingedPlanet));
         assert!(view.draw(&r, &to, &events, 501.0, &demo, None).unwrap());
         assert!(view.fading_config().is_some(), "still fading half way");
+        // both looks' frames went into one submit, each with its own buffers
+        let (w, h) = cell_size(screen, to.pixel_size);
+        let mixed = {
+            let f = view.fade.as_ref().unwrap();
+            let (from_baked, to_baked) = (r.bake(w, h, &from, None), r.bake(w, h, &to, None));
+            let target = r.make_target(w, h, wgpu::TextureUsages::COPY_SRC);
+            let (a, b) = (r.make_target(w, h, wgpu::TextureUsages::empty()), r.make_target(w, h, wgpu::TextureUsages::empty()));
+            let mut enc = r.device.create_command_encoder(&Default::default());
+            r.encode_frame(&mut enc, &a, &from_baked, 501.0, &from, &events, &demo);
+            r.encode_frame(&mut enc, &b, &to_baked, 501.0, &to, &events, &demo);
+            r.encode_transition(&mut enc, &target, &a, &b, f.progress(501.0).unwrap(), f.seed, f.style, &from, &to);
+            r.queue.submit([enc.finish()]);
+            r.read_rgba(&target)
+        };
+        assert_eq!(r.read_rgba(view.cells().unwrap()), mixed, "half way through the transition");
         assert!(view.draw(&r, &to, &events, 503.0, &demo, None).unwrap());
         assert!(view.fading_config().is_none(), "over after its duration");
         assert_eq!(r.read_rgba(view.cells().unwrap()), direct(&to, 503.0, 0.0));

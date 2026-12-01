@@ -260,6 +260,8 @@ fn benchmark(r: &Renderer, c: &WallpaperConfig, size: (u32, u32), frames: u32) -
         label: None, size: 16, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false,
     });
     let period = r.queue.get_timestamp_period() as f64;
+    // kept between frames, as a view keeps them
+    let mut res = r.frame_resources();
     let mut wall = Vec::new();
     let mut gpu_ms = Vec::new();
     for i in 0..frames + 10 {
@@ -268,7 +270,7 @@ fn benchmark(r: &Renderer, c: &WallpaperConfig, size: (u32, u32), frames: u32) -
         if let Some(q) = &queries {
             enc.write_timestamp(q, 0);
         }
-        r.encode_frame(&mut enc, &target, &baked, 300.0 + i as f64 / 24.0, c, &events, &demo);
+        r.encode_frame_orbit(&mut res, &mut enc, &target, &baked, 300.0 + i as f64 / 24.0, 0.0, c, &events, &demo, None);
         if let Some(q) = &queries {
             enc.write_timestamp(q, 1);
             enc.resolve_query_set(q, 0..2, &resolve, 0);
