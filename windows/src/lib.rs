@@ -31,6 +31,7 @@ pub mod lock_screen;
 #[cfg(windows)]
 pub mod login;
 pub mod mobile_export;
+pub mod path_list;
 pub mod schedule;
 #[cfg(windows)]
 pub mod tray;

@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use windows::core::HSTRING;
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, WIN32_ERROR};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
     KEY_SET_VALUE, REG_EXPAND_SZ, REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE,
@@ -68,23 +69,58 @@ fn open_key(path: &str, access: REG_SAM_FLAGS) -> Option<HKEY> {
     ok.is_ok().then_some(key)
 }
 
-fn read_string(path: &str, value: &str) -> Option<(String, REG_VALUE_TYPE)> {
-    let key = open_key(path, KEY_READ)?;
+fn win_err(e: WIN32_ERROR) -> String {
+    e.ok().err().map_or_else(|| "unknown error".into(), |e| e.to_string())
+}
+
+/// A string value. `Ok(None)` only when the key or the value doesn't exist; any other failure
+/// (access denied, a value that isn't text, text that isn't valid UTF-16) is an error, so a
+/// caller that edits the value never mistakes "couldn't read it" for "empty".
+fn read_string(path: &str, value: &str) -> Result<Option<(String, REG_VALUE_TYPE)>, String> {
+    let mut key = HKEY::default();
+    let opened = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), 0, KEY_READ, &mut key) };
+    if opened == ERROR_FILE_NOT_FOUND {
+        return Ok(None);
+    }
+    if opened.is_err() {
+        return Err(format!("could not open HKCU\\{path}: {}", win_err(opened)));
+    }
     let name = HSTRING::from(value);
-    let mut size = 0u32;
-    let mut kind = REG_VALUE_TYPE::default();
-    let mut out = None;
-    unsafe {
-        if RegQueryValueExW(key, &name, None, Some(&mut kind), None, Some(&mut size)).is_ok() && size > 0 {
-            let mut buf = vec![0u8; size as usize];
-            if RegQueryValueExW(key, &name, None, None, Some(buf.as_mut_ptr()), Some(&mut size)).is_ok() {
-                let wide: Vec<u16> = buf.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-                out = Some((String::from_utf16_lossy(&wide).trim_end_matches('\0').to_string(), kind));
+    let result = (|| {
+        // the value can grow between the size query and the read: ask again on ERROR_MORE_DATA
+        for _ in 0..8 {
+            let mut size = 0u32;
+            let mut kind = REG_VALUE_TYPE::default();
+            let q = unsafe { RegQueryValueExW(key, &name, None, Some(&mut kind), None, Some(&mut size)) };
+            if q == ERROR_FILE_NOT_FOUND {
+                return Ok(None);
             }
+            if q.is_err() {
+                return Err(win_err(q));
+            }
+            if kind != REG_SZ && kind != REG_EXPAND_SZ {
+                return Err(format!("it is not a text value (registry type {})", kind.0));
+            }
+            let mut buf = vec![0u8; size as usize + 2];
+            let mut got = buf.len() as u32;
+            let r = unsafe { RegQueryValueExW(key, &name, None, None, Some(buf.as_mut_ptr()), Some(&mut got)) };
+            if r == ERROR_MORE_DATA {
+                continue;
+            }
+            if r.is_err() {
+                return Err(win_err(r));
+            }
+            buf.truncate(got as usize);
+            let wide: Vec<u16> = buf.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            let text = String::from_utf16(&wide).map_err(|_| "it is not valid UTF-16".to_string())?;
+            return Ok(Some((text.trim_end_matches('\0').to_string(), kind)));
         }
+        Err("it kept changing while it was read".to_string())
+    })();
+    unsafe {
         let _ = RegCloseKey(key);
     }
-    out
+    result.map_err(|e| format!("could not read HKCU\\{path}\\{value}: {e}"))
 }
 
 fn write_string(path: &str, value: &str, text: &str, kind: REG_VALUE_TYPE) -> Result<(), String> {
@@ -102,7 +138,7 @@ fn write_string(path: &str, value: &str, text: &str, kind: REG_VALUE_TYPE) -> Re
 
 /// The command the Run entry holds, if there is one.
 pub fn login_item() -> Option<String> {
-    read_string(RUN_KEY, RUN_VALUE).map(|(s, _)| s)
+    read_string(RUN_KEY, RUN_VALUE).ok().flatten().map(|(s, _)| s)
 }
 
 /// Adds or removes the HKCU Run entry that starts the wallpaper at login.
@@ -117,49 +153,22 @@ pub fn set_login_item(on: bool) -> Result<(), String> {
         let _ = RegCloseKey(key);
     }
     // nothing to delete is fine
-    if r.is_ok() || r == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND { Ok(()) } else { Err(format!("{r:?}")) }
+    if r.is_ok() || r == ERROR_FILE_NOT_FOUND { Ok(()) } else { Err(format!("{r:?}")) }
 }
 
 // MARK: PATH
 
-fn same_dir(a: &str, b: &str) -> bool {
-    let n = |s: &str| s.trim().trim_end_matches(['\\', '/']).to_lowercase();
-    n(a) == n(b)
-}
-
-/// The user's own PATH (HKCU\Environment), which Windows adds to the system's for new programs.
-pub fn user_path() -> Vec<String> {
-    read_string("Environment", "Path").map(|(s, _)| s.split(';').filter(|p| !p.is_empty()).map(String::from).collect())
-        .unwrap_or_default()
-}
-
-pub fn on_user_path(dir: &str) -> bool {
-    user_path().iter().any(|p| same_dir(p, dir))
-}
-
-/// Adds `dir` to the user's PATH, or takes it off, and tells running programs (Explorer, so new
-/// terminals get it). Kept as REG_EXPAND_SZ, as Windows stores it, so `%USERPROFILE%` entries
-/// keep working.
+/// Adds `dir` to the user's PATH (HKCU\Environment), or takes it off, and tells running programs
+/// (Explorer, so new terminals get it). A missing Path value counts as empty and is created; any
+/// other failure to read it is an error and nothing is written, since writing back a PATH we
+/// couldn't read would replace the user's own. The value keeps its type (REG_EXPAND_SZ as Windows
+/// stores it, so `%USERPROFILE%` entries keep working) and every other entry stays as it was (see
+/// `path_list::edit`). Returns whether anything changed.
 pub fn set_on_user_path(dir: &str, on: bool) -> Result<bool, String> {
-    let (raw, kind) = read_string("Environment", "Path").unwrap_or((String::new(), REG_EXPAND_SZ));
-    let had = raw.split(';').any(|p| same_dir(p, dir));
-    if had == on {
+    let (raw, kind) = read_string("Environment", "Path")?.unwrap_or((String::new(), REG_EXPAND_SZ));
+    let Some(new) = crate::path_list::edit(&raw, dir, on) else {
         return Ok(false);
-    }
-    // only our entry changes: the rest is written back exactly as it was
-    let new = if on {
-        // a list kept with a trailing `;` keeps it, so taking ours off again gives back the original
-        if raw.is_empty() {
-            dir.to_string()
-        } else if raw.ends_with(';') {
-            format!("{raw}{dir};")
-        } else {
-            format!("{raw};{dir}")
-        }
-    } else {
-        raw.split(';').filter(|p| !same_dir(p, dir) || p.is_empty()).collect::<Vec<_>>().join(";")
     };
-    let kind = if kind == REG_SZ { REG_SZ } else { REG_EXPAND_SZ };
     write_string("Environment", "Path", &new, kind)?;
     broadcast_environment();
     Ok(true)
