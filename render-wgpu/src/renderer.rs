@@ -92,17 +92,28 @@ struct Storage {
     bound: u64,
 }
 
+impl Storage {
+    /// What a bind group made from it depends on: the size bound, and the buffer's size, which
+    /// only grows, so a new buffer always differs.
+    fn key(&self) -> (u64, u64) {
+        (self.bound, self.buf.size())
+    }
+}
+
 /// What a frame's bind group was made from, besides the frame's own buffers.
 struct FrameGroupKey {
     bake: u64,
     scene: SceneKind,
     /// the live and past layers, held so a texture can't be freed and another made at its address
     maps: Vec<Option<Rc<wgpu::Texture>>>,
+    /// the planets', stars', lights' and sky planets' buffers (`Storage::key`)
+    storage: [(u64, u64); 4],
 }
 
 impl FrameGroupKey {
     fn same(&self, other: &FrameGroupKey) -> bool {
-        self.bake == other.bake && self.scene == other.scene && self.maps.len() == other.maps.len()
+        self.bake == other.bake && self.scene == other.scene && self.storage == other.storage
+            && self.maps.len() == other.maps.len()
             && self.maps.iter().zip(&other.maps).all(|(a, b)| match (a, b) {
                 (Some(a), Some(b)) => Rc::ptr_eq(a, b),
                 (None, None) => true,
@@ -144,7 +155,7 @@ pub struct FrameResources {
     frame_group: Option<(FrameGroupKey, wgpu::BindGroup)>,
     aurora_group: Option<wgpu::BindGroup>,
     bloom: Option<BloomGroups>,
-    label_group: Option<wgpu::BindGroup>,
+    label_group: Option<((u64, u64), wgpu::BindGroup)>,
 }
 
 /// A transition's bind group, for as long as its two frames' targets last.
@@ -199,9 +210,9 @@ pub struct Renderer {
     linear_clamp: wgpu::Sampler,
     mip_repeat: wgpu::Sampler,
     bloom_targets: RefCell<HashMap<(u32, u32), Rc<BloomTargets>>>,
-    /// Frames read back, one buffer per size: the Customize preview reads one up to 30 times a
-    /// second.
-    readback: RefCell<HashMap<u64, wgpu::Buffer>>,
+    /// The last frame's readback buffer, used again while the size stays: the Customize preview
+    /// reads one up to 30 times a second. Only one, so an export's large buffer doesn't stay.
+    readback: RefCell<Option<wgpu::Buffer>>,
 
     /// Fills the aurora's per-frame table of its curtains along the oval (`auroraLUT`).
     aurora_lut_layout: wgpu::BindGroupLayout,
@@ -610,7 +621,7 @@ impl Renderer {
             blue_noise,
             linear_clamp,
             bloom_targets: RefCell::new(HashMap::new()),
-            readback: RefCell::new(HashMap::new()),
+            readback: RefCell::new(None),
         })
     }
 
@@ -889,20 +900,17 @@ impl Renderer {
         })
     }
 
-    /// Writes `items` (one default item when there are none: a binding needs one) and says
-    /// whether the binding changed, so the bind group has to be made again.
-    fn write_storage<T: bytemuck::Pod + Default>(&self, s: &mut Storage, items: &[T]) -> bool {
+    /// Writes `items` (one default item when there are none: a binding needs one), growing the
+    /// buffer when they don't fit.
+    fn write_storage<T: bytemuck::Pod + Default>(&self, s: &mut Storage, items: &[T]) {
         let one = [T::default()];
         let bytes: &[u8] = bytemuck::cast_slice(if items.is_empty() { &one } else { items });
         let len = bytes.len() as u64;
-        let grown = len > s.buf.size();
-        if grown {
+        if len > s.buf.size() {
             s.buf = self.storage_buffer(len.next_power_of_two());
         }
         self.queue.write_buffer(&s.buf, 0, bytes);
-        let changed = grown || s.bound != len;
         s.bound = len;
-        changed
     }
 
     /// A storage buffer's binding at the size last written.
@@ -1011,12 +1019,13 @@ impl Renderer {
         q.write_buffer(&res.palette, 0, bytemuck::bytes_of(&palette));
         q.write_buffer(&res.galaxy, 0, bytemuck::bytes_of(&galaxy));
         q.write_buffer(&res.scene, 0, bytemuck::bytes_of(&scene));
-        let mut rebind = self.write_storage(&mut res.planets, &planets);
-        rebind |= self.write_storage(&mut res.stars, &stars);
-        rebind |= self.write_storage(&mut res.lights, &lights);
-        rebind |= self.write_storage(&mut res.sky_planets, &sky_planets);
-        let key = FrameGroupKey { bake: baked.id, scene: c.scene, maps };
-        if rebind || !res.frame_group.as_ref().is_some_and(|(k, _)| k.same(&key)) {
+        self.write_storage(&mut res.planets, &planets);
+        self.write_storage(&mut res.stars, &stars);
+        self.write_storage(&mut res.lights, &lights);
+        self.write_storage(&mut res.sky_planets, &sky_planets);
+        let storage = [res.planets.key(), res.stars.key(), res.lights.key(), res.sky_planets.key()];
+        let key = FrameGroupKey { bake: baked.id, scene: c.scene, maps, storage };
+        if !res.frame_group.as_ref().is_some_and(|(k, _)| k.same(&key)) {
             let group = self.frame_group(res, baked, c, &key.maps);
             res.frame_group = Some((key, group));
         }
@@ -1186,15 +1195,17 @@ impl Renderer {
     fn encode_labels(&self, enc: &mut wgpu::CommandEncoder, res: &mut FrameResources, target: &wgpu::Texture, labels: &[[f32; 4]]) {
         let info: V4 = [labels.len() as f32, 0.82, 0.55, 0.0];
         self.queue.write_buffer(&res.label_info, 0, bytemuck::bytes_of(&info));
-        if self.write_storage(&mut res.labels, labels) || res.label_group.is_none() {
-            res.label_group = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        self.write_storage(&mut res.labels, labels);
+        let key = res.labels.key();
+        if res.label_group.as_ref().map(|(k, _)| *k) != Some(key) {
+            res.label_group = Some((key, self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("labels"),
                 layout: &self.label_layout,
                 entries: &[
                     wgpu::BindGroupEntry { binding: 0, resource: Self::bound(&res.labels) },
                     wgpu::BindGroupEntry { binding: 1, resource: res.label_info.as_entire_binding() },
                 ],
-            }));
+            })));
         }
         let view = target.create_view(&Default::default());
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1209,7 +1220,7 @@ impl Renderer {
             occlusion_query_set: None,
         });
         pass.set_pipeline(&self.label_pipeline);
-        pass.set_bind_group(0, res.label_group.as_ref(), &[]);
+        pass.set_bind_group(0, res.label_group.as_ref().map(|(_, g)| g), &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -1454,18 +1465,16 @@ impl Renderer {
         let row = w * 4;
         let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let size = (padded * h) as u64;
-        let mut buffers = self.readback.borrow_mut();
-        if !buffers.contains_key(&size) && buffers.len() >= 4 {
-            buffers.clear(); // sizes come and go (thumbnails, exports)
-        }
-        let buf = buffers.entry(size).or_insert_with(|| {
-            self.device.create_buffer(&wgpu::BufferDescriptor {
+        let mut kept = self.readback.borrow_mut();
+        if kept.as_ref().is_none_or(|b| b.size() != size) {
+            *kept = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("readback"),
                 size,
                 usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                 mapped_at_creation: false,
-            })
-        });
+            }));
+        }
+        let buf = kept.as_ref().unwrap();
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.copy_texture_to_buffer(
             wgpu::ImageCopyTexture { texture: tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
