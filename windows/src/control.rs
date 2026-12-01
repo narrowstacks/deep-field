@@ -5,7 +5,7 @@
 //!
 //! One JSON line each way. The pipe is per user and session, and refuses remote clients.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufReader, Write};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
 
@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::config::WallpaperConfig;
+use crate::control_wire::{parse_reply, read_request};
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
@@ -92,10 +93,7 @@ fn serve(tx: Sender<(Request, Sender<Value>)>, thread: u32) {
         }
         // the File owns the handle from here and closes it when dropped
         let file = unsafe { std::fs::File::from_raw_handle(pipe.0) };
-        let mut reader = BufReader::new(&file);
-        let mut line = String::new();
-        let reply = match reader.read_line(&mut line).map_err(|e| e.to_string())
-            .and_then(|_| serde_json::from_str::<Request>(&line).map_err(|e| format!("bad request: {e}"))) {
+        let reply = match read_request::<Request>(&mut BufReader::new(&file)) {
             Ok(req) => {
                 let (reply_tx, reply_rx) = channel();
                 if tx.send((req, reply_tx)).is_err() {
@@ -147,16 +145,10 @@ pub fn send(req: &Request) -> Option<Result<Value, String>> {
         return Some(Err(format!("Deep Field didn't answer ({e})")));
     }
     let mut line = String::new();
-    if let Err(e) = BufReader::new(&file).read_line(&mut line) {
+    if let Err(e) = std::io::BufRead::read_line(&mut BufReader::new(&file), &mut line) {
         return Some(Err(format!("Deep Field didn't answer ({e})")));
     }
-    Some(match serde_json::from_str::<Value>(&line) {
-        Ok(v) => match v.get("error").and_then(Value::as_str) {
-            Some(e) => Err(e.to_string()),
-            None => Ok(v),
-        },
-        Err(_) => Err("Deep Field gave an answer this command doesn't understand".into()),
-    })
+    Some(parse_reply(&line))
 }
 
 pub fn is_running() -> bool {
@@ -167,4 +159,22 @@ pub fn is_running() -> bool {
 pub fn live_config() -> Option<WallpaperConfig> {
     let v = send(&Request::Config)?.ok()?;
     serde_json::from_value(v.get("config")?.clone()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_use_their_op_names() {
+        let read = |s: &str| read_request::<Request>(&mut s.as_bytes());
+        assert!(matches!(read("{\"op\":\"status\"}\n"), Ok(Request::Status)));
+        assert!(matches!(read("{\"op\":\"config\"}\n"), Ok(Request::Config)));
+        assert!(matches!(read("{\"op\":\"pause\",\"paused\":true}\n"), Ok(Request::Pause { paused: true })));
+        assert!(matches!(read("{\"op\":\"quit\"}\n"), Ok(Request::Quit)));
+        assert!(read("{\"op\":\"explode\"}\n").unwrap_err().starts_with("bad request:"));
+        // what `send` writes is what the server reads back
+        let body = serde_json::to_string(&Request::Pause { paused: false }).unwrap();
+        assert!(matches!(read(&format!("{body}\n")), Ok(Request::Pause { paused: false })));
+    }
 }

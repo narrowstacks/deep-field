@@ -25,6 +25,7 @@ pub mod cli {
 }
 #[cfg(windows)]
 pub mod control;
+pub mod control_wire;
 #[cfg(windows)]
 pub mod location;
 pub mod lock_screen;
