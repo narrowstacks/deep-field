@@ -54,11 +54,11 @@ jobs:
           foreach ($shell in 'powershell', 'pwsh') {
             $release = & $shell -NoProfile -File windows/scripts/dev.ps1 -DryRun 2>&1 | Out-String
             if ($LASTEXITCODE) { throw "$shell dev.ps1 -DryRun failed ($LASTEXITCODE):`n$release" }
-            if ($release -notmatch 'cargo build --release') { throw "$shell: the release build lacks --release:`n$release" }
+            if ($release -notmatch 'cargo build --release') { throw "${shell}: the release build lacks --release:`n$release" }
             $debug = & $shell -NoProfile -File windows/scripts/dev.ps1 -DryRun -DebugBuild -Test -Run 2>&1 | Out-String
             if ($LASTEXITCODE) { throw "$shell dev.ps1 -DryRun -DebugBuild -Test -Run failed ($LASTEXITCODE):`n$debug" }
-            if ($debug -notmatch 'cargo build' -or $debug -match '--release') { throw "$shell: the debug build has --release or no build:`n$debug" }
-            if ($debug -notmatch 'cargo test --workspace --lib' -or $debug -notmatch 'quit') { throw "$shell: -Test or -Run missing:`n$debug" }
+            if ($debug -notmatch 'cargo build' -or $debug -match '--release') { throw "${shell}: the debug build has --release or no build:`n$debug" }
+            if ($debug -notmatch 'cargo test --workspace --lib' -or $debug -notmatch 'quit') { throw "${shell}: -Test or -Run missing:`n$debug" }
           }
 
       - uses: dtolnay/rust-toolchain@stable
