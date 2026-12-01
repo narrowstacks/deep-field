@@ -14,11 +14,13 @@ pub struct AppState {
     /// someone who only opened the app to look.
     pub wallpaper_enabled: bool,
     pub welcome_shown: bool,
+    /// Troubleshooting's Verbose Logging: the log keeps detail too (`crate::log`).
+    pub verbose_logging: bool,
 }
 
 impl Default for AppState {
     fn default() -> AppState {
-        AppState { wallpaper_enabled: true, welcome_shown: false }
+        AppState { wallpaper_enabled: true, welcome_shown: false, verbose_logging: false }
     }
 }
 
@@ -46,7 +48,7 @@ impl AppState {
         let mut s = AppState::load();
         f(&mut s);
         if let Err(e) = s.save() {
-            eprintln!("deepfield: couldn't save {}: {e}", path().display());
+            crate::log_warn!("couldn't save {}: {e}", path().display());
         }
         s
     }

@@ -284,10 +284,8 @@ final class WallpaperView: NSView {
             baked = Renderer.shared.bake(width: w, height: h, config: config, wait: Settings.debug,
                                          reusing: fade == nil ? baked : nil)
             bakedSize = (w, h)
-            if Settings.debug {
-                NSLog("DeepField: baked %@ %dx%d in %.1f ms, %.1f MB", config.scene.rawValue, w, h,
-                      (CACurrentMediaTime() - t0) * 1000, Double(baked?.bytes ?? 0) / 1_048_576)
-            }
+            Log.detail(String(format: "baked %@ %dx%d in %.1f ms, %.1f MB", config.scene.rawValue, w, h,
+                              (CACurrentMediaTime() - t0) * 1000, Double(baked?.bytes ?? 0) / 1_048_576))
         }
         render()
     }
@@ -311,11 +309,9 @@ final class WallpaperView: NSView {
         clock.seen(self, onScreen: isOnScreen, asleep: displayHidden, now: Renderer.shared.elapsed)
         if link.isPaused == shouldRun {
             link.isPaused = !shouldRun
-            if Settings.debug {
-                NSLog("DeepField: %@ rendering on %@ (occlusion visible=%d, paused=%d)",
-                      shouldRun ? "resume" : "stop", window?.screen?.localizedName ?? "?",
-                      isOnScreen ? 1 : 0, userPaused ? 1 : 0)
-            }
+            Log.detail(String(format: "%@ rendering on %@ (occlusion visible=%d, paused=%d)",
+                              shouldRun ? "resume" : "stop", window?.screen?.localizedName ?? "?",
+                              isOnScreen ? 1 : 0, userPaused ? 1 : 0))
             if shouldRun { lastFrame = 0; render() }
         }
         // Paused partway through a transition: end on the new look. Out of sight this waits until
@@ -376,12 +372,12 @@ final class WallpaperView: NSView {
         cb.commit()
         if previewOf != nil { Self.debugRenderHook?(config) }
 
-        if Settings.debug && previewOf == nil {
+        if previewOf == nil && Log.isOn(.detail) {
             framesSinceLog += 1
             let now = CACurrentMediaTime()
             if now - lastLog > 10 {
-                NSLog("DeepField: %.1f fps on %@", Double(framesSinceLog) / (now - lastLog),
-                      window?.screen?.localizedName ?? "?")
+                Log.detail(String(format: "%.1f fps on %@", Double(framesSinceLog) / (now - lastLog),
+                                  window?.screen?.localizedName ?? "?"))
                 framesSinceLog = 0
                 lastLog = now
             }

@@ -23,6 +23,12 @@ pub enum TrayAction {
     ToggleLockScreen,
     TogglePause,
     EditSettings,
+    /// Troubleshooting: the log folder in Explorer
+    ShowLogs,
+    /// Troubleshooting's Verbose Logging
+    ToggleVerbose,
+    /// Troubleshooting: version, system, GPU, settings and the recent log on the clipboard
+    CopyDiagnostics,
     /// WinSparkle's check, in an installed copy
     CheckForUpdates,
     Quit,
@@ -47,21 +53,25 @@ pub struct Tray {
     guide: MenuId,
     customize: MenuId,
     edit: MenuId,
+    show_logs: MenuId,
+    verbose: CheckMenuItem,
+    copy_diagnostics: MenuId,
     updates: Option<MenuId>,
     quit: MenuId,
 }
 
 /// The app icon embedded as resource 1 (`assets/icon.rs`), at the system's small-icon size for
 /// the display's scale.
-fn icon() -> Icon {
+fn icon() -> Result<Icon, String> {
     use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
     let n = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as u32;
-    Icon::from_resource(1, Some((n, n))).expect("tray icon")
+    Icon::from_resource(1, Some((n, n))).map_err(|e| e.to_string())
 }
 
 impl Tray {
-    /// `updates` adds Check for Updates, for a copy that can update itself.
-    pub fn new(c: &WallpaperConfig, updates: bool) -> Tray {
+    /// `updates` adds Check for Updates, for a copy that can update itself. Fails when the
+    /// notification area isn't there to add the icon to (Explorer still starting).
+    pub fn new(c: &WallpaperConfig, updates: bool) -> Result<Tray, String> {
         let menu = Menu::new();
         let scene_menu = Submenu::new("Scene", true);
         let scenes: Vec<_> = SceneKind::all()
@@ -90,13 +100,18 @@ impl Tray {
         let lock_screen = CheckMenuItem::new("Use Scene on Lock Screen", true, c.lock_screen_still, None);
         let guide = MenuItem::new("Welcome Guide...", true, None);
         let edit = MenuItem::new("Edit Settings File...", true, None);
+        let troubleshooting = Submenu::new("Troubleshooting", true);
+        let show_logs = MenuItem::new("Show Logs", true, None);
+        let verbose = CheckMenuItem::new("Verbose Logging", true, crate::log::verbose(), None);
+        let copy_diagnostics = MenuItem::new("Copy Diagnostics", true, None);
+        let _ = troubleshooting.append_items(&[&show_logs, &verbose, &copy_diagnostics]);
         let check_updates = MenuItem::new("Check for Updates...", true, None);
         let quit = MenuItem::new("Quit Deep Field", true, None);
         // the Mac's order, with the scene and pixel size submenus it doesn't have after Customize
         let _ = menu.append_items(&[&wallpaper, &pause, &customize, &PredefinedMenuItem::separator(), &scene_menu,
                                     &presets_menu, &schedule, &size_menu,
                                     &PredefinedMenuItem::separator(), &lock_screen,
-                                    &PredefinedMenuItem::separator(), &guide, &edit]);
+                                    &PredefinedMenuItem::separator(), &guide, &edit, &troubleshooting]);
         if updates {
             let _ = menu.append(&check_updates);
         }
@@ -104,17 +119,18 @@ impl Tray {
         let icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu.clone()))
             .with_tooltip("Deep Field")
-            .with_icon(icon())
+            .with_icon(icon()?)
             .build()
-            .expect("tray icon");
+            .map_err(|e| e.to_string())?;
         let mut tray = Tray {
             _icon: icon, scenes, sizes, presets_menu, presets: Vec::new(), requests: Vec::new(), menu, schedule, skip,
             skip_shown: false, wallpaper, lock_screen, guide: guide.id().clone(),
-            customize: customize.id().clone(), edit: edit.id().clone(),
+            customize: customize.id().clone(), edit: edit.id().clone(), show_logs: show_logs.id().clone(), verbose,
+            copy_diagnostics: copy_diagnostics.id().clone(),
             updates: updates.then(|| check_updates.id().clone()), quit: quit.id().clone(), pause,
         };
         tray.set_presets(&crate::presets::PresetStore::load(), c);
-        tray
+        Ok(tray)
     }
 
     pub fn poll(&self) -> Option<TrayAction> {
@@ -156,6 +172,15 @@ impl Tray {
         if id == self.edit {
             return Some(TrayAction::EditSettings);
         }
+        if id == self.show_logs {
+            return Some(TrayAction::ShowLogs);
+        }
+        if id == *self.verbose.id() {
+            return Some(TrayAction::ToggleVerbose);
+        }
+        if id == self.copy_diagnostics {
+            return Some(TrayAction::CopyDiagnostics);
+        }
         if self.updates.as_ref() == Some(&id) {
             return Some(TrayAction::CheckForUpdates);
         }
@@ -186,6 +211,11 @@ impl Tray {
         }
         self.lock_screen.set_checked(c.lock_screen_still);
         self.pause.set_text(if paused { "Resume Animation" } else { "Pause Animation" });
+    }
+
+    /// Verbose Logging's check (a click toggles a check item on its own).
+    pub fn update_verbose(&self, on: bool) {
+        self.verbose.set_checked(on);
     }
 
     /// Show on Desktop's check, and Pause, which has nothing to pause with the scene off the

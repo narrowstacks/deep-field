@@ -6,6 +6,7 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 
 - Live Earth: past clouds now fix themselves after a failed download, fill in when a missing satellite comes back, and use at most 512 MB of disk.
 - Command line: an unknown `--option` now prints the dev flags and exits instead of starting the app; `--help` lists commands and flags.
+- Show Logs and Copy Diagnostics in the menu, for bug reports, with a Verbose Logging switch and `deepfield logs` on the command line.
 - Command line: `render --size` refuses a side above 16384 pixels with a clear message (`100000x100` used to get through and fail inside the renderer).
 - Windows: an event started with Show Me no longer jumps to another place partway through, and the neutron star and black hole merger scenes no longer jump to a different phase an hour after one.
 - Command line: zsh, bash and fish completion of command names now works (the `deepfield help --commands` it asks failed on the Mac), and bash and fish complete `customize --section`.

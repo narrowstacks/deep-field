@@ -30,6 +30,25 @@ void df_set_log(void (*log)(const char *message));
 /// Panics inside the core and returns NULL, for --check-core to prove panics stay contained.
 char *df_panic_for_test(void);
 
+/// The log for bug reports (~/Library/Logs/DeepField/deepfield.log, ffi/src/log.rs), which the
+/// core's panics are written to as well. df_log_start starts the file, naming the process in each
+/// line; it returns the file's path, or NULL with no log folder. Until then messages go to stderr.
+/// Home folders show as ~ and latitude and longitude values are hidden in every line.
+char *df_log_start(const char *process, bool verbose);
+/// `level`: 1 error, 2 warning, 3 a notable event, 4 detail (kept with verbose logging only).
+/// `site` (File.swift:12) rate limits a message repeated too often.
+void df_log(int32_t level, const char *site, const char *message);
+void df_log_set_verbose(bool on);
+bool df_log_enabled(int32_t level);
+/// The log folder, made if missing, or NULL.
+char *df_log_dir(void);
+/// Copy Diagnostics' text from {"app", "system", "gpu", "facts": [[name, value]...], "config"}:
+/// those, a settings summary without Live Earth's place, and the recent log.
+char *df_log_diagnostics(const char *info_json);
+/// `deepfield logs ARGS` (a JSON list), printing to stdout and stderr; `config_json` (or NULL) is
+/// the saved config for --with-settings. Returns the exit status.
+int32_t df_cli_logs(const char *args_json, const char *config_json);
+
 /// Reads a config as the core loads a saved one (missing keys take their defaults, a bad value
 /// falls back alone) and writes it back out: what the core makes of the Mac's config.
 char *df_config_normalize(const char *config_json);

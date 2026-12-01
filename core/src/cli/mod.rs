@@ -7,6 +7,7 @@
 pub mod args;
 pub mod commands;
 pub mod completions;
+pub mod logs;
 pub mod render;
 pub mod service;
 
