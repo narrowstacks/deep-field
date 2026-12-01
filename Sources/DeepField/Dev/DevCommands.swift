@@ -60,6 +60,11 @@ enum DevCommands {
             FileHandle.standardOutput.write(Data(("\n" + usage).utf8))
             exit(0)
         }
+        // Arguments reads `--flag value` only, so `--flag=value` would be ignored without a word
+        if let eq = args.first(where: { $0.hasPrefix("--") && $0.contains("=") && knownFlags.contains(String($0.split(separator: "=", maxSplits: 1)[0])) }) {
+            FileHandle.standardError.write(Data("DeepField: write \(eq.replacingOccurrences(of: "=", with: " ")) with a space, not an equals sign\n".utf8))
+            exit(2)
+        }
         let unknown = args.filter { $0.hasPrefix("--") && !knownFlags.contains(String($0.split(separator: "=", maxSplits: 1)[0])) }
         guard !unknown.isEmpty else { return }
         let list = unknown.map { "\u{201C}\($0)\u{201D}" }.joined(separator: ", ")
