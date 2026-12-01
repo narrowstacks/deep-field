@@ -446,7 +446,7 @@ pub fn run() -> Result<(), String> {
     let updater = crate::updater::Updater::start(main_thread);
     let mut tray = Tray::new(&store.config, updater.is_some());
     if let Some(e) = &store.unreadable {
-        tray.show_problem(Some(&unreadable_note(e)));
+        tray.show_problem(Some(&store.unreadable_note(e)));
     }
     let mut presets = crate::presets::PresetStore::load();
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
@@ -463,7 +463,7 @@ pub fn run() -> Result<(), String> {
     tray.update_schedule(&schedules.schedule);
     // the first switch cuts straight over, since nothing is on screen yet
     if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, &r, false) {
-        report_save(&tray, saved);
+        report_save(&tray, &store, saved);
     }
     let mut paused = false;
     // the command line's requests, which wake this loop with a thread message
@@ -508,20 +508,20 @@ pub fn run() -> Result<(), String> {
                 TrayAction::Customize => crate::tray::open_customize(),
                 TrayAction::Scene(s) => {
                     store.config.set_scene(s);
-                    report_save(&tray, store.save());
+                    save_config(&tray, &mut store);
                 }
                 TrayAction::ToggleLockScreen => {
                     store.config.lock_screen_still = !store.config.lock_screen_still;
-                    report_save(&tray, store.save());
+                    save_config(&tray, &mut store);
                 }
                 TrayAction::PixelSize(n) => {
                     store.config.pixel_size = n;
-                    report_save(&tray, store.save());
+                    save_config(&tray, &mut store);
                 }
                 TrayAction::Preset(id) => {
                     if let Some(p) = presets.by_id(&id) {
                         store.config = p.applied(&store.config);
-                        report_save(&tray, store.save());
+                        save_config(&tray, &mut store);
                     }
                 }
                 TrayAction::Request(r) => crate::tray::request_customize(r),
@@ -535,7 +535,7 @@ pub fn run() -> Result<(), String> {
                             schedule_changed(&old, &schedules, &mut sched_state);
                             if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets,
                                                               &mut screens, &r, true) {
-                                report_save(&tray, saved);
+                                report_save(&tray, &store, saved);
                             }
                         }
                     }
@@ -547,7 +547,7 @@ pub fn run() -> Result<(), String> {
                             schedule_changed(&old, &schedules, &mut sched_state);
                             if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets,
                                                               &mut screens, &r, true) {
-                                report_save(&tray, saved);
+                                report_save(&tray, &store, saved);
                             }
                         }
                     }
@@ -579,7 +579,7 @@ pub fn run() -> Result<(), String> {
                         start_transition(&mut screens, &r, &store.config, fade, style);
                     }
                     store.config = *config;
-                    report_save(&tray, store.save());
+                    save_config(&tray, &mut store);
                     crate::control::ok()
                 }
                 Request::Pause { paused: p } => {
@@ -601,12 +601,12 @@ pub fn run() -> Result<(), String> {
             last_config_check = Instant::now();
             match store.reload_if_changed() {
                 Ok(true) => {
-                    tray.show_problem(None);
+                    tray.show_problem(store.kept_note().as_deref());
                     tray.update(&store.config, paused);
                     tray.update_presets(&presets, &store.config);
                 }
                 Ok(false) => {}
-                Err(e) => tray.show_problem(Some(&unreadable_note(&e))),
+                Err(e) => tray.show_problem(Some(&store.unreadable_note(&e))),
             }
             // the schedule edited in the Customize window
             if let Some(old) = schedules.reload_if_changed() {
@@ -618,7 +618,7 @@ pub fn run() -> Result<(), String> {
             if schedules.schedule.enabled {
                 if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, &r,
                                                   true) {
-                    report_save(&tray, saved);
+                    report_save(&tray, &store, saved);
                 }
                 tray.update(&store.config, paused);
                 tray.update_presets(&presets, &store.config);
@@ -629,7 +629,7 @@ pub fn run() -> Result<(), String> {
             }
             // Live Earth's place following this PC's location
             if location.tick(&mut store.config) {
-                report_save(&tray, store.save());
+                save_config(&tray, &mut store);
             }
             // the lock screen still follows the look, a few seconds after it settles
             lock_screen.config_changed(&store.config);
@@ -712,17 +712,18 @@ pub fn quit_running() -> bool {
     found
 }
 
-/// A failed save of config.json shows on the tray icon until the next one works.
-fn report_save(tray: &Tray, saved: std::io::Result<()>) {
-    match saved {
-        Ok(()) => tray.show_problem(None),
-        Err(e) => tray.show_problem(Some(&format!("couldn't save the settings: {e}"))),
-    }
+fn save_config(tray: &Tray, store: &mut ConfigStore) {
+    let saved = store.save();
+    report_save(tray, store, saved);
 }
 
-/// config.json didn't read: the settings in use stay, and a copy is kept before the next save.
-fn unreadable_note(e: &str) -> String {
-    format!("the settings file doesn't read ({e}); a copy is kept on the next change")
+/// A failed save of config.json shows on the tray icon until the next one works; after one that
+/// kept an unreadable file aside, where it went stays there for the session.
+fn report_save(tray: &Tray, store: &ConfigStore, saved: std::io::Result<()>) {
+    match saved {
+        Ok(()) => tray.show_problem(store.kept_note().as_deref()),
+        Err(e) => tray.show_problem(Some(&format!("couldn't save the settings: {e}"))),
+    }
 }
 
 /// Runs the schedule now (Scheduler.evaluate): switches with a transition when an entry is due,

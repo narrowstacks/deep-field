@@ -83,8 +83,8 @@ impl Watcher {
     /// Reads the file through `parse` when it changed since it last read: Ok(Some) with the new
     /// value, Ok(None) when unchanged, Err the first time a version does not read (later looks at
     /// that version try again but stay quiet).
-    pub fn read<T>(&mut self, parse: impl FnOnce(io::Result<String>) -> Result<T, String>)
-                   -> Result<Option<T>, String> {
+    pub fn read<T, E>(&mut self, parse: impl FnOnce(io::Result<String>) -> Result<T, E>)
+                      -> Result<Option<T>, E> {
         // taken before the read, so a write landing during it shows as a change next time
         let now = stamp(&self.path);
         if self.seen == Some(now) {

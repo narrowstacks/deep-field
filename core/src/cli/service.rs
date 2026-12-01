@@ -569,15 +569,13 @@ fn import(list: &mut Vec<UserPreset>, path: &Path) -> Result<UserPreset> {
 }
 
 /// Written beside the file and renamed into place, so a reader never sees half of it.
+/// A folder that isn't there is an error, as before, rather than made: likely a typo.
 fn write_atomic(path: &Path, text: &str) -> Result {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
     let err = |e: std::io::Error| format!("can't write {}: {e}", path.display());
-    std::fs::write(&tmp, text).map_err(err)?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        err(e)
-    })
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::metadata(dir).map_err(err)?;
+    }
+    crate::store::write_atomic(path, text).map_err(err)
 }
 
 #[cfg(test)]

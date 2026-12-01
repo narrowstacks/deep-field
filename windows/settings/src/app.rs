@@ -118,10 +118,10 @@ pub struct Settings {
     focus: FocusHandle,
 }
 
-/// What to show when config.json doesn't read: the settings in use stay as they were, and the
-/// file is copied aside before the next change replaces it.
-fn unreadable_note(e: &str) -> String {
-    format!("The settings file doesn't read ({e}); the next change keeps a copy as config.invalid.json")
+/// The core's notes about config.json, which start lowercase for the tray tooltip.
+fn capitalized(note: &str) -> String {
+    let mut c = note.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
 impl Settings {
@@ -140,7 +140,7 @@ impl Settings {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let store = ConfigStore::load();
-        let status = store.unreadable.as_deref().map(|e| (unreadable_note(e), Instant::now()));
+        let status = store.unreadable.as_deref().map(|e| (capitalized(&store.unreadable_note(e)), Instant::now()));
         Settings {
             focus,
             store,
@@ -206,8 +206,15 @@ impl Settings {
         }
         self.dirty = false;
         self.last_save = Instant::now();
-        if let Err(e) = self.store.save() {
-            self.flash(format!("Couldn't save the settings: {e}"));
+        let kept = self.store.kept_copy.is_some();
+        match self.store.save() {
+            Ok(()) if !kept => {
+                if let Some(note) = self.store.kept_note() {
+                    self.flash(capitalized(&note));
+                }
+            }
+            Ok(()) => {}
+            Err(e) => self.flash(format!("Couldn't save the settings: {e}")),
         }
     }
 
@@ -292,7 +299,7 @@ impl Settings {
                 }
                 Ok(false) => {}
                 Err(e) => {
-                    self.flash(unreadable_note(&e));
+                    self.flash(capitalized(&self.store.unreadable_note(&e)));
                     changed = true;
                 }
             }

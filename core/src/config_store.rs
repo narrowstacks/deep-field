@@ -12,10 +12,15 @@ pub struct ConfigStore {
     pub config: WallpaperConfig,
     /// Why the file didn't read when it was loaded (the defaults stand in), to tell the user.
     pub unreadable: Option<String>,
+    /// Where a save put the unreadable file it replaced, if one did, so the user can be told.
+    pub kept_copy: Option<PathBuf>,
     watch: Watcher,
-    /// The file on disk didn't read, so the next save first copies it to `config.invalid.json`
-    /// rather than leave nothing of someone's hand edits.
+    /// The file on disk isn't valid settings, so the next save first copies it to
+    /// `config.invalid.json` rather than leave nothing of someone's hand edits.
     keep_aside: bool,
+    /// The file couldn't be read at all (locked, no permission): its contents are unknown and may
+    /// be fine, so nothing is saved over it until a read works.
+    blocked: Option<String>,
 }
 
 pub fn dir() -> PathBuf {
@@ -23,14 +28,32 @@ pub fn dir() -> PathBuf {
     base.join("DeepField")
 }
 
+/// Why config.json didn't read.
+#[derive(Clone, Debug, PartialEq)]
+enum Unreadable {
+    /// read, but not valid settings
+    Invalid,
+    /// not read at all
+    Io(String),
+}
+
+impl std::fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Unreadable::Invalid => write!(f, "it isn't valid settings JSON"),
+            Unreadable::Io(e) => write!(f, "{e}"),
+        }
+    }
+}
+
 /// Through the saved-config loader, the one the Mac loads its saves with too: keys missing from
 /// older saves take their defaults, and one bad value falls back alone instead of resetting
 /// everything. None when there is no file.
-fn parse(text: io::Result<String>) -> Result<Option<WallpaperConfig>, String> {
+fn parse(text: io::Result<String>) -> Result<Option<WallpaperConfig>, Unreadable> {
     match text {
-        Ok(t) => WallpaperConfig::decode(&t).map(Some).ok_or_else(|| "it isn't valid settings JSON".to_string()),
+        Ok(t) => WallpaperConfig::decode(&t).map(Some).ok_or(Unreadable::Invalid),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(Unreadable::Io(e.to_string())),
     }
 }
 
@@ -52,9 +75,21 @@ impl ConfigStore {
             watch = Watcher::new(path.clone());
             read = watch.read(parse);
         }
-        let unreadable = read.as_ref().err().cloned();
-        let config = read.ok().flatten().flatten().unwrap_or_default();
-        let mut store = ConfigStore { config, keep_aside: unreadable.is_some(), unreadable, watch };
+        let mut store = ConfigStore {
+            config: WallpaperConfig::default(),
+            unreadable: None,
+            kept_copy: None,
+            watch,
+            keep_aside: false,
+            blocked: None,
+        };
+        match read {
+            Ok(c) => store.config = c.flatten().unwrap_or_default(),
+            Err(e) => {
+                store.unreadable = Some(e.to_string());
+                store.note_unreadable(e);
+            }
+        }
         if !store.path().exists() {
             if let Err(e) = store.save() {
                 eprintln!("deepfield: couldn't save {}: {e}", store.path().display());
@@ -83,15 +118,40 @@ impl ConfigStore {
         self.path().with_file_name("config.invalid.json")
     }
 
+    /// What to tell the user about `e`, an error from loading or reloading, in a tray tooltip's
+    /// room: what happens to the file next.
+    pub fn unreadable_note(&self, e: &str) -> String {
+        if self.blocked.is_some() {
+            format!("can't read config.json ({e}); not saving over it until it reads")
+        } else {
+            "config.json isn't valid; the next change keeps it as config.invalid.json".to_string()
+        }
+    }
+
+    /// What to tell the user after a good save: where an unreadable file went, if one was kept.
+    pub fn kept_note(&self) -> Option<String> {
+        self.kept_copy.as_ref().map(|_| "kept your unreadable settings as config.invalid.json".to_string())
+    }
+
+    fn note_unreadable(&mut self, e: Unreadable) {
+        match e {
+            Unreadable::Invalid => self.keep_aside = true,
+            Unreadable::Io(e) => self.blocked = Some(e),
+        }
+    }
+
     pub fn save(&mut self) -> io::Result<()> {
+        if let Some(e) = &self.blocked {
+            return Err(io::Error::other(format!("{e}; the settings file couldn't be read, so it isn't saved over")));
+        }
         if self.keep_aside {
             match std::fs::copy(self.path(), self.invalid_path()) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                    let msg = format!("couldn't keep a copy of the unreadable {}: {e}", self.path().display());
-                    return Err(io::Error::new(e.kind(), msg));
-                }
-                _ => self.keep_aside = false,
+                Ok(_) => self.kept_copy = Some(self.invalid_path()),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                // the reason first: a tray tooltip has room for little else
+                Err(e) => return Err(io::Error::new(e.kind(), format!("{e} (keeping a copy of config.json)"))),
             }
+            self.keep_aside = false;
         }
         let text = serde_json::to_string_pretty(&self.config).map_err(io::Error::other)?;
         write_atomic(self.path(), &text)?;
@@ -101,20 +161,21 @@ impl ConfigStore {
 
     /// Picks up edits made to the file by another program or by hand: Ok(true) when the config
     /// changed, Err (once per version of the file) when it doesn't read. An unreadable file keeps
-    /// the config as it was, is read again on the next call, and is copied aside before the next
-    /// save.
+    /// the config as it was and is read again on the next call; one that isn't valid is copied
+    /// aside before the next save, and one that can't be read at all blocks saves until it reads.
     pub fn reload_if_changed(&mut self) -> Result<bool, String> {
         match self.watch.read(parse) {
-            Ok(Some(Some(c))) => {
+            Ok(Some(c)) => {
                 self.keep_aside = false;
-                self.config = c;
-                Ok(true)
+                self.blocked = None;
+                // None: deleted, and the next save writes it again
+                Ok(c.map(|c| self.config = c).is_some())
             }
-            // unchanged, or deleted (the next save writes it again)
-            Ok(_) => Ok(false),
+            Ok(None) => Ok(false),
             Err(e) => {
-                self.keep_aside = true;
-                Err(e)
+                let msg = e.to_string();
+                self.note_unreadable(e);
+                Err(msg)
             }
         }
     }
@@ -167,7 +228,9 @@ mod tests {
         assert!(store.unreadable.is_some());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ \"scene\": ", "loading writes nothing");
         store.config.set_scene(SceneKind::GasGiant);
+        assert_eq!(store.kept_copy, None);
         store.save().unwrap();
+        assert_eq!(store.kept_copy, Some(store.invalid_path()));
         assert_eq!(std::fs::read_to_string(store.invalid_path()).unwrap(), "{ \"scene\": ");
         assert_eq!(saved_scene(&path), SceneKind::GasGiant);
 
@@ -184,9 +247,38 @@ mod tests {
     #[test]
     fn a_failed_save_is_reported() {
         let dir = temp_dir("config-unwritable");
-        std::fs::write(dir.join("not-a-folder"), "x").unwrap();
-        let mut store = ConfigStore::at(dir.join("not-a-folder").join("config.json"));
+        let folder = dir.join("DeepField");
+        let mut store = ConfigStore::at(folder.join("config.json"));
+        assert!(store.unreadable.is_none() && folder.join("config.json").exists());
+        // the folder replaced by a file, which no system can write a file inside
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::write(&folder, "x").unwrap();
         assert!(store.save().is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_saved_over() {
+        let dir = temp_dir("config-blocked");
+        let path = dir.join("config.json");
+        // a folder in its place: opening it to read fails on every system, as a lock would
+        std::fs::create_dir(&path).unwrap();
+        let mut store = ConfigStore::at(path.clone());
+        assert!(store.unreadable.is_some());
+        assert!(store.save().is_err());
+        assert_eq!(store.reload_if_changed(), Ok(false), "reported at load, retried quietly");
+        assert!(store.save().is_err(), "still refused");
+        assert!(path.is_dir() && !store.invalid_path().exists());
+        // once it reads, saves work again
+        std::fs::remove_dir(&path).unwrap();
+        let mut c = WallpaperConfig::default();
+        c.set_scene(SceneKind::GasGiant);
+        std::fs::write(&path, serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(store.reload_if_changed(), Ok(true));
+        store.config.pixel_size += 1;
+        store.save().unwrap();
+        assert_eq!(saved_scene(&path), SceneKind::GasGiant);
+        assert!(!store.invalid_path().exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

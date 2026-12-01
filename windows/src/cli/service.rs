@@ -135,8 +135,7 @@ impl Service {
         }
         let mut store = ConfigStore::load();
         if let Some(e) = &store.unreadable {
-            warn(&format!("{} doesn't read ({e}); keeping a copy as {}", store.path().display(),
-                          store.invalid_path().display()));
+            warn(&store.unreadable_note(e));
         }
         store.config = new;
         store.save().map_err(|e| format!("couldn't save the settings: {e}"))
