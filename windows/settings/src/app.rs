@@ -16,6 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::controls::readable;
+use crate::preview::{PreviewFrame, PreviewSlot};
 use crate::render::{self, Frame, Job, Output};
 use crate::supervise;
 use crate::platform;
@@ -94,7 +95,9 @@ pub struct Settings {
 
     pub jobs: Sender<Job>,
     outputs: Receiver<Output>,
-    pub preview: Option<Arc<RenderImage>>,
+    /// the stage preview's newest frame, and where the stage leaves room for it (`preview.rs`)
+    pub frame: Entity<PreviewFrame>,
+    pub slot: PreviewSlot,
     pub preview_error: Option<String>,
     /// what the last preview request was for, so a change sends a new one
     preview_sent: Option<(WallpaperConfig, (u32, u32), bool)>,
@@ -103,7 +106,9 @@ pub struct Settings {
     retired: Vec<Arc<RenderImage>>,
 
     thumbs: HashMap<SceneKind, Arc<RenderImage>>,
-    thumb_sent: HashMap<SceneKind, (WallpaperConfig, (u32, u32), u64)>,
+    /// what each scene's last still request showed (`customization::still_keys`), at what size,
+    /// and its generation
+    thumb_sent: HashMap<SceneKind, (serde_json::Value, (u32, u32), u64)>,
     thumb_generation: u64,
     pub thumbs_due: Option<Instant>,
     /// the Phone section's options, preview and exports
@@ -112,6 +117,13 @@ pub struct Settings {
     pub lock_state: deepfield::lock_screen::LockState,
     /// how the wallpaper's last request for this PC's location went
     pub location_state: platform::LocationState,
+    /// whether the wallpaper process runs, checked with the files below rather than per render
+    pub wallpaper_running: bool,
+    /// the wallpaper's record of the schedule's last switch, read again when the file changes
+    pub schedule_state: deepfield::schedule::ScheduleState,
+    schedule_state_stamp: Option<std::time::SystemTime>,
+    /// the minute the Schedule section's status was last shown for, since it says "Tomorrow"
+    shown_minute: i64,
     /// the welcome guide, when the window is showing it instead of Customize
     pub guide: Option<crate::welcome::Guide>,
 
@@ -171,7 +183,8 @@ impl Settings {
             last_reload_check: Instant::now(),
             jobs,
             outputs: out_rx,
-            preview: None,
+            frame: cx.new(|_| PreviewFrame::default()),
+            slot: PreviewSlot::default(),
             preview_error: None,
             preview_sent: None,
             actual_pixels: false,
@@ -184,6 +197,10 @@ impl Settings {
             guide: None,
             lock_state: deepfield::lock_screen::LockState::load(),
             location_state: platform::LocationState::load(),
+            wallpaper_running: platform::wallpaper_running(),
+            schedule_state: deepfield::schedule::ScheduleState::default(),
+            schedule_state_stamp: None,
+            shown_minute: 0,
             phone: Default::default(),
             screen: platform::screen_size(),
             sliders: HashMap::new(),
@@ -322,17 +339,14 @@ impl Settings {
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut changed = false;
 
-        for image in self.retired.drain(..) {
+        let retired = self.frame.update(cx, |f, _| f.take_retired());
+        for image in self.retired.drain(..).chain(retired) {
             let _ = window.drop_image(image);
         }
         while let Ok(out) = self.outputs.try_recv() {
             match out {
-                Output::Preview(frame) => {
-                    if let Some(old) = self.preview.replace(to_image(frame)) {
-                        self.retired.push(old);
-                    }
-                    changed = true;
-                }
+                // only the frame's entity is told, so the rest of the window isn't rendered again
+                Output::Preview(frame) => self.frame.update(cx, |f, cx| f.show(to_image(frame), cx)),
                 Output::Thumbnail { kind, frame, generation } => {
                     // only the newest request for each scene counts
                     if self.thumb_sent.get(&kind).is_some_and(|s| s.2 == generation) {
@@ -418,6 +432,19 @@ impl Settings {
             if self.schedule.reload_if_changed().is_some() {
                 changed = true;
             }
+            // the wallpaper's record of the schedule's switches
+            let path = deepfield::schedule::ScheduleState::path();
+            let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+            if stamp != self.schedule_state_stamp {
+                self.schedule_state_stamp = stamp;
+                self.schedule_state = deepfield::schedule::ScheduleState::load_from(&path);
+                changed = true;
+            }
+            let running = platform::wallpaper_running();
+            if running != self.wallpaper_running {
+                self.wallpaper_running = running;
+                changed = true;
+            }
             // presets applied from the tray menu
             if self.presets.reload_if_changed() {
                 changed = true;
@@ -484,6 +511,15 @@ impl Settings {
         if self.thumbs_due.is_some_and(|t| Instant::now() >= t) {
             self.thumbs_due = None;
             self.request_thumbnails(window);
+        }
+
+        // the schedule's status names times relative to today
+        if self.section == Section::Schedule {
+            let minute = (deepfield::schedule::now() / 60.0).floor() as i64;
+            if minute != self.shown_minute {
+                self.shown_minute = minute;
+                changed = true;
+            }
         }
 
         if self.status.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(4)) {
@@ -573,16 +609,23 @@ impl Settings {
         SceneKind::listed().into_iter().filter(|s| s.is_ported()).collect()
     }
 
-    /// The settings a still of `kind` depends on, as SceneThumbnails.swift sets them: one shaded
-    /// pixel per point, so shown 1:1 it has the wallpaper's dither look.
-    fn thumb_config(&self, kind: SceneKind) -> WallpaperConfig {
+    /// The settings the stills start from, without the phone's framing and the computer's own
+    /// settings, which they don't show.
+    fn still_base(&self) -> WallpaperConfig {
         let mut c = self.store.config.clone();
-        c.set_scene(kind);
         c.phone_framing = None;
-        c.pixel_size = 1;
         c.fps = 24;
         c.lock_screen_still = false;
         c.lock_screen_smooth = false;
+        c
+    }
+
+    /// The settings a still of `kind` renders with, as SceneThumbnails.swift sets them: one
+    /// shaded pixel per point, so shown 1:1 it has the wallpaper's dither look.
+    fn thumb_config(base: &WallpaperConfig, kind: SceneKind) -> WallpaperConfig {
+        let mut c = base.clone();
+        c.set_scene(kind);
+        c.pixel_size = 1;
         c
     }
 
@@ -598,13 +641,21 @@ impl Settings {
             let k = order.remove(i);
             order.insert(0, k);
         }
-        for kind in order {
-            let c = self.thumb_config(kind);
-            if self.thumb_sent.get(&kind).is_some_and(|s| s.0 == c && s.1 == shown) {
+        // Only the stills whose settings changed render again. A scene that draws the real sky
+        // shows the time too, so its still renders again once the minute has moved on.
+        let base = self.still_base();
+        let minute = (deepfield::schedule::now() / 60.0).floor();
+        let keys = deepfield::customization::still_keys(&base, &order);
+        for (kind, mut key) in order.into_iter().zip(keys) {
+            if let (true, serde_json::Value::Object(m)) = (kind.draws_real_sky(), &mut key) {
+                m.insert("minute".into(), minute.into());
+            }
+            if self.thumb_sent.get(&kind).is_some_and(|s| s.0 == key && s.1 == shown) {
                 continue;
             }
-            self.thumb_sent.insert(kind, (c.clone(), shown, self.thumb_generation));
-            let _ = self.jobs.send(Job::Thumbnail { kind, config: c, cells, shown, generation: self.thumb_generation });
+            self.thumb_sent.insert(kind, (key, shown, self.thumb_generation));
+            let config = Self::thumb_config(&base, kind);
+            let _ = self.jobs.send(Job::Thumbnail { kind, config, cells, shown, generation: self.thumb_generation });
         }
     }
 
@@ -639,7 +690,7 @@ impl Settings {
             .flex()
             .items_center()
             .justify_center()
-            .when_some(self.preview.clone(), |d, image| d.child(img(image).w(px(fitted.0 - 2.0)).h(px(fitted.1 - 2.0))))
+            .child(self.slot.element(fitted.0 - 2.0, fitted.1 - 2.0, 0.0))
             .when_some(self.preview_error.clone(), |d, e| {
                 d.child(div().p_4().text_color(theme::secondary()).child(readable(format!("The preview couldn't start: {e}"))))
             });
@@ -807,6 +858,8 @@ impl Settings {
 
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // the preview's place, if this render shows it, is recorded as it's laid out
+        self.slot.clear();
         let root = div()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CloseWindow, window, _| {

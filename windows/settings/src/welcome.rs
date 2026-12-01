@@ -142,7 +142,7 @@ impl Settings {
             .border_1()
             .border_color(theme::white(0.14))
             .overflow_hidden()
-            .when_some(self.preview.clone(), |d, image| d.child(img(image).w(px(fitted.0 - 2.0)).h(px(fitted.1 - 2.0))))
+            .child(self.slot.element(fitted.0 - 2.0, fitted.1 - 2.0, 5.0))
             .when_some(self.preview_error.clone(), |d, e| {
                 d.child(div().p_4().text_color(theme::secondary()).child(readable(format!("The preview couldn't start: {e}"))))
             });

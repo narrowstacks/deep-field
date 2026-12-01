@@ -260,6 +260,13 @@ pub struct Swatch {
 }
 
 impl Settings {
+    /// Renders the window again whenever `state` changes. The window's view is cached
+    /// (`preview.rs`), so a control whose state lives in an entity of its own (a slider being
+    /// dragged, a color picker opening) shows its change only when its view is told.
+    pub fn redraw_with<T: 'static>(&mut self, state: &Entity<T>, cx: &mut Context<Self>) {
+        self.subscriptions.push(cx.observe(state, |_, _, cx| cx.notify()));
+    }
+
     /// A slider the config can't hide. One it can goes through `push_slider` instead; the core's
     /// test `the_apps_name_real_sliders` checks every call site, so this only guards new code in
     /// debug builds.
@@ -306,6 +313,7 @@ impl Settings {
             }
             None => {
                 let e = cx.new(|_| SliderState::new().min(lo).max(hi).step(step).default_value(value as f32));
+                self.redraw_with(&e, cx);
                 self.subscriptions.push(cx.subscribe(&e, move |this: &mut Settings, _, ev: &SliderEvent, cx| {
                     // the slider works in f32; four decimals keep the saved file readable
                     let v = match ev {
@@ -480,6 +488,7 @@ impl Settings {
             }
             None => {
                 let e = cx.new(|cx| ColorPickerState::new(window, cx).default_value(to_hsla(value)));
+                self.redraw_with(&e, cx);
                 self.subscriptions.push(cx.subscribe(&e, move |this: &mut Settings, _, ev: &ColorPickerEvent, cx| {
                     if let ColorPickerEvent::Change(Some(h)) = ev {
                         let v = from_hsla(*h);

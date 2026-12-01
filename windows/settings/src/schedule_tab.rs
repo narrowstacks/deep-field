@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use deepfield::config::SceneKind;
 use deepfield::schedule::{
-    self, Mode, ScheduleEntry, ScheduleState, ScheduleTarget, SystemCalendar, WallpaperSchedule, FADES, INTERVALS,
+    self, Mode, ScheduleEntry, ScheduleTarget, SystemCalendar, WallpaperSchedule, FADES, INTERVALS,
 };
 use deepfield::transition::TransitionStyle;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -134,8 +134,7 @@ pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings
     let menu = s.schedule_menu("schedule-length".into(), "Length", length_title(sch.fade_seconds), opts,
                                Rc::new(move |s, i| s.fade_seconds = values[i]), cx);
     rows.push(row("Length", Some("How long each switch takes"), menu));
-    let state = ScheduleState::load_from(&ScheduleState::path());
-    let status = schedule::status(&sch, s.config(), &presets, &state, false, schedule::now(), &SystemCalendar);
+    let status = schedule::status(&sch, s.config(), &presets, &s.schedule_state, false, schedule::now(), &SystemCalendar);
     let head = Group::titled("Schedule").rows(rows).footer(status);
 
     // MARK: the entries

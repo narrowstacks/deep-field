@@ -8,6 +8,7 @@ mod controls;
 mod model;
 mod phone_tab;
 mod presets_menu;
+mod preview;
 mod render;
 mod schedule_tab;
 mod platform;
@@ -49,13 +50,16 @@ fn main() {
             app_id: Some("DeepField.Settings".into()),
             ..Default::default()
         };
-        let opened = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| {
-            let mut s = app::Settings::new(window, cx);
-            if welcome {
-                s.open_guide(true, window, cx);
-            }
-            s
-        }));
+        let opened = gpui_kit::open_window(options, cx, |window, cx| {
+            let settings = cx.new(|cx| {
+                let mut s = app::Settings::new(window, cx);
+                if welcome {
+                    s.open_guide(true, window, cx);
+                }
+                s
+            });
+            cx.new(|cx| preview::Shell::new(settings, cx))
+        });
         if let Err(e) = opened {
             platform::error_box(&format!("Could not open the settings window: {e}"));
             cx.quit();

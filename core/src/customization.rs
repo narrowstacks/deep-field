@@ -239,6 +239,39 @@ pub fn unused_in_stills(kind: SceneKind) -> (BTreeSet<String>, BTreeSet<String>)
     (keys, palette)
 }
 
+/// What a small still of each of `kinds` depends on in `c`, in the saved format: two equal keys
+/// make the same still, so a change re-renders only the stills it shows in. The saved settings
+/// without those `unused_in_stills` names, then each scene's own tilt and image settings (the
+/// pixel size left out, since the stills fix it). One encoding serves every scene, as it's the
+/// slow part. Scenes that draw the real sky also show the time, which the caller adds.
+pub fn still_keys(c: &WallpaperConfig, kinds: &[SceneKind]) -> Vec<Value> {
+    static UNUSED: OnceLock<Vec<(BTreeSet<String>, BTreeSet<String>)>> = OnceLock::new();
+    let unused = UNUSED.get_or_init(|| SceneKind::ALL.iter().map(|&k| unused_in_stills(k)).collect());
+    let dict = json(c);
+    let palette = match dict.get("palette") {
+        Some(Value::Object(p)) => p.clone(),
+        _ => Map::new(),
+    };
+    kinds
+        .iter()
+        .map(|&kind| {
+            let i = SceneKind::ALL.iter().position(|&k| k == kind).unwrap_or(0);
+            let (keys, colors) = &unused[i];
+            let mut saved: Map<String, Value> = dict.iter().filter(|(k, _)| !keys.contains(*k)).map(|(k, v)| (k.clone(), v.clone())).collect();
+            let own: Map<String, Value> = palette.iter().filter(|(k, _)| !colors.contains(*k)).map(|(k, v)| (k.clone(), v.clone())).collect();
+            saved.insert("palette".into(), Value::Object(own));
+            let mut s = c.clone();
+            s.set_scene(kind);
+            s.pixel_size = 1;
+            if kind.has_tilt() {
+                saved.insert("tilt".into(), serde_json::json!(s.tilt));
+            }
+            saved.insert("image".into(), serde_json::to_value(s.image()).unwrap_or_default());
+            Value::Object(saved)
+        })
+        .collect()
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -271,6 +304,42 @@ mod tests {
             }
         }
         assert!(scene_keys(SceneKind::GasGiant).contains(&"gasWind".to_string()));
+    }
+
+    /// A change to one scene's setting re-renders only its still; a shared one, every still that
+    /// shows it.
+    #[test]
+    fn still_keys_change_only_where_a_still_shows_the_change() {
+        let changed = |f: fn(&mut WallpaperConfig)| -> Vec<SceneKind> {
+            let a = WallpaperConfig::default();
+            let mut b = a.clone();
+            f(&mut b);
+            let (ka, kb) = (still_keys(&a, SceneKind::ALL), still_keys(&b, SceneKind::ALL));
+            SceneKind::ALL.iter().zip(ka.iter().zip(&kb)).filter(|(_, (x, y))| x != y).map(|(k, _)| *k).collect()
+        };
+        assert_eq!(changed(|c| c.gas_wind += 0.1), [SceneKind::GasGiant]);
+        assert_eq!(changed(|c| c.earth_clouds = !c.earth_clouds), [SceneKind::LiveEarth]);
+        assert_eq!(changed(|c| c.pixel_size = 6), []);
+        assert_eq!(changed(|c| c.comets = if c.comets == Frequency::ALL[0] { Frequency::ALL[1] } else { Frequency::ALL[0] }), []);
+        // the active scene's tilt is its own
+        assert_eq!(changed(|c| c.tilt += 5.0), [c_scene()]);
+        // the sky shows in every still but the real sky's
+        let sky = changed(|c| c.star_density += 0.5);
+        assert!(sky.contains(&SceneKind::BlackHole) && !sky.contains(&SceneKind::LiveEarth), "{sky:?}");
+        // the shared image settings show in every still without its own
+        assert_eq!(changed(|c| c.saturation += 0.2).len(), SceneKind::ALL.len());
+        let mut own = WallpaperConfig::default();
+        own.set_scene(SceneKind::Comet);
+        own.set_has_own_image(true);
+        own.saturation += 0.3;
+        let (a, b) = (still_keys(&WallpaperConfig::default(), &[SceneKind::Comet, SceneKind::Nebula]),
+                      still_keys(&own, &[SceneKind::Comet, SceneKind::Nebula]));
+        assert_ne!(a[0], b[0]);
+        assert_eq!(a[1]["image"], b[1]["image"]);
+    }
+
+    fn c_scene() -> SceneKind {
+        WallpaperConfig::default().scene
     }
 
     #[test]

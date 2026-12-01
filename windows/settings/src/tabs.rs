@@ -473,7 +473,7 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
             // wallpaper, or a place set by hand
             let mut place = vec![toggle!(s, cx, "Use this PC's location", home_from_device)];
             let location = s.location_state.clone();
-            let running = platform::wallpaper_running();
+            let running = s.wallpaper_running;
             if c.home_from_device {
                 let updating = location.updating && running;
                 let mut coords = format!("{}, {}", deepfield::sliders::Format::Latitude.text(c.home_latitude),
@@ -1009,7 +1009,7 @@ fn lock_screen_group(s: &mut Settings, c: &WallpaperConfig, cx: &mut Context<Set
     if c.lock_screen_still {
         let styles = vec![("Dithered".to_string(), !c.lock_screen_smooth), ("Smooth".to_string(), c.lock_screen_smooth)];
         rows.push(s.segmented_row("lock-style", "Style", styles, |c, i| c.lock_screen_smooth = i == 1, cx));
-        let running = platform::wallpaper_running();
+        let running = s.wallpaper_running;
         let status = if lock.busy {
             "Rendering...".to_string()
         } else if !running {
