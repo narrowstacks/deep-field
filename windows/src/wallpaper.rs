@@ -163,6 +163,9 @@ pub struct Screen {
     monitor: RECT,
     /// Whether some of the monitor shows the desktop. Drawing stops while it's covered.
     uncovered: bool,
+    /// The screen is due a frame even while paused: it is new, its look changed, or it was
+    /// covered. Cleared when a frame is drawn for it.
+    needs_draw: bool,
     view: View,
     /// After `view`, so its surface is dropped before the window it draws to is destroyed.
     window: OwnedWindow,
@@ -204,7 +207,7 @@ impl Screen {
                 })
                 .ok()?;
             let view = View::new(r, surface, (w, h)).map_err(|e| eprintln!("deepfield: {e}")).ok()?;
-            Some(Screen { monitor: rect, uncovered: true, view, window })
+            Some(Screen { monitor: rect, uncovered: true, needs_draw: true, view, window })
         }
     }
 
@@ -246,8 +249,30 @@ impl Screen {
 
     /// Paused partway through a transition: ends it, so the next frame drawn is the new look.
     fn end_fade(&mut self) -> bool {
-        self.view.end_fade()
+        let ended = self.view.end_fade();
+        // the new look still has to be drawn, or it would stop on the transition's frame
+        self.needs_draw |= ended;
+        ended
     }
+
+    /// Whether a frame is due on this screen. Unpaused it always is; paused only after a change.
+    fn wants_frame(&self, paused: bool) -> bool {
+        self.uncovered && (!paused || self.needs_draw)
+    }
+}
+
+/// What MsgWaitForMultipleObjects returns when its time ran out (WAIT_TIMEOUT).
+const WAIT_TIMEOUT_CODE: u32 = 0x102;
+
+/// How long the loop sleeps when nothing will draw. Messages (control pipe, tray, display and
+/// power changes) wake it sooner; the tick is for the config, schedule and preset file checks.
+const IDLE_TICK: Duration = Duration::from_secs(1);
+
+/// The wait before the next pass when no screen draws. A screen covered by windows is looked at
+/// again every cover check, since uncovering the desktop has no message and shows a frozen frame
+/// until then; hidden displays, a paused wallpaper or no screens only need the one-second tick.
+fn idle_wait(hidden: bool, paused: bool, screens: usize) -> Duration {
+    if hidden || paused || screens == 0 { IDLE_TICK } else { COVER_CHECK }
 }
 
 /// Starts a schedule transition from `from` on every screen, over `seconds` (0 cuts). Call it
@@ -261,6 +286,7 @@ pub fn start_transition(screens: &mut [Screen], r: &Renderer, from: &WallpaperCo
     let (before, _) = desktop_clock(|k| k.transition(start.to_bits(), start, to));
     for s in screens {
         s.view.start_fade(from, before, start, seconds, style);
+        s.needs_draw = true;
     }
 }
 
@@ -389,6 +415,8 @@ fn update_uncovered(screens: &mut [Screen]) {
             log_debug!("{} drawing on the display at {},{} (covered: {})", if shows { "resume" } else { "stop" }, m.left, m.top,
                        !shows);
         }
+        // a paused screen that was covered may have lost its picture, so it draws once more
+        s.needs_draw |= shows && !s.uncovered;
         s.uncovered = shows;
     }
 }
@@ -475,10 +503,21 @@ pub fn run() -> Result<(), String> {
         .filter(|s| s.is_finite() && *s >= 0.0)
         .map(|s| Instant::now() + Duration::from_secs_f64(s));
 
+    // whether the last pass drew, the look a paused screen last showed, and what the loop did in
+    // the last second
+    let mut drawing = true;
+    let mut woke_in_wait = false;
+    let mut was_paused = false;
+    let mut shown_config = store.config.clone();
+    let (mut wakeups, mut frames, mut wakeup_log) = (0u32, 0u32, Instant::now());
+
     'run: loop {
+        // whether a message arrived: it may have changed what shows
+        let mut woke = woke_in_wait;
         unsafe {
             let mut msg = MSG::default();
             while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
+                woke = true;
                 if msg.message == WM_QUIT {
                     break 'run;
                 }
@@ -607,7 +646,7 @@ pub fn run() -> Result<(), String> {
             tray.update(&store.config, paused);
             tray.update_presets(&presets, &store.config);
         }
-        if last_config_check.elapsed() > Duration::from_secs(1) {
+        if last_config_check.elapsed() >= IDLE_TICK {
             last_config_check = Instant::now();
             match store.reload_if_changed() {
                 Ok(true) => {
@@ -693,24 +732,17 @@ pub fn run() -> Result<(), String> {
             }
         }
 
+        // Out of frames to draw, the loop slept until a message or the idle tick. A message may
+        // have changed what shows (a request, a click, power or display news), so look at once.
+        if woke && !drawing {
+            next = Instant::now();
+        }
         let now = Instant::now();
         if now >= next {
-            let mut fps = store.config.fps.clamp(1, fastest_display.max(1)) as u32;
-            if power_saving() {
-                fps = fps.min(12);
-            }
-            // Show Me in the Customize window: a stat of demo.json a frame is cheap next to a frame
-            demos.poll(r.elapsed());
-            let demo = demos.demo(r.elapsed());
-            let interval = Duration::from_secs_f64(1.0 / fps as f64);
-            next += interval;
-            if next < now {
-                next = now + interval; // fell behind (sleep, a slow bake): don't race to catch up
-            }
+            let hidden = crate::visibility::desktop_hidden();
             if last_cover_check.elapsed() >= COVER_CHECK {
                 last_cover_check = Instant::now();
                 update_uncovered(&mut screens);
-                let hidden = crate::visibility::desktop_hidden();
                 if hidden != desktop_was_hidden {
                     log_debug!("{} drawing (displays asleep, locked or switched user: {hidden})", if hidden { "stop" } else { "resume" });
                 }
@@ -718,12 +750,36 @@ pub fn run() -> Result<(), String> {
             }
             // out of sight (every screen covered, or the displays asleep, the session locked or
             // another user on the console), the shader clock may restart unseen
-            let hidden = crate::visibility::desktop_hidden();
             let shows = !hidden && screens.iter().any(|s| s.uncovered);
             desktop_clock(|k| k.seen(r.elapsed(), shows, hidden));
+            // A paused wallpaper still shows a change (a scene pick, a setting, a set without a
+            // fade) once, as the Mac's does. Frames are only drawn for that, so it's checked here.
+            // Pausing starts from what was just drawn, so only a later change counts.
+            if paused && (!was_paused || store.config != shown_config) {
+                if was_paused {
+                    screens.iter_mut().for_each(|s| s.needs_draw = true);
+                }
+                shown_config = store.config.clone();
+            }
+            was_paused = paused;
             // nothing is drawn that nobody can see: not on a covered screen, and nowhere while
             // the displays sleep, the session is locked or another user has the console
-            if !hidden && store.config.scene.is_ported() {
+            drawing = !hidden && store.config.scene.is_ported() && screens.iter().any(|s| s.wants_frame(paused));
+            if !drawing {
+                next = now + idle_wait(hidden || !store.config.scene.is_ported(), paused, screens.len());
+            } else {
+                let mut fps = store.config.fps.clamp(1, fastest_display.max(1)) as u32;
+                if power_saving() {
+                    fps = fps.min(12);
+                }
+                let interval = Duration::from_secs_f64(1.0 / fps as f64);
+                next += interval;
+                if next < now {
+                    next = now + interval; // fell behind (sleep, a slow bake): don't race to catch up
+                }
+                // Show Me in the Customize window: a stat of demo.json a frame is cheap next to a frame
+                demos.poll(r.elapsed());
+                let demo = demos.demo(r.elapsed());
                 let elapsed = r.elapsed();
                 let mut rebuild = None;
                 for s in screens.iter_mut().filter(|s| s.uncovered) {
@@ -734,9 +790,13 @@ pub fn run() -> Result<(), String> {
                     }
                     // Paused partway through a transition: end on the new look. A covered screen
                     // waits until it shows again.
-                    if !paused || s.end_fade() {
+                    if !paused || s.end_fade() || s.needs_draw {
                         match s.draw_guarded(&r, &store, &events, elapsed, &demo) {
-                            Ok(true) => recovery.presented(),
+                            Ok(true) => {
+                                recovery.presented();
+                                frames += 1;
+                                s.needs_draw = false;
+                            }
                             Ok(false) => {}
                             Err(Rebuild::Renderer) => {
                                 rebuild = Some(Rebuild::Renderer);
@@ -756,7 +816,17 @@ pub fn run() -> Result<(), String> {
         }
         let wait = next.saturating_duration_since(Instant::now()).as_millis() as u32;
         unsafe {
-            MsgWaitForMultipleObjects(None, false, wait.min(INFINITE - 1), QS_ALLINPUT);
+            // Anything but a timeout is a message. Sent ones (display power, session lock and
+            // unlock) are handled inside the wait or the peek and never reach the loop's own
+            // message handling, so the return value is the only sign of them.
+            let got = MsgWaitForMultipleObjects(None, false, wait.min(INFINITE - 1), QS_ALLINPUT);
+            woke_in_wait = got.0 != WAIT_TIMEOUT_CODE;
+        }
+        // with verbose logging, shows what the loop costs: about one wakeup a second when idle
+        wakeups += 1;
+        if wakeup_log.elapsed() >= Duration::from_secs(1) {
+            log_debug!("loop: {wakeups} wakeups, {frames} frames in the last second (drawing: {drawing})");
+            (wakeups, frames, wakeup_log) = (0, 0, Instant::now());
         }
     }
     drop(screens);
@@ -857,4 +927,17 @@ fn schedule_changed(old: &WallpaperSchedule, schedules: &ScheduleStore, state: &
 /// Each monitor's width over its height, for whether a sky event would show on any of them.
 pub fn monitor_aspects() -> Vec<f64> {
     monitors().iter().map(|m| (m.right - m.left) as f64 / ((m.bottom - m.top).max(1)) as f64).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_loop_sleeps_a_second_unless_a_covered_screen_must_notice_uncovering() {
+        assert_eq!(idle_wait(true, false, 2), IDLE_TICK);
+        assert_eq!(idle_wait(false, true, 2), IDLE_TICK);
+        assert_eq!(idle_wait(false, false, 0), IDLE_TICK);
+        assert_eq!(idle_wait(false, false, 2), COVER_CHECK);
+    }
 }
