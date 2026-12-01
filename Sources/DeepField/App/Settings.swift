@@ -3,7 +3,7 @@ import Foundation
 /// Runtime flags from UserDefaults (`defaults write com.narrowstacks.DeepField <key> -bool true`).
 enum Settings {
     private static let d = UserDefaults.standard
-    static var debug: Bool { d.bool(forKey: "debug") }
+    static var debug: Bool { RenderFlags.debug }
     /// Dev only: the Customize section `--capture-ui` opens on (pass `-captureTab N`: 0 Scene,
     /// 1 Sky, 2 Image, 3 System, 4 Phone, 5 Schedule; anything else is Scene).
     static var captureTab: Int { d.integer(forKey: "captureTab") }
@@ -34,15 +34,6 @@ enum Settings {
             || UserDefaults(suiteName: "local.eventhorizon.wallpaper")?.data(forKey: "config") != nil
         return !seen
     }()
-    /// Testing only: keep rendering even when the desktop is covered.
-    static var ignoreOcclusion: Bool { d.bool(forKey: "ignoreOcclusion") }
-
-    /// Frame rate after power and thermal caps.
-    static var effectiveFPS: Double {
-        var f = Double(ConfigStore.shared.config.fps)
-        let info = ProcessInfo.processInfo
-        if info.isLowPowerModeEnabled { f = min(f, 12) }
-        if info.thermalState == .serious || info.thermalState == .critical { f = min(f, 8) }
-        return f
-    }
+    static var ignoreOcclusion: Bool { RenderFlags.ignoreOcclusion }
+    static var effectiveFPS: Double { RenderFlags.effectiveFPS }
 }

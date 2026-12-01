@@ -70,15 +70,6 @@ enum ShaderSource {
     /// The app bundle's Resources/Shaders, or, for a `swift build` binary, the repo's shaders/metal
     /// found by walking up from the executable.
     private static func directory() -> URL? {
-        let fm = FileManager.default
-        if let res = Bundle.main.resourceURL?.appendingPathComponent("Shaders"),
-           fm.fileExists(atPath: res.appendingPathComponent("order.txt").path) { return res }
-        var dir = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
-        for _ in 0..<6 {
-            let candidate = dir.appendingPathComponent("shaders/metal")
-            if fm.fileExists(atPath: candidate.appendingPathComponent("order.txt").path) { return candidate }
-            dir.deleteLastPathComponent()
-        }
-        return nil
+        ResourceLocator.directory(bundled: "Shaders", repo: "shaders/metal", marker: "order.txt")
     }
 }
