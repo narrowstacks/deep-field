@@ -122,7 +122,8 @@ pub struct Settings {
     /// the wallpaper's record of the schedule's last switch, read again when the file changes
     pub schedule_state: deepfield::schedule::ScheduleState,
     schedule_state_stamp: Option<std::time::SystemTime>,
-    /// the minute the Schedule section's status was last shown for, since it says "Tomorrow"
+    /// the minute the Schedule section's status (which says "Tomorrow") or Live Earth's sky note
+    /// was last shown for
     shown_minute: i64,
     /// the welcome guide, when the window is showing it instead of Customize
     pub guide: Option<crate::welcome::Guide>,
@@ -131,6 +132,8 @@ pub struct Settings {
 
     pub sliders: HashMap<&'static str, Entity<SliderState>>,
     pub colors: HashMap<&'static str, Entity<ColorPickerState>>,
+    /// Live Earth's frozen moment's picker, made when first shown
+    pub moment: Option<Entity<gpui_kit::component::date_picker::DatePickerState>>,
     pub subscriptions: Vec<Subscription>,
 
     pub planets_collapsed: bool,
@@ -205,6 +208,7 @@ impl Settings {
             screen: platform::screen_size(),
             sliders: HashMap::new(),
             colors: HashMap::new(),
+            moment: None,
             subscriptions: Vec::new(),
             planets_collapsed: false,
             camera_collapsed: false,
@@ -513,8 +517,10 @@ impl Settings {
             self.request_thumbnails(window);
         }
 
-        // the schedule's status names times relative to today
-        if self.section == Section::Schedule {
+        // the schedule's status names times relative to today, and Live Earth's says where the
+        // sun is now
+        let live_earth = self.section == Section::Scene && self.store.config.scene == SceneKind::LiveEarth;
+        if self.section == Section::Schedule || live_earth {
             let minute = (deepfield::schedule::now() / 60.0).floor() as i64;
             if minute != self.shown_minute {
                 self.shown_minute = minute;

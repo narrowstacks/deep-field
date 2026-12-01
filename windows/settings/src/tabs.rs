@@ -247,7 +247,7 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             s.push_slider(&mut r, slider!("pulsarBeamIntensity", pulsar_beam_intensity), w, cx);
             s.push_slider(&mut r, slider!("pulsarBeamTrail", pulsar_beam_trail), w, cx);
             r.push(toggle!(s, cx, "Magnetic field", pulsar_field_lines));
-            if c.pulsar_field_lines {
+            if control_shows(c, "pulsarFieldStyle") {
                 r.push(pick!(s, cx, "Field style", pulsar_field_style, PulsarFieldStyle, PulsarFieldStyle::title));
             }
             s.push_slider(&mut r, slider!("pulsarFieldIntensity", pulsar_field_intensity), w, cx);
@@ -289,7 +289,7 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
                 toggle!(s, cx, "Planets", earth_planets, "Mercury to Neptune where they really are, at their real brightness"),
             ];
             s.push_slider(&mut r, slider!("earthPlanetSize", earth_planet_size), w, cx);
-            if c.earth_planets {
+            if control_shows(c, "earthPlanetLabels") {
                 r.push(toggle!(s, cx, "Label planets", earth_planet_labels));
             }
             r.push(toggle!(s, cx, "Hide the sun at night", earth_hide_sun_at_night,
@@ -405,7 +405,7 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
         ],
         Galaxy => {
             let mut r = vec![pick!(s, cx, "Type", galaxy_type, GalaxyType, GalaxyType::title)];
-            if matches!(c.galaxy_type, GalaxyType::Spiral | GalaxyType::Barred) {
+            if control_shows(c, "galaxyArms") {
                 r.push(s.stepper_row("galaxyArms", format!("Spiral arms: {}", c.galaxy_arms), c.galaxy_arms,
                     |c, v| c.galaxy_arms = v, None, cx));
             }
@@ -433,7 +433,7 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
             let mut rings = vec![pick!(s, cx, "Style", ringed_ring_style, RingStyle, RingStyle::title)];
             s.push_slider(&mut rings, slider!("ringedRingWidth", ringed_ring_width), w, cx);
             s.push_slider(&mut rings, slider!("ringedRingDensity", ringed_ring_density), w, cx);
-            if c.ringed_ring_style != RingStyle::NoRings && c.ringed_ring_style != RingStyle::Narrow {
+            if control_shows(c, "ringedSpokes") {
                 rings.push(toggle!(s, cx, "Spokes", ringed_spokes,
                     "Faint wisps of dust over the dense ring, turning with the planet's magnetic field"));
             }
@@ -503,8 +503,20 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
                 (Some(problem), true, true) => problem.clone(),
                 _ => "This place stays in the middle of Earth's disk, with north up.".to_string(),
             };
+            // LiveEarthSections.swift's Time: the real clock, or one moment held
+            let mut time = vec![s.toggle_row("earthFreezeTime", "Freeze time", c.earth_freeze_time, |c, on| {
+                // only the switch freezes at now: a preset or an outside change keeps its moment
+                if on && !c.earth_freeze_time {
+                    c.earth_frozen_time = deepfield::scenes::live_earth::now().round();
+                }
+                c.earth_freeze_time = on;
+            }, None, cx)];
+            if control_shows(c, "earthFrozenTime") {
+                time.push(s.moment_row(c.earth_frozen_time, w, cx));
+            }
             vec![
                 Group::titled("Place").rows(place).footer(footer),
+                Group::titled("Time").rows(time).footer(deepfield::catalog::live_earth_sky_note(c)),
                 Group::titled("Live data").rows(live)
                     .footer("Clouds from geostationary weather satellites; aurora from NOAA's OVATION forecast."),
                 Group::titled("Night side").rows(vec![
@@ -515,7 +527,7 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
         }
         Eclipse => {
             let mut ground = vec![toggle!(s, cx, "Landscape", eclipse_landscape)];
-            if c.eclipse_landscape {
+            if control_shows(c, "eclipseWorld") {
                 ground.push(pick!(s, cx, "Surface", eclipse_world, EclipseWorld, EclipseWorld::title));
             }
             let mut sky = vec![pick!(s, cx, "Body", eclipse_sky_body, EclipseSkyBody, EclipseSkyBody::title)];
@@ -524,7 +536,7 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
             s.push_slider(&mut sky, slider!("eclipsePlanetY", eclipse_planet_y), w, cx);
             let mut air = vec![toggle!(s, cx, "Atmosphere", eclipse_atmosphere,
                 "Off is an airless world with a black sky. With air the sky darkens as the sun goes, and at totality a sunset glow rings the horizon")];
-            if c.eclipse_atmosphere {
+            if control_shows(c, "eclipseAir") {
                 let current = EclipseAirPreset::ALL.iter().find(|p| p.matches(c)).map(|p| p.name).unwrap_or("Custom");
                 let mut options: Vec<(String, bool)> = EclipseAirPreset::ALL.iter().map(|p| (p.name.to_string(), p.name == current)).collect();
                 options.push(("Custom".into(), current == "Custom"));
@@ -566,27 +578,14 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
     }
 }
 
-/// False when the scene has no colors of its own to show, so the group can be left out.
-fn has_colors(c: &WallpaperConfig) -> bool {
-    use SceneKind::*;
-    match c.scene {
-        Binary | Trinary | StellarSurface | LiveEarth => false,
-        Pulsar => c.pulsar_beams != PulsarBeams::NoBeams || c.pulsar_field_lines || c.pulsar_ring || c.pulsar_nebula,
-        _ => true,
-    }
-}
-
 /// Only the colors the selected scene draws with; each is what that part shows where it's
 /// typically lit (a pick, turned into shader light by the renderer).
 fn color_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Context<Settings>) -> Rows {
     use SceneKind::*;
-    let uses_palette = match c.scene {
-        BlackHole | Wormhole => true,
-        TidalDisruption => c.tde_disk_colors == TdeDiskColors::Palette,
-        _ => false,
-    };
+    // the conditions on these rows are the core's (`catalog::control_shows`)
+    let shows = |key: &str| control_shows(c, key);
     let mut r = Vec::new();
-    if uses_palette {
+    if uses_palette(c) {
         let items = palette_swatches(c);
         r.push(s.swatch_grid("palette", items, cx));
     } else {
@@ -609,11 +608,11 @@ fn color_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
         }
         TidalDisruption => {
             r.push(pick!(s, cx, "Disk colors", tde_disk_colors, TdeDiskColors, TdeDiskColors::title));
-            if c.tde_disk_colors == TdeDiskColors::Palette {
+            if shows("palette.core") {
                 r.extend(disk(s, w, cx));
             }
             r.push(color!(s, w, cx, "Photon ring", palette.ring));
-            if c.tde_jets {
+            if shows("tdeJetColor") {
                 r.push(color!(s, w, cx, "Jet color", tde_jet_color));
             }
         }
@@ -629,16 +628,16 @@ fn color_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             r.push(color!(s, w, cx, "Dust", palette.galaxy_dust));
         }
         Pulsar => {
-            if c.pulsar_beams != PulsarBeams::NoBeams {
+            if shows("pulsarBeamColor") {
                 r.push(color!(s, w, cx, "Beams", pulsar_beam_color));
             }
-            if c.pulsar_field_lines {
+            if shows("pulsarFieldColor") {
                 r.push(color!(s, w, cx, "Magnetic field", pulsar_field_color));
             }
-            if c.pulsar_ring {
+            if shows("pulsarRingColor") {
                 r.push(color!(s, w, cx, "Dust ring", pulsar_ring_color));
             }
-            if c.pulsar_nebula {
+            if shows("pulsarNebulaColor") {
                 r.push(color!(s, w, cx, "Wind nebula", pulsar_nebula_color));
             }
         }
@@ -651,13 +650,13 @@ fn color_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             r.push(color!(s, w, cx, "Dust rings", proto_dust_color));
             r.push(color!(s, w, cx, "Lit surface", proto_gas_color));
             r.push(color!(s, w, cx, "Star", proto_star_color));
-            if c.proto_jets {
+            if shows("protoJetColor") {
                 r.push(color!(s, w, cx, "Jets", proto_jet_color));
             }
         }
         BlackHoleMerger => {
             r.push(color!(s, w, cx, "Photon rings", bbh_ring_color));
-            if c.bbh_model != BlackHoleMergerModel::Stellar {
+            if shows("bbhHot") {
                 let gas = c.bbh_model != BlackHoleMergerModel::Intermediate;
                 r.push(color!(s, w, cx, if gas { "Gas, hot" } else { "Blue stars" }, bbh_hot));
                 r.push(color!(s, w, cx, if gas { "Gas, cool" } else { "Red giants" }, bbh_cool));
@@ -681,10 +680,10 @@ fn color_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
         Eclipse => {
             r.push(color!(s, w, cx, "Corona", eclipse_corona_color));
             r.push(color!(s, w, cx, "Prominences", eclipse_prominence_color));
-            if c.eclipse_landscape {
+            if shows("eclipseGroundColor") {
                 r.push(color!(s, w, cx, "Ground", eclipse_ground_color));
             }
-            if c.eclipse_sky_body != EclipseSkyBody::NoBody {
+            if shows("eclipsePlanetColor") {
                 r.push(color!(s, w, cx, "Sky body", eclipse_planet_color));
             }
         }
@@ -697,14 +696,14 @@ fn color_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
         RingedPlanet => {
             r.push(color!(s, w, cx, "Light bands", ringed_band_light));
             r.push(color!(s, w, cx, "Dark bands", ringed_band_dark));
-            if c.ringed_ring_style != RingStyle::NoRings {
+            if shows("ringedRingColor") {
                 r.push(color!(s, w, cx, "Rings", ringed_ring_color));
             }
         }
         PlanetaryNebula => {
             r.push(color!(s, w, cx, "Inner glow (oxygen)", planetary_inner_color));
             r.push(color!(s, w, cx, "Rim (hydrogen)", planetary_rim_color));
-            if c.planetary_halo {
+            if shows("planetaryHaloColor") {
                 r.push(color!(s, w, cx, "Halo", planetary_halo_color));
             }
         }

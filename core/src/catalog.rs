@@ -1,11 +1,13 @@
 //! The words and named choices the settings windows show, written once for both apps: option
-//! titles, scene blurbs and notes, the black hole merger's detections, and (from their own
-//! modules) the eclipse air presets, welcome tweaks, transition styles and sliders. Each app lays them out
-//! in its own views; the Mac reads `json()` once through the C interface.
+//! titles, scene blurbs and notes, the black hole merger's detections, which controls a config
+//! shows, the schedule's interval and length names, and (from their own modules) the eclipse air
+//! presets, welcome tweaks, transition styles and sliders. Each app lays them out in its own
+//! views; the Mac reads `json()` once through the C interface.
 
 use serde_json::{json, Map, Value};
 
 use crate::config::*;
+use crate::keys;
 use crate::scenes::eclipse::EclipseAirPreset;
 use crate::schedule::Mode;
 use crate::sliders;
@@ -293,6 +295,93 @@ pub fn scene_note(c: &WallpaperConfig) -> Option<String> {
     }
 }
 
+// MARK: which controls show
+
+/// Whether the Scene section shows the control for saved key `key` (or a palette color's
+/// `palette.<name>`, or the eclipse's `eclipseAir` composition menu) with `c`: the choices that
+/// only mean something while another is on. A slider's own rule is its `SliderSpec::shows`; any
+/// other control always shows.
+pub fn control_shows(c: &WallpaperConfig, key: &str) -> bool {
+    match key {
+        "pulsarBeamColor" => c.pulsar_beams != PulsarBeams::NoBeams,
+        "pulsarFieldStyle" | "pulsarFieldColor" => c.pulsar_field_lines,
+        "pulsarRingColor" => c.pulsar_ring,
+        "pulsarNebulaColor" => c.pulsar_nebula,
+        "earthPlanetLabels" => c.earth_planets,
+        "earthFrozenTime" => c.earth_freeze_time,
+        "galaxyArms" => matches!(c.galaxy_type, GalaxyType::Spiral | GalaxyType::Barred),
+        "ringedSpokes" => !matches!(c.ringed_ring_style, RingStyle::NoRings | RingStyle::Narrow),
+        "ringedRingColor" => c.ringed_ring_style != RingStyle::NoRings,
+        "eclipseWorld" | "eclipseGroundColor" => c.eclipse_landscape,
+        "eclipseAir" | "eclipseAirColor" => c.eclipse_atmosphere,
+        "eclipsePlanetColor" => c.eclipse_sky_body != EclipseSkyBody::NoBody,
+        "tdeJetColor" => c.tde_jets,
+        // the disk's colors come from the palette in the tidal disruption only when picked so
+        "palette.receding" | "palette.approaching" | "palette.core" => {
+            c.scene != SceneKind::TidalDisruption || c.tde_disk_colors == TdeDiskColors::Palette
+        }
+        "protoJetColor" => c.proto_jets,
+        "bbhHot" | "bbhCool" => c.bbh_model != BlackHoleMergerModel::Stellar,
+        "planetaryHaloColor" => c.planetary_halo,
+        _ => true,
+    }
+}
+
+/// False when the scene has no colors of its own to show, so the Colors group can be left out.
+pub fn has_colors(c: &WallpaperConfig) -> bool {
+    use SceneKind::*;
+    match c.scene {
+        Binary | Trinary | StellarSurface | LiveEarth => false,
+        Pulsar => ["pulsarBeamColor", "pulsarFieldColor", "pulsarRingColor", "pulsarNebulaColor"].iter().any(|k| control_shows(c, k)),
+        _ => true,
+    }
+}
+
+/// The scene's colors come from the shared palette, so the palette presets apply to it.
+pub fn uses_palette(c: &WallpaperConfig) -> bool {
+    match c.scene {
+        SceneKind::BlackHole | SceneKind::Wormhole => true,
+        SceneKind::TidalDisruption => c.tde_disk_colors == TdeDiskColors::Palette,
+        _ => false,
+    }
+}
+
+// MARK: the Schedule section
+
+/// A rotation's interval as its menu names it: "Hour", "Day", "2 hours", "45 min".
+pub fn interval_title(minutes: f64) -> String {
+    match minutes {
+        m if m == 60.0 => "Hour".into(),
+        m if m == 1440.0 => "Day".into(),
+        m if m >= 120.0 && m % 60.0 == 0.0 => format!("{} hours", keys::number(m / 60.0)),
+        m => format!("{} min", keys::number(m)),
+    }
+}
+
+/// How long a switch takes, as its menu names it: "Instant", "2 s".
+pub fn length_title(seconds: f64) -> String {
+    if seconds == 0.0 { "Instant".into() } else { format!("{} s", keys::number(seconds)) }
+}
+
+/// Live Earth's Time footer: whether the moment is live or frozen, day or night at the place,
+/// and the Moon's phase, for the moment it shows (LiveEarthSections.swift's `skyNote`).
+pub fn live_earth_sky_note(c: &WallpaperConfig) -> String {
+    use crate::astronomy;
+    let date = crate::scenes::live_earth::date(c, 0.0);
+    let home = astronomy::point(c.home_latitude, c.home_longitude);
+    let up = home.dot(astronomy::sun(date)).clamp(-1.0, 1.0).asin().to_degrees();
+    let place = if up > 0.0 {
+        format!("The sun is {}\u{b0} up at the place", up.round() as i64)
+    } else if up > -18.0 {
+        "Twilight at the place".to_string()
+    } else {
+        "Night at the place".to_string()
+    };
+    let moon = (astronomy::moon_phase(date) * 100.0).round() as i64;
+    let when = if c.earth_freeze_time { "Frozen" } else { "Live" };
+    format!("{when}. {place}; the Moon is {moon}% lit.")
+}
+
 /// Each case's title by its saved raw value.
 fn titles<T: Copy + 'static>(all: &[T], raw: fn(T) -> &'static str, title: fn(T) -> &'static str) -> Value {
     Value::Object(all.iter().map(|&t| (raw(t).to_string(), json!(title(t)))).collect())
@@ -364,6 +453,55 @@ mod tests {
         }
         assert_eq!(v["options"]["sceneKind"].as_object().unwrap().len(), SceneKind::ALL.len());
         assert_eq!(v["transitions"].as_array().unwrap().len(), TransitionStyle::ALL.len());
+    }
+
+    /// The names ScheduleTab.swift gives (Dev/ScheduleCheck.swift checks the same ones).
+    #[test]
+    fn schedule_names_match_the_macs() {
+        assert_eq!([0.5, 45.0, 90.0, 2880.0].map(interval_title), ["0.5 min", "45 min", "90 min", "48 hours"]);
+        assert_eq!(crate::schedule::INTERVALS.map(interval_title),
+                   ["1 min", "5 min", "15 min", "30 min", "Hour", "2 hours", "4 hours", "8 hours", "Day"]);
+        assert_eq!([0.0, 2.0, 2.5, 60.0].map(length_title), ["Instant", "2 s", "2.5 s", "60 s"]);
+    }
+
+    /// Every conditional control names a saved key (or a palette color), and the Colors group
+    /// goes when a pulsar has none of its colors to show.
+    #[test]
+    fn conditional_controls_name_real_keys() {
+        let saved = serde_json::to_value(WallpaperConfig::default()).unwrap();
+        for key in ["pulsarBeamColor", "pulsarFieldStyle", "pulsarFieldColor", "pulsarRingColor", "pulsarNebulaColor",
+                    "earthPlanetLabels", "earthFrozenTime", "galaxyArms", "ringedSpokes", "ringedRingColor", "eclipseWorld",
+                    "eclipseGroundColor", "eclipseAirColor", "eclipsePlanetColor", "tdeJetColor", "protoJetColor", "bbhHot",
+                    "bbhCool", "planetaryHaloColor"] {
+            assert!(saved.get(key).is_some(), "{key} isn't a saved key");
+        }
+        for color in ["receding", "approaching", "core"] {
+            assert!(saved["palette"].get(color).is_some(), "palette.{color}");
+        }
+        let mut c = WallpaperConfig::default();
+        c.scene = SceneKind::Pulsar;
+        assert!(has_colors(&c));
+        (c.pulsar_beams, c.pulsar_field_lines, c.pulsar_ring, c.pulsar_nebula) = (PulsarBeams::NoBeams, false, false, false);
+        assert!(!has_colors(&c));
+        c.scene = SceneKind::TidalDisruption;
+        c.tde_disk_colors = TdeDiskColors::ALL.iter().copied().find(|&d| d != TdeDiskColors::Palette).unwrap();
+        assert!(!uses_palette(&c) && !control_shows(&c, "palette.core"));
+        c.scene = SceneKind::BlackHole;
+        assert!(uses_palette(&c) && control_shows(&c, "palette.core"));
+    }
+
+    #[test]
+    fn the_sky_note_follows_the_frozen_moment() {
+        let mut c = WallpaperConfig::default();
+        (c.home_latitude, c.home_longitude, c.earth_freeze_time) = (0.0, 0.0, true);
+        // 2024-03-20 12:00 UTC, the equinox's noon on the prime meridian, a day before full moon
+        c.earth_frozen_time = 1_710_936_000.0;
+        let noon = live_earth_sky_note(&c);
+        assert!(noon.starts_with("Frozen. The sun is 8") && noon.contains("% lit"), "{noon}");
+        c.earth_frozen_time += 12.0 * 3600.0;
+        assert!(live_earth_sky_note(&c).starts_with("Frozen. Night at the place"));
+        c.earth_freeze_time = false;
+        assert!(live_earth_sky_note(&c).starts_with("Live. "));
     }
 
     #[test]

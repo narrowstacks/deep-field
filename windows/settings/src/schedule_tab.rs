@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 
+use deepfield::catalog::{interval_title, length_title};
 use deepfield::config::SceneKind;
 use deepfield::schedule::{
     self, Mode, ScheduleEntry, ScheduleTarget, SystemCalendar, WallpaperSchedule, FADES, INTERVALS,
@@ -23,24 +24,6 @@ use crate::platform;
 use crate::theme;
 
 type Pick = Rc<dyn Fn(&mut WallpaperSchedule, usize)>;
-
-/// A number as the Mac's `ConfigKeys.number` writes it: no trailing ".0".
-fn number(v: f64) -> String {
-    if v.fract() == 0.0 { format!("{}", v as i64) } else { format!("{v}") }
-}
-
-fn interval_title(minutes: f64) -> String {
-    match minutes {
-        m if m == 60.0 => "Hour".into(),
-        m if m == 1440.0 => "Day".into(),
-        m if m >= 120.0 && m % 60.0 == 0.0 => format!("{} hours", number(m / 60.0)),
-        m => format!("{} min", number(m)),
-    }
-}
-
-fn length_title(seconds: f64) -> String {
-    if seconds == 0.0 { "Instant".into() } else { format!("{} s", number(seconds)) }
-}
 
 /// The usual values plus the current one, so a picker always has it to show.
 fn including(values: &[f64], current: f64) -> Vec<f64> {
