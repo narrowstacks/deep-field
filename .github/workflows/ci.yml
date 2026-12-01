@@ -166,7 +166,7 @@ jobs:
       - name: DeepFieldKit imports nothing Mac-only
         # the library future iOS and tvOS apps share; the Mac's frameworks stay in the app target
         run: |
-          if grep -rnE '^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+((class|struct|enum|protocol|typealias|func|var|let)[[:space:]]+)?(AppKit|Sparkle|ServiceManagement|AppIntents|Photos)([.[:space:]]|$)' Sources/DeepFieldKit; then
+          if grep -rnE '^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+((class|struct|enum|protocol|typealias|func|var|let)[[:space:]]+)?(AppKit|Cocoa|Sparkle|ServiceManagement|AppIntents|Photos)([.[:space:]]|$)' Sources/DeepFieldKit; then
             echo "Sources/DeepFieldKit imports a Mac-only framework; keep that code in Sources/DeepField" >&2
             exit 1
           fi

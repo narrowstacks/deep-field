@@ -45,9 +45,16 @@ ditto shaders/metal "$APP/Contents/Resources/Shaders"
 # Only the app module's: DeepFieldKit has no App Intents, and its const values would name the
 # wrong module.
 if xcrun --find appintentsmetadataprocessor >/dev/null 2>&1; then
-  CONSTVALS=$(find .build -name 'DeepField-primary.swiftconstvalues' -path '*/DeepField-p.build/*' \
-    -path '*Release*' | head -1)
-  [[ -n "$CONSTVALS" ]] || { echo "the app's Swift const values (DeepField-primary.swiftconstvalues) are missing" >&2; exit 1; }
+  # The folders differ by toolchain (.build/out/.../DeepField-p.build locally, .build/apple on CI),
+  # so only the exact name is matched. A universal build has one per architecture with the same
+  # metadata; arm64's is taken first.
+  FOUND=$(find .build -name 'DeepField-primary.swiftconstvalues' -path '*Release*')
+  CONSTVALS=$({ grep /arm64/ <<<"$FOUND"; grep -v /arm64/ <<<"$FOUND"; } | grep . | head -1 || true)
+  if [[ -z "$CONSTVALS" ]]; then
+    echo "the app's Swift const values (DeepField-primary.swiftconstvalues) are missing; found:" >&2
+    find .build -name '*.swiftconstvalues' >&2
+    exit 1
+  fi
   LISTS=$(mktemp -d)
   find "$PWD/Sources/DeepField" -name '*.swift' > "$LISTS/sources"
   echo "$PWD/$CONSTVALS" > "$LISTS/constvals"
