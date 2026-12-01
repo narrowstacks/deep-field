@@ -201,8 +201,8 @@ impl Settings {
             lock_state: deepfield::lock_screen::LockState::load(),
             location_state: platform::LocationState::load(),
             wallpaper_running: platform::wallpaper_running(),
-            schedule_state: deepfield::schedule::ScheduleState::default(),
-            schedule_state_stamp: None,
+            schedule_state: deepfield::schedule::ScheduleState::load_from(&deepfield::schedule::ScheduleState::path()),
+            schedule_state_stamp: std::fs::metadata(deepfield::schedule::ScheduleState::path()).and_then(|m| m.modified()).ok(),
             shown_minute: 0,
             phone: Default::default(),
             screen: platform::screen_size(),
@@ -377,6 +377,8 @@ impl Settings {
                     changed = true;
                 }
                 Output::Failed(e) => {
+                    // a frame from before would hide why the preview stopped
+                    self.frame.update(cx, |f, cx| f.clear(cx));
                     self.preview_error = Some(e.clone());
                     self.render_stopped(e);
                     changed = true;
@@ -534,6 +536,11 @@ impl Settings {
         }
         if self.confirm_reset_until.is_some_and(|t| Instant::now() > t) {
             self.confirm_reset_until = None;
+            changed = true;
+        }
+        // The moment's date picker notifies only when its date changes, so while it has the focus
+        // (its calendar's paging, its time field's keys) the cached window renders every tick.
+        if self.moment.as_ref().is_some_and(|m| m.read(cx).focus_handle(cx).contains_focused(window, cx)) {
             changed = true;
         }
         if changed {
@@ -733,6 +740,8 @@ impl Settings {
             .flex_1()
             .h_full()
             .min_w(px(0.0))
+            // a preview wider than a narrow window's stage is cut off at its edge
+            .overflow_hidden()
             .bg(theme::stage_bg())
             .px(px(theme::STAGE_PAD_X))
             .py(px(theme::STAGE_PAD_Y))

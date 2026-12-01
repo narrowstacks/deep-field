@@ -516,7 +516,7 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
             }
             vec![
                 Group::titled("Place").rows(place).footer(footer),
-                Group::titled("Time").rows(time).footer(deepfield::catalog::live_earth_sky_note(c)),
+                Group::titled("Time").rows(time).footer(deepfield::catalog::live_earth_sky_note(c, deepfield::scenes::live_earth::now())),
                 Group::titled("Live data").rows(live)
                     .footer("Clouds from geostationary weather satellites; aurora from NOAA's OVATION forecast."),
                 Group::titled("Night side").rows(vec![

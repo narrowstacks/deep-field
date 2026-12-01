@@ -255,7 +255,7 @@ pub fn still_keys(c: &WallpaperConfig, kinds: &[SceneKind]) -> Vec<Value> {
     kinds
         .iter()
         .map(|&kind| {
-            let i = SceneKind::ALL.iter().position(|&k| k == kind).unwrap_or(0);
+            let i = SceneKind::ALL.iter().position(|&k| k == kind).expect("every scene is in SceneKind::ALL");
             let (keys, colors) = &unused[i];
             let mut saved: Map<String, Value> = dict.iter().filter(|(k, _)| !keys.contains(*k)).map(|(k, v)| (k.clone(), v.clone())).collect();
             let own: Map<String, Value> = palette.iter().filter(|(k, _)| !colors.contains(*k)).map(|(k, v)| (k.clone(), v.clone())).collect();

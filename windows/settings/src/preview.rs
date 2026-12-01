@@ -28,15 +28,24 @@ impl PreviewFrame {
         cx.notify();
     }
 
+    /// No frame to show (the renderer stopped), so the box shows why instead.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        if let Some(old) = self.image.take() {
+            self.retired.push(old);
+            cx.notify();
+        }
+    }
+
     pub fn take_retired(&mut self) -> Vec<Arc<RenderImage>> {
         std::mem::take(&mut self.retired)
     }
 }
 
-/// Where `Settings` laid out the preview (the frame's box and its corner radius), recorded as it
-/// lays it out. A cached `Settings` keeps its layout, so the last place recorded stays right.
+/// Where `Settings` laid out the preview (the frame's box, the part of the window its parents
+/// leave visible, and its corner radius), recorded as it lays it out. A cached `Settings` keeps
+/// its layout, so the last place recorded stays right.
 #[derive(Clone, Default)]
-pub struct PreviewSlot(Rc<Cell<Option<(Bounds<Pixels>, Pixels)>>>);
+pub struct PreviewSlot(Rc<Cell<Option<(Bounds<Pixels>, Bounds<Pixels>, Pixels)>>>);
 
 impl PreviewSlot {
     /// No preview on show (the Phone section draws its own).
@@ -47,12 +56,17 @@ impl PreviewSlot {
     /// An empty element the frame's size that records where it lands.
     pub fn element(&self, w: f32, h: f32, radius: f32) -> impl IntoElement {
         let slot = self.0.clone();
-        canvas(move |bounds, _, _| slot.set(Some((bounds, px(radius)))), |_, _, _, _| {}).w(px(w)).h(px(h))
+        canvas(move |bounds, window, _| slot.set(Some((bounds, window.content_mask().bounds, px(radius)))), |_, _, _, _| {})
+            .w(px(w))
+            .h(px(h))
     }
 
     fn paint(&self, image: Arc<RenderImage>, window: &mut Window) {
-        if let Some((bounds, radius)) = self.0.get() {
-            let _ = window.paint_image(bounds, bounds, Corners::all(radius), image, 0, false);
+        if let Some((bounds, visible, radius)) = self.0.get() {
+            // painted over the whole window, so clipped to where the stage shows it
+            window.with_content_mask(Some(ContentMask { bounds: visible }), |window| {
+                let _ = window.paint_image(bounds, bounds, Corners::all(radius), image, 0, false);
+            });
         }
     }
 }

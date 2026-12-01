@@ -364,10 +364,11 @@ pub fn length_title(seconds: f64) -> String {
 }
 
 /// Live Earth's Time footer: whether the moment is live or frozen, day or night at the place,
-/// and the Moon's phase, for the moment it shows (LiveEarthSections.swift's `skyNote`).
-pub fn live_earth_sky_note(c: &WallpaperConfig) -> String {
+/// and the Moon's phase, for the moment it shows at `now` (Unix seconds; LiveEarthSections.swift's
+/// `skyNote`).
+pub fn live_earth_sky_note(c: &WallpaperConfig, now: f64) -> String {
     use crate::astronomy;
-    let date = crate::scenes::live_earth::date(c, 0.0);
+    let date = crate::scenes::live_earth::date(c, 0.0, now, 0.0);
     let home = astronomy::point(c.home_latitude, c.home_longitude);
     let up = home.dot(astronomy::sun(date)).clamp(-1.0, 1.0).asin().to_degrees();
     let place = if up > 0.0 {
@@ -496,12 +497,12 @@ mod tests {
         (c.home_latitude, c.home_longitude, c.earth_freeze_time) = (0.0, 0.0, true);
         // 2024-03-20 12:00 UTC, the equinox's noon on the prime meridian, a day before full moon
         c.earth_frozen_time = 1_710_936_000.0;
-        let noon = live_earth_sky_note(&c);
+        let noon = live_earth_sky_note(&c, 1_710_936_000.0);
         assert!(noon.starts_with("Frozen. The sun is 8") && noon.contains("% lit"), "{noon}");
         c.earth_frozen_time += 12.0 * 3600.0;
-        assert!(live_earth_sky_note(&c).starts_with("Frozen. Night at the place"));
+        assert!(live_earth_sky_note(&c, 1_710_936_000.0).starts_with("Frozen. Night at the place"));
         c.earth_freeze_time = false;
-        assert!(live_earth_sky_note(&c).starts_with("Live. "));
+        assert!(live_earth_sky_note(&c, 1_710_936_000.0).starts_with("Live. "));
     }
 
     #[test]

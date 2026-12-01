@@ -231,8 +231,6 @@ impl Settings {
         let wi = make(o.width, window, cx);
         let hi = make(o.height, window, cx);
         for (input, is_width) in [(wi.clone(), true), (hi.clone(), false)] {
-            // typing and the caret show only when the window renders again
-            self.redraw_with(&input, cx);
             self.subscriptions.push(cx.subscribe(&input, move |this: &mut Settings, state, ev: &InputEvent, cx| {
                 if let InputEvent::Change = ev {
                     let text = state.read(cx).value();
