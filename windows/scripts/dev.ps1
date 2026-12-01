@@ -5,6 +5,7 @@
 #   pwsh windows\scripts\dev.ps1 -Debug         # debug builds
 #   pwsh windows\scripts\dev.ps1 -Test          # also run the tests of both workspaces
 #   pwsh windows\scripts\dev.ps1 -Run           # then (re)start the wallpaper
+#   pwsh windows\scripts\dev.ps1 -DryRun        # print the commands, build nothing
 #
 # The two workspaces build into different target folders and building one never rebuilds the
 # other, so a wallpaper built alone can open an old Customize window. This builds both and prints
@@ -14,7 +15,8 @@
 param(
     [switch]$Debug,
     [switch]$Test,
-    [switch]$Run
+    [switch]$Run,
+    [switch]$DryRun
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,6 +30,7 @@ function Step($text) { Write-Host "==> $text" -ForegroundColor Cyan }
 
 function Invoke-Checked {
     param([string]$Exe, [string[]]$Arguments, [string]$Dir = $PWD)
+    if ($DryRun) { Write-Host "dry run: $Exe $($Arguments -join ' ')  (in $Dir)"; return }
     Push-Location $Dir
     try {
         & $Exe @Arguments
@@ -50,6 +53,11 @@ if ($Test) {
 $cli = Join-Path $repo "target\$profileName\deepfield.exe"
 $wallpaper = Join-Path $repo "target\$profileName\deepfield-wallpaper.exe"
 $exes = @($cli, $wallpaper, (Join-Path $settings "target\$profileName\deepfield-settings.exe"))
+
+if ($DryRun) {
+    if ($Run) { Write-Host "dry run: $cli quit, then start $wallpaper" }
+    return
+}
 
 Step 'Built'
 foreach ($exe in $exes) {

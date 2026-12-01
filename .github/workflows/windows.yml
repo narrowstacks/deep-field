@@ -47,9 +47,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Check that dev.ps1 parses and its parameters bind
+      - name: Dry-run dev.ps1 under both PowerShells
+        # catches a script that fails to start (a duplicate parameter, a bad argument list) in
+        # Windows PowerShell 5.1 and in pwsh, without building anything
         run: |
-          $e=$null; [System.Management.Automation.Language.Parser]::ParseFile("$PWD/windows/scripts/dev.ps1",[ref]$null,[ref]$e)|Out-Null; if($e){throw ($e -join "`n")}; (Get-Command ./windows/scripts/dev.ps1).Parameters|Out-Null
+          foreach ($shell in 'powershell', 'pwsh') {
+            $release = & $shell -NoProfile -File windows/scripts/dev.ps1 -DryRun 2>&1 | Out-String
+            if ($LASTEXITCODE) { throw "$shell dev.ps1 -DryRun failed ($LASTEXITCODE):`n$release" }
+            if ($release -notmatch 'cargo build --release') { throw "$shell: the release build lacks --release:`n$release" }
+            $debug = & $shell -NoProfile -File windows/scripts/dev.ps1 -DryRun -DebugBuild -Test -Run 2>&1 | Out-String
+            if ($LASTEXITCODE) { throw "$shell dev.ps1 -DryRun -DebugBuild -Test -Run failed ($LASTEXITCODE):`n$debug" }
+            if ($debug -notmatch 'cargo build' -or $debug -match '--release') { throw "$shell: the debug build has --release or no build:`n$debug" }
+            if ($debug -notmatch 'cargo test --workspace --lib' -or $debug -notmatch 'quit') { throw "$shell: -Test or -Run missing:`n$debug" }
+          }
 
       - uses: dtolnay/rust-toolchain@stable
 
