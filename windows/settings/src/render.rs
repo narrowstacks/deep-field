@@ -185,7 +185,7 @@ fn worker(rx: &Receiver<Job>, out: &Sender<Output>, restarted: bool) -> Exit {
                         // every scene's shader at once, so the gallery fills in about two
                         // seconds and picking a scene doesn't wait for a compile
                         warmed = true;
-                        r.warm(config.scene, &[Renderer::scene_format(&config)], 8);
+                        r.warm(config.scene, &Renderer::scene_formats(&config), 8);
                     }
                     preview = Some(PreviewState { config, screen, shown, actual });
                     next_frame = Instant::now();

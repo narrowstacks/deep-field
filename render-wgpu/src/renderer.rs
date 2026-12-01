@@ -106,13 +106,15 @@ struct FrameGroupKey {
     scene: SceneKind,
     /// the live and past layers, held so a texture can't be freed and another made at its address
     maps: Vec<Option<Rc<wgpu::Texture>>>,
+    /// whether the night, day and sky maps were there (read in the background, they arrive late)
+    earth: [bool; 3],
     /// the planets', stars', lights' and sky planets' buffers (`Storage::key`)
     storage: [(u64, u64); 4],
 }
 
 impl FrameGroupKey {
     fn same(&self, other: &FrameGroupKey) -> bool {
-        self.bake == other.bake && self.scene == other.scene && self.storage == other.storage
+        self.bake == other.bake && self.scene == other.scene && self.storage == other.storage && self.earth == other.earth
             && self.maps.len() == other.maps.len()
             && self.maps.iter().zip(&other.maps).all(|(a, b)| match (a, b) {
                 (Some(a), Some(b)) => Rc::ptr_eq(a, b),
@@ -236,9 +238,9 @@ pub struct Renderer {
 /// live cloud and aurora feeds, and the past clouds.
 #[derive(Default)]
 pub struct EarthState {
-    night: std::cell::OnceCell<Option<crate::earth_maps::NightTextures>>,
-    day: std::cell::OnceCell<Option<crate::earth_maps::DayTextures>>,
-    sky: std::cell::OnceCell<Option<crate::earth_maps::SkyTextures>>,
+    night: crate::earth_maps::Loaded<crate::earth_maps::NightTextures>,
+    day: crate::earth_maps::Loaded<crate::earth_maps::DayTextures>,
+    sky: crate::earth_maps::Loaded<crate::earth_maps::SkyTextures>,
     pub feeds: crate::live_earth_feeds::LiveEarthFeeds,
     pub history: crate::historical_clouds::HistoricalClouds,
 }
@@ -306,9 +308,8 @@ const FILTERABLE: wgpu::TextureSampleType = wgpu::TextureSampleType::Float { fil
 impl Renderer {
     /// Picks the high-performance GPU and compiles every pipeline, for offscreen work and for
     /// hosts whose every adapter presents to every window (Direct3D 12 and HWNDs). Shader errors
-    /// are reported through naga first, so they name the WGSL file and line.
+    /// are reported through naga, so they name the WGSL file and line.
     pub fn new() -> Result<Renderer, String> {
-        Self::validate()?;
         Self::with_instance(Self::instance(), None)
     }
 
@@ -317,21 +318,10 @@ impl Renderer {
     /// `view::View`. Further surfaces come from `instance` and are checked by `View::new`.
     pub fn for_surface(make: impl FnOnce(&wgpu::Instance) -> Result<wgpu::Surface<'static>, String>)
                        -> Result<(Renderer, wgpu::Surface<'static>), String> {
-        Self::validate()?;
         let instance = Self::instance();
         let surface = make(&instance)?;
         let r = Self::with_instance(instance, Some(&surface))?;
         Ok((r, surface))
-    }
-
-    fn validate() -> Result<(), String> {
-        for (label, parts) in [("bake", shader::BAKE), ("frame", shader::FRAME), ("auroraLUT", shader::AURORA_LUT),
-                               ("labels", shader::LABELS), ("bloom", shader::BLOOM), ("transition", shader::TRANSITION),
-                               ("present", shader::PRESENT)] {
-            shader::validate(label, parts).map_err(|e| format!("shader module {label} failed to compile:\n{e}"))?;
-        }
-        trace("validated");
-        Ok(())
     }
 
     fn instance() -> wgpu::Instance {
@@ -384,21 +374,32 @@ impl Renderer {
         let health = GpuHealth::watch(&device);
         let device = Arc::new(device);
 
-        let module = |label: &str, parts| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        // wgpu parses and validates each module (so it isn't done here first as well, twice over
+        // the frame module's ~6000 lines); on an error, naga's own report names the WGSL file and
+        // line. WGSL text rather than naga's IR: given IR, wgpu 23 panics on a validation error.
+        let module = |label: &'static str, parts: &[shader::Part]| -> Result<wgpu::ShaderModule, String> {
+            device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let m = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
                 source: wgpu::ShaderSource::Wgsl(shader::join(parts).into()),
-            })
+            });
+            match pollster::block_on(device.pop_error_scope()) {
+                None => Ok(m),
+                Some(e) => {
+                    let report = shader::validate(label, parts).err().unwrap_or_else(|| e.to_string());
+                    Err(format!("shader module {label} failed to compile:\n{report}"))
+                }
+            }
         };
         trace("device");
-        let bake_module = module("bake", shader::BAKE);
+        let bake_module = module("bake", shader::BAKE)?;
         trace("bake module");
-        let frame_module = module("frame", shader::FRAME);
-        let bloom_module = module("bloom", shader::BLOOM);
-        let present_module = module("present", shader::PRESENT);
-        let aurora_lut_module = module("auroraLUT", shader::AURORA_LUT);
-        let label_module = module("labels", shader::LABELS);
-        let transition_module = module("transition", shader::TRANSITION);
+        let frame_module = module("frame", shader::FRAME)?;
+        let bloom_module = module("bloom", shader::BLOOM)?;
+        let present_module = module("present", shader::PRESENT)?;
+        let aurora_lut_module = module("auroraLUT", shader::AURORA_LUT)?;
+        let label_module = module("labels", shader::LABELS)?;
+        let transition_module = module("transition", shader::TRANSITION)?;
         trace("modules");
 
         let cs = wgpu::ShaderStages::COMPUTE;
@@ -739,9 +740,19 @@ impl Renderer {
         if c.bloom + c.scene.extra_bloom() > 0.0 { HDR_FORMAT } else { CELL_FORMAT }
     }
 
-    /// Compiles every listed scene's pipeline on `threads` background threads, `first` first, so
+    /// Both formats a scene pass can draw to, `c`'s first: a host warms both, so turning bloom on
+    /// or off doesn't compile on the render thread.
+    pub fn scene_formats(c: &WallpaperConfig) -> [wgpu::TextureFormat; 2] {
+        let f = Self::scene_format(c);
+        [f, if f == HDR_FORMAT { CELL_FORMAT } else { HDR_FORMAT }]
+    }
+
+    /// Compiles every listed scene's pipeline in each format on `threads` background threads, so
     /// switching scenes or drawing a gallery doesn't wait about half a second per scene for
-    /// shader translation. Returns at once; a scene asked for meanwhile waits only for its own.
+    /// shader translation. `first` in the first format is compiled alone before the rest start,
+    /// so the first frame's pipeline doesn't share the CPU with the others (on Metal, wgpu also
+    /// holds a device lock through each compile); the later formats come last. Returns at once; a scene asked for meanwhile waits only for its
+    /// own.
     pub fn warm(&self, first: SceneKind, formats: &[wgpu::TextureFormat], threads: usize) {
         let mut scenes: Vec<SceneKind> = SceneKind::listed().into_iter().filter(|s| s.is_ported()).collect();
         scenes.sort_by_key(|s| *s != first);
@@ -756,11 +767,14 @@ impl Renderer {
         }
         let frames = self.frames.clone();
         let threads = threads.max(1);
-        let _ = std::thread::Builder::new().name("shader warmup".into()).spawn(move || {
-            let next = std::sync::atomic::AtomicUsize::new(0);
+        // shader translation recurses deeply, past a default thread stack (here and in the pool)
+        let _ = std::thread::Builder::new().name("shader warmup".into()).stack_size(64 << 20).spawn(move || {
+            if let Some(k) = keys.first() {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| frames.get(*k)));
+            }
+            let next = std::sync::atomic::AtomicUsize::new(1);
             std::thread::scope(|s| {
                 for _ in 0..threads {
-                    // shader translation recurses deeply, past a default thread stack
                     let _ = std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, || loop {
                         // a renderer dropped (one made again after a lost device) stops its warm-up
                         if frames.cancelled.load(std::sync::atomic::Ordering::Relaxed) {
@@ -965,12 +979,13 @@ impl Renderer {
     }
 
     /// `encode_frame` for a look on screen, with its kept buffers, its shaders' clock counted
-    /// from `clock_base` (`rebase_clock`).
+    /// from `clock_base` (`rebase_clock`). Frames follow each other, so an Earth scene's maps are
+    /// read on a worker thread rather than stalling one (its stand-ins show for the first few).
     #[allow(clippy::too_many_arguments)]
     pub fn encode_frame_clocked(&self, res: &mut FrameResources, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture,
                                 baked: &Baked, elapsed: f64, clock_base: f64, c: &WallpaperConfig, events: &EventSchedule,
                                 demo: &HashMap<u64, f64>) {
-        self.encode_frame_orbit(res, enc, target, baked, elapsed, clock_base, c, events, demo, None);
+        self.encode(res, enc, target, baked, elapsed, clock_base, c, events, demo, None, true);
     }
 
     /// `encode_frame`, with planets and star orbits held at `orbit_time` if given (phone loops,
@@ -980,6 +995,14 @@ impl Renderer {
     pub fn encode_frame_orbit(&self, res: &mut FrameResources, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture,
                               baked: &Baked, elapsed: f64, clock_base: f64, c: &WallpaperConfig, events: &EventSchedule,
                               demo: &HashMap<u64, f64>, orbit_time: Option<f64>) {
+        self.encode(res, enc, target, baked, elapsed, clock_base, c, events, demo, orbit_time, false);
+    }
+
+    /// A frame, with the Earth maps read in the `background` (see `earth_maps::Loaded`).
+    #[allow(clippy::too_many_arguments)]
+    fn encode(&self, res: &mut FrameResources, enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture, baked: &Baked,
+              elapsed: f64, clock_base: f64, c: &WallpaperConfig, events: &EventSchedule, demo: &HashMap<u64, f64>,
+              orbit_time: Option<f64>, background: bool) {
         let (tw, th) = (target.width(), target.height());
         let bloom_amount = c.bloom + c.scene.extra_bloom();
         let bloom = bloom_amount > 0.0;
@@ -991,10 +1014,10 @@ impl Renderer {
         match c.scene {
             SceneKind::AuroraOrbit => {
                 // the real Earth at night, if its maps are there (S.g.z tells the shader)
-                let night = self.night_maps();
+                let night = self.night_maps(background);
                 scene.g[2] = if night.is_some() { 1.0 } else { 0.0 };
             }
-            SceneKind::LiveEarth => maps = self.live_earth_maps(c, elapsed, &mut scene),
+            SceneKind::LiveEarth => maps = self.live_earth_maps(c, elapsed, &mut scene, background),
             _ => {}
         }
 
@@ -1024,7 +1047,9 @@ impl Renderer {
         self.write_storage(&mut res.lights, &lights);
         self.write_storage(&mut res.sky_planets, &sky_planets);
         let storage = [res.planets.key(), res.stars.key(), res.lights.key(), res.sky_planets.key()];
-        let key = FrameGroupKey { bake: baked.id, scene: c.scene, maps, storage };
+        let e = &self.earth;
+        let earth = [e.night.ready().is_some(), e.day.ready().is_some(), e.sky.ready().is_some()];
+        let key = FrameGroupKey { bake: baked.id, scene: c.scene, maps, storage, earth };
         if !res.frame_group.as_ref().is_some_and(|(k, _)| k.same(&key)) {
             let group = self.frame_group(res, baked, c, &key.maps);
             res.frame_group = Some((key, group));
@@ -1096,10 +1121,10 @@ impl Renderer {
         entries.push(wgpu::BindGroupEntry { binding: 17, resource: res.scene.as_entire_binding() });
         entries.push(wgpu::BindGroupEntry { binding: 18, resource: self.blue_noise.as_entire_binding() });
         entries.push(wgpu::BindGroupEntry { binding: 19, resource: wgpu::BindingResource::Sampler(&self.linear_clamp) });
-        let night = if matches!(c.scene, SceneKind::AuroraOrbit | SceneKind::LiveEarth) { self.night_maps() } else { None };
+        let night = if matches!(c.scene, SceneKind::AuroraOrbit | SceneKind::LiveEarth) { self.earth.night.ready() } else { None };
         let live = c.scene == SceneKind::LiveEarth;
-        let day = if live { self.earth.day.get().and_then(|d| d.as_ref()) } else { None };
-        let sky = if live { self.earth.sky.get().and_then(|d| d.as_ref()) } else { None };
+        let day = if live { self.earth.day.ready() } else { None };
+        let sky = if live { self.earth.sky.ready() } else { None };
         let map_views: Vec<wgpu::TextureView> = (0..14)
             .map(|i| {
                 let tex: Option<&wgpu::Texture> = match i {
@@ -1125,25 +1150,26 @@ impl Renderer {
         self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("frame"), layout: &self.frame_layout, entries: &entries })
     }
 
-    fn night_maps(&self) -> Option<&crate::earth_maps::NightTextures> {
-        self.earth.night.get_or_init(|| crate::earth_maps::night(&self.device, &self.queue)).as_ref()
+    fn night_maps(&self, background: bool) -> Option<&crate::earth_maps::NightTextures> {
+        self.earth.night.get(crate::earth_maps::Set::Night, &self.device, &self.queue, background)
     }
 
     /// Live Earth's maps for bindings 22 to 32 (index 2 to 12; the night maps are 0 and 1, see
     /// encode_frame) and the live layers that are on; the flags in S.h, S.j and S.p tell the
     /// shader which ones it got.
-    fn live_earth_maps(&self, c: &WallpaperConfig, elapsed: f64, s: &mut SceneParamsGpu) -> Vec<Option<Rc<wgpu::Texture>>> {
+    fn live_earth_maps(&self, c: &WallpaperConfig, elapsed: f64, s: &mut SceneParamsGpu, background: bool)
+                       -> Vec<Option<Rc<wgpu::Texture>>> {
         use crate::live_earth_feeds::Feed;
         let (device, queue) = (&self.device, &self.queue);
-        let night = self.night_maps();
-        let day = self.earth.day.get_or_init(|| crate::earth_maps::day(device, queue)).as_ref();
+        let night = self.night_maps(background);
+        let day = self.earth.day.get(crate::earth_maps::Set::Day, device, queue, background);
         let feeds = &self.earth.feeds;
         let clouds = if c.earth_clouds { feeds.texture(Feed::Clouds, device, queue) } else { None };
         let aurora = if c.earth_aurora { feeds.texture(Feed::Aurora, device, queue) } else { None };
         s.h[0] = if clouds.is_some() { 1.0 } else { 0.0 };
         s.h[1] = if aurora.is_some() { 1.0 } else { 0.0 };
         s.h[2] = if night.is_none() || day.is_none() { 0.0 } else { 1.0 };
-        let sky = self.earth.sky.get_or_init(|| crate::earth_maps::sky(device, queue)).as_ref();
+        let sky = self.earth.sky.get(crate::earth_maps::Set::Sky, device, queue, background);
         s.j[2] = if sky.is_some() { 1.0 } else { 0.0 };
         // the live and past layers; encode_frame takes the day and sky maps from self.earth
         let mut maps: Vec<Option<Rc<wgpu::Texture>>> = vec![None; 13];
