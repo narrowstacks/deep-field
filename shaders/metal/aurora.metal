@@ -55,15 +55,23 @@ kernel void auroraLUT(texture2d<float, access::write> dst [[texture(0)]],
                       uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= dst.get_width() || gid.y > 0) return;
     float psi = ((float(gid.x) + 0.5) / float(dst.get_width()) * 2.0 - 1.0) * M_PI_F;
-    float T = F.time, act = S.c.w, sub = S.d.w, seed = S.g.y;
-    float r1 = noise3(float3(psi * 220.0 + T * 0.6 * act, T * 0.7 * act, seed));
-    float r2 = noise3(float3(psi * 70.0 - T * 0.25 * act, T * 0.35 * act, seed + 9.0));
-    float patches = 0.6 + 0.9 * smoothstep(0.25, 0.75, noise3(float3(psi * 7.0, T * 0.06 * act, seed + 4.0)));
-    patches *= 0.8 + 0.6 * smoothstep(0.0, 1.0, sin(psi * 12.0 - T * 0.45 * act + 2.0 * noise3(float3(psi * 3.0, T * 0.02, seed))));
-    float topH = 0.03 + 0.012 * noise3(float3(psi * 16.0, T * 0.03 * act, seed + 6.0));
-    float hue = smoothstep(0.25, 0.75, noise3(float3(psi * 5.0, T * 0.04 * act, seed + 12.0)));
-    dst.write(float4(auWiggle(psi, T, act, sub, S.h.x, seed), r1, r2, patches), uint2(gid.x, 0));
-    dst.write(float4(topH, hue, pow(r1, 2.5), pow(r2, 3.0)), uint2(gid.x, 1));
+    float act = S.c.w, sub = S.d.w, seed = S.g.y;
+    // one table for both clocks while they cross-fade (see clockPasses): the scene then blends
+    // its two passes over the blended table, which still starts at the old clock and ends at the new
+    float4 row0 = float4(0.0), row1 = float4(0.0);
+    for (int k = 0; k < clockPasses(F); k++) {
+        float T = clockTime(F, k), w = clockWeight(F, k);
+        float r1 = noise3(float3(psi * 220.0 + T * 0.6 * act, T * 0.7 * act, seed));
+        float r2 = noise3(float3(psi * 70.0 - T * 0.25 * act, T * 0.35 * act, seed + 9.0));
+        float patches = 0.6 + 0.9 * smoothstep(0.25, 0.75, noise3(float3(psi * 7.0, T * 0.06 * act, seed + 4.0)));
+        patches *= 0.8 + 0.6 * smoothstep(0.0, 1.0, sin(psi * 12.0 - T * 0.45 * act + 2.0 * noise3(float3(psi * 3.0, T * 0.02, seed))));
+        float topH = 0.03 + 0.012 * noise3(float3(psi * 16.0, T * 0.03 * act, seed + 6.0));
+        float hue = smoothstep(0.25, 0.75, noise3(float3(psi * 5.0, T * 0.04 * act, seed + 12.0)));
+        row0 += w * float4(auWiggle(psi, T, act, sub, S.h.x, seed), r1, r2, patches);
+        row1 += w * float4(topH, hue, pow(r1, 2.5), pow(r2, 3.0));
+    }
+    dst.write(row0, uint2(gid.x, 0));
+    dst.write(row1, uint2(gid.x, 1));
 }
 
 // Aurora light emitted at point p (per unit length), as (rgb).
@@ -232,14 +240,10 @@ static float2 auCone(float3 ro, float3 rd, float3 axis, float c) {
     return da > 0.0 ? float2(hi, 1e9) : float2(-1e9, lo);
 }
 
-fragment float4 auroraFragment(FRAME_INPUTS,
-                               texture2d<float> earthLights [[texture(10)]],
-                               texture2d<float> earthGround [[texture(11)]],
-                               texture2d<float> auLut [[texture(12)]])
+static float3 auroraScene(FRAME_ARGS, texture2d<float> earthLights, texture2d<float> earthGround, texture2d<float> auLut, float T)
 {
     uint2 p = uint2(in.pos.xy);
     float3 rdw = octDecode(dirTex.read(p).xy);
-    float T = F.time;
     float3 right = F.camRight.xyz, up = F.camUp.xyz, fwd = cross(right, up);
     float3 l = float3(dot(rdw, right), dot(rdw, up), dot(rdw, fwd));
     float pitch = S.a.x;
@@ -344,5 +348,16 @@ fragment float4 auroraFragment(FRAME_INPUTS,
         x = 0.18 * pow(x / 0.18, float3(1.3));
         col = x / max(F.exposure, 1e-3);
     }
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 auroraFragment(FRAME_INPUTS,
+                               texture2d<float> earthLights [[texture(10)]],
+                               texture2d<float> earthGround [[texture(11)]],
+                               texture2d<float> auLut [[texture(12)]])
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * auroraScene(FRAME_PASS, earthLights, earthGround, auLut, clockTime(F, k));
+    return finalize(col, uint2(in.pos.xy), F);
 }

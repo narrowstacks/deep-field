@@ -157,9 +157,9 @@ kernel void skyPass(texture2d<float, access::read> dirTex  [[texture(0)]],
 // ---------- per-frame: sky color ----------
 
 // Background sky with its occasional phenomena, for sky scalars `sky`, quantized star id
-// `idq` and sky direction `dir`. `far` = the wormhole's other universe.
+// `idq` and sky direction `dir` at clock T. `far` = the wormhole's other universe.
 static float3 skyColor(float4 sky, uint idq, float3 dir, bool far, constant FrameParams& F,
-                       constant Events& E, constant Palette& Pal) {
+                       constant Events& E, constant Palette& Pal, float T) {
     float3 col = float3(0.0);
     float bright = sky.x, tint = sky.y, id = float(idq) / 4096.0;
     if (bright > 0.0) {
@@ -169,7 +169,7 @@ static float3 skyColor(float4 sky, uint idq, float3 dir, bool far, constant Fram
             col = mix(Pal.starWarm.rgb, Pal.starCool.rgb, tint) * bright;
             if (id > 0.0) {
                 // occasional twinkle: each star rolls the dice every ~5 s (at speed 1)
-                float tt = F.time * F.twinkleSpeed;
+                float tt = T * F.twinkleSpeed;
                 float slotPos = tt * 0.2 + id * 97.0;
                 float roll = hash13(float3(id * 1000.0, floor(slotPos), 7.0));
                 if (roll > 1.0 - 0.06 * F.twinkle) {
@@ -178,7 +178,7 @@ static float3 skyColor(float4 sky, uint idq, float3 dir, bool far, constant Fram
                     col *= 1.0 + env * env * (1.0 + 3.0 * flick) * F.twinkleBrightness;
                 }
                 if (F.pulsars > 0.5 && fract(id * 7919.0) < 0.004) {
-                    col *= 0.25 + 3.5 * pow(0.5 + 0.5 * sin(F.time * 5.71 + id * 10.0), 12.0);
+                    col *= 0.25 + 3.5 * pow(0.5 + 0.5 * sin(T * 5.71 + id * 10.0), 12.0);
                 }
             }
         }
@@ -245,7 +245,7 @@ static float3 skyColor(float4 sky, uint idq, float3 dir, bool far, constant Fram
         if (dh < sqrt(segLen2) * 1.5 + hw * 8.0) {
             float dseg = length(dir - (H + seg * tt));
             float w = hw * (0.8 + tt * 3.0);
-            float streak = 0.75 + 0.25 * sin(tt * 40.0 - F.time * 0.3);
+            float streak = 0.75 + 0.25 * sin(tt * 40.0 - T * 0.3);
             float ion = exp(-pow(dseg / w, 2.0)) * pow(1.0 - tt, 2.2) * streak;
             float3 side = cross(H, seg);
             float3 bend = side * (0.35 / max(length(side), 1e-6)) * sqrt(segLen2);
@@ -261,5 +261,5 @@ static float3 skyColor(float4 sky, uint idq, float3 dir, bool far, constant Fram
     return col;
 }
 
-// The sky color at pixel p, seen along dir (inside a fragment shader with FRAME_INPUTS).
-#define SKY(p, dir, far) skyColor(skyTex.read(p), idTex.read(p).r, dir, far, F, E, Pal)
+// The sky color at pixel p, seen along dir (inside a scene with FRAME_ARGS and its clock T).
+#define SKY(p, dir, far) skyColor(skyTex.read(p), idTex.read(p).r, dir, far, F, E, Pal, T)

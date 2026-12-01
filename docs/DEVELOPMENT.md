@@ -134,6 +134,17 @@ An older nebula scene (pillars, dark clouds) is in the code but hidden from the 
   covered (`NSWindow.occlusionState`), when the displays sleep, and when you switch users.
 - **Events are scheduled on the CPU** from a seeded hash per time slot, so there is no
   simulation state.
+- **A short clock that never visibly jumps.** The shaders' clock (`FrameParams.time`) has to
+  stay short for a float to keep millisecond steps, and most of what moves on it isn't periodic.
+  The desktop's screens count it from one base (`DesktopClock` in `core/src/scene_params.rs`,
+  `CoreClock` on the Mac), which the core moves only when nobody sees the jump: as the desktop
+  shows again after a minute or more with every screen out of sight, or after the displays
+  slept, the session was locked or another user had it; and as a new scene or transition starts
+  (the outgoing look keeps its own). A look seen for 16 h without one wraps on screen, and for two minutes
+  the scene is drawn at both clocks and cross-faded. So each scene's fragment only loops over
+  the clock's passes, and its body, `<name>Scene(FRAME_ARGS, float T)`, reads the time as `T`,
+  never `F.time`. A value the CPU works out from the clock and the shader mixes with `T` follows
+  it, with its value before a forced wrap in a spare slot (Black Hole Merger, Quasar).
 - **Image controls** (exposure, contrast, saturation, highlight rolloff, black point, vignette
   and bloom) work on the scene's light before it's tone mapped and dithered, so the result stays
   dithered on the wallpaper, the lock screen still and phone exports alike. Bloom is a bright

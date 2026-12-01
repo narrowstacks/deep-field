@@ -148,12 +148,11 @@ static float pdBoost(float3 X, float3 ro, float age, float echoV, float amp) {
     return 1.0 + amp * pdOutburst(age - delay / echoV);
 }
 
-fragment float4 protoDiskFragment(FRAME_INPUTS)
+static float3 protoDiskScene(FRAME_ARGS, float T)
 {
     uint2 p = uint2(in.pos.xy);
     float3 rd = octDecode(dirTex.read(p).xy);
     float3 ro = F.camPos.xyz;
-    float T = F.time;
     float3 ax = S.a.xyz, e1 = S.b.xyz, e2 = cross(ax, e1);
     float R = S.a.w, hR = S.b.w, gw = S.c.w;
     int n = int(S.g.x);
@@ -382,5 +381,13 @@ fragment float4 protoDiskFragment(FRAME_INPUTS)
     float core = max(pixW * 0.9, 0.004 * R);
     float sb = S.e.w;
     col += colStar * sb * (exp(-sq(dStar / core)) * 6.0 + exp(-dStar / (0.03 * R)) * 0.5 + exp(-dStar / (0.12 * R)) * 0.08) * visStar;
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 protoDiskFragment(FRAME_INPUTS)
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * protoDiskScene(FRAME_PASS, clockTime(F, k));
+    return finalize(col, uint2(in.pos.xy), F);
 }

@@ -37,7 +37,7 @@ impl<'a> Sequence<'a> {
     /// The frame at `time`, with planets and star orbits held at `orbit_time`, as RGBA rows.
     pub fn frame(&self, time: f64, orbit_time: f64) -> Vec<u8> {
         let mut enc = self.r.device.create_command_encoder(&Default::default());
-        self.r.encode_frame_orbit(&mut enc, &self.target, &self.baked, time, &self.config, &self.events,
+        self.r.encode_frame_orbit(&mut enc, &self.target, &self.baked, time, 0.0, &self.config, &self.events,
                                   &Default::default(), Some(orbit_time));
         self.r.queue.submit([enc.finish()]);
         self.r.read_rgba(&self.target)

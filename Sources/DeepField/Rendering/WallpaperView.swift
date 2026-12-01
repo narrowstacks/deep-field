@@ -21,6 +21,8 @@ final class WallpaperView: NSView {
     private struct Fade {
         var baked: Baked
         let config: WallpaperConfig
+        /// the outgoing look keeps its own shader clock while it shows
+        let clockBase: Double
         let start: Double, duration: Double
         let seed: Float
         let style: TransitionStyle
@@ -28,6 +30,9 @@ final class WallpaperView: NSView {
     }
     private var fade: Fade?
     private var seenTransition = 0
+    /// Where the look's shader clock counts from, shared by the desktop's screens so they stay in
+    /// step (a preview keeps its own). The core restarts it only where nobody sees the jump.
+    private let clock: CoreClock
 
     /// Preview mode: render exactly what a screen of this pixel size would show, scaled down to fit.
     /// A new size re-centers 1:1, since the old pan points at another part of the scene.
@@ -94,6 +99,7 @@ final class WallpaperView: NSView {
 
     init(frame: NSRect, previewOf: CGSize? = nil) {
         self.previewOf = previewOf
+        clock = previewOf == nil ? .desktop : CoreClock()
         super.init(frame: frame)
         layer = CALayer()
         wantsLayer = true
@@ -119,6 +125,7 @@ final class WallpaperView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     deinit {
+        clock.forget(self)
         observers.forEach(NotificationCenter.default.removeObserver)
         link?.invalidate()
     }
@@ -222,8 +229,10 @@ final class WallpaperView: NSView {
     /// instead of holding the transition's first frame, which is the old one.
     private func startFade(_ t: ConfigStore.Transition) {
         rebakeWork?.cancel()
+        // the incoming look starts on a fresh clock, which the switch itself hides
+        let clocks = clock.transition(id: t.id, start: t.start, to: config)
         if let old = baked, old.matches(t.from), shouldRun {
-            fade = Fade(baked: old, config: t.from, start: t.start, duration: t.duration,
+            fade = Fade(baked: old, config: t.from, clockBase: clocks.before, start: t.start, duration: t.duration,
                         seed: Float.random(in: 0..<100), style: t.style, targets: nil)
             if !old.matches(config) { baked = nil }
         } else {
@@ -267,6 +276,9 @@ final class WallpaperView: NSView {
             }
         }
         if bakedSize != (w, h) || !(baked?.matches(config) ?? false) {
+            // a new scene cuts in on a fresh clock (a transition has restarted it already); the
+            // clock ignores a screen baking again for the scene the others already show
+            if fade == nil, baked?.key.scene != config.scene { clock.cut(now: Renderer.shared.elapsed, config: config) }
             let t0 = CACurrentMediaTime()
             // while fading, the outgoing frame may still be drawing from the current textures
             baked = Renderer.shared.bake(width: w, height: h, config: config, wait: Settings.debug,
@@ -296,6 +308,7 @@ final class WallpaperView: NSView {
         let drawables = fps > 60 ? 3 : 2
         if metalLayer.maximumDrawableCount != drawables { metalLayer.maximumDrawableCount = drawables }
         let shouldRun = shouldRun
+        clock.seen(self, onScreen: isOnScreen, asleep: displayHidden, now: Renderer.shared.elapsed)
         if link.isPaused == shouldRun {
             link.isPaused = !shouldRun
             if Settings.debug {
@@ -348,14 +361,16 @@ final class WallpaperView: NSView {
         // a frame the core failed with nothing to fall back on draws nothing: the screen keeps
         // what it showed rather than an unwritten drawable
         if let f = fade, let progress = fadeProgress(f, now: now), let (a, b) = fadeTargets(for: drawable.texture) {
-            guard r.encodeFrame(cb, target: a, baked: f.baked, elapsed: now, config: f.config, events: events),
-                  r.encodeFrame(cb, target: b, baked: baked, elapsed: now, config: config, events: events) else { return }
+            guard r.encodeFrame(cb, target: a, baked: f.baked, elapsed: now, clockBase: f.clockBase, config: f.config,
+                                events: events),
+                  r.encodeFrame(cb, target: b, baked: baked, elapsed: now, clockBase: clock.base, config: config,
+                                events: events) else { return }
             r.encodeTransition(cb, target: drawable.texture, from: a, to: b, progress: progress, seed: f.seed,
                                style: f.style, fromConfig: f.config, toConfig: config)
         } else {
             fade = nil
-            guard r.encodeFrame(cb, target: drawable.texture, baked: baked, elapsed: now, config: config,
-                                events: events) else { return }
+            guard r.encodeFrame(cb, target: drawable.texture, baked: baked, elapsed: now, clockBase: clock.base,
+                                config: config, events: events) else { return }
         }
         cb.present(drawable)
         cb.commit()

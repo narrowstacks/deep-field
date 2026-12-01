@@ -8,6 +8,7 @@ use std::ffi::c_char;
 use deepfield_core::config::WallpaperConfig;
 use deepfield_core::events::{DemoMap, EventSchedule};
 use deepfield_core::frame::{self, Bake, Frame};
+use deepfield_core::scene_params::DesktopClock;
 
 use crate::guard::guard;
 
@@ -125,13 +126,74 @@ pub unsafe extern "C" fn df_bake_free(b: *mut Bake) {
     guard("df_bake_free", || free(b))
 }
 
-/// The frame at `elapsed` over `bake`. `demo_ids` and `demo_starts` (`demo_count` each, or NULL)
-/// are the events started by hand: kind id and start time. A negative `orbit_time` means none.
+/// A desktop's shader clock (`DesktopClock`): where its looks' clocks count from, restarted only
+/// where nobody sees the jump.
+#[no_mangle]
+pub extern "C" fn df_clock_new() -> *mut DesktopClock {
+    guard("df_clock_new", || boxed(DesktopClock::default()))
+}
+
+/// # Safety
+/// `k` is NULL or came from `df_clock_new`, freed once.
+#[no_mangle]
+pub unsafe extern "C" fn df_clock_free(k: *mut DesktopClock) {
+    guard("df_clock_free", || free(k))
+}
+
+/// The base the look on screen counts its clock from (`df_frame`'s `clock_base`).
+///
+/// # Safety
+/// `k` came from `df_clock_new` and is live.
+#[no_mangle]
+pub unsafe extern "C" fn df_clock_base(k: *const DesktopClock) -> f64 {
+    guard("df_clock_base", || (*k).base())
+}
+
+/// At `now`, whether any of the desktop's screens shows, and whether the displays sleep or the
+/// session isn't active.
+///
+/// # Safety
+/// `k` came from `df_clock_new` and is live.
+#[no_mangle]
+pub unsafe extern "C" fn df_clock_seen(k: *mut DesktopClock, now: f64, any_shows: bool, asleep: bool) {
+    guard("df_clock_seen", || (*k).seen(now, any_shows, asleep))
+}
+
+/// `c`'s scene cutting in at `now` (nothing if the clock last restarted for that scene).
+///
+/// # Safety
+/// `k` came from `df_clock_new` and `c` from `df_config_new`; both are live.
+#[no_mangle]
+pub unsafe extern "C" fn df_clock_cut(k: *mut DesktopClock, now: f64, c: *const WallpaperConfig) {
+    guard("df_clock_cut", || (*k).cut(now, (*c).scene))
+}
+
+/// Transition `id` to `c`'s look starting at `start`: the incoming look's base, and the outgoing
+/// look's in `before`. The same for every screen asking with the same id.
+///
+/// # Safety
+/// `k` came from `df_clock_new` and `c` from `df_config_new`, both live; `before` points to a
+/// double or is NULL.
+#[no_mangle]
+pub unsafe extern "C" fn df_clock_transition(k: *mut DesktopClock, id: u64, start: f64, c: *const WallpaperConfig,
+                                             before: *mut f64) -> f64 {
+    guard("df_clock_transition", || {
+        let (old, new) = (*k).transition(id, start, (*c).scene);
+        if !before.is_null() {
+            *before = old;
+        }
+        new
+    })
+}
+
+/// The frame at `elapsed` over `bake`, its shaders' clock counted from `clock_base`. `demo_ids`
+/// and `demo_starts` (`demo_count` each, or NULL) are the events started by hand: kind id and
+/// start time. A negative `orbit_time` means none.
 ///
 /// # Safety
 /// `c`, `bake` and `events` are live handles; the demo arrays hold `demo_count` items or are NULL.
 #[no_mangle]
-pub unsafe extern "C" fn df_frame(c: *const WallpaperConfig, elapsed: f64, width: u32, height: u32,
+pub unsafe extern "C" fn df_frame(c: *const WallpaperConfig, elapsed: f64, clock_base: f64, width: u32, height: u32,
                                   bake: *const Bake, events: *const EventSchedule, demo_ids: *const u64,
                                   demo_starts: *const f64, demo_count: usize, orbit_time: f64,
                                   bloom_on: bool) -> *mut Frame {
@@ -145,8 +207,8 @@ pub unsafe extern "C" fn df_frame(c: *const WallpaperConfig, elapsed: f64, width
         };
         let bake = &*bake;
         let orbit = (orbit_time >= 0.0).then_some(orbit_time);
-        boxed(frame::frame(&*c, elapsed, width.max(1), height.max(1), &bake.camera, bake.shells, &*events, &demo,
-                           orbit, bloom_on))
+        boxed(frame::frame(&*c, elapsed, clock_base, width.max(1), height.max(1), &bake.camera, bake.shells,
+                           &*events, &demo, orbit, bloom_on))
     })
 }
 
@@ -226,9 +288,9 @@ mod tests {
             let b = df_bake(c, 800, 400);
             let ids = [1u64];
             let starts = [10.0];
-            let f = df_frame(c, 12.0, 800, 400, b, e, ids.as_ptr(), starts.as_ptr(), 1, -1.0, false);
+            let f = df_frame(c, 12.0, 0.0, 800, 400, b, e, ids.as_ptr(), starts.as_ptr(), 1, -1.0, false);
 
-            let direct = frame::frame(&*c, 12.0, 800, 400, &(*b).camera, (*b).shells, &*e,
+            let direct = frame::frame(&*c, 12.0, 0.0, 800, 400, &(*b).camera, (*b).shells, &*e,
                                       &[(1, 10.0)].into_iter().collect(), None, false);
             let got = df_frame_buffer(f, DFFrameBuffer::Scene);
             assert_eq!(got.size, std::mem::size_of::<SceneParamsGpu>());

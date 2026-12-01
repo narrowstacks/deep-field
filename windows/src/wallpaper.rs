@@ -28,11 +28,12 @@ use windows::Win32::System::Threading::INFINITE;
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::config::WallpaperConfig;
+use crate::config::{SceneKind, WallpaperConfig};
 use crate::config_store::ConfigStore;
 use crate::events::EventSchedule;
 use crate::recovery::{Recovery, Step, SurfaceAction, SurfaceRecovery, RENDERER_ATTEMPTS};
 use crate::renderer::{Baked, Renderer};
+use crate::scene_params::DesktopClock;
 use crate::transition::TransitionStyle;
 use crate::presets::PresetStore;
 use crate::schedule::{self, ScheduleState, ScheduleStore, SystemCalendar, WallpaperSchedule};
@@ -160,6 +161,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 pub struct Fade {
     baked: Rc<Baked>,
     config: WallpaperConfig,
+    /// the outgoing look keeps its own shader clock while it shows
+    clock_base: f64,
     /// `Renderer::elapsed` when it began
     start: f64,
     duration: f64,
@@ -292,6 +295,11 @@ impl Screen {
             None => true,
         };
         if stale {
+            // a new scene cuts in on a fresh clock (a transition has restarted it already); the
+            // clock ignores a screen baking again for the scene the others already show
+            if self.fade.is_none() && self.baked.as_ref().map(|b| b.key.scene) != Some(c.scene) {
+                desktop_clock(|k| k.cut(elapsed, c.scene));
+            }
             // while fading, the outgoing frame may still be drawing from the current textures, and
             // then the Rc is shared, so nothing is reused
             let old = self.baked.take().and_then(|b| Rc::try_unwrap(b).ok());
@@ -316,6 +324,7 @@ impl Screen {
         };
         let cells = self.cells.as_ref().unwrap();
         let baked = self.baked.as_ref().unwrap();
+        let clock_base = desktop_clock(|k| k.base());
         let mut enc = r.device.create_command_encoder(&Default::default());
         let progress = self.fade.as_ref().and_then(|f| f.progress(elapsed));
         match (progress, &mut self.fade) {
@@ -325,13 +334,13 @@ impl Screen {
                                       r.make_target(cw, ch, wgpu::TextureUsages::empty())));
                 }
                 let (a, b) = f.targets.as_ref().unwrap();
-                r.encode_frame(&mut enc, a, &f.baked, elapsed, &f.config, events, &demo);
-                r.encode_frame(&mut enc, b, baked, elapsed, c, events, &demo);
+                r.encode_frame_clocked(&mut enc, a, &f.baked, elapsed, f.clock_base, &f.config, events, &demo);
+                r.encode_frame_clocked(&mut enc, b, baked, elapsed, clock_base, c, events, &demo);
                 r.encode_transition(&mut enc, cells, a, b, progress, f.seed, f.style, &f.config, c);
             }
             _ => {
                 self.fade = None;
-                r.encode_frame(&mut enc, cells, baked, elapsed, c, events, &demo);
+                r.encode_frame_clocked(&mut enc, cells, baked, elapsed, clock_base, c, events, &demo);
             }
         }
         let view = frame.texture.create_view(&Default::default());
@@ -351,11 +360,12 @@ impl Screen {
 
     /// Keeps the bake on screen as the outgoing frame (WallpaperView.startFade). With nothing of
     /// the old look on screen yet, there's nothing to fade from, so the switch just cuts.
-    fn start_fade(&mut self, from: &WallpaperConfig, start: f64, seconds: f64, style: TransitionStyle) {
+    fn start_fade(&mut self, from: &WallpaperConfig, clock_base: f64, start: f64, seconds: f64, style: TransitionStyle) {
         self.fade = match &self.baked {
             Some(old) if seconds > 0.0 && old.matches(from) => Some(Fade {
                 baked: old.clone(),
                 config: from.clone(),
+                clock_base,
                 start,
                 duration: seconds,
                 seed: random_seed(),
@@ -382,12 +392,25 @@ fn random_seed() -> f32 {
 /// Starts a schedule transition from `from` on every screen, over `seconds` (0 cuts). Call it
 /// just before the config switches to the new look; Random is resolved here, once, so every
 /// screen plays the same style (ConfigStore.transition does it as the switch is made).
-pub fn start_transition(screens: &mut [Screen], r: &Renderer, from: &WallpaperConfig, seconds: f64, style: TransitionStyle) {
+pub fn start_transition(screens: &mut [Screen], r: &Renderer, from: &WallpaperConfig, to: SceneKind, seconds: f64,
+                        style: TransitionStyle) {
     let style = style.resolved();
     let start = r.elapsed();
+    // the incoming look starts on a fresh clock, which the switch itself hides
+    let (before, _) = desktop_clock(|k| k.transition(start.to_bits(), start, to));
     for s in screens {
-        s.start_fade(from, start, seconds, style);
+        s.start_fade(from, before, start, seconds, style);
     }
+}
+
+thread_local! {
+    /// The shader clock base every screen shares, so displays showing one scene stay in step
+    /// (CoreClock.desktop on the Mac). The core restarts it only where nobody sees the jump.
+    static DESKTOP_CLOCK: std::cell::RefCell<DesktopClock> = std::cell::RefCell::new(DesktopClock::default());
+}
+
+fn desktop_clock<T>(f: impl FnOnce(&mut DesktopClock) -> T) -> T {
+    DESKTOP_CLOCK.with(|k| f(&mut k.borrow_mut()))
 }
 
 /// A window destroyed when dropped, including on an early return or a panic partway through
@@ -682,7 +705,7 @@ pub fn run() -> Result<(), String> {
                 Request::Apply { config, fade, style } => {
                     if fade > 0.0 {
                         let style = TransitionStyle::from_raw(&style).unwrap_or(TransitionStyle::Dissolve);
-                        start_transition(&mut screens, &r, &store.config, fade, style);
+                        start_transition(&mut screens, &r, &store.config, config.scene, fade, style);
                     }
                     store.config = *config;
                     save_config(&tray, &mut store);
@@ -816,9 +839,14 @@ pub fn run() -> Result<(), String> {
                 }
                 desktop_was_hidden = hidden;
             }
+            // out of sight (every screen covered, or the displays asleep, the session locked or
+            // another user on the console), the shader clock may restart unseen
+            let hidden = crate::visibility::desktop_hidden();
+            let shows = !hidden && screens.iter().any(|s| s.uncovered);
+            desktop_clock(|k| k.seen(r.elapsed(), shows, hidden));
             // nothing is drawn that nobody can see: not on a covered screen, and nowhere while
             // the displays sleep, the session is locked or another user has the console
-            if !crate::visibility::desktop_hidden() && store.config.scene.is_ported() {
+            if !hidden && store.config.scene.is_ported() {
                 let elapsed = r.elapsed();
                 let mut rebuild = None;
                 for s in screens.iter_mut().filter(|s| s.uncovered) {
@@ -904,7 +932,7 @@ fn run_schedule(schedules: &ScheduleStore, state: &mut ScheduleState, store: &mu
     let e = schedule::evaluate(&schedules.schedule, schedule::now(), &store.config, &presets.presets, state, fade,
                                &SystemCalendar);
     if let Some(sw) = e.switch {
-        start_transition(screens, r, &store.config, sw.seconds, sw.style);
+        start_transition(screens, r, &store.config, sw.config.scene, sw.seconds, sw.style);
         store.config = sw.config;
         saved = Some(store.save());
     }

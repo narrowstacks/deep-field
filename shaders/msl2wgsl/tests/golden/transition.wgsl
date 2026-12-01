@@ -52,6 +52,7 @@ struct FrameParams {
     camUp: vec4<f32>,
     image: vec4<f32>,
     bloom: vec4<f32>,
+    clock: vec4<f32>,
 }
 
 struct Palette {
@@ -174,12 +175,12 @@ struct DSRing {
 }
 
 
-// common.metal:143
+// common.metal:144
 fn sq(x: f32) -> f32 {
     return x * x;
 }
 
-// common.metal:147
+// common.metal:148
 fn hash13(p_in: vec3<f32>) -> f32 {
     var p = p_in;
     p = fract(p * 0.1031);
@@ -187,7 +188,7 @@ fn hash13(p_in: vec3<f32>) -> f32 {
     return fract((p.x + p.y) * p.z);
 }
 
-// common.metal:153
+// common.metal:154
 fn noise3(x: vec3<f32>) -> f32 {
     let i = floor(x);
     var f = fract(x);
@@ -203,7 +204,7 @@ fn noise3(x: vec3<f32>) -> f32 {
     return mix(mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y), mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
 }
 
-// common.metal:169
+// common.metal:170
 fn fbm(p_in: vec3<f32>) -> f32 {
     var p = p_in;
     var s = 0.0;
@@ -216,7 +217,7 @@ fn fbm(p_in: vec3<f32>) -> f32 {
     return s / 0.9375;
 }
 
-// common.metal:225
+// common.metal:226
 @vertex
 fn fullscreenVertex(@builtin(vertex_index) vid: u32) -> VOut {
     let p = vec2<f32>(f32((vid << 1u) & 2u), f32(vid & 2u));
@@ -225,7 +226,7 @@ fn fullscreenVertex(@builtin(vertex_index) vid: u32) -> VOut {
     return o;
 }
 
-// common.metal:255
+// common.metal:275
 fn bayer8(p: vec2<u32>) -> f32 {
     let x = p.x & 7u;
     let y = p.y & 7u;
@@ -234,7 +235,7 @@ fn bayer8(p: vec2<u32>) -> f32 {
     return (f32(v) + 0.5) / 64.0;
 }
 
-// common.metal:263
+// common.metal:283
 fn bayer4(p: vec2<u32>) -> f32 {
     let x = p.x & 3u;
     let y = p.y & 3u;
@@ -243,26 +244,26 @@ fn bayer4(p: vec2<u32>) -> f32 {
     return (f32(v) + 0.5) / 16.0;
 }
 
-// common.metal:270
+// common.metal:290
 fn bayer2(p: vec2<u32>) -> f32 {
     let x = p.x & 1u;
     let y = p.y & 1u;
     return (f32(((x ^ y) << 1u) | y) + 0.5) / 4.0;
 }
 
-// common.metal:276
+// common.metal:296
 fn blueNoise(p: vec2<u32>) -> f32 {
     return (f32(blueNoise64[(p.y & 63u) * 64u + (p.x & 63u)]) + 0.5) / 256.0;
 }
 
-// common.metal:282
+// common.metal:302
 fn halftone(p: vec2<u32>) -> f32 {
     let q = (vec2<f32>(p) + 0.5) * (3.14159265358979 / 3.0);
     let spot = cos(q.x + q.y) + cos(q.x - q.y);
     return 0.5 - 0.245 * spot;
 }
 
-// common.metal:290
+// common.metal:310
 fn diagonalLines(p: vec2<u32>) -> f32 {
     let across = (p.x + p.y) & 3u;
     let acrossRank = select(select(select(3u, 2u, across == 3u), 1u, across == 1u), 0u, across == 0u);
@@ -271,7 +272,7 @@ fn diagonalLines(p: vec2<u32>) -> f32 {
     return (f32(acrossRank * 4u + alongRank) + 0.5) / 16.0;
 }
 
-// common.metal:299
+// common.metal:319
 fn whiteNoise(p: vec2<u32>) -> f32 {
     var h = (p.x * 0x8da6b343u) ^ (p.y * 0xd8163841u);
     h ^= h >> 15u;
@@ -282,7 +283,7 @@ fn whiteNoise(p: vec2<u32>) -> f32 {
     return (f32(h >> 8u) + 0.5) / 16777216.0;
 }
 
-// common.metal:306
+// common.metal:326
 fn ditherAt(p: vec2<u32>, kind: f32) -> f32 {
     switch (i32(kind + 0.5)) {
         case 0: {
@@ -312,23 +313,23 @@ fn ditherAt(p: vec2<u32>, kind: f32) -> f32 {
     }
 }
 
-// common.metal:461
+// common.metal:481
 fn requantize(c: vec3<f32>, p: vec2<u32>, levels: f32, dither: f32) -> vec3<f32> {
     let L = max(levels - 1.0, 1.0);
     return saturate(floor(c * L + 0.02 + 0.96 * ditherAt(p, dither)) / L);
 }
 
-// common.metal:468
+// common.metal:488
 fn sampleAt_toTex(pos: vec2<f32>, aspect: f32) -> vec3<f32> {
     return textureSampleLevel(toTex, mirrored, pos / vec2<f32>(aspect, 1.0), 0.0).rgb;
 }
 
-// common.metal:468
+// common.metal:488
 fn sampleAt_fromTex(pos: vec2<f32>, aspect: f32) -> vec3<f32> {
     return textureSampleLevel(fromTex, mirrored, pos / vec2<f32>(aspect, 1.0), 0.0).rgb;
 }
 
-// common.metal:477
+// common.metal:497
 fn sampleSoft_toTex(pos: vec2<f32>, aspect: f32, radius: f32) -> vec3<f32> {
     var sum = sampleAt_toTex(pos, aspect);
     if (radius < 0.05) {
@@ -342,7 +343,7 @@ fn sampleSoft_toTex(pos: vec2<f32>, aspect: f32, radius: f32) -> vec3<f32> {
     return sum / 9.0;
 }
 
-// common.metal:477
+// common.metal:497
 fn sampleSoft_fromTex(pos: vec2<f32>, aspect: f32, radius: f32) -> vec3<f32> {
     var sum = sampleAt_fromTex(pos, aspect);
     if (radius < 0.05) {
@@ -356,7 +357,7 @@ fn sampleSoft_fromTex(pos: vec2<f32>, aspect: f32, radius: f32) -> vec3<f32> {
     return sum / 9.0;
 }
 
-// common.metal:488
+// common.metal:508
 @fragment
 fn transitionFragment(in: VOut) -> @location(0) vec4<f32> {
     let p = vec2<u32>(in.pos.xy);

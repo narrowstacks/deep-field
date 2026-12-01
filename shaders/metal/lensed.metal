@@ -15,7 +15,7 @@ static float3 deepen(float3 c) {
 
 // Accretion disk at a crossing h = (radius, angle, redshift g, event). rec / app / core: the
 // receding, approaching and hottest colors; rin / rout: inner edge and outer radius.
-static float4 shadeDisk(float4 h, constant FrameParams& F, float3 rec, float3 app, float3 core, float rin, float rout) {
+static float4 shadeDisk(float4 h, constant FrameParams& F, float3 rec, float3 app, float3 core, float rin, float rout, float time) {
     float r = h.x, phi = h.y, g = h.z;
     float x = (r - rin) / (rout - rin);
     float prof = smoothstep(-0.02, 0.05, x) * (1.0 - smoothstep(0.45, 1.0, x));
@@ -24,7 +24,7 @@ static float4 shadeDisk(float4 h, constant FrameParams& F, float3 rec, float3 ap
     // Differential rotation; two phases cross-faded so the shear never winds the texture up.
     float omega = F.diskSpeed * pow(r, -1.5);
     float T = F.flowPeriod;
-    float ph = fract(F.time / T);
+    float ph = fract(time / T);
     float t0 = ph * T;
     float t1 = fract(ph + 0.5) * T;
     float w0 = 1.0 - abs(2.0 * ph - 1.0);
@@ -52,16 +52,16 @@ static float4 shadeDisk(float4 h, constant FrameParams& F, float3 rec, float3 ap
 // c = (jet color, disk outer radius), d / e / f = disk receding / approaching / core colors.
 // The bake (bakeBlackHole) traced the star, stream and jets; see its notes for the layout.
 
-static float4 tdeDisk(float4 h, constant FrameParams& F, constant SceneParams& S) {
-    return shadeDisk(h, F, S.d.rgb, S.e.rgb, S.f.rgb, F.diskIn, S.c.w);
+static float4 tdeDisk(float4 h, constant FrameParams& F, constant SceneParams& S, float T) {
+    return shadeDisk(h, F, S.d.rgb, S.e.rgb, S.f.rgb, F.diskIn, S.c.w, T);
 }
 
 // The star's surface at a baked hit: granulation, spots, limb darkening, and the tip toward
 // the hole (where the stream leaves) heated and lit by the disk.
-static float3 tdeStarSurface(float4 st, constant FrameParams& F, constant SceneParams& S) {
+static float3 tdeStarSurface(float4 st, constant FrameParams& F, constant SceneParams& S, float T) {
     float3 n = octDecode(st.xy);
     float mu = st.z;
-    float t = F.time;
+    float t = T;
     float gran = fbm(n * 16.0 + float3(0.0, 0.0, t * 0.02));
     float cells = noise3(n * 45.0 + t * 0.02);
     float spots = S.a.w > 0.0 ? smoothstep(0.7, 0.78, fbm(n * 5.0 + 5.3)) * S.a.w : 0.0;
@@ -78,8 +78,8 @@ static float3 tdeStarSurface(float4 st, constant FrameParams& F, constant SceneP
 
 // Gas in the stream: hot where it leaves the star, cooling and clumping into filaments on the
 // way in, shocked bright again where it slams into the disk's rim, then trailing round it.
-static float3 tdeStreamColor(float s, float u, constant FrameParams& F, constant SceneParams& S, thread float& fil) {
-    float flow = F.time * 0.012;             // the gas drifts toward the hole, slowly
+static float3 tdeStreamColor(float s, float u, constant FrameParams& F, constant SceneParams& S, float T, thread float& fil) {
+    float flow = T * 0.012;             // the gas drifts toward the hole, slowly
     float streaks = fbm(float3((s - flow) * 7.0, u * 3.2, 3.0));
     float clumps = noise3(float3((s - flow * 1.3) * 30.0, u * 1.5, 11.0));
     fil = 0.12 + 1.3 * smoothstep(0.32, 0.78, streaks) * (0.6 + 0.6 * clumps);
@@ -94,7 +94,7 @@ static float3 tdeStreamColor(float s, float u, constant FrameParams& F, constant
     return col * bright;
 }
 
-fragment float4 lensedFragment(FRAME_INPUTS)
+static float3 lensedScene(FRAME_ARGS, float T)
 {
     uint2 p = uint2(in.pos.xy);
     bool wormhole = F.scene > 0.5 && F.scene < 1.5;
@@ -109,12 +109,12 @@ fragment float4 lensedFragment(FRAME_INPUTS)
         float4 A = hitA.read(p);
         if (A.w > 0.0) {
             int ia = min(int(A.w) - 1, 5);
-            layers[ia] = shadeDisk(A, F, rec, app, core, F.diskIn, F.diskOut);
+            layers[ia] = shadeDisk(A, F, rec, app, core, F.diskIn, F.diskOut, T);
             if (layers[ia].a >= 1.0) opaque = ia;
             float4 B = hitB.read(p);              // a second crossing only exists after a first
             int ib = min(int(B.w) - 1, 5);
             if (B.w > 0.0 && ib < opaque) {
-                layers[ib] = shadeDisk(B, F, rec, app, core, F.diskIn, F.diskOut);
+                layers[ib] = shadeDisk(B, F, rec, app, core, F.diskIn, F.diskOut, T);
                 if (layers[ib].a >= 1.0) opaque = min(opaque, ib);
             }
         }
@@ -156,7 +156,7 @@ fragment float4 lensedFragment(FRAME_INPUTS)
         col = SKY(p, octDecode(dirTex.read(p).xy), far);
         // thin rim where rays graze the throat, pulsing slowly, with occasional flares running along it
         float graze = abs(abs(info) - 1.0);
-        float pulse = 0.8 + 0.2 * sin(F.time * 0.5);
+        float pulse = 0.8 + 0.2 * sin(T * 0.5);
         float2 rel = float2(p) + 0.5 - E.throat.xy;
         float flare = 0.0;
         if (E.flare.y > 0.0) {
@@ -181,11 +181,19 @@ fragment float4 lensedFragment(FRAME_INPUTS)
         }
     }
     for (int i = 5; i >= 0; i--) col = col * (1.0 - layers[i].a) + layers[i].rgb;
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 lensedFragment(FRAME_INPUTS)
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * lensedScene(FRAME_PASS, clockTime(F, k));
+    return finalize(col, uint2(in.pos.xy), F);
 }
 
 // Star meets black hole: the disk, the star, the stream and the jets, all from the bake.
-fragment float4 tdeFragment(FRAME_INPUTS)
+static float3 tdeScene(FRAME_ARGS, float T)
 {
     uint2 p = uint2(in.pos.xy);
     float4 layers[6] = { float4(0.0), float4(0.0), float4(0.0), float4(0.0), float4(0.0), float4(0.0) };
@@ -193,19 +201,19 @@ fragment float4 tdeFragment(FRAME_INPUTS)
     float4 A = hitA.read(p);
     if (A.w > 0.0) {
         int ia = min(int(A.w) - 1, 5);
-        layers[ia] = tdeDisk(A, F, S);
+        layers[ia] = tdeDisk(A, F, S, T);
         if (layers[ia].a >= 1.0) opaque = ia;
         float4 B = hitB.read(p);
         int ib = min(int(B.w) - 1, 5);
         if (B.w > 0.0 && ib < opaque) {
-            layers[ib] = tdeDisk(B, F, S);
+            layers[ib] = tdeDisk(B, F, S, T);
             if (layers[ib].a >= 1.0) opaque = min(opaque, ib);
         }
     }
     float4 star = shell1P.read(p);
     if (star.w > 0.0) {
         int is = min(int(star.w) - 1, 5);
-        if (is < opaque) { layers[is] = float4(tdeStarSurface(star, F, S), 1.0); opaque = is; }
+        if (is < opaque) { layers[is] = float4(tdeStarSurface(star, F, S, T), 1.0); opaque = is; }
     }
 
     float3 col = float3(0.0);
@@ -222,7 +230,7 @@ fragment float4 tdeFragment(FRAME_INPUTS)
     float aBack = 0.0, aFront = 0.0;
     if (sv.x + sv.y > 0.002) {
         float fil;
-        float3 sc = tdeStreamColor(sv.z, sv.w, F, S, fil) * S.b.x;
+        float3 sc = tdeStreamColor(sv.z, sv.w, F, S, T, fil) * S.b.x;
         // an emitting, absorbing slab: thick gas saturates at its own color instead of white
         aBack = 1.0 - exp(-sv.y * fil * 1.4);
         aFront = 1.0 - exp(-sv.x * fil * 1.4);
@@ -232,7 +240,7 @@ fragment float4 tdeFragment(FRAME_INPUTS)
     if (S.b.y > 0.0 && info.y + info.z > 0.001) {
         // knots running out along the jets, brightest at the base
         float y = info.w;
-        float knots = 0.4 + 0.9 * smoothstep(0.4, 0.85, noise3(float3(y * 0.5 - F.time * 0.25, 0.0, 5.0)));
+        float knots = 0.4 + 0.9 * smoothstep(0.4, 0.85, noise3(float3(y * 0.5 - T * 0.25, 0.0, 5.0)));
         float3 jc = S.c.rgb * knots * (0.12 + 0.45 * exp(-y / 3.0));
         gasBack += jc * info.z;
         gasFront += jc * info.y;
@@ -246,5 +254,13 @@ fragment float4 tdeFragment(FRAME_INPUTS)
         float d = max(-star.z - 0.93, 0.0);
         col += S.a.rgb * (exp(-d * 10.0) * 0.35 + exp(-d * 3.0) * 0.025);
     }
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 tdeFragment(FRAME_INPUTS)
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * tdeScene(FRAME_PASS, clockTime(F, k));
+    return finalize(col, uint2(in.pos.xy), F);
 }

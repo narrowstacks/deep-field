@@ -52,6 +52,7 @@ struct FrameParams {
     camUp: vec4<f32>,
     image: vec4<f32>,
     bloom: vec4<f32>,
+    clock: vec4<f32>,
 }
 
 struct Palette {
@@ -177,7 +178,7 @@ var<private> LB_GLYPH: array<array<u32, 7>, 14> = array<array<u32, 7>, 14>(array
 var<private> LB_WIDTH: array<u32, 14> = array<u32, 14>(5u, 5u, 5u, 3u, 5u, 5u, 5u, 5u, 5u, 5u, 5u, 5u, 5u, 5u);
 var<private> LB_NAME: array<array<u32, 8>, 7> = array<array<u32, 8>, 7>(array<u32, 8>(5u, 2u, 8u, 1u, 11u, 8u, 13u, 255u), array<u32, 8>(12u, 2u, 6u, 11u, 9u, 255u, 255u, 255u), array<u32, 8>(5u, 0u, 8u, 9u, 255u, 255u, 255u, 255u), array<u32, 8>(4u, 11u, 7u, 3u, 10u, 2u, 8u, 255u), array<u32, 8>(9u, 0u, 10u, 11u, 8u, 6u, 255u, 255u), array<u32, 8>(11u, 8u, 0u, 6u, 11u, 9u, 255u, 255u), array<u32, 8>(6u, 2u, 7u, 10u, 11u, 6u, 2u, 255u));
 
-// common.metal:225
+// common.metal:226
 @vertex
 fn fullscreenVertex(@builtin(vertex_index) vid: u32) -> VOut {
     let p = vec2<f32>(f32((vid << 1u) & 2u), f32(vid & 2u));

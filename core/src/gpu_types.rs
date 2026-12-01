@@ -74,6 +74,8 @@ pub struct FrameParams {
     pub image: V4,
     /// amount, threshold, 1 = the scene pass writes linear light for the bloom passes, radius (glow scale in imageFragment)
     pub bloom: V4,
+    /// while a forced wrap of `time` cross-fades: the clock before the wrap, its weight (0 otherwise), Black Hole Merger's own clock before the wrap
+    pub clock: V4,
 }
 
 #[repr(C)]

@@ -236,11 +236,10 @@ static float ecAirmass(float y) {
     return 1.0 / (yy + 0.065 * exp(-yy * 10.0) + 0.012);
 }
 
-fragment float4 eclipseFragment(FRAME_INPUTS)
+static float3 eclipseScene(FRAME_ARGS, float T)
 {
     uint2 p = uint2(in.pos.xy);
     float W = F.camRight.w, H = F.camUp.w;
-    float T = F.time;
     float2 q = float2((float(p.x) + 0.5 - W * 0.5) / (H * 0.5), -(float(p.y) + 0.5 - H * 0.5) / (H * 0.5)) * F.screenScale;
     float th = S.i.x, pitch = S.i.y;
     float3 rc = normalize(float3(q * th, 1.0));
@@ -785,5 +784,13 @@ fragment float4 eclipseFragment(FRAME_INPUTS)
         float dg2 = diamond * smoothstep(-5.6, -4.0, logE) * (4.0 * pow(1.0 + g2 / 0.015, -1.5) + 1.2 * pow(1.0 + g2 / 0.125, -1.5) + 0.25 / (1.0 + g2 / 1.2));
         col += sunCol * sunT * (gl * glareAmp + dg2);
     }
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 eclipseFragment(FRAME_INPUTS)
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * eclipseScene(FRAME_PASS, clockTime(F, k));
+    return finalize(col, uint2(in.pos.xy), F);
 }

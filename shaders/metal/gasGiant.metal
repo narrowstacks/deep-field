@@ -65,13 +65,12 @@ static float3 ggTexture(float3 q, float3 axis, float fp, float turb, float3 zone
     return c;
 }
 
-fragment float4 gasGiantFragment(FRAME_INPUTS)
+static float3 gasGiantScene(FRAME_ARGS, float T)
 {
     uint2 p = uint2(in.pos.xy);
     float3 rdw = octDecode(dirTex.read(p).xy);
     float3 right = F.camRight.xyz, up = F.camUp.xyz, fwd = cross(right, up);
     float3 rd = float3(dot(rdw, right), dot(rdw, up), dot(rdw, fwd));
-    float T = F.time;
     float3 C = S.a.xyz;
     float R = S.a.w;
     float3 axis = S.b.xyz;
@@ -205,5 +204,13 @@ fragment float4 gasGiantFragment(FRAME_INPUTS)
             col = mc * saturate(dot(N, L)) * 1.1;
         }
     }
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 gasGiantFragment(FRAME_INPUTS)
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * gasGiantScene(FRAME_PASS, clockTime(F, k));
+    return finalize(col, uint2(in.pos.xy), F);
 }

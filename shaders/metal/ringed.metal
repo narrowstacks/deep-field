@@ -129,12 +129,11 @@ static float3 rgClouds(float3 q, float3 n, float3 e1, float3 e2, float T, float3
     return c;
 }
 
-fragment float4 ringedFragment(FRAME_INPUTS)
+static float3 ringedScene(FRAME_ARGS, float T)
 {
     uint2 p = uint2(in.pos.xy);
     float3 rd = octDecode(dirTex.read(p).xy);
     float3 ro = F.camPos.xyz;
-    float T = F.time;
     float3 n = S.a.xyz;
     float R = S.a.w;
     float3 L = S.b.xyz;
@@ -153,7 +152,10 @@ fragment float4 ringedFragment(FRAME_INPUTS)
         float h = dot(P, n);
         float3 N = normalize((P - n * h) / (R * R) + n * (h / (R * R * RG_FLAT * RG_FLAT)));
         float3 q = rgUnit(P, n, R);
-        float3 alb = rgClouds(q, n, e1, e2, T, S.c.rgb, S.d.rgb, S.c.w, S.d.w, S.i);
+        // the storm's head was placed on the clock after a forced wrap; on the clock before it,
+        // the band it rides has drifted that much further
+        float head = S.c.w + rgDrift(RG_STORM_LAT, T - F.time, S.i.z);
+        float3 alb = rgClouds(q, n, e1, e2, T, S.c.rgb, S.d.rgb, head, S.d.w, S.i);
         float nl = dot(N, L);
         float mu = saturate(dot(N, -rd));
         float shade = 1.0;
@@ -226,5 +228,13 @@ fragment float4 ringedFragment(FRAME_INPUTS)
             }
         }
     }
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 ringedFragment(FRAME_INPUTS)
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * ringedScene(FRAME_PASS, clockTime(F, k));
+    return finalize(col, uint2(in.pos.xy), F);
 }

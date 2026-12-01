@@ -196,26 +196,11 @@ static float3 leMoonColor(float3 q, float3 mc, float rTrue, float3 s, constant S
     return float3(1.0, 0.97, 0.92) * alb * (ndl * 1.6 * lit + earthshine);
 }
 
-fragment float4 liveEarthFragment(FRAME_INPUTS,
-                                  texture2d<float> lightsTex [[texture(10)]],
-                                  texture2d<float> groundTex [[texture(11)]],
-                                  texture2d<float> dayJan [[texture(12)]],
-                                  texture2d<float> dayJul [[texture(13)]],
-                                  texture2d<float> waterTex [[texture(14)]],
-                                  texture2d<float> moonTex [[texture(15)]],
-                                  texture2d<float> cloudTex [[texture(16)]],
-                                  texture2d<float> auroraTex [[texture(17)]],
-                                  texture2d<float> starTex [[texture(18)]],
-                                  texture2d<float> milkyTex [[texture(19)]],
-                                  texture2d<float> pastA [[texture(20)]],
-                                  texture2d<float> pastB [[texture(21)]],
-                                  texture2d<float> pastFlow [[texture(22)]],
-                                  constant SkyPlanet* skyP [[buffer(8)]])
+static float3 liveEarthScene(FRAME_ARGS, texture2d<float> lightsTex, texture2d<float> groundTex, texture2d<float> dayJan, texture2d<float> dayJul, texture2d<float> waterTex, texture2d<float> moonTex, texture2d<float> cloudTex, texture2d<float> auroraTex, texture2d<float> starTex, texture2d<float> milkyTex, texture2d<float> pastA, texture2d<float> pastB, texture2d<float> pastFlow, constant SkyPlanet* skyP, float T)
 {
     constexpr sampler sm(filter::linear, mip_filter::linear, s_address::repeat, t_address::clamp_to_edge);
     uint2 p = uint2(in.pos.xy);
     float3 rdw = octDecode(dirTex.read(p).xy);
-    float T = F.time;
     float3 right = F.camRight.xyz, up = F.camUp.xyz, fwd = cross(right, up);
     float3 l = float3(dot(rdw, right), dot(rdw, up), dot(rdw, fwd));
     float3 rd = normalize(l.x * S.b.xyz + l.y * S.c.xyz + l.z * S.d.xyz);
@@ -354,5 +339,27 @@ fragment float4 liveEarthFragment(FRAME_INPUTS,
         col += scat * LE_RAYLEIGH * 9.0 * S.j.x;
         col += aur * S.g.y * 18.0;
     }
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 liveEarthFragment(FRAME_INPUTS,
+                                  texture2d<float> lightsTex [[texture(10)]],
+                                  texture2d<float> groundTex [[texture(11)]],
+                                  texture2d<float> dayJan [[texture(12)]],
+                                  texture2d<float> dayJul [[texture(13)]],
+                                  texture2d<float> waterTex [[texture(14)]],
+                                  texture2d<float> moonTex [[texture(15)]],
+                                  texture2d<float> cloudTex [[texture(16)]],
+                                  texture2d<float> auroraTex [[texture(17)]],
+                                  texture2d<float> starTex [[texture(18)]],
+                                  texture2d<float> milkyTex [[texture(19)]],
+                                  texture2d<float> pastA [[texture(20)]],
+                                  texture2d<float> pastB [[texture(21)]],
+                                  texture2d<float> pastFlow [[texture(22)]],
+                                  constant SkyPlanet* skyP [[buffer(8)]])
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * liveEarthScene(FRAME_PASS, lightsTex, groundTex, dayJan, dayJul, waterTex, moonTex, cloudTex, auroraTex, starTex, milkyTex, pastA, pastB, pastFlow, skyP, clockTime(F, k));
+    return finalize(col, uint2(in.pos.xy), F);
 }

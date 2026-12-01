@@ -73,12 +73,11 @@ static float nsmField(float3 q, float3 m, float R, float T, float seed) {
     return lines * flow * smoothstep(R * 1.05, R * 1.8, r) * (1.0 - smoothstep(R * 6.0, R * 12.0, r));
 }
 
-fragment float4 neutronMergerFragment(FRAME_INPUTS)
+static float3 neutronMergerScene(FRAME_ARGS, float T)
 {
     uint2 p = uint2(in.pos.xy);
     float3 rd = octDecode(dirTex.read(p).xy);
     float3 ro = F.camPos.xyz;
-    float T = F.time;
 
     float3 cA = S.a.xyz, cB = S.b.xyz, n = S.c.xyz, e1 = S.d.xyz, e2 = cross(n, e1);
     const float R = NSM_R, vw = NSM_V;
@@ -280,5 +279,13 @@ fragment float4 neutronMergerFragment(FRAME_INPUTS)
         col += fc * (exp(-d0 / 0.4) * 14.0 + exp(-d0 / 1.6) * 1.8 + exp(-d0 / 5.0) * 0.05 + spikes * 2.5) * flash;
         col += fc * 0.015 * flash * flash * flash;
     }
-    return finalize(col, p, F);
+    return col;
+}
+
+fragment float4 neutronMergerFragment(FRAME_INPUTS)
+{
+    float3 col = float3(0.0);
+    for (int k = 0; k < clockPasses(F); k++)
+        col += clockWeight(F, k) * neutronMergerScene(FRAME_PASS, clockTime(F, k));
+    return finalize(col, uint2(in.pos.xy), F);
 }

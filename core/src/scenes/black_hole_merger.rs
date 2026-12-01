@@ -11,7 +11,7 @@ use crate::events::{DemoMap, EventSchedule};
 use crate::gpu_types::SceneParamsGpu;
 use crate::math::{normalize, smoothstep, v3w, v4w};
 use crate::palette::level;
-use crate::scene_params::{bbh_clock, bbh_speed};
+use crate::scene_params::{bbh_clock, bbh_speed, ShaderClock};
 use crate::scenes::neutron_merger::{kepler, merger_mean_anomaly, merger_orbit, merger_periapsis, Inspiral};
 
 /// The model's index in the shader: what surrounds the pair in the shader (0 empty space,
@@ -73,7 +73,7 @@ fn bbh_kick(c: &WallpaperConfig, q: f64) -> f64 {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn build(c: &WallpaperConfig, t: f64, cam: &Camera, _width: u32, _height: u32,
+pub fn build(c: &WallpaperConfig, t: f64, clock: ShaderClock, cam: &Camera, _width: u32, _height: u32,
              _events: &EventSchedule, demo: &DemoMap) -> SceneParamsGpu {
     let mut p = SceneParamsGpu::default();
     let k = bbh_clock(c, t, demo);
@@ -276,7 +276,8 @@ pub fn build(c: &WallpaperConfig, t: f64, cam: &Camera, _width: u32, _height: u3
     p.n = [peri as f32, s.ecc_end as f32, rosette as f32, lobes as f32];
     let flags = (if c.bbh_trace { 1.0 } else { 0.0 }) + (if c.bbh_galaxy { 2.0 } else { 0.0 });
     p.o = v4w(center, flags);
-    // the scene's own clock, for the motions the shader runs on its own (gas, cluster, jets)
-    p.p = v4w(velocity, ((t * bbh_speed(c)) % 100_000.0) as f32);
+    // the scene's own clock, for the motions the shader runs on its own (gas, cluster, jets): the
+    // shaders' clock at this scene's speed, so it wraps and cross-fades with it (frame_params)
+    p.p = v4w(velocity, (clock.now * bbh_speed(c)) as f32);
     p
 }
