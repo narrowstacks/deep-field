@@ -31,7 +31,8 @@ pub fn build(c: &WallpaperConfig, t: f64, cam: &Camera, _width: u32, _height: u3
     let tilt = 14.0 / 180.0 * PI;
     let mag = tilt.cos() * axis + tilt.sin() * ((spin + 0.6).cos() * e1 + (spin + 0.6).sin() * e2);
     p.a = v4w(center, 1.0);
-    p.b = v4w(axis, spin as f32);
+    // wrapped in f64 first: the shader only turns by it, and an f32 of a month's turns is coarse
+    p.b = v4w(axis, spin.rem_euclid(2.0 * PI) as f32);
     p.c = v4w(mag, c.rogue_aurora as f32);
     p.d = v3w(c.rogue_aurora_low.light3(level::ROGUE_AURORA), c.rogue_rift as f32);
     p.e = v3w(c.rogue_aurora_high.light3(level::ROGUE_AURORA), c.rogue_milky_way as f32);
@@ -67,4 +68,55 @@ pub fn build(c: &WallpaperConfig, t: f64, cam: &Camera, _width: u32, _height: u3
         p.h = [pos.x as f32, pos.y as f32, fade as f32, rng.range(0.0, 1.0) as f32];
     }
     p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::SceneKind;
+
+    const DT: f64 = 1.0 / 60.0;
+
+    fn scene(t: f64) -> SceneParamsGpu {
+        let mut c = WallpaperConfig::default();
+        c.scene = SceneKind::RoguePlanet;
+        let cam = Camera::new(&c, 1720.0 / 720.0);
+        build(&c, t, &cam, 1720, 720, &EventSchedule::new(1), &DemoMap::default())
+    }
+
+    /// The spin angle only turns the surface, so it equals the old unwrapped one while that is
+    /// under a turn, and differs from it by whole turns after.
+    #[test]
+    fn spin_matches_the_old_angle_at_normal_times() {
+        for t in [0.0, 300.0, 700.0, 1500.0, 5000.0] {
+            let old = 2.0 * PI * t / 1000.0;
+            let got = f64::from(scene(t).b[3]);
+            if old < 2.0 * PI {
+                assert_eq!(scene(t).b[3], old as f32);
+            }
+            assert!((got - old).sin().abs() < 1e-5, "t {t}: {got} vs {old}");
+        }
+    }
+
+    #[test]
+    fn spin_stays_bounded_and_finite_at_huge_times() {
+        for t in [1.0e6, 1.0e7, 1.0e9, 1.0e12] {
+            let p = scene(t);
+            for v in bytemuck::bytes_of(&p).chunks(4).map(|b| f32::from_ne_bytes(b.try_into().unwrap())) {
+                assert!(v.is_finite(), "t {t}");
+            }
+            assert!((0.0..=(2.0 * PI) as f32).contains(&p.b[3]), "t {t}: {}", p.b[3]);
+        }
+    }
+
+    /// One frame turns the planet by its true step at any uptime, not by an f32 tick.
+    #[test]
+    fn one_frame_turns_the_planet_by_its_step() {
+        let want = 2.0 * PI * DT / 1000.0;
+        for t in [300.0, 1.0e6, 1.0e7, 1.0e8] {
+            let (a, b) = (f64::from(scene(t).b[3]), f64::from(scene(t + DT).b[3]));
+            let got = (b - a + PI).rem_euclid(2.0 * PI) - PI;
+            assert!((got - want).abs() < 1e-6, "t {t}: stepped {got}, want {want}");
+        }
+    }
 }

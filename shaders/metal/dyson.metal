@@ -9,17 +9,25 @@
 //
 // S.a = star center, radius
 // S.b = star color, surface brightness
-// S.c = ring count, density (0..1), glint strength, orbit phase of the innermost ring (radians)
+// S.c = ring count, density (0..1), glint strength, orbit phase of the innermost ring (radians, wrapped; the rings use S.h to S.l)
 // S.d = panel color A, seed
 // S.e = panel color B, innermost ring radius
 // S.f = waste heat color, outermost ring radius
 // S.g = event: ring index, age (s), sweep length (s), 1 = active
+// S.h..S.l = each ring's orbit phase (radians, wrapped to one turn on the CPU), four to a slot
 
 constant int DS_MAX_RINGS = 20;
 constant float DS_PANEL = 0.085;        // panel pitch, in star radii
 constant float DS_FILL = 0.82;          // panel width as a fraction of its pitch; the rest is gap
 
 struct DSRing { float3 n; float3 a1; float3 a2; float r; float phase; float hue; float hw; };
+
+// Ring k's phase: component k % 4 of slot k / 4 (h to l).
+static float dsOrbit(int k, constant SceneParams& S) {
+    int q = k / 4, c = k - 4 * q;
+    float4 v = q == 0 ? S.h : q == 1 ? S.i : q == 2 ? S.j : q == 3 ? S.k : S.l;
+    return c == 0 ? v.x : c == 1 ? v.y : c == 2 ? v.z : v.w;
+}
 
 static DSRing dsRing(int k, float count, constant SceneParams& S) {
     DSRing g;
@@ -32,7 +40,7 @@ static DSRing dsRing(int k, float count, constant SceneParams& S) {
     float az = fk * 2.39996 + seed * 5.1;
     float s = sqrt(max(1.0 - z * z, 0.0));
     g.n = float3(s * cos(az), s * sin(az), z);
-    g.phase = S.c.w * (S.e.w / g.r) * sqrt(S.e.w / g.r);         // Kepler: angular speed ~ r^-1.5
+    g.phase = dsOrbit(k, S);                                    // Kepler: angular speed ~ r^-1.5, wrapped per ring on the CPU
     g.hw = mix(0.05, 0.24, S.c.y) * (0.75 + 0.5 * hash13(float3(fk, seed, 7.9)));   // band half width (radians)
     return g;
 }
