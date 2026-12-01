@@ -69,6 +69,9 @@ jobs:
 
       - name: Render a frame
         # hosted runners have no GPU; Direct3D 12 falls back to WARP, its software rasterizer
+        # (the trace logs the adapter and which shader compiler, DXC or FXC, was used)
+        env:
+          DEEPFIELD_TRACE: 1
         run: |
           .\target\ci\deepfield.exe --snapshot "$env:RUNNER_TEMP\frame.png" --scene blackHole --size 640x360 --defaults
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

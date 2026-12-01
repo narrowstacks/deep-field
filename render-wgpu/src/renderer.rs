@@ -326,17 +326,34 @@ impl Renderer {
     }
 
     fn instance() -> wgpu::Instance {
-        wgpu::Instance::new(wgpu::InstanceDescriptor {
-            // Direct3D 12 on Windows; elsewhere (dev renders on a Mac, Linux CI) the platform's own
-            // API: Metal, or Vulkan with lavapipe standing in for a GPU
-            backends: wgpu::Backends::from_env()
-                .unwrap_or(if cfg!(windows) { wgpu::Backends::DX12 } else { wgpu::Backends::PRIMARY }),
-            backend_options: wgpu::BackendOptions {
-                dx12: wgpu::Dx12BackendOptions { shader_compiler: dx12_compiler(), ..Default::default() },
-                ..Default::default()
-            },
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        })
+        // Direct3D 12 on Windows; elsewhere (dev renders on a Mac, Linux CI) the platform's own
+        // API: Metal, or Vulkan with lavapipe standing in for a GPU
+        let backends = wgpu::Backends::from_env()
+            .unwrap_or(if cfg!(windows) { wgpu::Backends::DX12 } else { wgpu::Backends::PRIMARY });
+        let make = |compiler: wgpu::Dx12Compiler| {
+            wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends,
+                backend_options: wgpu::BackendOptions {
+                    dx12: wgpu::Dx12BackendOptions { shader_compiler: compiler, ..Default::default() },
+                    ..Default::default()
+                },
+                ..wgpu::InstanceDescriptor::new_without_display_handle()
+            })
+        };
+        let compiler = dx12_compiler();
+        let dxc = matches!(compiler, wgpu::Dx12Compiler::DynamicDxc { .. });
+        let instance = make(compiler);
+        // a DXC that fails to load drops the whole DX12 backend, and then nothing draws; FXC
+        // ships with Windows, so it always has a compiler
+        if dxc
+            && backends.contains(wgpu::Backends::DX12)
+            && pollster::block_on(instance.enumerate_adapters(wgpu::Backends::DX12)).is_empty()
+        {
+            deepfield_core::log_warn!("Direct3D 12 found no adapter with DXC; trying FXC");
+            trace("FXC (DXC failed to load)");
+            return make(wgpu::Dx12Compiler::Fxc);
+        }
+        instance
     }
 
     fn with_instance(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<Renderer, String> {
@@ -1659,15 +1676,25 @@ impl<K: std::hash::Hash + Eq + Copy + std::fmt::Debug, P> Drop for Pending<'_, K
     }
 }
 
-/// DXC when its two DLLs are found, beside the program or (while developing) in the Windows
-/// SDK; without them wgpu uses FXC, which ships with Windows but is far slower on big shaders.
+/// DXC when dxcompiler.dll and dxil.dll are found together, beside the program or (while
+/// developing) in the newest Windows SDK; without them wgpu uses FXC, which ships with Windows
+/// but is far slower on big shaders. wgpu loads only dxcompiler.dll, by its path; dxcompiler.dll
+/// loads dxil.dll (the signer) by name, which finds it when it sits beside the program.
 fn dx12_compiler() -> wgpu::Dx12Compiler {
     let mut dirs: Vec<std::path::PathBuf> =
         std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())).into_iter().collect();
     if let Ok(versions) = std::fs::read_dir(r"C:\Program Files (x86)\Windows Kits\10\bin") {
-        let mut v: Vec<_> = versions.filter_map(|e| e.ok()).map(|e| e.path().join("x64")).collect();
+        // newest first, by version number: as text, 10.0.9 would sort after 10.0.22621
+        let mut v: Vec<(Vec<u32>, std::path::PathBuf)> = versions
+            .filter_map(|e| e.ok())
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let parts: Option<Vec<u32>> = name.split('.').map(|p| p.parse().ok()).collect();
+                Some((parts?, e.path().join("x64")))
+            })
+            .collect();
         v.sort();
-        dirs.extend(v.into_iter().rev());
+        dirs.extend(v.into_iter().rev().map(|(_, d)| d));
     }
     for d in dirs {
         if d.join("dxcompiler.dll").exists() && d.join("dxil.dll").exists() {
