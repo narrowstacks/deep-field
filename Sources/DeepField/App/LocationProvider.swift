@@ -1,4 +1,5 @@
 import CoreLocation
+import DeepFieldKit
 import Foundation
 
 /// This Mac's location for Live Earth, when the place to keep in view follows it. Asks Location

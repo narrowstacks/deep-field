@@ -1,4 +1,5 @@
 import AppKit
+import DeepFieldKit
 
 // The preset dialogs and file panels, shared by the menu bar and the Customize window. Kept out
 // of PresetStore so the store itself has no AppKit.

@@ -1,4 +1,5 @@
 import AppKit
+import DeepFieldKit
 
 extension FrameCapture {
     /// AppKit's PNG encoder, kept app-side so FrameCapture has no AppKit.

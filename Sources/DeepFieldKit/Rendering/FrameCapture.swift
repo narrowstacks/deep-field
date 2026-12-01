@@ -1,12 +1,11 @@
 import CoreGraphics
-import DeepFieldKit
 import Foundation
 import Metal
 
 /// Offscreen rendering of a single frame into a CGImage: bakes the scene at the given shaded
 /// size, draws one frame, and reads it back. Used by `--snapshot` and the lock screen still.
-enum FrameCapture {
-    typealias Transition = (from: WallpaperConfig, progress: Double, style: TransitionStyle)
+package enum FrameCapture {
+    package typealias Transition = (from: WallpaperConfig, progress: Double, style: TransitionStyle)
 
     /// Encodes and commits the bake, the frame and the readback. Call `image()` once `cb` has
     /// completed.
@@ -65,7 +64,7 @@ enum FrameCapture {
     }
 
     /// Renders one frame of `w` x `h` shaded pixels and waits for it.
-    static func render(config: WallpaperConfig, width w: Int, height h: Int, time: Double,
+    package static func render(config: WallpaperConfig, width w: Int, height h: Int, time: Double,
                        eventsEnabled: Bool, transition: Transition? = nil,
                        demo: [UInt64: Double] = ConfigStore.shared.demoEvents) -> CGImage? {
         guard let p = encode(config: config, width: w, height: h, time: time, eventsEnabled: eventsEnabled,
@@ -77,7 +76,7 @@ enum FrameCapture {
 
     /// Encodes on the calling thread (call it on the main thread, like the live views do) and
     /// calls `completion` on a Metal completion thread once the GPU is done.
-    static func render(config: WallpaperConfig, width w: Int, height h: Int, time: Double,
+    package static func render(config: WallpaperConfig, width w: Int, height h: Int, time: Double,
                        eventsEnabled: Bool, demo: [UInt64: Double] = ConfigStore.shared.demoEvents,
                        completion: @escaping (CGImage?) -> Void) {
         guard let p = encode(config: config, width: w, height: h, time: time, eventsEnabled: eventsEnabled,
@@ -92,7 +91,7 @@ enum FrameCapture {
     /// Many frames of one config from a single bake (the phone loop, command-line videos). Encoding runs on the main
     /// thread, like the live views (the scene state caches aren't thread-safe); call `frame` from
     /// any thread, and it waits for the GPU there.
-    final class Sequence {
+    package final class Sequence {
         private let config: WallpaperConfig
         private let baked: Baked
         private let target: MTLTexture
@@ -101,7 +100,7 @@ enum FrameCapture {
         private let events: EventSchedule
         private let earthTimeLapse: Double
 
-        init?(config: WallpaperConfig, width w: Int, height h: Int, eventsEnabled: Bool = false,
+        package init?(config: WallpaperConfig, width w: Int, height h: Int, eventsEnabled: Bool = false,
               earthTimeLapse: Double = LiveEarthClock.timeLapse) {
             let r = Renderer.shared
             guard let target = r.makeTexture(.bgra8Unorm, w, h, usage: [.renderTarget, .shaderRead]),
@@ -118,7 +117,7 @@ enum FrameCapture {
         }
 
         /// The frame at `time`, with planets and star orbits held at `orbitTime`.
-        func frame(time: Double, orbitTime: Double) -> CGImage? {
+        package func frame(time: Double, orbitTime: Double) -> CGImage? {
             let r = Renderer.shared
             let cb: MTLCommandBuffer? = onMain {
                 guard let cb = r.queue.makeCommandBuffer(),
@@ -147,7 +146,7 @@ enum FrameCapture {
     /// Scales `image` up by a whole `factor` and crops it to `width` x `height` from the top
     /// left (the shaded size is rounded up, so the last cells overhang). Nearest-neighbor keeps
     /// the dither cells crisp; otherwise it's smoothed with high-quality interpolation.
-    static func upscaled(_ image: CGImage, factor: Int, width: Int, height: Int, nearest: Bool) -> CGImage? {
+    package static func upscaled(_ image: CGImage, factor: Int, width: Int, height: Int, nearest: Bool) -> CGImage? {
         if factor == 1 && image.width == width && image.height == height { return image }
         let info = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,

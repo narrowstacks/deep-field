@@ -1,3 +1,4 @@
+import DeepFieldKit
 import Foundation
 
 /// Part of `--check-customization`: the gallery beside the phone preview has two columns wherever

@@ -52,8 +52,10 @@ builds it for the iOS and tvOS simulators. It names no library path, so it compi
 Rust build, and the app that links it brings the core. `Sources/DeepField` is the Mac app (the
 `DeepField` executable, which links the core from `target/apple`). Kit symbols the app uses are
 `package`, and the App Intents types stay in the app, since saved Focus filters and Shortcuts name
-its module. A folder can be in both; the Kit holds `Core/`, the config model in `Config/`,
-`Scenes/`, `Support/` (`Log`, `Math`, `ResourceLocator`) and the GPU layouts in `Rendering/`:
+its module. A folder can be in both. The Kit holds `Core/`, `Config/`, `Scenes/`, `Schedule/`,
+`Stills/`, `Support/` (`Log`, `Math`, `ResourceLocator`, `RenderFlags`), the renderer in
+`Rendering/` and the headless dev checks in `Dev/`; the app keeps the AppKit, SwiftUI, App Intents
+and Photos code:
 
 - `App/`: entry point, app delegate and menu bar, the per-screen wallpaper windows, runtime flags.
 - `Core/` (Kit): the Swift side of the Rust core's C interface.
@@ -61,8 +63,8 @@ its module. A folder can be in both; the Kit holds `Core/`, the config model in 
   `SceneCustomization` holds per-scene image settings and tilts (`tilt` is always the active
   scene's, `sceneTilt` and `sharedTilt` hold the others'); which keys each scene's Reset covers is
   the core's, `core/src/customization.rs`),
-  scene kinds and options, star types, palettes and presets (all Kit), and the app's
-  `ConfigStore`, user presets and schedule. The defaults, the
+  scene kinds and options, star types, palettes and presets, `ConfigStore`, user presets and
+  `ConfigKeys` (all Kit; the preset dialogs are the app's). The defaults, the
   palette presets and the star type swatches come from the core (`df_config_default` and its
   neighbors), which tunes the colors in shader light and turns them into picks. Saves load
   through the core's loader (`WallpaperConfig::decode` in `core/src/config.rs`: defaults for
@@ -83,14 +85,22 @@ its module. A folder can be in both; the Kit holds `Core/`, the config model in 
   core's answers about them (`Events.swift`) and Live Earth's clock. The scene physics, astronomy, camera, planets, star systems and
   events are the Rust core's (`core/src/`); the renderer binds its buffers
   (`Rendering/FrameBuffers.swift`).
-- `Rendering/`: `Renderer` (pipelines, bake, frame encoding), `WallpaperView`, and the uniform
-  layouts (Kit, with `FrameBuffers` and `BoundedDownload`): `GPULayouts.swift` is generated from `shaders/gpu_layouts.def` by
+- `Rendering/`: `Renderer` (pipelines, bake, frame encoding), `FrameCapture`, the Live Earth maps
+  and feeds, and the uniform layouts (all Kit, with `FrameBuffers` and `BoundedDownload`), and the
+  app's `WallpaperView`: `GPULayouts.swift` is generated from `shaders/gpu_layouts.def` by
   `shaders/generate_layouts.py` (which also writes the Metal structs and the Windows port's
   `gpu_types.rs`), and `GPUTypes.swift` adds helpers.
+- `Schedule/` (Kit): the schedule model, its store, status line and `Scheduler`, which runs it (the
+  app adds waking from sleep).
+- `Stills/` (Kit): the phone export's and lock screen still's plans from the core, and the phone
+  models.
 - `UI/`: the SwiftUI Customize window, one file per section, plus the stage, gallery and theme.
 - `Mobile/`: the phone wallpaper export (portrait still, Live Photo pair, Photos library).
 - `CLI/`: the user-facing `deepfield` command (see below).
-- `Dev/`: the dev command line below (snapshot, benchmark, event list, UI capture).
+- `Dev/`: the dev command line below (snapshot, benchmark, event list, UI capture). The Kit holds
+  the benchmark, the tilt check and the uniform recorder; the checks that reach the app's
+  command line or Customize window (`--check-core`, `--check-customization`, `--check-schedule`)
+  stay in the app.
 
 The Earth and sky maps for Aurora from Orbit and Live Earth (NASA's Black Marble city lights,
 Blue Marble surface for January and July, the Moon, the Yale Bright Star Catalog and NASA's Milky
@@ -186,7 +196,7 @@ Dwarf irregulars turn almost like a solid body, matching their rising rotation c
 ### Phone Live Photos
 
 The plan (the portrait config, sizes, the still's moment, the loop's timing) and the loop's
-dissolve come from the core (`core/src/phone.rs`, through `Mobile/StillCore.swift`); rendering and
+dissolve come from the core (`core/src/phone.rs`, through `Stills/StillCore.swift`); rendering and
 encoding are the Mac's. A Live Photo export is a 3-second loop with events off and planets and
 star orbits held still, at 2x the wallpaper's speed by default. The pulsar's loop is a whole number of turns; elsewhere
 the last second dissolves, cell by cell along a Bayer threshold, into the frames before the
@@ -197,10 +207,10 @@ frame).
 
 ### Schedule and transitions
 
-The core (`core/src/schedule.rs`, through `Config/ScheduleCore.swift` with the Mac's calendar for
+The core (`core/src/schedule.rs`, through `Schedule/ScheduleCore.swift` with the Mac's calendar for
 time zones and daylight saving) works out which entry is due from the clock alone (rotation
 counts intervals from a saved anchor; timed entries look back a week for the latest start), and
-`App/Scheduler.swift` applies it once per slot, so a relaunch or a change made by hand doesn't
+`Schedule/Scheduler.swift` applies it once per slot, so a relaunch or a change made by hand doesn't
 repeat a switch. Nothing switches while a Focus filter is on. A switch goes through
 `ConfigStore.transition(to:seconds:style:)`: each wallpaper view keeps the outgoing bake, draws
 both looks into offscreen targets, and mixes them in `transitionFragment`. Every style dithers its

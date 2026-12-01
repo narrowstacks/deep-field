@@ -47,7 +47,6 @@
 // Fragment buffer 8 (beyond FRAME_INPUTS): the real planets (SkyPlanetGPU), for scenes that draw
 // the real sky; Live Earth binds it.
 
-import DeepFieldKit
 import Foundation
 
 enum ShaderSource {
