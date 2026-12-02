@@ -29,7 +29,8 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Threading::{
-    CreateWaitableTimerExW, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE, TIMER_ALL_ACCESS,
+    CancelWaitableTimer, CreateWaitableTimerExW, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE,
+    TIMER_ALL_ACCESS,
 };
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -281,6 +282,14 @@ impl FrameTimer {
         // a negative due time is relative to now
         let due = -due_100ns;
         unsafe { SetWaitableTimer(self.0, &due, 0, None, None, false) }.is_ok()
+    }
+
+    /// Stops a pending due time. While one is pending Windows runs its clock at the fastest
+    /// rate, which costs battery, so an idle wait must not leave the last frame's set behind.
+    fn cancel(&self) {
+        unsafe {
+            let _ = CancelWaitableTimer(self.0);
+        }
     }
 }
 
@@ -536,6 +545,9 @@ pub fn run() -> Result<(), String> {
     let (mut wakeups, mut frames, mut wakeup_log) = (0u32, 0u32, Instant::now());
     let mut frame_gaps = FrameGaps::default();
     let mut frame_timer = FrameTimer::new();
+    // whether the next wait is a frame at a full rate, the only one worth the high-resolution
+    // timer; idle waits and the 12 fps power-saving rate keep the plain timeout
+    let mut fine_pacing = false;
 
     'run: loop {
         // whether a message arrived: it may have changed what shows
@@ -830,11 +842,13 @@ pub fn run() -> Result<(), String> {
             drawing = !hidden && screens.iter().any(|s| s.pane.wants_frame(paused));
             if !drawing {
                 frame_gaps.stopped();
+                fine_pacing = false;
                 next = now + idle_wait(hidden, paused, screens.len());
             } else {
                 // a CPU adapter draws on this thread, which also runs the tray and the message
                 // loop, so it gets the power-saving rate to leave them responsive
                 let slow = power_saving() || r.software();
+                fine_pacing = !slow;
                 next = next_frame(next, now, frame_interval(store.config.fps, fastest_display, slow));
                 // Show Me in the Customize window: a stat of demo.json a frame is cheap next to a frame
                 demos.poll(r.elapsed());
@@ -895,9 +909,13 @@ pub fn run() -> Result<(), String> {
         }
         // wakes for a settled display change too
         let now = Instant::now();
-        let mut sleep = loop_sleep(now, next, settle.wait(now), frame_timer.is_some());
+        let mut sleep = loop_sleep(now, next, settle.wait(now), fine_pacing && frame_timer.is_some());
         let armed = match (sleep.timer_100ns, &frame_timer) {
             (Some(due), Some(t)) => t.set(due),
+            (None, Some(t)) => {
+                t.cancel();
+                false
+            }
             _ => false,
         };
         if sleep.timer_100ns.is_some() && !armed {
