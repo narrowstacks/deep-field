@@ -12,7 +12,7 @@ use std::io;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use crate::store::write_atomic_bytes;
+use crate::store::{write_atomic_bytes, write_atomic_stamped};
 
 /// Where a document's bytes live.
 pub trait Storage {
@@ -22,8 +22,10 @@ pub trait Storage {
     fn version(&self) -> Self::Version;
     /// The bytes stored now; Ok(None) when there are none.
     fn read(&self) -> io::Result<Option<Vec<u8>>>;
-    /// Replaces the bytes whole: a reader sees the old ones or the new ones, never a mix.
-    fn write(&mut self, bytes: &[u8]) -> io::Result<()>;
+    /// Replaces the bytes whole: a reader sees the old ones or the new ones, never a mix. Returns
+    /// the version of what it wrote, taken before it takes the place of the old, so another
+    /// program's write landing straight after isn't taken for this one.
+    fn write(&mut self, bytes: &[u8]) -> io::Result<Self::Version>;
     /// Keeps `bytes`, an unreadable version, apart from the document before it is saved over.
     fn keep_copy(&mut self, bytes: &[u8]) -> io::Result<()>;
     /// How a note names the document (a file's path).
@@ -73,9 +75,12 @@ pub enum State {
 pub enum Reload<T> {
     /// Nothing new since the last look, or a version already reported as unreadable.
     Unchanged,
-    /// A new version read, or is gone (`State::Missing`), and is now the value; this was the one
-    /// before. The two may be equal: the version changed, not necessarily what it holds.
+    /// A new version read and is now the value; this was the one before. The two may be equal:
+    /// the version changed, not necessarily what it holds.
     Changed(T),
+    /// The document is gone (`State::Missing`) and the value is the default; this was the one
+    /// before.
+    Gone(T),
     /// A new version doesn't read (why), reported once; it is tried again on every look.
     Unreadable(String),
 }
@@ -89,6 +94,9 @@ pub enum SaveError {
     Copy(io::Error),
     /// The write (or the encoding before it) failed.
     Write(io::Error),
+    /// The unreadable document was replaced by one that reads since it was looked at, so it isn't
+    /// saved over; the next `reload` picks it up.
+    Changed,
 }
 
 impl std::fmt::Display for SaveError {
@@ -96,6 +104,7 @@ impl std::fmt::Display for SaveError {
         match self {
             SaveError::Unreadable(e) => write!(f, "it doesn't read ({e})"),
             SaveError::Copy(e) | SaveError::Write(e) => write!(f, "{e}"),
+            SaveError::Changed => write!(f, "it changed since it was read"),
         }
     }
 }
@@ -121,7 +130,7 @@ impl<F: Format, S: Storage> Saved<F, S> {
     }
 
     /// A document that refuses saves for `why` without being read (there is nowhere to read it
-    /// from); `reload` and `catch_up` still try.
+    /// from); `reload` still tries.
     pub fn refusing(storage: S, why: String) -> Self {
         Self::unread(storage, State::Unreadable(Unreadable::Blocked(why)))
     }
@@ -172,7 +181,7 @@ impl<F: Format, S: Storage> Saved<F, S> {
         std::mem::replace(&mut self.value, value)
     }
 
-    /// Reads whatever is stored, whether or not it changed.
+    /// Reads whatever is stored, whether or not it changed: Ok with the value before.
     fn read_now(&mut self) -> Result<F::Value, Unreadable> {
         let version = self.storage.version();
         match self.fetch() {
@@ -189,8 +198,10 @@ impl<F: Format, S: Storage> Saved<F, S> {
         }
     }
 
-    /// Picks up a version another program stored since the last look. A version that doesn't
-    /// read keeps the value as it was.
+    /// Picks up a version another program stored since the last look, and reads an unreadable
+    /// one again on every call (a lock or a half-finished write may be over), quietly after the
+    /// first. A version that doesn't read keeps the value as it was. Before an edit, call this and
+    /// check `unreadable()`, so the edit lands on the document as it is now.
     pub fn reload(&mut self) -> Reload<F::Value> {
         let version = self.storage.version();
         if self.seen.as_ref() == Some(&version) {
@@ -198,23 +209,10 @@ impl<F: Format, S: Storage> Saved<F, S> {
         }
         let quiet = self.failed.as_ref() == Some(&version);
         match self.read_now() {
+            Ok(before) if self.state == State::Missing => Reload::Gone(before),
             Ok(before) => Reload::Changed(before),
             Err(_) if quiet => Reload::Unchanged,
             Err(u) => Reload::Unreadable(u.reason().to_string()),
-        }
-    }
-
-    /// Before an edit: picks up another program's change, so the edit lands on the document as it
-    /// is now, and reads an unreadable one again, since a lock or a half-finished write may be
-    /// over. Err with why it still doesn't read.
-    pub fn catch_up(&mut self) -> Result<(), String> {
-        let _ = self.reload();
-        if matches!(self.state, State::Unreadable(_)) {
-            let _ = self.read_now();
-        }
-        match &self.state {
-            State::Unreadable(u) => Err(u.reason().to_string()),
-            _ => Ok(()),
         }
     }
 
@@ -230,6 +228,9 @@ impl<F: Format, S: Storage> Saved<F, S> {
     /// store whose user is told where the copy went. One that couldn't be read at all is still
     /// refused. True when a copy was kept.
     pub fn overwrite(&mut self, new: F::Value) -> Result<bool, SaveError> {
+        if let State::Unreadable(Unreadable::Invalid { .. }) = &self.state {
+            self.recheck_invalid()?;
+        }
         let kept = match &self.state {
             State::Unreadable(Unreadable::Blocked(e)) => return Err(SaveError::Unreadable(e.clone())),
             State::Unreadable(Unreadable::Invalid { bytes, .. }) => {
@@ -243,10 +244,33 @@ impl<F: Format, S: Storage> Saved<F, S> {
         Ok(kept)
     }
 
+    /// Before an invalid document is replaced: whether it is still the version that didn't read.
+    /// Another program may have written since, and what it wrote decides anew: a version that
+    /// reads is theirs to keep (Err, left for `reload`), a different bad one is the one to copy,
+    /// and a deleted one leaves nothing to lose.
+    fn recheck_invalid(&mut self) -> Result<(), SaveError> {
+        let version = self.storage.version();
+        if self.failed.as_ref() == Some(&version) {
+            return Ok(());
+        }
+        match self.fetch() {
+            Ok(Some(_)) => Err(SaveError::Changed),
+            Ok(None) => {
+                self.state = State::Missing;
+                Ok(())
+            }
+            Err(u) => {
+                self.failed = Some(version);
+                self.state = State::Unreadable(u);
+                Ok(())
+            }
+        }
+    }
+
     fn commit(&mut self, new: F::Value) -> Result<(), SaveError> {
         let bytes = F::encode(&new).map_err(|e| SaveError::Write(io::Error::other(e)))?;
-        self.storage.write(&bytes).map_err(SaveError::Write)?;
-        self.seen = Some(self.storage.version());
+        let version = self.storage.write(&bytes).map_err(SaveError::Write)?;
+        self.seen = Some(version);
         self.failed = None;
         self.state = State::Read;
         self.value = new;
@@ -256,6 +280,10 @@ impl<F: Format, S: Storage> Saved<F, S> {
 
 /// A modification time and length, what tells a file's new version from the one already read.
 pub type Stamp = Option<(SystemTime, u64)>;
+
+fn stamp(m: &std::fs::Metadata) -> Stamp {
+    Some((m.modified().ok()?, m.len()))
+}
 
 /// A document kept in a file, which other processes (the wallpaper, the Customize window, the
 /// command line) may write too. An unreadable version is kept beside it as `<name>.invalid.<ext>`.
@@ -287,7 +315,7 @@ impl Storage for SavedFile {
     type Version = Stamp;
 
     fn version(&self) -> Stamp {
-        std::fs::metadata(&self.path).ok().and_then(|m| Some((m.modified().ok()?, m.len())))
+        std::fs::metadata(&self.path).ok().as_ref().and_then(stamp)
     }
 
     fn read(&self) -> io::Result<Option<Vec<u8>>> {
@@ -298,8 +326,18 @@ impl Storage for SavedFile {
         }
     }
 
-    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-        write_atomic_bytes(&self.path, bytes)
+    /// The written file's stamp, from the temporary file before the rename, which keeps both. A
+    /// system may still move the time as the file is closed (NTFS can), so when the file's stamp
+    /// now differs, the file is read back: holding these bytes, it is this write and its stamp is
+    /// now's; holding others, another program wrote since and the next look reads it.
+    fn write(&mut self, bytes: &[u8]) -> io::Result<Stamp> {
+        let written = stamp(&write_atomic_stamped(&self.path, bytes)?);
+        let now = self.version();
+        if now == written || std::fs::read(&self.path).is_ok_and(|b| b == bytes) {
+            Ok(now)
+        } else {
+            Ok(written)
+        }
     }
 
     fn keep_copy(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -328,6 +366,8 @@ pub(crate) mod tests {
         pub fail_writes: bool,
         pub fail_copies: bool,
         pub writes: usize,
+        /// another program's write, landing straight after the next one of ours
+        pub then: Option<Vec<u8>>,
     }
 
     /// Storage in memory, whose reads, writes and copies can be made to fail.
@@ -368,7 +408,7 @@ pub(crate) mod tests {
             }
         }
 
-        fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<u64> {
             let mut h = self.0.borrow_mut();
             if h.fail_writes {
                 return Err(io::Error::other("disk full"));
@@ -376,7 +416,12 @@ pub(crate) mod tests {
             h.bytes = Some(bytes.to_vec());
             h.version += 1;
             h.writes += 1;
-            Ok(())
+            let ours = h.version;
+            if let Some(b) = h.then.take() {
+                h.bytes = Some(b);
+                h.version += 1;
+            }
+            Ok(ours)
         }
 
         fn keep_copy(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -441,7 +486,7 @@ pub(crate) mod tests {
         let m = Memory::holding("x");
         let mut s: Saved<Number, Memory> = Saved::open(m.clone());
         assert!(matches!(s.save(3), Err(SaveError::Unreadable(_))));
-        assert!(s.catch_up().is_err());
+        assert_eq!(s.reload(), Reload::Unchanged, "reported at load, retried quietly");
         // no copy, no write
         m.0.borrow_mut().fail_copies = true;
         assert!(matches!(s.overwrite(3), Err(SaveError::Copy(_))));
@@ -461,9 +506,9 @@ pub(crate) mod tests {
         assert!(matches!(s.overwrite(1), Err(SaveError::Unreadable(_))));
         assert!(matches!(s.save(1), Err(SaveError::Unreadable(_))));
         assert_eq!(m.0.borrow().writes, 0);
-        // the lock goes without the version changing: an edit's catch-up reads it again
+        // the lock goes without the version changing: the next look reads it again
         m.0.borrow_mut().fail_reads = None;
-        assert_eq!(s.catch_up(), Ok(()));
+        assert_eq!(s.reload(), Reload::Changed(0));
         assert_eq!(*s.value(), 5);
         s.save(6).unwrap();
         let mut r: Saved<Number, Memory> = Saved::refusing(Memory::default(), "no folder".into());
@@ -484,8 +529,43 @@ pub(crate) mod tests {
         assert_eq!((*s.value(), s.state()), (2, &State::Read));
         m.0.borrow_mut().bytes = None;
         m.0.borrow_mut().version += 1;
-        assert_eq!(s.reload(), Reload::Changed(2));
+        assert_eq!(s.reload(), Reload::Gone(2));
         assert_eq!((*s.value(), s.state()), (0, &State::Missing));
+    }
+
+    #[test]
+    fn a_bad_version_replaced_by_a_good_one_since_is_not_saved_over() {
+        let m = Memory::holding("x");
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone());
+        // another program fixes it, and an edit comes before the next look
+        m.set("5");
+        assert!(matches!(s.overwrite(3), Err(SaveError::Changed)));
+        assert_eq!((m.text().as_deref(), m.0.borrow().copy.clone()), (Some("5"), None));
+        assert_eq!(s.reload(), Reload::Changed(0));
+        assert_eq!(*s.value(), 5);
+        // a different bad version since is the one kept
+        m.set("y");
+        assert!(matches!(s.reload(), Reload::Unreadable(_)));
+        m.set("w");
+        assert!(s.overwrite(4).unwrap());
+        assert_eq!((m.text().as_deref(), m.0.borrow().copy.clone()), (Some("4"), Some(b"w".to_vec())));
+        // and a deleted one leaves nothing to keep
+        m.set("v");
+        assert!(matches!(s.reload(), Reload::Unreadable(_)));
+        m.0.borrow_mut().bytes = None;
+        m.0.borrow_mut().version += 1;
+        assert!(!s.overwrite(6).unwrap());
+        assert_eq!(m.text().as_deref(), Some("6"));
+    }
+
+    #[test]
+    fn a_write_landing_straight_after_its_own_is_still_read() {
+        let m = Memory::holding("1");
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone());
+        m.0.borrow_mut().then = Some(b"9".to_vec());
+        s.save(2).unwrap();
+        assert_eq!(s.reload(), Reload::Changed(2));
+        assert_eq!(*s.value(), 9);
     }
 
     #[test]

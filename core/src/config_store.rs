@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::config::WallpaperConfig;
 use crate::keys::Patch;
-use crate::saved::{Format, Reload, SaveError, Saved, SavedFile, State, Unreadable};
+use crate::saved::{Format, Reload, SaveError, Saved, SavedFile, Unreadable};
 
 /// Why `ConfigStore::patch` saved nothing, each with the reason to put after "couldn't save the
 /// settings".
@@ -290,6 +290,8 @@ impl ConfigStore {
             // the reason first: a tray tooltip has room for little else
             Err(SaveError::Copy(e)) => Err(io::Error::new(e.kind(), format!("{e} (keeping a copy of config.json)"))),
             Err(SaveError::Write(e)) => Err(e),
+            // fixed by another program since it was read: the next reload shows that file
+            Err(SaveError::Changed) => Err(io::Error::other("config.json changed while saving, so it isn't saved over; try again")),
         }
     }
 
@@ -314,12 +316,12 @@ impl ConfigStore {
     /// aside before the next save, and one that can't be read at all blocks saves until it reads.
     pub fn reload_if_changed(&mut self) -> Result<bool, String> {
         match self.doc.reload() {
-            Reload::Changed(_) if *self.doc.state() == State::Read => {
+            Reload::Changed(_) => {
                 self.config = self.doc.value().clone();
                 Ok(true)
             }
             // deleted: the config stands, and the next save writes it again
-            Reload::Changed(_) | Reload::Unchanged => Ok(false),
+            Reload::Gone(_) | Reload::Unchanged => Ok(false),
             Reload::Unreadable(e) => Err(e),
         }
     }

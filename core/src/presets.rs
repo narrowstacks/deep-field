@@ -234,7 +234,7 @@ impl<S: Storage> PresetStore<S> {
         let was = self.doc.unreadable().map(|u| u.reason().to_string());
         match self.doc.reload() {
             // the menus show the problem line, so a file that reads again is a change too
-            Reload::Changed(before) => before != *self.doc.value() || was.is_some(),
+            Reload::Changed(before) | Reload::Gone(before) => before != *self.doc.value() || was.is_some(),
             Reload::Unchanged => false,
             Reload::Unreadable(e) => was.as_ref() != Some(&e),
         }
@@ -264,9 +264,11 @@ impl<S: Storage> PresetStore<S> {
     /// copy (the Customize window and the tray each hold one), and a file that didn't read is
     /// read again, since a transient failure (a lock, a half-finished write) may be over.
     fn editable(&mut self) -> Result<PresetList, String> {
-        match self.doc.catch_up() {
-            Ok(()) => Ok(self.doc.value().clone()),
-            Err(e) => Err(format!("{} doesn't read ({e}), so presets aren't saved over it; fix or move it and try again", self.name())),
+        let _ = self.doc.reload();
+        match self.doc.unreadable() {
+            None => Ok(self.doc.value().clone()),
+            Some(u) => Err(format!("{} doesn't read ({}), so presets aren't saved over it; fix or move it and try again",
+                                   self.name(), u.reason())),
         }
     }
 
