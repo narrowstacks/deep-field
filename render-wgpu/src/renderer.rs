@@ -793,8 +793,8 @@ impl Renderer {
         }
     }
 
-    /// The scene's pipeline, or None when making it panicked (here or on a warm-up thread). That
-    /// is recorded as a GPU error, so `check` fails a one-off render.
+    /// The scene's pipeline, or None when making it failed or panicked (here or on a warm-up
+    /// thread). That is recorded as a GPU error, so `check` fails a one-off render.
     fn frame_pipeline(&self, scene: SceneKind, format: wgpu::TextureFormat) -> Option<Arc<wgpu::RenderPipeline>> {
         self.frames.get((Self::fragment_name(scene), format)).map_err(|e| self.health.error(e)).ok()
     }
@@ -1642,7 +1642,29 @@ impl Drop for Renderer {
 
 impl FrameCompiler {
     fn get(&self, key: FrameKey) -> Result<Arc<wgpu::RenderPipeline>, String> {
-        self.pipelines.get(key, || Renderer::render_pipeline(&self.device, &self.module, &self.layout, key.0, key.1))
+        self.pipelines.get(key, || {
+            captured(&self.device, || Renderer::render_pipeline(&self.device, &self.module, &self.layout, key.0, key.1))
+        })
+    }
+}
+
+/// Runs `make` with the GPU's validation, out-of-memory and internal errors caught instead of
+/// sent to the uncaptured handler, and fails with the first. A `create_*` call that fails returns
+/// an invalid object rather than an error, and drawing with one draws nothing; the HLSL compiler
+/// rejecting a shader is an internal error. Error scopes are per thread in wgpu, so warm-up
+/// threads compiling at once each see only their own.
+fn captured<T>(device: &wgpu::Device, make: impl FnOnce() -> T) -> Result<T, String> {
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+    let made = make();
+    // popped in reverse order of pushing, as wgpu requires
+    let internal = pollster::block_on(internal.pop());
+    let memory = pollster::block_on(memory.pop());
+    let validation = pollster::block_on(validation.pop());
+    match validation.or(memory).or(internal) {
+        None => Ok(made),
+        Some(e) => Err(e.to_string()),
     }
 }
 
@@ -1651,8 +1673,8 @@ enum Compile<P> {
     /// a thread is making it; the others wait
     Running,
     Done(Arc<P>),
-    /// Making it panicked. Kept, so a pipeline that can't be made isn't tried again every frame
-    /// for half a second each; a new renderer starts over.
+    /// Making it failed or panicked. Kept, so a pipeline that can't be made isn't tried again
+    /// every frame for half a second each; a new renderer starts over.
     Failed(String),
 }
 
@@ -1670,9 +1692,10 @@ impl<K, P> Default for Compiled<K, P> {
 }
 
 impl<K: std::hash::Hash + Eq + Copy + std::fmt::Debug, P> Compiled<K, P> {
-    /// `key`'s value, made with `compile` if no thread has. A panic in `compile` unwinds to this
-    /// caller, and every thread waiting for the key, then or later, gets an error.
-    fn get(&self, key: K, compile: impl FnOnce() -> P) -> Result<Arc<P>, String> {
+    /// `key`'s value, made with `compile` if no thread has. An error from `compile` is kept for
+    /// the key and a panic in it unwinds to this caller; either way every thread waiting for the
+    /// key, then or later, gets an error.
+    fn get(&self, key: K, compile: impl FnOnce() -> Result<P, String>) -> Result<Arc<P>, String> {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
         loop {
             match state.get(&key) {
@@ -1687,10 +1710,15 @@ impl<K: std::hash::Hash + Eq + Copy + std::fmt::Debug, P> Compiled<K, P> {
         drop(state);
         let mut pending = Pending { compiled: self, key, outcome: None };
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(compile)) {
-            Ok(p) => {
+            Ok(Ok(p)) => {
                 let p = Arc::new(p);
                 pending.outcome = Some(Ok(p.clone()));
                 Ok(p)
+            }
+            Ok(Err(e)) => {
+                let e = format!("making the {key:?} pipeline failed: {e}");
+                pending.outcome = Some(Err(e.clone()));
+                Err(e)
             }
             Err(payload) => {
                 // the panic's own message, so the log says why
@@ -1835,7 +1863,7 @@ mod tests {
                     let p = c.get(7, || {
                         runs.fetch_add(1, Ordering::SeqCst);
                         std::thread::sleep(Duration::from_millis(50));
-                        49
+                        Ok(49)
                     });
                     assert_eq!(*p.unwrap(), 49);
                 });
@@ -1870,6 +1898,35 @@ mod tests {
         // later callers get the error at once instead of compiling it again
         assert!(c.get(1, || unreachable!("a failed key isn't compiled again")).is_err());
         // and other keys still compile
-        assert_eq!(*c.get(2, || 4).unwrap(), 4);
+        assert_eq!(*c.get(2, || Ok(4)).unwrap(), 4);
+    }
+
+    /// A pipeline the GPU reported an error for (wgpu then hands back an invalid one rather than
+    /// panic) is a failure, not a pipeline that draws black.
+    #[test]
+    fn a_compile_that_reports_an_error_is_kept_as_failed() {
+        let c: Compiled<u32, u32> = Compiled::default();
+        let e = c.get(3, || Err("Internal error in FRAGMENT shader".into())).unwrap_err();
+        assert!(e.contains('3') && e.contains("FRAGMENT"), "{e}");
+        assert!(c.get(3, || unreachable!("a failed key isn't compiled again")).is_err());
+        assert_eq!(*c.get(4, || Ok(16)).unwrap(), 16);
+    }
+
+    /// A pipeline the GPU can't make fails the scene pipeline check and isn't also counted as an
+    /// uncaptured error; a one-off render that asks for it records the error, so `check` fails.
+    #[test]
+    #[ignore = "needs a GPU: cargo test -p deepfield-render --lib -- --ignored"]
+    fn an_invalid_pipeline_is_reported_as_failed() {
+        let r = Renderer::new(Purpose::Command).expect("a GPU");
+        let errors = r.error_count();
+        let key = ("noSuchFragment", CELL_FORMAT);
+        let e = r.frames.get(key).unwrap_err();
+        assert!(e.contains("noSuchFragment"), "{e}");
+        assert!(r.frames.get(key).is_err(), "the failure is kept");
+        assert_eq!(r.error_count(), errors, "a captured error isn't also an uncaptured one");
+        // a real scene still compiles on the same renderer
+        assert!(r.scene_pipeline(&WallpaperConfig::default()).is_ok());
+        assert_eq!(r.error_count(), errors);
+        assert!(r.check().is_ok());
     }
 }
