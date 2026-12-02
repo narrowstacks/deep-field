@@ -18,7 +18,7 @@ use serde_json::{Map, Value};
 use crate::config::{SceneKind, WallpaperConfig};
 use crate::config_store::dir;
 use crate::customization::visible_settings;
-use crate::presets::{new_id, UserPreset};
+use crate::presets::{new_id, usable_id, UserPreset};
 use crate::saved::{Format, Reload, SaveError, Saved, SavedFile, Storage, Unreadable};
 use crate::store::write_atomic;
 use crate::transition::TransitionStyle;
@@ -60,7 +60,7 @@ impl ScheduleTarget {
     pub fn title(&self, presets: &[UserPreset]) -> String {
         match self {
             ScheduleTarget::Preset { id } => {
-                presets.iter().find(|p| &p.id == id).map_or("Deleted preset".to_string(), |p| p.name.clone())
+                presets.iter().find(|p| is_preset(p, id)).map_or("Deleted preset".to_string(), |p| p.name.clone())
             }
             ScheduleTarget::Scene { kind } => kind.title().to_string(),
         }
@@ -69,7 +69,7 @@ impl ScheduleTarget {
     /// The config this target makes from `current`, or None if its preset is gone.
     pub fn applied(&self, current: &WallpaperConfig, presets: &[UserPreset]) -> Option<WallpaperConfig> {
         match self {
-            ScheduleTarget::Preset { id } => presets.iter().find(|p| &p.id == id).map(|p| p.applied(current)),
+            ScheduleTarget::Preset { id } => presets.iter().find(|p| is_preset(p, id)).map(|p| p.applied(current)),
             ScheduleTarget::Scene { kind } => {
                 if !kind.is_listed() {
                     return None;
@@ -563,6 +563,12 @@ pub fn status(s: &WallpaperSchedule, config: &WallpaperConfig, presets: &[UserPr
     text
 }
 
+/// Whether `p` is the preset a schedule entry names by `id`. An entry made before the preset's
+/// id was turned into a UUID (`presets::usable_id`, for a hand-edited one) names the old id.
+fn is_preset(p: &UserPreset, id: &str) -> bool {
+    p.id == id || p.id == usable_id(id)
+}
+
 fn showing(s: &WallpaperSchedule, slot: &Slot, config: &WallpaperConfig, presets: &[UserPreset], state: &ScheduleState) -> String {
     let removed = !s.entries.iter().any(|e| e.id == slot.entry.id);
     let last = state.last_slot.as_ref() == Some(&slot.key);
@@ -573,7 +579,7 @@ fn showing(s: &WallpaperSchedule, slot: &Slot, config: &WallpaperConfig, presets
         return "Changed by hand since the last switch.".into();
     }
     if let ScheduleTarget::Preset { id } = &slot.entry.target {
-        if !presets.iter().any(|p| &p.id == id) {
+        if !presets.iter().any(|p| is_preset(p, id)) {
             return "The scheduled preset was deleted, so the wallpaper stays as it is.".into();
         }
     }
@@ -820,6 +826,22 @@ mod tests {
         assert!(store.set(rotating(2, false)).is_some());
         assert_eq!((store.save_error.as_ref(), store.problem()), (None, None));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_entry_naming_a_presets_old_id_still_finds_it() {
+        // a preset whose hand-written id the core now reads as a UUID made from it
+        let mut p = UserPreset::new("Night", WallpaperConfig::default());
+        p.id = usable_id("night");
+        let presets = [p];
+        let old = ScheduleTarget::Preset { id: "night".into() };
+        assert_eq!(old.title(&presets), "Night");
+        assert!(old.applied(&WallpaperConfig::default(), &presets).is_some());
+        let new = ScheduleTarget::Preset { id: presets[0].id.clone() };
+        assert_eq!(new.title(&presets), "Night");
+        let other = ScheduleTarget::Preset { id: "day".into() };
+        assert_eq!(other.title(&presets), "Deleted preset");
+        assert!(other.applied(&WallpaperConfig::default(), &presets).is_none());
     }
 
     use crate::saved::tests::Memory;
