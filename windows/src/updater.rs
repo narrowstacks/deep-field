@@ -5,6 +5,11 @@
 //! WinSparkle.dll ships beside the programs in an installed copy. It's loaded at run time, so a
 //! development build (which has no DLL beside it) runs without updates and never touches the
 //! network, as dev builds on the Mac skip Sparkle.
+//!
+//! Once automatic checks are allowed, WinSparkle (0.9.4: `PeriodicUpdateChecker` in its
+//! updatechecker.cpp, started by `win_sparkle_init` and by the permission prompt) keeps a thread
+//! that checks again each update interval (a day by default) for as long as the process runs, so
+//! a wallpaper left running for weeks still finds updates without a check of its own.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -33,8 +38,14 @@ pub struct Updater {
     cleanup: VoidFn,
 }
 
+/// The DLL's export `name`, or None with a log line: an old or damaged WinSparkle.dll otherwise
+/// shows only as a tray menu without Check for Updates.
 unsafe fn proc<T>(dll: HMODULE, name: PCSTR) -> Option<T> {
-    GetProcAddress(dll, name).map(|f| std::mem::transmute_copy(&f))
+    let f = GetProcAddress(dll, name).map(|f| std::mem::transmute_copy(&f));
+    if f.is_none() {
+        log_error!("WinSparkle.dll has no {}; updates are off", name.display());
+    }
+    f
 }
 
 extern "C" fn can_shutdown() -> i32 {
@@ -64,7 +75,9 @@ impl Updater {
             // that file, with its own dependencies from its folder and System32 only, so nothing
             // elsewhere on the search path can stand in
             let flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
-            let dll = LoadLibraryExW(&HSTRING::from(path.as_os_str()), None, flags).ok()?;
+            let dll = LoadLibraryExW(&HSTRING::from(path.as_os_str()), None, flags)
+                .map_err(|e| log_error!("WinSparkle.dll didn't load ({e}); updates are off"))
+                .ok()?;
             let loaded = (|| {
                 let set_url: unsafe extern "C" fn(*const u8) = proc(dll, s!("win_sparkle_set_appcast_url"))?;
                 let set_key: unsafe extern "C" fn(*const u8) -> i32 = proc(dll, s!("win_sparkle_set_eddsa_public_key"))?;
