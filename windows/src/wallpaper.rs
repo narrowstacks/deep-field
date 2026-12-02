@@ -40,7 +40,7 @@ use crate::config::WallpaperConfig;
 use crate::config_store::{ConfigStore, PatchError};
 use crate::events::EventSchedule;
 use crate::recovery::{Recovery, Step, RENDERER_ATTEMPTS};
-use crate::renderer::Renderer;
+use crate::renderer::{Purpose, Renderer};
 use crate::transition::TransitionStyle;
 use crate::presets::PresetStore;
 use crate::schedule::{self, ScheduleState, ScheduleStore, SystemCalendar};
@@ -346,7 +346,7 @@ pub fn run() -> Result<(), String> {
     }
     // display power, session and display-change notifications go to top-level windows only
     let _system_window = crate::visibility::watch_system();
-    let mut r = Renderer::new()?;
+    let mut r = Renderer::new(Purpose::Live)?;
     log_info!("rendering on {}", gpu_name(&r));
     let mut store = ConfigStore::load();
     // every scene ready before it is picked, the current one first

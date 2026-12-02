@@ -16,7 +16,7 @@ use deepfield_core::cli::Platform;
 use deepfield_core::config::WallpaperConfig;
 use deepfield_core::events::EventSchedule;
 use deepfield_render::capture::{render_cells, upscaled, write_png};
-use deepfield_render::renderer::Renderer;
+use deepfield_render::renderer::{Purpose, Renderer};
 
 use crate::mp4::{Codec, Mp4Writer};
 
@@ -72,7 +72,7 @@ pub fn run(argv: &[String], host: &impl Host) -> Result<(), String> {
     };
     let size = (p.width, p.height);
 
-    let r = Renderer::new()?;
+    let r = Renderer::new(Purpose::Command)?;
     // before the textures are made, and before an existing movie at the path is deleted
     let px = p.config.pixel_size.max(1) as u32;
     r.check_size(size.0.div_ceil(px), size.1.div_ceil(px))?;

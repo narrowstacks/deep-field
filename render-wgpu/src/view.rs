@@ -339,6 +339,7 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::renderer::Purpose;
     use wgpu::PresentMode as P;
     use wgpu::TextureFormat as F;
 
@@ -385,7 +386,7 @@ mod tests {
     #[ignore = "needs a GPU: cargo test -p deepfield-render --lib -- --ignored"]
     fn a_view_draws_what_the_renderer_draws() {
         use crate::config::SceneKind;
-        let r = Renderer::new().expect("a GPU");
+        let r = Renderer::new(Purpose::Command).expect("a GPU");
         let events = EventSchedule::new(1);
         let demo = DemoMap::new();
         let screen = (301, 170);
@@ -465,7 +466,7 @@ mod tests {
         if crate::earth_maps::directory().is_none() {
             return;
         }
-        let r = Renderer::new().expect("a GPU");
+        let r = Renderer::new(Purpose::Command).expect("a GPU");
         r.earth.feeds.allow_network.set(false);
         r.earth.feeds.use_cache.set(false);
         let events = EventSchedule::new(1);

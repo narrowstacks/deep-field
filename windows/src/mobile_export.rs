@@ -232,7 +232,7 @@ mod movie_tests {
     #[test]
     #[ignore]
     fn movie_round_trip() {
-        let r = Renderer::new().unwrap();
+        let r = Renderer::new(crate::renderer::Purpose::Command).unwrap();
         let mut c = WallpaperConfig::default();
         c.set_scene(SceneKind::RingedPlanet);
         let p = plan(&c, &MobileOptions { width: 360, height: 780, ..Default::default() });

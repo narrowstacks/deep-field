@@ -11,7 +11,7 @@ use deepfield::events::EventSchedule;
 use deepfield::mobile_export::Plan;
 use std::path::PathBuf;
 use deepfield::recovery::Backoff;
-use deepfield::renderer::Renderer;
+use deepfield::renderer::{Purpose, Renderer};
 use deepfield::view::{cell_size, View};
 
 use crate::supervise;
@@ -133,7 +133,7 @@ struct PreviewState {
 /// fails. `restarted` is true after a failure: the window is told to send what it wants again,
 /// since this thread's queues of previews, thumbnails and exports went with the last renderer.
 fn worker(rx: &Receiver<Job>, out: &Sender<Output>, restarted: bool) -> Exit {
-    let r = match Renderer::new() {
+    let r = match Renderer::new(Purpose::Live) {
         Ok(r) => r,
         Err(e) => return Exit::Failed(e),
     };
