@@ -59,7 +59,7 @@ fn is_uuid(s: &str) -> bool {
 /// A saved id the Mac can hold: `id` if it's a UUID, else a UUID made from it (a hand-edited file
 /// can have any string), as 0.4.10 replaced one. Made from the text rather than at random, so a
 /// list read again (Windows reads presets.json on every change) gives the preset the same id.
-fn usable_id(id: &str) -> String {
+pub(crate) fn usable_id(id: &str) -> String {
     if is_uuid(id) {
         return id.to_string();
     }
@@ -211,7 +211,15 @@ impl Format for PresetsJson {
                 let mut l = PresetList::default();
                 for (i, v) in a.into_iter().enumerate() {
                     match v.as_object().and_then(UserPreset::from_json) {
-                        Some(p) => l.presets.push(p),
+                        Some(mut p) => {
+                            // an entry with no id gets one made from its place and name, not a
+                            // random one, so every read of the file (the tray's, Customize's)
+                            // gives it the same id
+                            if !v.get("id").is_some_and(Value::is_string) {
+                                p.id = usable_id(&format!("#{i}:{}", p.name));
+                            }
+                            l.presets.push(p)
+                        }
                         None => l.unread.push((i, v)),
                     }
                 }
@@ -546,8 +554,15 @@ mod tests {
         let list = br#"[{"id": "night", "name": "Night", "config": {}}]"#;
         let l = PresetsJson::decode(list).unwrap();
         assert_eq!((l.presets.len(), l.presets[0].id.clone()), (1, read("night".into())));
-        // a missing id or one that isn't a string gets a fresh one
+        // a file's missing id or one that isn't a string gets a fresh one (it's given a new id anyway)
         assert!(is_uuid(&read(Value::Null)) && is_uuid(&read(7.into())));
+        // a list entry's, one made from its place and name, the same on every read
+        let list = br#"[{"name": "A", "config": {}}, {"id": 7, "name": "A", "config": {}}, {"name": "B", "config": {}}]"#;
+        let ids = || PresetsJson::decode(list).unwrap().presets.into_iter().map(|p| p.id).collect::<Vec<_>>();
+        let first = ids();
+        assert_eq!(first, ids());
+        assert!(first.iter().all(|id| is_uuid(id)));
+        assert_eq!(first.iter().collect::<std::collections::BTreeSet<_>>().len(), 3, "{first:?}");
     }
 
     #[test]
