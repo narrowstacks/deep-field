@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 
 use crate::config::WallpaperConfig;
 use crate::config_store::dir;
-use crate::saved::{Format, Reload, SaveError, Saved, SavedFile, Storage};
+use crate::saved::{Format, Reload, SaveError, Saved, SavedFile, State, Storage, Unreadable};
 
 pub const FILE_EXTENSION: &str = "deepfield";
 
@@ -224,6 +224,16 @@ impl<S: Storage> PresetStore<S> {
         &self.doc.value().presets
     }
 
+    /// What the last read found.
+    pub fn state(&self) -> &State {
+        self.doc.state()
+    }
+
+    /// The storage, for a caller that stores what was decided itself (`saved::Handed`).
+    pub fn into_storage(self) -> S {
+        self.doc.into_storage()
+    }
+
     fn name(&self) -> String {
         self.doc.storage().name()
     }
@@ -321,6 +331,19 @@ impl<S: Storage> PresetStore<S> {
         }
         now.presets = list;
         self.save(now)
+    }
+
+    /// `replace` for a store whose user can't fix the stored list by hand (the Mac's UserDefaults,
+    /// read just before through `saved::Handed`): a list that read but isn't one is kept aside
+    /// (`Saved::overwrite`) and replaced, rather than blocking every save. True when a copy was
+    /// kept. Entries this build can't read in a list that did read are written back as ever.
+    pub fn replace_keeping_copy(&mut self, list: Vec<UserPreset>) -> Result<bool, String> {
+        let unread = match self.doc.unreadable() {
+            Some(Unreadable::Invalid { .. }) => Vec::new(),
+            _ => self.doc.value().unread.clone(),
+        };
+        let name = self.name();
+        self.doc.overwrite(PresetList { presets: list, unread }).map_err(|e| format!("{name} wasn't saved over: {e}"))
     }
 
     /// The preset keeps the place it was saved with either way, so this can be switched back.
@@ -691,5 +714,28 @@ mod tests {
         let names: Vec<(&str, bool)> = again.presets().iter().map(|p| (p.name.as_str(), p.includes_place)).collect();
         assert_eq!(names, [("Night", false), ("Day", false)]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replacing_while_keeping_a_copy_saves_over_only_an_invalid_list() {
+        use crate::saved::tests::Memory;
+        let p = UserPreset::new("Night", WallpaperConfig::default());
+        // a list that isn't one: kept, then replaced
+        let m = Memory::holding("{\"not\": \"a list\"}");
+        let mut s = PresetStore::open(m.clone());
+        assert_eq!(s.replace_keeping_copy(vec![p.clone()]), Ok(true));
+        assert_eq!(m.0.borrow().copy.as_deref(), Some(&b"{\"not\": \"a list\"}"[..]));
+        assert_eq!(PresetStore::open(m.clone()).presets(), std::slice::from_ref(&p));
+        // a list that reads keeps the entries it can't read, and nothing is copied
+        let m = Memory::holding(r#"[{"id": "B", "name": "Newer", "config": 7}]"#);
+        let mut s = PresetStore::open(m.clone());
+        assert_eq!(s.replace_keeping_copy(vec![p.clone()]), Ok(false));
+        assert!(m.text().unwrap().contains("Newer") && m.0.borrow().copy.is_none());
+        // one that can't be read at all is still never saved over
+        let m = Memory::holding("[]");
+        m.0.borrow_mut().fail_reads = Some("locked".into());
+        let mut s = PresetStore::open(m.clone());
+        assert!(s.replace_keeping_copy(vec![p]).is_err());
+        assert_eq!(m.0.borrow().writes, 0);
     }
 }

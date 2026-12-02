@@ -33,6 +33,8 @@ struct PresetsMenu: View {
                     }
                 }
             }
+            // entries or a whole list that didn't load, which saving leaves as they are, or a failed save
+            if let note = presets.note { Text(note) }
             Divider()
             Button("Save Current Settings as Preset…") { presets.promptToSave() }
             Button("Import Preset…") { presets.promptToImport() }
