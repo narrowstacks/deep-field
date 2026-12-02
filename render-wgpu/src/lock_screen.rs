@@ -44,6 +44,9 @@ pub struct LockState {
     /// A hash of the lock screen picture as Windows kept it after we set ours. Windows stores its
     /// own copy, so comparing the picture is the way to tell whether the user changed it since.
     pub ours: Option<u64>,
+    /// Ours was set but couldn't be read back, so `ours` is unknown: the picture showing is
+    /// taken as ours, since nothing says the user changed it, rather than kept as their original.
+    pub ours_unread: bool,
     /// the still the lock screen shows
     pub current: Option<PathBuf>,
     /// what was last done, or what went wrong
@@ -53,18 +56,27 @@ pub struct LockState {
 }
 
 impl LockState {
+    /// For showing the status: one that doesn't read shows as nothing done. The wallpaper, which
+    /// acts on it, reads it through `LockStateJson` instead.
     pub fn load() -> LockState {
         std::fs::read_to_string(state_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
+}
 
-    pub fn save(&self) {
-        let _ = std::fs::create_dir_all(crate::config_store::dir());
-        let Ok(text) = serde_json::to_string_pretty(self) else { return };
-        let p = state_path();
-        let tmp = p.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, &p);
-        }
+/// lock-screen.json as the wallpaper keeps it (`saved::Saved`): one that doesn't read isn't taken
+/// as "no picture kept", which would set the still over the user's picture with no copy kept, or
+/// keep our own still as their original.
+pub struct LockStateJson;
+
+impl deepfield_core::saved::Format for LockStateJson {
+    type Value = LockState;
+
+    fn decode(bytes: &[u8]) -> Result<LockState, String> {
+        serde_json::from_slice(bytes).map_err(|e| e.to_string())
+    }
+
+    fn encode(s: &LockState) -> Result<Vec<u8>, String> {
+        serde_json::to_vec_pretty(s).map_err(|e| e.to_string())
     }
 }
 
