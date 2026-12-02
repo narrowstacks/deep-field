@@ -1297,8 +1297,10 @@ dependencies = [
  "chrono",
  "deepfield",
  "embed-resource",
+ "futures",
  "gpui-kit",
  "image",
+ "raw-window-handle",
  "serde_json",
  "windows 0.58.0",
 ]

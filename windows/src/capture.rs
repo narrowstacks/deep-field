@@ -310,10 +310,6 @@ fn benchmark(r: &Renderer, c: &WallpaperConfig, size: (u32, u32), frames: u32) -
     Ok(())
 }
 
-/// `--mobile-export OUTDIR` (Dev/MobileExportCommand.swift on the Mac): the Phone section's
-/// exports without the UI. Always writes the portrait still as `<name>.png` (deterministic for a given config and
-/// device). With `--live` it also writes the loop, `<name>.mp4`, standing in for the Mac's Live
-/// Photo pair, and `<name> preview.mp4`, the loop played three times.
 /// A phone movie written beside `path` and renamed over it only if the GPU hit no error, so a
 /// failure leaves any earlier file at `path` alone.
 fn write_movie_checked(r: &Renderer, plan: &crate::mobile_export::Plan, path: &std::path::Path, repeats: u32)
@@ -324,6 +320,10 @@ fn write_movie_checked(r: &Renderer, plan: &crate::mobile_export::Plan, path: &s
     })
 }
 
+/// `--mobile-export OUTDIR` (Dev/MobileExportCommand.swift on the Mac): the Phone section's
+/// exports without the UI. Always writes the portrait still as `<name>.png` (deterministic for a given config and
+/// device). With `--live` it also writes the loop, `<name>.mp4`, standing in for the Mac's Live
+/// Photo pair, and `<name> preview.mp4`, the loop played three times.
 fn mobile_export(r: &Renderer, c: &WallpaperConfig, o: &Opts, folder: &std::path::Path) -> Result<(), String> {
     use crate::mobile_export::{self as m, MobileOptions, PHONES};
     let mut opts = MobileOptions::default();

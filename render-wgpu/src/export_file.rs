@@ -85,8 +85,10 @@ pub fn write_replacing<T>(target: &Path, write: impl FnOnce(&Path) -> Result<T, 
     discard(&temp);
     let mut cleanup = Cleanup { temp: &temp, keep: false };
     let value = write(&temp)?;
-    replace(&temp, target)?;
+    // from here the temporary file is a finished export: if the rename fails (the target is open
+    // in a player, say) it is kept and named, not thrown away with the minutes it took
     cleanup.keep = true;
+    replace(&temp, target).map_err(|e| format!("{e}; the finished file is kept as {}", temp.display()))?;
     Ok(value)
 }
 
@@ -139,6 +141,18 @@ mod tests {
         assert_eq!(result, Err("disk full".to_string()));
         assert_eq!(std::fs::read(&target).unwrap(), b"old");
         assert!(!partial_path(&target).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_rename_keeps_the_finished_file_and_names_it() {
+        let dir = scratch("rename");
+        // a folder at the target's path makes the rename fail
+        let target = dir.join("a.png");
+        std::fs::create_dir(&target).unwrap();
+        let err = write_replacing(&target, |tmp| std::fs::write(tmp, b"done").map_err(|e| e.to_string())).unwrap_err();
+        assert!(err.contains("a.partial.png"), "{err}");
+        assert_eq!(std::fs::read(partial_path(&target)).unwrap(), b"done");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

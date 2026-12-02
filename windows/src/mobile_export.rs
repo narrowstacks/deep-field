@@ -45,7 +45,8 @@ fn describe_hresult(code: i32) -> Option<&'static str> {
         0x8007_000E => "Windows ran out of memory encoding the video; try a smaller phone size",
         0xC00D_36B4 | 0xC00D_6D60 => "this PC's video encoder doesn't accept that size; try another phone or a smaller size",
         0xC00D_5212 => "this PC has no video encoder for MP4; the Media Feature Pack may be missing",
-        0xC00D_3EA2 => "the GPU's video encoder failed to start; update the graphics driver and try again",
+        // MF_E_HW_MFT_FAILED_START_STREAMING
+        0xC00D_3704 => "the GPU's video encoder failed to start; update the graphics driver and try again",
         _ => return None,
     })
 }
@@ -121,7 +122,8 @@ pub mod mp4 {
             // before the first Media Foundation call, which is where a delay-loaded library
             // that's missing would end the program
             super::check_media_foundation(loads)?;
-            // the old file goes only now, so a Windows without Media Foundation leaves it alone
+            // a leftover file at `path` (the export's temporary name) goes only now, after the
+            // check above
             let _ = std::fs::remove_file(path);
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -242,6 +244,9 @@ mod tests {
         assert!(describe_hresult(0x8007_0070u32 as i32).unwrap().contains("disk is full"));
         assert!(describe_hresult(0xC00D_36B4u32 as i32).unwrap().contains("encoder"));
         assert!(describe_hresult(0x8007_0005u32 as i32).unwrap().contains("denied"));
+        assert!(describe_hresult(0xC00D_3704u32 as i32).unwrap().contains("failed to start"));
+        // MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED is not an encoder start failure
+        assert_eq!(describe_hresult(0xC00D_3EA2u32 as i32), None);
         assert_eq!(describe_hresult(0x8000_4005u32 as i32), None);
         assert_eq!(describe_hresult(0), None);
     }

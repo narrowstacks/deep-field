@@ -25,6 +25,10 @@ image = { version = "0.25", default-features = false }
 serde_json = "1"
 # Live Earth's moment in local time, for GPUI's date picker (the version GPUI already pulls in)
 chrono = "0.4"
+# the Save dialog runs on a thread of its own and answers through a channel; its owner is the
+# window's handle (the versions GPUI already pulls in)
+futures = "0.3"
+raw-window-handle = "0.6"
 
 # Only the platform module (src/platform.rs) calls Windows.
 [target.'cfg(windows)'.dependencies]

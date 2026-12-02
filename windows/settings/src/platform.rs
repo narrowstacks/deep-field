@@ -55,6 +55,19 @@ pub fn first_weekday() -> i64 {
 
 pub use imp::*;
 
+/// Asks where to save, in Windows' own Save dialog for one file type (`ext` without the dot,
+/// `label` its name in the type list), shown over the window `owner` (from `window_owner`). The
+/// dialog runs on a thread of its own, as GPUI runs its dialogs, since it needs a single-threaded
+/// COM apartment and blocks; the answer arrives on the channel: Ok(None) when the user cancels.
+pub fn save_dialog(owner: isize, dir: PathBuf, suggested: String, label: &'static str, ext: &'static str)
+                   -> futures::channel::oneshot::Receiver<Result<Option<PathBuf>, String>> {
+    let (tx, rx) = futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(imp::show_save_dialog(owner, &dir, &suggested, label, ext));
+    });
+    rx
+}
+
 #[cfg(windows)]
 mod imp {
     use super::*;
@@ -139,11 +152,19 @@ mod imp {
         deepfield::error_box(msg)
     }
 
-    /// Windows' own Save dialog for one file type (`ext` without the dot, `label` its name in the
-    /// type list): it appends the extension when none is typed, and asks before replacing a
-    /// file. GPUI's dialog sets neither. Blocks until the dialog closes, so call it off the UI
-    /// thread. Ok(None) when the user cancels.
-    pub fn save_dialog(dir: &Path, suggested: &str, label: &str, ext: &str) -> Result<Option<PathBuf>, String> {
+    /// The native handle of `window`, as the owner of a dialog (0 when it has none).
+    pub fn window_owner(window: &gpui_kit::Window) -> isize {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        match window.window_handle().map(|h| h.as_raw()) {
+            Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
+            _ => 0,
+        }
+    }
+
+    /// The Save dialog itself: it appends the extension when none is typed and asks before
+    /// replacing a file, which GPUI's dialog doesn't. Blocks until the dialog closes.
+    pub fn show_save_dialog(owner: isize, dir: &Path, suggested: &str, label: &str, ext: &str)
+                            -> Result<Option<PathBuf>, String> {
         use windows::core::HRESULT;
         use windows::Win32::Foundation::ERROR_CANCELLED;
         use windows::Win32::System::Com::{
@@ -155,10 +176,8 @@ mod imp {
             FileSaveDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM,
             FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, SIGDN_FILESYSPATH,
         };
-        use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
         unsafe {
-            // a pool thread may already be in another apartment, which is fine for this dialog
             let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
             let shown = (|| -> windows::core::Result<Option<PathBuf>> {
                 let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL)?;
@@ -174,7 +193,7 @@ mod imp {
                 if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir.as_os_str()), None::<&IBindCtx>) {
                     let _ = dialog.SetFolder(&folder);
                 }
-                if let Err(e) = dialog.Show(GetForegroundWindow()) {
+                if let Err(e) = dialog.Show(HWND(owner as *mut core::ffi::c_void)) {
                     return if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) { Ok(None) } else { Err(e) };
                 }
                 let item = dialog.GetResult()?;
@@ -351,7 +370,12 @@ mod imp {
         eprintln!("Deep Field: {msg}");
     }
 
-    pub fn save_dialog(_dir: &Path, _suggested: &str, _label: &str, _ext: &str) -> Result<Option<PathBuf>, String> {
+    pub fn window_owner(_window: &gpui_kit::Window) -> isize {
+        0
+    }
+
+    pub fn show_save_dialog(_owner: isize, _dir: &Path, _suggested: &str, _label: &str, _ext: &str)
+                            -> Result<Option<PathBuf>, String> {
         Err("there is no Save dialog on this system".into())
     }
 
