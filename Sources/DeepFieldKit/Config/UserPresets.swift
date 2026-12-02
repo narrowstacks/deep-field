@@ -42,8 +42,15 @@ package final class PresetStore: ObservableObject {
     private let defaults: UserDefaults
     /// Changed only by `commit`, after the list is stored.
     @Published package private(set) var presets: [UserPreset] = [] {
-        didSet { currentAnswer = nil }
+        didSet {
+            currentAnswer = nil
+            encoded = nil
+        }
     }
+    /// Each preset's JSON for the core, made once per list (nil until `current` needs it):
+    /// `current` compares every preset on each settings change, many times a second while a
+    /// slider is dragged.
+    private var encoded: [String?]?
     /// Entries the core read but the app couldn't decode (a bug on our side: the two models
     /// disagree), as the core gave them, with their place in the list. Every save writes them back.
     private var held: [(index: Int, json: String)] = []
@@ -208,10 +215,16 @@ package final class PresetStore: ObservableObject {
 
     /// The preset the current settings match, if any. The menus ask on every redraw, so the answer
     /// is kept until the settings or the list change.
-    package var current: UserPreset? {
-        let c = ConfigStore.shared.config
+    package var current: UserPreset? { current(for: ConfigStore.shared.config) }
+
+    /// The preset `c` is, if any; kept like `current`.
+    package func current(for c: WallpaperConfig) -> UserPreset? {
         if let a = currentAnswer, a.config == c { return a.preset }
-        let found = presets.first { $0.matches(c) }
+        let jsons = encoded ?? presets.map { CoreCall.json($0) }
+        encoded = jsons
+        let found = zip(presets, jsons).first { p, json in
+            json.map { PresetCore.matches(json: $0, name: p.name, c) } ?? false
+        }?.0
         currentAnswer = (c, found)
         return found
     }

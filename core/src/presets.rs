@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::config::WallpaperConfig;
@@ -16,7 +16,9 @@ use crate::saved::{Format, Reload, SaveError, Saved, SavedFile, State, Storage, 
 
 pub const FILE_EXTENSION: &str = "deepfield";
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// `Deserialize` reads one as an app holds it in memory (the Mac hands its presets over as JSON),
+/// with no migrations; saved entries and files go through the lenient `from_json`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserPreset {
     /// A UUID string, as Swift's `UUID` encodes.
@@ -24,6 +26,7 @@ pub struct UserPreset {
     pub name: String,
     pub config: WallpaperConfig,
     /// Whether applying it also moves Live Earth to its place, which can be someone's own location.
+    #[serde(default)]
     pub includes_place: bool,
 }
 
