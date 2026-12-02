@@ -24,15 +24,27 @@ fn main() {
     // first, so a panic anywhere (GPUI's platform setup, a window callback) reaches the log: this
     // windowed program has no stderr for Rust's own hook to print to
     deepfield::install_panic_hook();
+    let asked = std::env::args().any(|a| a == "--welcome");
+    let request = platform::customize_request_path();
     if !platform::claim_single_instance() {
+        // the running window, now brought forward, opens the guide when it next looks
+        if asked {
+            let _ = std::fs::write(&request, "welcome");
+        }
         return;
     }
     deepfield::start_log("settings");
+    // A request left by a start that failed would otherwise turn this later, plain launch into
+    // the guide, closing when it ends.
+    let written = std::fs::metadata(&request).and_then(|m| m.modified()).ok();
+    if written.is_some_and(|t| !request_is_fresh(t, std::time::SystemTime::now())) {
+        deepfield::log::write_str(deepfield::log::Level::Info, "settings/main.rs",
+            "ignored a Customize request left by an earlier start");
+        let _ = std::fs::remove_file(&request);
+    }
     // Opened for the welcome guide (the wallpaper's first launch, or the tray's Welcome Guide
     // while this wasn't running): the window starts at the guide's size, as the guide.
-    let request = platform::customize_request_path();
-    let welcome = std::env::args().any(|a| a == "--welcome")
-        || std::fs::read_to_string(&request).is_ok_and(|r| r.trim() == "welcome");
+    let welcome = asked || std::fs::read_to_string(&request).is_ok_and(|r| r.trim() == "welcome");
     if welcome {
         let _ = std::fs::remove_file(&request);
     }
@@ -47,6 +59,17 @@ fn main() {
         platform::error_box(&supervise::crash_text(&what, log.as_deref()));
         std::process::exit(1);
     }
+}
+
+/// How long a Customize request waits for this window to start: long enough for a slow cold
+/// start (a virus scan of a new install), short enough that one left by a start that failed is
+/// gone by the time someone tries again.
+const REQUEST_FRESH: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Whether a request written at `written` is still for this start. One dated in the future (the
+/// clock set back meanwhile) counts as fresh.
+fn request_is_fresh(written: std::time::SystemTime, now: std::time::SystemTime) -> bool {
+    !matches!(now.duration_since(written), Ok(age) if age > REQUEST_FRESH)
 }
 
 fn run(welcome: bool) {
@@ -87,4 +110,21 @@ fn run(welcome: bool) {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.activate(true);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{request_is_fresh, REQUEST_FRESH};
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn a_request_left_by_an_earlier_start_is_ignored() {
+        let now = SystemTime::now();
+        assert!(request_is_fresh(now, now));
+        assert!(request_is_fresh(now - Duration::from_secs(3), now), "just written by the wallpaper or the tray");
+        assert!(request_is_fresh(now - REQUEST_FRESH, now));
+        assert!(!request_is_fresh(now - REQUEST_FRESH - Duration::from_secs(1), now));
+        assert!(!request_is_fresh(now - Duration::from_secs(3600), now), "left by a start that failed");
+        assert!(request_is_fresh(now + Duration::from_secs(60), now), "the clock set back since");
+    }
 }

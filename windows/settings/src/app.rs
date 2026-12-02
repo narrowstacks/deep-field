@@ -11,7 +11,9 @@ use deepfield::cli::keys::{apply_patch, patch_between};
 use deepfield::config_store::ConfigStore;
 use deepfield::control_wire::{with_later_edits, Request, Sending, Sent};
 use deepfield::recovery::Backoff;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::color_picker::ColorPickerState;
+use gpui_kit::component::Sizable;
 use gpui_kit::component::slider::SliderState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -82,6 +84,9 @@ const SAVE_RETRY_MAX: Duration = Duration::from_secs(30);
 const CLOSE_ATTEMPTS: u32 = 3;
 const CLOSE_RETRY_PAUSE: Duration = Duration::from_millis(300);
 pub(crate) const CLOSE_WAIT: Duration = Duration::from_millis(4500);
+/// How long a wallpaper this window started counts as running before its mutex shows: a cold
+/// start (a virus scan of a new install) can take a few seconds.
+const START_GRACE: Duration = Duration::from_secs(10);
 /// Thumbnails re-render once a change settles, not on every step of a drag.
 const THUMB_DELAY: Duration = Duration::from_millis(300);
 
@@ -130,6 +135,11 @@ pub struct Settings {
     pub location_state: platform::LocationState,
     /// whether the wallpaper process runs, checked with the files below rather than per render
     pub wallpaper_running: bool,
+    /// Show on Desktop (`AppState::wallpaper_enabled`), which the tray menu can change too
+    pub on_desktop: bool,
+    /// when this window last started the wallpaper, which counts as running for `START_GRACE`
+    /// while it starts, so the "isn't running" line doesn't come back meanwhile
+    started_wallpaper: Option<Instant>,
     /// the wallpaper's record of the schedule's last switch, read again when the file changes
     pub schedule_state: deepfield::schedule::ScheduleState,
     schedule_state_stamp: Option<std::time::SystemTime>,
@@ -221,6 +231,8 @@ impl Settings {
             lock_state: deepfield::lock_screen::LockState::load(),
             location_state: platform::LocationState::load(),
             wallpaper_running: platform::wallpaper_running(),
+            on_desktop: deepfield::app_state::AppState::load().wallpaper_enabled,
+            started_wallpaper: None,
             schedule_state: deepfield::schedule::ScheduleState::load_from(&deepfield::schedule::ScheduleState::path()),
             schedule_state_stamp: std::fs::metadata(deepfield::schedule::ScheduleState::path()).and_then(|m| m.modified()).ok(),
             shown_minute: 0,
@@ -420,6 +432,35 @@ impl Settings {
         cx.notify();
     }
 
+    /// Show on Desktop, as the tray menu's: kept in app-state.json, which a running wallpaper
+    /// follows. Turned on with no wallpaper running, it starts one, once this window's pending
+    /// changes are saved so it starts with the look shown here.
+    pub fn set_on_desktop(&mut self, on: bool) -> Result<(), String> {
+        self.on_desktop = deepfield::app_state::AppState::update(|s| s.set_on_desktop(on)).wallpaper_enabled;
+        // `update` only logs a failed save; read back, so the caption says so
+        if deepfield::app_state::AppState::load().wallpaper_enabled != on {
+            self.flash(format!("Couldn't save Show on Desktop to {}", deepfield::app_state::path().display()));
+        }
+        if !on || platform::wallpaper_running() {
+            return Ok(());
+        }
+        // the window is frozen meanwhile, so no longer than closing waits
+        self.save_now(Instant::now() + CLOSE_WAIT);
+        platform::start_wallpaper()?;
+        self.wallpaper_running = true;
+        self.started_wallpaper = Some(Instant::now());
+        Ok(())
+    }
+
+    /// `set_on_desktop` from a control: a wallpaper that doesn't start says why in a box, shown
+    /// at the end of this effect cycle as the window's other boxes are.
+    pub fn switch_on_desktop(&mut self, on: bool, cx: &mut Context<Self>) {
+        if let Err(e) = self.set_on_desktop(on) {
+            cx.defer(move |_| platform::error_box(&e));
+        }
+        cx.notify();
+    }
+
     pub fn flash(&mut self, text: impl Into<String>) {
         self.status = Some((text.into(), Instant::now()));
     }
@@ -538,9 +579,16 @@ impl Settings {
                 self.schedule_state = deepfield::schedule::ScheduleState::load_from(&path);
                 changed = true;
             }
-            let running = platform::wallpaper_running();
+            let starting = self.started_wallpaper.is_some_and(|t| t.elapsed() < START_GRACE);
+            let running = platform::wallpaper_running() || starting;
             if running != self.wallpaper_running {
                 self.wallpaper_running = running;
+                changed = true;
+            }
+            // Show on Desktop from the tray menu or the command line
+            let on_desktop = deepfield::app_state::AppState::load().wallpaper_enabled;
+            if on_desktop != self.on_desktop {
+                self.on_desktop = on_desktop;
                 changed = true;
             }
             // presets applied from the tray menu
@@ -954,6 +1002,7 @@ impl Settings {
             .flex_col()
             .child(div().px(px(20.0)).pt(px(12.0)).child(picker))
             .child(div().px(px(14.0)).pt(px(4.0)).pb(px(4.0)).flex().justify_end().child(self.render_presets_menu(cx)))
+            .when_some(self.render_desktop_note(cx), |d, note| d.child(note))
             .child(
                 div()
                     .id(SharedString::from(format!("inspector-{:?}", self.section)))
@@ -964,6 +1013,47 @@ impl Settings {
                     .overflow_y_scroll()
                     .child(div().px(px(20.0)).pt(px(6.0)).pb(px(24.0)).flex().flex_col().gap(px(18.0)).children(body)),
             )
+    }
+}
+
+impl Settings {
+    /// The line above every section while the scene isn't on the desktop, with the button that
+    /// puts it there: closing the welcome guide with the X, or Not Now, leaves the desktop off,
+    /// and the tray icon that could turn it on is often hidden in the overflow.
+    fn render_desktop_note(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (text, label) = desktop_note(self.on_desktop, self.wallpaper_running)?;
+        let button = Button::new("desktop-note-on")
+            .label(label)
+            .small()
+            .primary()
+            .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, _, cx| this.switch_on_desktop(true, cx)));
+        Some(
+            div()
+                .id("desktop-note")
+                .role(Role::Status)
+                .mx(px(20.0))
+                .mb(px(6.0))
+                .px(px(12.0))
+                .py(px(8.0))
+                .rounded(px(6.0))
+                .bg(theme::group_bg())
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .child(div().flex_1().text_size(px(12.0)).child(readable(text)))
+                .child(button)
+                .into_any_element(),
+        )
+    }
+}
+
+/// What the line above the sections says while nothing of Deep Field's is on the desktop, and
+/// its button's label: Show on Desktop off, or on with no wallpaper running to show it.
+pub fn desktop_note(on_desktop: bool, running: bool) -> Option<(&'static str, &'static str)> {
+    match (on_desktop, running) {
+        (false, _) => Some(("Not on your desktop yet. The preview shows how it will look.", "Set as Wallpaper")),
+        (true, false) => Some(("Deep Field isn't running, so nothing shows on your desktop.", "Start")),
+        (true, true) => None,
     }
 }
 
@@ -1017,4 +1107,19 @@ fn to_image(frame: Frame) -> Arc<RenderImage> {
     }
     let buffer = image::RgbaImage::from_raw(frame.width, frame.height, rgba).expect("frame size");
     Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::desktop_note;
+
+    #[test]
+    fn the_desktop_note_shows_until_the_scene_is_on_the_desktop() {
+        // the guide closed with the X or Not Now, whether or not the wallpaper runs
+        assert_eq!(desktop_note(false, true).map(|n| n.1), Some("Set as Wallpaper"));
+        assert_eq!(desktop_note(false, false).map(|n| n.1), Some("Set as Wallpaper"));
+        // on, but the wallpaper quit or never started
+        assert_eq!(desktop_note(true, false).map(|n| n.1), Some("Start"));
+        assert_eq!(desktop_note(true, true), None);
+    }
 }

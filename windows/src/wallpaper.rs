@@ -403,10 +403,8 @@ pub fn run() -> Result<(), String> {
     let control = crate::control::Server::start(main_thread);
     // On a first launch the desktop stays as it was until the welcome guide says otherwise.
     // Worked out before the config store writes its defaults.
-    let first_launch = crate::app_state::is_first_launch();
-    if first_launch {
-        let state = crate::app_state::AppState { wallpaper_enabled: false, welcome_shown: true, ..Default::default() };
-        if let Err(e) = state.save() {
+    if crate::app_state::is_first_launch() {
+        if let Err(e) = crate::app_state::AppState::first_launch().save() {
             log_error!("couldn't save the app state: {e}");
         }
     }
@@ -461,7 +459,9 @@ pub fn run() -> Result<(), String> {
         built = Some(build_screens(&r, &mut recovery, &mut screens));
     }
     tray.update_desktop(on_desktop);
-    if first_launch {
+    // the guide again, until it is finished or the desktop turned on another way (the tray's Show
+    // on Desktop may have been used while the renderer started)
+    if crate::app_state::AppState::load().guide_due() {
         crate::tray::request_customize("welcome");
     }
     let mut lock_screen = crate::lock_screen::LockScreenStill::start(&store.config, crate::lock_screen::WinRtLockScreen);
@@ -530,7 +530,7 @@ pub fn run() -> Result<(), String> {
                 TrayAction::ToggleWallpaper => {
                     on_desktop = !on_desktop;
                     log_info!("Show on Desktop {}", if on_desktop { "on" } else { "off" });
-                    crate::app_state::AppState::update(|s| s.wallpaper_enabled = on_desktop);
+                    crate::app_state::AppState::update(|s| s.set_on_desktop(on_desktop));
                     set_on_desktop(on_desktop, &mut screens, &mut recovery);
                     tray.update_desktop(on_desktop);
                 }
@@ -949,7 +949,7 @@ fn first_renderer(tray: &Tray, store: &mut ConfigStore, presets: &PresetStore, u
                 TrayAction::ToggleWallpaper => {
                     *on_desktop = !*on_desktop;
                     log_info!("Show on Desktop {}", if *on_desktop { "on" } else { "off" });
-                    crate::app_state::AppState::update(|s| s.wallpaper_enabled = *on_desktop);
+                    crate::app_state::AppState::update(|s| s.set_on_desktop(*on_desktop));
                 }
                 TrayAction::Customize => crate::tray::open_customize(),
                 TrayAction::Request(r) => crate::tray::request_customize(r),

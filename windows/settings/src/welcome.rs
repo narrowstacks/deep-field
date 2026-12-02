@@ -63,7 +63,6 @@ fn symbol(id: &str) -> &'static str {
 impl Settings {
     /// Opens the guide at its first step (WelcomeWindowController.show).
     pub fn open_guide(&mut self, alone: bool, window: &mut Window, cx: &mut Context<Self>) {
-        AppState::update(|s| s.welcome_shown = true);
         if self.guide.is_none() {
             self.flush();
             let on_desktop = AppState::load().wallpaper_enabled && platform::wallpaper_running();
@@ -109,18 +108,18 @@ impl Settings {
         // saved before a wallpaper starts, which then reads it; the window is frozen meanwhile,
         // so no longer than closing waits
         self.save_now(std::time::Instant::now() + crate::app::CLOSE_WAIT);
+        // Seen only now, before a wallpaper starts and looks: a guide closed with the X, or one
+        // that never opened, comes back at the next start (`AppState::guide_due`).
+        AppState::update(|s| s.welcome_shown = true);
         // Done leaves Show on Desktop as it is, in case it was switched off meanwhile
         if set_wallpaper && !g.on_desktop {
-            AppState::update(|s| s.wallpaper_enabled = true);
-            if !platform::wallpaper_running() {
-                match platform::start_wallpaper() {
-                    Ok(()) => {}
-                    // the window and the process are about to end: shown before they do
-                    Err(e) if g.alone => platform::error_box(&e),
-                    // at the end of this effect cycle, still inside GPUI's update: the ticks that
-                    // run under the box fail and are skipped, and the tick carries on after it
-                    Err(e) => cx.defer(move |_| platform::error_box(&e)),
-                }
+            match self.set_on_desktop(true) {
+                Ok(()) => {}
+                // the window and the process are about to end: shown before they do
+                Err(e) if g.alone => platform::error_box(&e),
+                // at the end of this effect cycle, still inside GPUI's update: the ticks that
+                // run under the box fail and are skipped, and the tick carries on after it
+                Err(e) => cx.defer(move |_| platform::error_box(&e)),
             }
         }
         if g.alone {
@@ -383,7 +382,7 @@ impl Settings {
             Some(
                 Button::new("guide-not-now")
                     .label("Not Now")
-                    .tooltip("Close the guide without changing your desktop. Turn it on later from the tray icon.")
+                    .tooltip("Close the guide without changing your desktop. Turn it on later in Customize or from the tray icon.")
                     .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, window, cx| this.guide_done(false, window, cx))),
             )
         } else if step > 0 {

@@ -13,6 +13,8 @@ pub struct AppState {
     /// Off until the first launch's guide finishes with Set as Wallpaper, so nothing changes under
     /// someone who only opened the app to look.
     pub wallpaper_enabled: bool,
+    /// Set when the guide finishes through one of its buttons, not as it opens: one that never
+    /// opened (Customize failed to start) or was closed with the X comes back.
     pub welcome_shown: bool,
     /// Troubleshooting's Verbose Logging: the log keeps detail too (`crate::log`).
     pub verbose_logging: bool,
@@ -33,6 +35,27 @@ fn parse(text: std::io::Result<String>) -> Result<AppState, String> {
 }
 
 impl AppState {
+    /// What a first launch saves before the guide opens: the desktop as it was, the guide unseen.
+    pub fn first_launch() -> AppState {
+        AppState { wallpaper_enabled: false, welcome_shown: false, ..Default::default() }
+    }
+
+    /// Whether the wallpaper opens the guide as it starts: while it hasn't been finished and
+    /// nothing is on the desktop. Once the desktop is on (from Customize or the tray) the guide
+    /// has nothing left to do, so it doesn't come back at every sign-in.
+    pub fn guide_due(&self) -> bool {
+        !self.welcome_shown && !self.wallpaper_enabled
+    }
+
+    /// Show on Desktop, from any control (Customize, the tray, the command line). Turning it on
+    /// does the guide's job, so the guide counts as seen and stays away if it's turned off later.
+    pub fn set_on_desktop(&mut self, on: bool) {
+        self.wallpaper_enabled = on;
+        if on {
+            self.welcome_shown = true;
+        }
+    }
+
     pub fn load() -> AppState {
         parse(std::fs::read_to_string(path())).unwrap_or_default()
     }
@@ -80,5 +103,35 @@ impl Watcher {
     /// The state, when the file changed since the last look and reads.
     pub fn poll(&mut self) -> Option<AppState> {
         self.0.read(parse).ok().flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_guide_comes_back_until_it_finishes_or_the_desktop_is_on() {
+        let mut s = AppState::first_launch();
+        // a first launch opens the guide, and closing it with the X changes nothing, so it opens
+        // again at the next start
+        assert!(s.guide_due());
+        // Not Now
+        s.welcome_shown = true;
+        assert!(!s.guide_due());
+        // closed with the X, then the desktop turned on from Customize or the tray, and off again
+        let mut on = AppState::first_launch();
+        on.set_on_desktop(true);
+        assert!(!on.guide_due());
+        on.set_on_desktop(false);
+        assert!(!on.guide_due(), "turned off later, the guide stays away");
+        assert!(!on.wallpaper_enabled);
+        // turning it off never marks the guide seen
+        let mut off = AppState::first_launch();
+        off.set_on_desktop(false);
+        assert!(off.guide_due());
+        // an older state file without the field, or none at all, has the desktop on
+        assert!(!AppState::default().guide_due());
+        assert!(!parse(Ok("{}".into())).unwrap().guide_due());
     }
 }

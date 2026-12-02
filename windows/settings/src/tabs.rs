@@ -947,6 +947,16 @@ pub fn system_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings>)
 
     let lock_screen = lock_screen_group(s, &c, cx);
 
+    // the tray menu's Show on Desktop, here too since Windows often hides the tray icon
+    let desktop_switch = gpui_kit::component::switch::Switch::new("on-desktop")
+        .accessibility_label("Show on Desktop")
+        .checked(s.on_desktop)
+        .color(theme::accent())
+        .on_click(cx.listener(|this: &mut Settings, on: &bool, _, cx| this.switch_on_desktop(*on, cx)));
+    let desktop = Group::titled("Desktop")
+        .row(row("Show on Desktop", None, desktop_switch))
+        .footer("Off puts your own desktop picture back. The tray icon's menu has this switch too.");
+
     let login = s.login_item;
     let login_switch = gpui_kit::component::switch::Switch::new("login-item")
         .accessibility_label("Start Deep Field when you sign in")
@@ -994,8 +1004,8 @@ pub fn system_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings>)
             }
         }));
     let reset = Group::new(None).row(div().py(px(8.0)).flex().child(reset).into_any_element());
-    vec![performance.into_element(), lock_screen.into_element(), startup.into_element(), files.into_element(),
-         reset.into_element()]
+    vec![desktop.into_element(), performance.into_element(), lock_screen.into_element(), startup.into_element(),
+         files.into_element(), reset.into_element()]
 }
 
 /// The lock screen still (SystemTab.swift's Lock Screen section). The wallpaper renders and sets
