@@ -27,8 +27,9 @@ pub trait Storage {
     /// the version of what it wrote, taken before it takes the place of the old, so another
     /// program's write landing straight after isn't taken for this one.
     fn write(&mut self, bytes: &[u8]) -> io::Result<Self::Version>;
-    /// Keeps `bytes`, an unreadable version, apart from the document before it is saved over.
-    fn keep_copy(&mut self, bytes: &[u8]) -> io::Result<()>;
+    /// Keeps `bytes`, an unreadable version, apart from the document before it is saved over,
+    /// never over an earlier copy that holds other bytes. Returns how a note names the copy.
+    fn keep_copy(&mut self, bytes: &[u8]) -> io::Result<String>;
     /// How a note names the document (a file's path).
     fn name(&self) -> String;
 }
@@ -231,8 +232,8 @@ impl<F: Format, S: Storage> Saved<F, S> {
 
     /// `save`, but over a document that is read and invalid too, after keeping a copy of it: for a
     /// store whose user is told where the copy went. One that couldn't be read at all is still
-    /// refused. True when a copy was kept.
-    pub fn overwrite(&mut self, new: F::Value) -> Result<bool, SaveError> {
+    /// refused. The copy's name (`Storage::keep_copy`) when one was kept.
+    pub fn overwrite(&mut self, new: F::Value) -> Result<Option<String>, SaveError> {
         if let State::Unreadable(Unreadable::Invalid { .. }) = &self.state {
             self.recheck_invalid()?;
         }
@@ -240,10 +241,9 @@ impl<F: Format, S: Storage> Saved<F, S> {
             State::Unreadable(Unreadable::Blocked(e)) => return Err(SaveError::Unreadable(e.clone())),
             State::Unreadable(Unreadable::Invalid { bytes, .. }) => {
                 // the copy is extra, not the document, so it may stay even if the write then fails
-                self.storage.keep_copy(bytes).map_err(SaveError::Copy)?;
-                true
+                Some(self.storage.keep_copy(bytes).map_err(SaveError::Copy)?)
             }
-            _ => false,
+            _ => None,
         };
         self.commit(new)?;
         Ok(kept)
@@ -305,7 +305,9 @@ fn stamp(m: &std::fs::Metadata) -> Stamp {
 }
 
 /// A document kept in a file, which other processes (the wallpaper, the Customize window, the
-/// command line) may write too. An unreadable version is kept beside it as `<name>.invalid.<ext>`.
+/// command line) may write too. An unreadable version is kept beside it as `<name>.invalid.<ext>`,
+/// or, when that holds an earlier copy with other bytes, as `<name>.invalid-<unix seconds>.<ext>`
+/// (`-2` and on after that), the name the Mac gives its second copy (SavedCore.swift).
 pub struct SavedFile {
     path: PathBuf,
 }
@@ -319,14 +321,37 @@ impl SavedFile {
         &self.path
     }
 
-    /// Where `keep_copy` puts an unreadable version: config.json's is config.invalid.json.
+    /// Where `keep_copy` puts the first unreadable version: config.json's is config.invalid.json.
     pub fn copy_path(&self) -> PathBuf {
+        self.copy_named("")
+    }
+
+    /// The copy's name with `suffix` after `.invalid`.
+    fn copy_named(&self, suffix: &str) -> PathBuf {
         let stem = self.path.file_stem().unwrap_or_default().to_string_lossy();
         let name = match self.path.extension() {
-            Some(ext) => format!("{stem}.invalid.{}", ext.to_string_lossy()),
-            None => format!("{stem}.invalid"),
+            Some(ext) => format!("{stem}.invalid{suffix}.{}", ext.to_string_lossy()),
+            None => format!("{stem}.invalid{suffix}"),
         };
         self.path.with_file_name(name)
+    }
+
+    /// Where `keep_copy` puts `bytes` at `secs` since 1970: the first free name, or one that holds
+    /// these bytes already. A taken one is never written over, since a second bad version would
+    /// replace the user's first (often the settings they actually had) with what came after.
+    fn copy_target(&self, bytes: &[u8], secs: u64) -> PathBuf {
+        let free = |p: &PathBuf| match std::fs::read(p) {
+            Ok(b) => b == bytes,
+            Err(e) => e.kind() == io::ErrorKind::NotFound,
+        };
+        let first = self.copy_path();
+        if free(&first) {
+            return first;
+        }
+        (1..)
+            .map(|n| self.copy_named(&if n == 1 { format!("-{secs}") } else { format!("-{secs}-{n}") }))
+            .find(free)
+            .expect("an unbounded search ends")
     }
 }
 
@@ -359,8 +384,15 @@ impl Storage for SavedFile {
         }
     }
 
-    fn keep_copy(&mut self, bytes: &[u8]) -> io::Result<()> {
-        write_atomic_bytes(&self.copy_path(), bytes)
+    /// Returns the copy's path.
+    fn keep_copy(&mut self, bytes: &[u8]) -> io::Result<String> {
+        let secs = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let target = self.copy_target(bytes, secs);
+        // one holding these bytes is the copy already
+        if !std::fs::read(&target).is_ok_and(|b| b == bytes) {
+            write_atomic_bytes(&target, bytes)?;
+        }
+        Ok(target.display().to_string())
     }
 
     fn name(&self) -> String {
@@ -408,9 +440,10 @@ impl Storage for Handed {
         Ok(self.version)
     }
 
-    fn keep_copy(&mut self, bytes: &[u8]) -> io::Result<()> {
+    /// The caller picks where the copy goes (SavedCore.swift's `keepCopy`).
+    fn keep_copy(&mut self, bytes: &[u8]) -> io::Result<String> {
         self.kept = Some(bytes.to_vec());
-        Ok(())
+        Ok(format!("a copy of {}", self.name))
     }
 
     fn name(&self) -> String {
@@ -493,13 +526,13 @@ pub(crate) mod tests {
             Ok(ours)
         }
 
-        fn keep_copy(&mut self, bytes: &[u8]) -> io::Result<()> {
+        fn keep_copy(&mut self, bytes: &[u8]) -> io::Result<String> {
             let mut h = self.0.borrow_mut();
             if h.fail_copies {
                 return Err(io::Error::other("read-only"));
             }
             h.copy = Some(bytes.to_vec());
-            Ok(())
+            Ok("copy".into())
         }
 
         fn name(&self) -> String {
@@ -561,10 +594,10 @@ pub(crate) mod tests {
         assert!(matches!(s.overwrite(3), Err(SaveError::Copy(_))));
         assert_eq!((m.text().as_deref(), *s.value()), (Some("x"), 0));
         m.0.borrow_mut().fail_copies = false;
-        assert!(s.overwrite(3).unwrap(), "a copy kept");
+        assert!(s.overwrite(3).unwrap().is_some(), "a copy kept");
         assert_eq!((m.text().as_deref(), m.0.borrow().copy.clone()), (Some("3"), Some(b"x".to_vec())));
         assert_eq!((*s.value(), s.state()), (3, &State::Read));
-        assert!(!s.overwrite(4).unwrap(), "nothing left to keep");
+        assert!(s.overwrite(4).unwrap().is_none(), "nothing left to keep");
     }
 
     #[test]
@@ -616,14 +649,14 @@ pub(crate) mod tests {
         m.set("y");
         assert!(matches!(s.reload(), Reload::Unreadable(_)));
         m.set("w");
-        assert!(s.overwrite(4).unwrap());
+        assert!(s.overwrite(4).unwrap().is_some());
         assert_eq!((m.text().as_deref(), m.0.borrow().copy.clone()), (Some("4"), Some(b"w".to_vec())));
         // and a deleted one leaves nothing to keep
         m.set("v");
         assert!(matches!(s.reload(), Reload::Unreadable(_)));
         m.0.borrow_mut().bytes = None;
         m.0.borrow_mut().version += 1;
-        assert!(!s.overwrite(6).unwrap());
+        assert!(s.overwrite(6).unwrap().is_none());
         assert_eq!(m.text().as_deref(), Some("6"));
     }
 
@@ -658,7 +691,7 @@ pub(crate) mod tests {
         std::fs::write(&path, "y").unwrap();
         set_mtime(&path, t + std::time::Duration::from_secs(1));
         assert!(matches!(s.reload(), Reload::Unreadable(_)));
-        assert!(s.overwrite(3).unwrap());
+        assert!(s.overwrite(3).unwrap().is_some());
         assert_eq!(std::fs::read_to_string(dir.join("n.invalid.json")).unwrap(), "y");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "3");
         let _ = std::fs::remove_dir_all(&dir);
@@ -670,7 +703,7 @@ pub(crate) mod tests {
         let mut s: Saved<Number, Memory> = Saved::open(m.clone());
         s.reject("the app couldn't use it".into());
         assert!(matches!(s.save(1), Err(SaveError::Unreadable(e)) if e == "the app couldn't use it"));
-        assert!(s.overwrite(1).unwrap(), "a copy kept");
+        assert!(s.overwrite(1).unwrap().is_some(), "a copy kept");
         assert_eq!((m.text().as_deref(), m.0.borrow().copy.clone()), (Some("1"), Some(b"7".to_vec())));
         // only a version that read can be rejected: nothing else changes state
         let mut missing: Saved<Number, Memory> = Saved::open(Memory::default());
@@ -682,11 +715,11 @@ pub(crate) mod tests {
     fn handed_bytes_come_back_as_what_to_write_and_keep() {
         let mut s: Saved<Number, Handed> = Saved::open(Handed::new(Some(b"x".to_vec()), "n"));
         assert!(s.unreadable().is_some());
-        assert!(s.overwrite(4).unwrap());
+        assert!(s.overwrite(4).unwrap().is_some());
         assert_eq!((s.storage().written.as_deref(), s.storage().kept.as_deref()), (Some(&b"4"[..]), Some(&b"x"[..])));
         let mut fresh: Saved<Number, Handed> = Saved::open(Handed::new(None, "n"));
         assert_eq!(fresh.state(), &State::Missing);
-        assert!(!fresh.overwrite(2).unwrap());
+        assert!(fresh.overwrite(2).unwrap().is_none());
         assert_eq!((fresh.storage().written.as_deref(), fresh.storage().kept.as_deref()), (Some(&b"2"[..]), None));
     }
 
@@ -694,5 +727,27 @@ pub(crate) mod tests {
     fn copies_go_beside_the_file() {
         assert_eq!(SavedFile::new(PathBuf::from("d/config.json")).copy_path(), PathBuf::from("d/config.invalid.json"));
         assert_eq!(SavedFile::new(PathBuf::from("d/notes")).copy_path(), PathBuf::from("d/notes.invalid"));
+    }
+
+    #[test]
+    fn a_kept_copy_is_never_written_over() {
+        use crate::store::tests::temp_dir;
+        let dir = temp_dir("saved-copies");
+        let mut f = SavedFile::new(dir.join("n.json"));
+        let first = dir.join("n.invalid.json");
+        assert_eq!(f.keep_copy(b"x").unwrap(), first.display().to_string());
+        // the same bytes again reuse it
+        assert_eq!(f.keep_copy(b"x").unwrap(), first.display().to_string());
+        // other bytes go to a stamped name, and the first copy stands
+        let second = PathBuf::from(f.keep_copy(b"y").unwrap());
+        let name = second.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("n.invalid-") && name.ends_with(".json"), "{name}");
+        assert_eq!((std::fs::read(&first).unwrap(), std::fs::read(&second).unwrap()), (b"x".to_vec(), b"y".to_vec()));
+        // within the same second, a third is numbered
+        assert_eq!(f.copy_target(b"z", 7), dir.join("n.invalid-7.json"));
+        std::fs::write(dir.join("n.invalid-7.json"), "y").unwrap();
+        assert_eq!(f.copy_target(b"z", 7), dir.join("n.invalid-7-2.json"));
+        assert_eq!(f.copy_target(b"y", 7), dir.join("n.invalid-7.json"), "one holding these bytes is reused");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
