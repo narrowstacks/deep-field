@@ -91,17 +91,26 @@ extension CoreCheck {
         }
 
         autoreleasepool {
-            // presets: one that reads, one the core can't read, one the app can't decode (its id
-            // isn't a UUID); edits keep the last two as they were
+            // presets: one that reads, one the core can't read, one whose id isn't a UUID (reads,
+            // with one made from it, as 0.4.10 read it), one the app can't decode (acted out:
+            // the core always gives the app a preset it decodes); edits keep the second and last
+            // as they were
             reset()
             let good = UserPreset(name: "Good", config: WallpaperConfig())
             guard let goodJSON = try? JSONEncoder().encode(good),
                   let goodEntry = try? JSONSerialization.jsonObject(with: goodJSON) else { return failures.append("saved: encode preset") }
             let newer: [String: Any] = ["id": "B", "name": "Newer", "config": 7]
             let odd: [String: Any] = ["id": "not-a-uuid", "name": "Odd", "config": ["bloom": 2]]
-            d.set(try? JSONSerialization.data(withJSONObject: [goodEntry, newer, odd]), forKey: "userPresets")
-            let store = PresetStore(defaults: d, keptFile: keptPresets)
-            expect(store.presets.map(\.name) == ["Good"], "presets loaded: \(store.presets.map(\.name))")
+            let turned: [String: Any] = ["id": UUID().uuidString, "name": "Turned", "config": ["bloom": 3]]
+            d.set(try? JSONSerialization.data(withJSONObject: [goodEntry, newer, odd, turned]), forKey: "userPresets")
+            let turnDown = { (data: Data) -> UserPreset? in
+                (try? JSONDecoder().decode(UserPreset.self, from: data)).flatMap { $0.name == "Turned" ? nil : $0 }
+            }
+            let store = PresetStore(defaults: d, keptFile: keptPresets, decode: turnDown)
+            expect(store.presets.map(\.name) == ["Good", "Odd"], "presets loaded: \(store.presets.map(\.name))")
+            let oddID = store.presets.last?.id
+            expect(PresetStore(defaults: d, keptFile: keptPresets, decode: turnDown).presets.last?.id == oddID,
+                   "a preset whose id isn't a UUID reads with another id each time")
             expect(store.note?.contains("1 preset in") == true && store.note?.contains("couldn't be loaded") == true,
                    "the presets note: \(store.note ?? "none")")
             store.delete(good)
@@ -110,9 +119,10 @@ extension CoreCheck {
             expect(store.presets == [fresh], "the list after the edits")
             let stored = d.data(forKey: "userPresets").flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] } ?? []
             expect(stored.contains { $0["id"] as? String == "B" && $0["config"] as? Int == 7 }, "the unreadable preset was dropped")
-            expect(stored.contains { $0["id"] as? String == "not-a-uuid" && $0["name"] as? String == "Odd" }, "the turned-down preset was dropped")
+            expect(stored.contains { $0["id"] as? String == turned["id"] as? String && $0["name"] as? String == "Turned" },
+                   "the turned-down preset was dropped")
             expect(stored.count == 3, "stored presets: \(stored.count)")
-            let again = PresetStore(defaults: d, keptFile: keptPresets)
+            let again = PresetStore(defaults: d, keptFile: keptPresets, decode: turnDown)
             expect(again.presets == [fresh] && again.note != nil, "the presets after a reload")
         }
 

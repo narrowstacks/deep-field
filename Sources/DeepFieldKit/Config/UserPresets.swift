@@ -78,8 +78,10 @@ package final class PresetStore: ObservableObject {
         self.init(defaults: .standard, keptFile: SavedCore.folder.appendingPathComponent("presets.invalid.json"))
     }
 
-    /// A store over `defaults`: the app's (`shared`), or a throwaway suite and folder for a check.
-    package init(defaults: UserDefaults, keptFile: URL) {
+    /// A store over `defaults`: the app's (`shared`), or a throwaway suite and folder for a check,
+    /// which can stand in for the app's decoder to act out it turning an entry the core read down.
+    package init(defaults: UserDefaults, keptFile: URL,
+                 decode: (Data) -> UserPreset? = { try? JSONDecoder().decode(UserPreset.self, from: $0) }) {
         self.defaults = defaults
         self.keptFile = keptFile
         // each entry read by the core's lenient decoder, so a preset saved by an older or newer
@@ -100,7 +102,7 @@ package final class PresetStore: ObservableObject {
         }
         var list: [UserPreset] = []
         for (i, json) in found.value.enumerated() {
-            if let p = try? JSONDecoder().decode(UserPreset.self, from: Data(json.utf8)) {
+            if let p = decode(Data(json.utf8)) {
                 list.append(p)
             } else {
                 Log.error("BUG: saved preset \(i + 1) read in the core, but the app couldn't decode what the core made of it; it is kept as it is")

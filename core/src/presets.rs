@@ -39,10 +39,36 @@ pub fn new_id() -> String {
         let n = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         b = n.to_be_bytes();
     }
-    b[6] = (b[6] & 0x0f) | 0x40;
+    uuid_text(b, 4)
+}
+
+/// `b` as a UUID of `version`, in Swift's uppercase form.
+fn uuid_text(mut b: [u8; 16], version: u8) -> String {
+    b[6] = (b[6] & 0x0f) | (version << 4);
     b[8] = (b[8] & 0x3f) | 0x80;
     let h: String = b.iter().map(|x| format!("{x:02X}")).collect();
     format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
+/// Whether `s` is a UUID as Swift's `UUID(uuidString:)` reads one: 8-4-4-4-12 hex digits, either case.
+fn is_uuid(s: &str) -> bool {
+    s.len() == 36
+        && s.bytes().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { c.is_ascii_hexdigit() })
+}
+
+/// A saved id the Mac can hold: `id` if it's a UUID, else a UUID made from it (a hand-edited file
+/// can have any string), as 0.4.10 replaced one. Made from the text rather than at random, so a
+/// list read again (Windows reads presets.json on every change) gives the preset the same id.
+fn usable_id(id: &str) -> String {
+    if is_uuid(id) {
+        return id.to_string();
+    }
+    // FNV-1a, twice from different starting points for 128 bits; version 8 marks a made-up UUID
+    let fnv = |seed: u64| id.bytes().fold(seed, |h, c| (h ^ c as u64).wrapping_mul(0x0000_0100_0000_01b3));
+    let mut b = [0u8; 16];
+    b[..8].copy_from_slice(&fnv(0xcbf2_9ce4_8422_2325).to_be_bytes());
+    b[8..].copy_from_slice(&fnv(0x6c62_272e_07bb_0142).to_be_bytes());
+    uuid_text(b, 8)
 }
 
 impl WallpaperConfig {
@@ -98,7 +124,7 @@ impl UserPreset {
             config.home_from_device = false;
         }
         let name = dict.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("Imported");
-        let id = dict.get("id").and_then(Value::as_str).map(str::to_string).unwrap_or_else(new_id);
+        let id = dict.get("id").and_then(Value::as_str).map(usable_id).unwrap_or_else(new_id);
         let includes_place = dict.get("includesPlace").and_then(Value::as_bool).unwrap_or(false);
         Some(UserPreset { id, name: name.to_string(), config, includes_place })
     }
@@ -497,6 +523,31 @@ mod tests {
         let Value::Object(d) = serde_json::from_str(&p.file_data(true)).unwrap() else { panic!() };
         let back = UserPreset::from_json(&d).unwrap();
         assert!(back.includes_place && back.config.home_latitude == 51.5 && !back.config.home_from_device);
+    }
+
+    #[test]
+    fn an_id_that_isnt_a_uuid_becomes_one() {
+        let read = |id: Value| {
+            let v = serde_json::json!({"id": id, "name": "Odd", "config": {"bloom": 2}});
+            UserPreset::from_json(v.as_object().unwrap()).unwrap().id
+        };
+        // a UUID stays as it is, in either case
+        let upper = new_id();
+        assert_eq!(read(upper.clone().into()), upper);
+        assert_eq!(read(upper.to_lowercase().into()), upper.to_lowercase());
+        // anything else gets a UUID, the same one each time it's read
+        for odd in ["not-a-uuid", "", "E621E1F8-C36C-495A-93FC-0C247A3E6E5", "E621E1F8_C36C_495A_93FC_0C247A3E6E5F"] {
+            let id = read(odd.into());
+            assert!(is_uuid(&id) && id != odd, "{odd:?} read as {id:?}");
+            assert_eq!(read(odd.into()), id);
+        }
+        assert_ne!(read("night".into()), read("day".into()));
+        // as does an entry in a saved list
+        let list = br#"[{"id": "night", "name": "Night", "config": {}}]"#;
+        let l = PresetsJson::decode(list).unwrap();
+        assert_eq!((l.presets.len(), l.presets[0].id.clone()), (1, read("night".into())));
+        // a missing id or one that isn't a string gets a fresh one
+        assert!(is_uuid(&read(Value::Null)) && is_uuid(&read(7.into())));
     }
 
     #[test]
