@@ -21,6 +21,9 @@ mod welcome;
 use gpui_kit::*;
 
 fn main() {
+    // first, so a panic anywhere (GPUI's platform setup, a window callback) reaches the log: this
+    // windowed program has no stderr for Rust's own hook to print to
+    deepfield::install_panic_hook();
     if !platform::claim_single_instance() {
         return;
     }
@@ -33,6 +36,20 @@ fn main() {
     if welcome {
         let _ = std::fs::remove_file(&request);
     }
+    // A panic that unwinds this far would otherwise end the program with the window never shown
+    // or just gone. One inside a window procedure can't unwind out of it and aborts instead; the
+    // hook has logged it by then.
+    if let Err(payload) = std::panic::catch_unwind(move || run(welcome)) {
+        let what = supervise::panic_message(payload.as_ref());
+        deepfield::log::write_str(deepfield::log::Level::Error, "settings/main.rs",
+            &format!("Customize stopped after an internal error: {what}"));
+        let log = deepfield::log::path().map(|p| p.display().to_string());
+        platform::error_box(&supervise::crash_text(&what, log.as_deref()));
+        std::process::exit(1);
+    }
+}
+
+fn run(welcome: bool) {
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         theme::apply(cx);

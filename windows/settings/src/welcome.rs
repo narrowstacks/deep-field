@@ -106,13 +106,18 @@ impl Settings {
                 self.edit(cx, |c| c.lock_screen_still = on);
             }
         }
-        self.flush();
+        // saved before a wallpaper starts, which then reads it
+        self.save_now();
         // Done leaves Show on Desktop as it is, in case it was switched off meanwhile
         if set_wallpaper && !g.on_desktop {
             AppState::update(|s| s.wallpaper_enabled = true);
             if !platform::wallpaper_running() {
-                if let Err(e) = platform::start_wallpaper() {
-                    platform::error_box(&e);
+                match platform::start_wallpaper() {
+                    Ok(()) => {}
+                    // the window and the process are about to end: shown before they do
+                    Err(e) if g.alone => platform::error_box(&e),
+                    // once this view is no longer borrowed, so the tick keeps running under it
+                    Err(e) => cx.defer(move |_| platform::error_box(&e)),
                 }
             }
         }

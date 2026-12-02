@@ -403,6 +403,16 @@ pub fn send(req: &Request) -> Option<Result<Value, String>> {
     wire::send(&Pipe::this_session(), req)
 }
 
+/// How long the Customize window waits for a settings change to be answered: PATCH_WAIT for the
+/// loop, with room for connecting and the I/O. Past it the change stays pending and is sent
+/// again, so a wallpaper that is stopped whole can't keep the window's saves waiting for good.
+pub const PATCH_DEADLINE: Duration = Duration::from_secs(3);
+
+/// Sends `req` from a thread of its own, to be answered within `limit`.
+pub fn send_in_background(req: Request, limit: Duration) -> wire::Sending {
+    wire::Sending::start(Pipe::this_session(), req, limit)
+}
+
 /// Whether the wallpaper answers. `launch` asks the mutex instead, which is there from its first
 /// moment.
 pub fn is_running() -> bool {

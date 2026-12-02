@@ -7,10 +7,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use deepfield::control_wire::Request;
+use deepfield::control_wire::{Request, Sending};
 use deepfield::mobile_export::Plan;
 use deepfield::renderer::Renderer;
-use serde_json::Value;
 
 pub const WINDOW_TITLE: &str = "Customize Deep Field";
 /// The same window's title while it shows the welcome guide.
@@ -253,9 +252,10 @@ mod imp {
         deepfield::wallpaper::monitor_aspects()
     }
 
-    /// Hands a request to the running wallpaper: None when it isn't running.
-    pub fn send_to_wallpaper(req: &Request) -> Option<Result<Value, String>> {
-        deepfield::control::send(req)
+    /// Hands a settings change to the running wallpaper from a thread of its own, answered within
+    /// `deepfield::control::PATCH_DEADLINE` (None when it isn't running).
+    pub fn send_to_wallpaper(req: Request) -> Sending {
+        deepfield::control::send_in_background(req, deepfield::control::PATCH_DEADLINE)
     }
 
     /// The phone loop as an MP4, through Media Foundation.
@@ -370,8 +370,8 @@ mod imp {
         vec![16.0 / 9.0]
     }
 
-    pub fn send_to_wallpaper(_req: &Request) -> Option<Result<Value, String>> {
-        None
+    pub fn send_to_wallpaper(_req: Request) -> Sending {
+        Sending::answered(None)
     }
 
     pub fn write_movie(_r: &Renderer, _plan: &Plan, _path: &Path, _progress: impl FnMut(f64)) -> Result<(), String> {

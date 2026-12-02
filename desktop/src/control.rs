@@ -5,15 +5,16 @@
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use deepfield_core::keys::Patch;
+use deepfield_core::config::WallpaperConfig;
+use deepfield_core::keys::{apply_patch, patch_between, Patch};
 
 /// The longest line either side reads. A settings payload is tens of kilobytes; the limit keeps a
 /// client that never ends its line from growing the wallpaper's memory without end.
@@ -112,6 +113,86 @@ pub fn send<T: Transport>(transport: &T, req: &Request) -> Option<Result<Value, 
         return Some(Err(didnt(e)));
     }
     Some(read_line(&mut BufReader::new(&mut stream)).map_err(didnt).and_then(|line| parse_reply(&line)))
+}
+
+/// What `send` gave: the reply, an error, or None when the wallpaper isn't running.
+pub type Sent = Option<Result<Value, String>>;
+
+/// A request sent from a thread of its own, so a window sending it isn't held up, with a deadline
+/// of the client's own. The wallpaper answers "busy" in time when its loop is held up, but a
+/// process stopped whole would otherwise keep the sender waiting for good. Once the deadline
+/// passes the thread is left to finish by itself; a change it still delivers is applied, which
+/// does no harm, since the sender keeps it pending and sends the same values again.
+pub struct Sending {
+    reply: Receiver<Sent>,
+    deadline: Instant,
+    limit: Duration,
+}
+
+impl Sending {
+    /// Sends `request` over `transport` on a new thread, to be answered within `limit`.
+    pub fn start<T: Transport + Send + 'static>(transport: T, request: Request, limit: Duration) -> Sending {
+        let (tx, rx) = channel();
+        let sender = tx.clone();
+        let spawned = std::thread::Builder::new().name("deepfield-send".into()).spawn(move || {
+            // the sender may have stopped waiting
+            let _ = sender.send(send(&transport, &request));
+        });
+        if let Err(e) = spawned {
+            let _ = tx.send(Some(Err(format!("couldn't send the request ({e})"))));
+        }
+        Sending { reply: rx, deadline: Instant::now() + limit, limit }
+    }
+
+    /// One that already has its answer, for a host with nothing to send to.
+    pub fn answered(sent: Sent) -> Sending {
+        let (tx, rx) = channel();
+        let _ = tx.send(sent);
+        Sending { reply: rx, deadline: Instant::now(), limit: Duration::ZERO }
+    }
+
+    /// The answer once there is one, or an error once the deadline has passed; None meanwhile.
+    pub fn try_answer(&self) -> Option<Sent> {
+        match self.reply.try_recv() {
+            Ok(sent) => Some(sent),
+            Err(TryRecvError::Disconnected) => Some(stopped()),
+            Err(TryRecvError::Empty) => (Instant::now() >= self.deadline).then(|| self.late()),
+        }
+    }
+
+    /// Waits for the answer, up to the deadline.
+    pub fn wait(self) -> Sent {
+        match self.reply.recv_timeout(self.deadline.saturating_duration_since(Instant::now())) {
+            Ok(sent) => sent,
+            Err(RecvTimeoutError::Timeout) => self.late(),
+            Err(RecvTimeoutError::Disconnected) => stopped(),
+        }
+    }
+
+    fn late(&self) -> Sent {
+        let n = self.limit.as_secs_f64().ceil().max(1.0) as u64;
+        Some(Err(format!("Deep Field didn't answer within {n} second{}", if n == 1 { "" } else { "s" })))
+    }
+}
+
+/// The sending thread ended without an answer (it panicked).
+fn stopped() -> Sent {
+    Some(Err("the request stopped before Deep Field answered".into()))
+}
+
+/// After a settings change was answered: the settings the wallpaper saved (`answer`) with the
+/// edits made since the change left (`sent` to `now`) on top, and whether there are any, which
+/// are still to be sent. Edits that don't apply to the answer stay as they are rather than being
+/// dropped.
+pub fn with_later_edits(sent: &WallpaperConfig, now: &WallpaperConfig, answer: &WallpaperConfig) -> (WallpaperConfig, bool) {
+    let later = patch_between(sent, now);
+    if later.is_empty() {
+        return (answer.clone(), false);
+    }
+    match apply_patch(&later, answer) {
+        Ok((config, _)) => (config, true),
+        Err(_) => (now.clone(), true),
+    }
 }
 
 // MARK: the wallpaper's end
@@ -465,5 +546,78 @@ mod tests {
     fn nothing_listening_is_not_running() {
         let addr = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         assert!(send(&Tcp(addr), &Request::Status).is_none());
+    }
+
+    // MARK: sending from a thread of its own
+
+    #[test]
+    fn a_request_sent_in_the_background_is_answered() {
+        let t = serve();
+        let addr = t.0;
+        let sending = Sending::start(t, Request::Status, Duration::from_secs(10));
+        let start = Instant::now();
+        let answer = loop {
+            if let Some(a) = sending.try_answer() {
+                break a;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(answer.unwrap().unwrap()["onDesktop"], true);
+        // and waited for
+        let answer = Sending::start(Tcp(addr), Request::Status, Duration::from_secs(10)).wait();
+        assert_eq!(answer.unwrap().unwrap()["onDesktop"], true);
+    }
+
+    #[test]
+    fn a_wallpaper_that_never_answers_is_given_up_on() {
+        // connections are taken and held, and nothing is ever written back
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let held: Vec<_> = listener.incoming().collect();
+            drop(held);
+        });
+        let limit = Duration::from_millis(200);
+        let sending = Sending::start(Tcp(addr), Request::Status, limit);
+        assert!(sending.try_answer().is_none(), "no answer yet, and not late yet");
+        let start = Instant::now();
+        let e = sending.wait().unwrap().unwrap_err();
+        assert!(start.elapsed() < limit + Duration::from_millis(500), "{:?}", start.elapsed());
+        assert_eq!(e, "Deep Field didn't answer within 1 second");
+        // polled past the deadline, the same
+        let sending = Sending::start(Tcp(addr), Request::Status, Duration::from_millis(1));
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(sending.try_answer().unwrap().unwrap().unwrap_err().starts_with("Deep Field didn't answer within"));
+        let late = Sending::start(Tcp(addr), Request::Status, Duration::from_millis(2500)).late();
+        assert_eq!(late.unwrap().unwrap_err(), "Deep Field didn't answer within 3 seconds");
+    }
+
+    #[test]
+    fn nothing_listening_in_the_background_is_not_running() {
+        let addr = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        assert!(Sending::start(Tcp(addr), Request::Status, Duration::from_secs(10)).wait().is_none());
+        assert!(matches!(Sending::answered(None).try_answer(), Some(None)));
+    }
+
+    #[test]
+    fn edits_made_while_a_change_was_out_stay_on_top_of_the_answer() {
+        use deepfield_core::config::SceneKind;
+        let base = WallpaperConfig::default();
+        let mut sent = base.clone();
+        sent.bloom = 0.7;
+        // the wallpaper saved the change, and another writer's change with it
+        let mut answer = sent.clone();
+        answer.lock_screen_still = true;
+        // nothing changed since: the answer is the settings now, with nothing pending
+        assert_eq!(with_later_edits(&sent, &sent, &answer), (answer.clone(), false));
+        // the window moved on meanwhile: its later edits go on top, still to be sent
+        let mut now = sent.clone();
+        now.set_scene(SceneKind::GasGiant);
+        now.fps = 30;
+        let (config, pending) = with_later_edits(&sent, &now, &answer);
+        assert!(pending);
+        assert_eq!((config.scene, config.fps), (SceneKind::GasGiant, 30));
+        assert!(config.lock_screen_still, "the other writer's change is kept");
     }
 }

@@ -35,6 +35,24 @@ pub fn save_failure_text(error: &str, retry_in: Duration) -> String {
     format!("Couldn't save the settings: {error}. Trying again in {}.", seconds(retry_in))
 }
 
+/// The message box for edits that still couldn't be saved as the window closes, after its last
+/// tries: no "trying again", since either the window is going away or it stays open to keep
+/// trying on its own.
+pub fn close_failure_text(path: &str, error: &str, stays_open: bool) -> String {
+    let then = if stays_open {
+        "The window stays open and keeps trying."
+    } else {
+        "They were lost when the window closed."
+    };
+    format!("Your latest changes couldn't be saved to {path}: {error}.\n\n{then}")
+}
+
+/// The message box for a panic that ended the window, with where its log is.
+pub fn crash_text(what: &str, log: Option<&str>) -> String {
+    let at = log.map_or_else(String::new, |p| format!("\n\nThe log, for a bug report, is {p}"));
+    format!("Customize stopped after an internal error.\n\n{what}{at}")
+}
+
 /// Whole seconds, at least one: "1 second", "30 seconds".
 fn seconds(d: Duration) -> String {
     let n = d.as_secs_f64().ceil().max(1.0) as u64;
@@ -70,5 +88,24 @@ mod tests {
         assert!(!t.contains("Saved"));
         assert!(save_failure_text("x", Duration::from_secs(30)).ends_with("in 30 seconds."));
         assert!(save_failure_text("x", Duration::from_millis(1500)).ends_with("in 2 seconds."));
+    }
+
+    #[test]
+    fn a_save_failing_at_close_never_promises_a_retry_that_wont_come() {
+        let gone = close_failure_text("C:\\cfg.json", "Deep Field is busy; try again", false);
+        assert_eq!(gone, "Your latest changes couldn't be saved to C:\\cfg.json: Deep Field is busy; try again.\n\n\
+                          They were lost when the window closed.");
+        let open = close_failure_text("C:\\cfg.json", "Access is denied", true);
+        assert!(open.ends_with("The window stays open and keeps trying."));
+        for t in [gone, open] {
+            assert!(!t.contains("in 1 second"), "{t}");
+        }
+    }
+
+    #[test]
+    fn a_crash_says_where_the_log_is() {
+        assert_eq!(crash_text("boom", Some("C:\\log.txt")),
+                   "Customize stopped after an internal error.\n\nboom\n\nThe log, for a bug report, is C:\\log.txt");
+        assert_eq!(crash_text("boom", None), "Customize stopped after an internal error.\n\nboom");
     }
 }

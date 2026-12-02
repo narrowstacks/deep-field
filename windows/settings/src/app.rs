@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use deepfield::config::{SceneKind, WallpaperConfig};
 use deepfield::cli::keys::{apply_patch, patch_between};
 use deepfield::config_store::ConfigStore;
+use deepfield::control_wire::{with_later_edits, Request, Sending, Sent};
 use deepfield::recovery::Backoff;
 use gpui_kit::component::color_picker::ColorPickerState;
 use gpui_kit::component::slider::SliderState;
@@ -73,6 +74,10 @@ const SAVE_INTERVAL: Duration = Duration::from_millis(100);
 /// be written soon: the window's edits stay pending until it is.
 const SAVE_RETRY_FIRST: Duration = Duration::from_secs(1);
 const SAVE_RETRY_MAX: Duration = Duration::from_secs(30);
+/// Tries at saving as the window closes, this far apart: a wallpaper busy for a moment (its tray
+/// menu open, a renderer being remade) shouldn't cost the last edit.
+const CLOSE_ATTEMPTS: u32 = 3;
+const CLOSE_RETRY_PAUSE: Duration = Duration::from_millis(300);
 /// Thumbnails re-render once a change settles, not on every step of a drag.
 const THUMB_DELAY: Duration = Duration::from_millis(300);
 
@@ -87,6 +92,8 @@ pub struct Settings {
     pub schedule: deepfield::schedule::ScheduleStore,
     pub section: Section,
     dirty: bool,
+    /// the change on its way to the wallpaper, and the settings as they were when it left
+    saving: Option<(Sending, WallpaperConfig)>,
     /// why the last save failed, shown until one succeeds; the edits stay `dirty` meanwhile
     save_error: Option<String>,
     save_backoff: Backoff,
@@ -157,16 +164,23 @@ impl Settings {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Settings {
         let (out_tx, out_rx) = mpsc::channel();
         let jobs = render::spawn(out_tx);
-        // a steady tick: picks up rendered frames, saves pending changes, notices outside edits
+        // A steady tick: picks up rendered frames, saves pending changes, notices outside edits.
+        // It ends only with the window's view. An update can also fail while the view is borrowed
+        // (a modal loop run from inside a callback dispatches this task), and the next tick runs
+        // as usual.
         cx.spawn_in(window, async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(15)).await;
-            if this.update_in(cx, |this, window, cx| this.tick(window, cx)).is_err() {
+            if this.upgrade().is_none() {
                 break;
             }
+            let _ = this.update_in(cx, |this, window, cx| this.tick(window, cx));
         })
         .detach();
         cx.on_release(|this: &mut Settings, _| {
-            this.flush_for_close();
+            // the process ends with the window, so this box is the last word
+            if let Err(message) = this.flush_for_close(false) {
+                platform::error_box(&message);
+            }
         })
         .detach();
         let focus = cx.focus_handle();
@@ -181,6 +195,7 @@ impl Settings {
             schedule: deepfield::schedule::ScheduleStore::load(),
             section: Section::Scene,
             dirty: false,
+            saving: None,
             save_error: None,
             save_backoff: Backoff::new(SAVE_RETRY_FIRST, SAVE_RETRY_MAX, u32::MAX),
             last_save: Instant::now(),
@@ -247,73 +262,126 @@ impl Settings {
         }
     }
 
-    /// Saves pending changes now (the window closing, a section changing): only the settings
-    /// this window changed, applied on top of the settings as they are now. While the wallpaper
-    /// runs it does that and saves, as the only writer of config.json; otherwise the file is read
-    /// again here first. Either way the window then shows the result, with any change made
+    /// Starts saving pending changes (a drag's step, the guide opening): only the settings this
+    /// window changed, applied on top of the settings as they are now. While the wallpaper runs
+    /// it does that and saves, as the only writer of config.json, and the change goes from a
+    /// thread of its own with a deadline, so a busy or stuck wallpaper never holds the window up;
+    /// `poll_save` takes the answer, one change at a time. Otherwise this window reads the file
+    /// again and writes it. Either way the window then shows the result, with any change made
     /// elsewhere meanwhile. A failed save keeps the changes pending, says why until one works,
     /// and is tried again after a growing wait.
     pub fn flush(&mut self) {
-        if !self.dirty {
+        if !self.dirty || self.saving.is_some() {
             return;
         }
         self.last_save = Instant::now();
-        let kept = self.store.kept_copy.is_some();
         let patch = patch_between(&self.saved, &self.store.config);
-        let sent = if patch.is_empty() {
-            Ok(())
-        } else {
-            let req = deepfield::control_wire::Request::Patch { patch: patch.clone(), fade: 0.0, style: String::new() };
-            match platform::send_to_wallpaper(&req) {
-                Some(Ok(reply)) => serde_json::from_value::<WallpaperConfig>(reply["config"].clone())
-                    .map(|c| self.store.config = c)
-                    .map_err(|e| format!("Deep Field gave an answer this window doesn't understand ({e})")),
-                // busy (it answers within PATCH_WAIT) or failed: the edits stay pending and are
-                // sent again after the backoff
-                Some(Err(e)) => Err(e),
-                // not running: this window writes the file itself
-                None => self.store.patch(&patch).map(|_| ()).map_err(|e| e.reason().to_string()),
-            }
-        };
-        match sent {
-            Ok(()) => {
-                self.saved = self.store.config.clone();
-                self.dirty = false;
-                self.save_error = None;
-                self.save_backoff.reset();
-                if !kept {
-                    if let Some(note) = self.store.kept_note() {
-                        self.flash(capitalized(&note));
+        if patch.is_empty() {
+            self.saved = self.store.config.clone();
+            self.save_succeeded(false, self.store.kept_copy.is_some());
+            return;
+        }
+        let req = Request::Patch { patch, fade: 0.0, style: String::new() };
+        self.saving = Some((platform::send_to_wallpaper(req), self.store.config.clone()));
+        // answered at once when there's no wallpaper to send it to
+        let _ = self.poll_save();
+    }
+
+    /// Takes the answer to the change on its way, once there is one: true when it did.
+    fn poll_save(&mut self) -> bool {
+        let answered = self.saving.as_ref().and_then(|(sending, _)| sending.try_answer());
+        if let (Some(answer), Some((_, sent))) = (answered, self.saving.take()) {
+            self.save_answered(answer, &sent);
+            return true;
+        }
+        false
+    }
+
+    /// Saves pending changes and waits for the result: the change already on its way, then
+    /// whatever is still pending. Each wait is bounded by the send's deadline.
+    pub fn save_now(&mut self) {
+        self.wait_for_save();
+        self.flush();
+        self.wait_for_save();
+    }
+
+    fn wait_for_save(&mut self) {
+        if let Some((sending, sent)) = self.saving.take() {
+            self.save_answered(sending.wait(), &sent);
+        }
+    }
+
+    /// The answer to a change sent when the settings were `sent`.
+    fn save_answered(&mut self, answer: Sent, sent: &WallpaperConfig) {
+        let kept = self.store.kept_copy.is_some();
+        let result = match answer {
+            // the wallpaper's settings now, with any edits made since the change left on top
+            Some(Ok(reply)) => match serde_json::from_value::<WallpaperConfig>(reply["config"].clone()) {
+                Ok(saved) => {
+                    let (config, pending) = with_later_edits(sent, &self.store.config, &saved);
+                    self.saved = saved;
+                    self.store.config = config;
+                    Ok(pending)
+                }
+                Err(e) => Err(format!("Deep Field gave an answer this window doesn't understand ({e})")),
+            },
+            // busy (it answers within PATCH_WAIT), too late or failed: the edits stay pending and
+            // are sent again after the backoff
+            Some(Err(e)) => Err(e),
+            // not running: this window writes the file itself, with the edits made since too
+            None => {
+                let patch = patch_between(&self.saved, &self.store.config);
+                match self.store.patch(&patch) {
+                    Ok(_) => {
+                        self.saved = self.store.config.clone();
+                        Ok(false)
                     }
+                    Err(e) => Err(e.reason().to_string()),
                 }
             }
+        };
+        match result {
+            Ok(pending) => self.save_succeeded(pending, kept),
             Err(e) => {
                 self.save_backoff.failed(Instant::now());
-                self.save_error = Some(supervise::save_failure_text(&e, self.save_backoff.delay()));
+                self.save_error = Some(e);
             }
         }
     }
 
-    /// Writes pending changes as the window closes. False when they still can't be saved: the
-    /// user is told where, since closing would lose them without a word.
-    fn flush_for_close(&mut self) -> bool {
-        self.flush();
-        if !self.dirty {
-            return true;
+    fn save_succeeded(&mut self, pending: bool, kept: bool) {
+        self.dirty = pending;
+        self.save_error = None;
+        self.save_backoff.reset();
+        if !kept {
+            if let Some(note) = self.store.kept_note() {
+                self.flash(capitalized(&note));
+            }
+        }
+    }
+
+    /// Writes pending changes as the window closes, trying a few times. The message for the user
+    /// when they still can't be saved, since closing would lose them without a word; `stays_open`
+    /// when the window then stays open to keep trying.
+    fn flush_for_close(&mut self, stays_open: bool) -> Result<(), String> {
+        for attempt in 0..CLOSE_ATTEMPTS {
+            if attempt > 0 {
+                std::thread::sleep(CLOSE_RETRY_PAUSE);
+            }
+            self.save_now();
+            if !self.dirty {
+                return Ok(());
+            }
         }
         let why = self.save_error.clone().unwrap_or_default();
-        platform::error_box(&format!(
-            "Your latest changes couldn't be saved to {}.\n\n{why}",
-            self.store.path().display()
-        ));
-        false
+        Err(supervise::close_failure_text(&self.store.path().display().to_string(), &why, stays_open))
     }
 
     /// What the stage's caption says and whether it is a problem: a save that isn't working
     /// stays until it does, ahead of the brief notes.
     pub fn caption_note(&self) -> Option<(String, bool)> {
         if let Some(e) = &self.save_error {
-            return Some((e.clone(), true));
+            return Some((supervise::save_failure_text(e, self.save_backoff.delay()), true));
         }
         // a failed edit, or a schedule.json that doesn't read
         if let Some(p) = self.schedule.problem() {
@@ -397,6 +465,9 @@ impl Settings {
             }
         }
 
+        if self.poll_save() {
+            changed = true;
+        }
         if self.dirty && self.last_save.elapsed() >= SAVE_INTERVAL {
             self.flush_due();
         }
@@ -407,7 +478,10 @@ impl Settings {
         if self.last_reload_check.elapsed() >= Duration::from_millis(500) {
             self.last_reload_check = Instant::now();
             let pending = self.dirty.then(|| patch_between(&self.saved, &self.store.config));
-            match self.store.reload_if_changed() {
+            // Not while a change is on its way: the wallpaper may have saved it before its answer
+            // arrives, and the file would read as a change made outside this window.
+            let reloaded = if self.saving.is_some() { Ok(false) } else { self.store.reload_if_changed() };
+            match reloaded {
                 Ok(true) => {
                     // the wallpaper saving this window's own changes reads back as what was sent
                     let outside = self.store.config != self.saved;
@@ -885,10 +959,13 @@ impl Render for Settings {
         self.slot.clear();
         let root = div()
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &CloseWindow, window, _| {
-                // a window that can't save stays open, with the reason in its caption
-                if this.flush_for_close() {
-                    window.remove_window();
+            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
+                match this.flush_for_close(true) {
+                    Ok(()) => window.remove_window(),
+                    // A window that can't save stays open, with the reason in its caption. The
+                    // box waits until this view is no longer borrowed, so the tick keeps running
+                    // while it is up.
+                    Err(message) => cx.defer(move |_| platform::error_box(&message)),
                 }
             }))
             .size_full()
