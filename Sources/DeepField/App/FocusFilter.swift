@@ -139,8 +139,16 @@ enum FocusWallpaper {
         let defaults = UserDefaults.standard
         guard preset != nil || scene != nil else {
             // the Focus ended (or its filter was emptied): put the earlier settings back
-            if let data = defaults.data(forKey: key), let saved = WallpaperConfig.decode(data) {
-                store.config = UserPreset(name: "", config: saved, includesPlace: true).applied(over: store.config)
+            if let data = defaults.data(forKey: key) {
+                if let saved = WallpaperConfig.decode(data) {
+                    store.config = UserPreset(name: "", config: saved, includesPlace: true).applied(over: store.config)
+                } else {
+                    // kept apart before the key is cleared (which tells the next Focus to save
+                    // afresh), so the user's earlier settings aren't lost; keepCopy logs where
+                    Log.error("the settings saved when the Focus began don't load, so they weren't put back")
+                    SavedCore.keepCopy(data, of: "settings from before the Focus", defaults: defaults, key: key + ".unreadable",
+                                       file: SavedCore.folder.appendingPathComponent("focus-settings.invalid.json"))
+                }
             }
             defaults.removeObject(forKey: key)
             // a scheduled switch that came due during the Focus happens now

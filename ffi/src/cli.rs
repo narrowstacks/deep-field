@@ -203,7 +203,7 @@ impl service::App for MacApp {
     }
 
     /// {"enabled", "rotating", "entries", "fadeSeconds", "transition", "next": {"at" (reference
-    /// seconds), "time", "dateTime"} or absent}
+    /// seconds), "time", "dateTime"} or absent, "note": what's wrong with the saved schedule, or absent}
     fn schedule(&mut self) -> service::ScheduleInfo {
         let s = self.tell(json!({ "do": "schedule" }));
         let next = s.get("next").filter(|n| n.is_object()).map(|n| service::NextChange {
@@ -218,6 +218,7 @@ impl service::App for MacApp {
             fade_seconds: s.get("fadeSeconds").and_then(Value::as_f64).unwrap_or(0.0),
             transition: TransitionStyle::from_raw(text(&s, "transition")).expect("a transition style"),
             next,
+            note: s.get("note").and_then(Value::as_str).map(str::to_string),
         }
     }
 

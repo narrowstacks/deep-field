@@ -55,6 +55,9 @@ pub struct ScheduleInfo {
     pub transition: TransitionStyle,
     /// the next switch, if one is due (left unsaid while the schedule is off)
     pub next: Option<NextChange>,
+    /// what's wrong with the saved schedule (it didn't read, a copy was kept, entries this version
+    /// can't read), as the app's Schedule section says it
+    pub note: Option<String>,
 }
 
 /// When the schedule next switches, in the forms the commands print it.
@@ -631,7 +634,11 @@ impl Service<'_> {
         match a.positional.first().map(String::as_str).unwrap_or("status") {
             sub @ ("on" | "off") => {
                 if s.entries == 0 {
-                    return Err("nothing is scheduled yet; set it up in Customize > Schedule".into());
+                    // a saved schedule that didn't read shows as empty: say why, rather than "yet"
+                    return Err(match &s.note {
+                        Some(n) => format!("nothing to turn {sub}: {n}; see Customize > Schedule"),
+                        None => "nothing is scheduled yet; set it up in Customize > Schedule".into(),
+                    });
                 }
                 self.app.set_schedule(sub == "on")?;
             }
@@ -649,6 +656,9 @@ impl Service<'_> {
                     if let Some(n) = next {
                         info["next"] = json!(iso8601(n.at));
                     }
+                    if let Some(n) = &s.note {
+                        info["note"] = json!(n);
+                    }
                     self.print(&keys::json(&info, true));
                     return Ok(());
                 }
@@ -657,6 +667,9 @@ impl Service<'_> {
                                     s.transition.title().to_lowercase(), keys::number(s.fade_seconds)));
                 if let Some(n) = next {
                     self.print(&format!("Next change at {}", n.date_time));
+                }
+                if let Some(n) = &s.note {
+                    self.print(n);
                 }
                 return Ok(());
             }
@@ -800,7 +813,7 @@ mod tests {
     fn fake(config: WallpaperConfig, presets: Vec<UserPreset>, running: bool) -> Fake {
         Fake {
             platform: Platform::Mac, running, config, presets, status: Status::default(),
-            schedule: ScheduleInfo { enabled: false, rotating: true, entries: 0, fade_seconds: 8.0, transition: TransitionStyle::Dissolve, next: None },
+            schedule: ScheduleInfo { enabled: false, rotating: true, entries: 0, fade_seconds: 8.0, transition: TransitionStyle::Dissolve, next: None, note: None },
             login: Login::Off, wallpaper: true, commit: None, saved: None, event: None, done: Vec::new(), refuse: None,
         }
     }
@@ -972,6 +985,7 @@ mod tests {
         app.schedule = ScheduleInfo {
             enabled: true, rotating: true, entries: 3, fade_seconds: 8.0, transition: TransitionStyle::Dissolve,
             next: Some(NextChange { at, time: "9:00 AM".into(), date_time: "1/1/26, 9:00 AM".into() }),
+            note: None,
         };
         let o = call(&mut app, "status", &[]);
         assert_eq!(o.out, "Deep Field 1.2, running\nScene:      Black Hole (blackHole)\nPreset:     Mine\nDesktop:    shown, paused\n\
@@ -1057,6 +1071,7 @@ mod tests {
         app.schedule = ScheduleInfo {
             enabled: true, rotating: false, entries: 2, fade_seconds: 2.5, transition: TransitionStyle::DriftAway,
             next: Some(NextChange { at: 788_918_400.5, time: "9:00 AM".into(), date_time: "1/1/26, 9:00 AM".into() }),
+            note: None,
         };
         let o = call(&mut app, "schedule", &["status"]);
         assert_eq!(o.out, "Schedule on: timed, 2 entries, drift away over 2.5 s\nNext change at 1/1/26, 9:00 AM\n");
@@ -1070,6 +1085,19 @@ mod tests {
         assert_eq!((o.code, o.err.as_str()), (0, "Deep Field isn't running; saved for its next launch.\n"));
         call(&mut app, "schedule", &["off"]);
         assert_eq!(app.done, ["skip", "schedule false"]);
+    }
+
+    #[test]
+    fn a_schedule_that_did_not_read_says_why_and_is_not_turned_on() {
+        let mut app = fake(WallpaperConfig::default(), vec![], false);
+        let note = "Your saved schedule didn't load; your next schedule change keeps a copy of it";
+        app.schedule.note = Some(note.into());
+        assert_eq!(call(&mut app, "schedule", &["on"]).err,
+                   format!("deepfield: nothing to turn on: {note}; see Customize > Schedule\n"));
+        assert!(app.done.is_empty(), "the schedule was changed: {:?}", app.done);
+        assert_eq!(call(&mut app, "schedule", &[]).out, format!("Schedule off: rotating, 0 entries, dissolve over 8 s\n{note}\n"));
+        let v: Value = serde_json::from_str(&call(&mut app, "schedule", &["--json"]).out).unwrap();
+        assert_eq!(v["note"], note);
     }
 
     #[test]

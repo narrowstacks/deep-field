@@ -1,3 +1,4 @@
+import AppKit
 import DeepFieldKit
 import SwiftUI
 
@@ -41,7 +42,16 @@ struct ScheduleTab: View {
             } header: {
                 GroupHeader(title: "Schedule")
             } footer: {
-                GroupFooter(scheduler.status)
+                VStack(alignment: .leading, spacing: 6) {
+                    GroupFooter(scheduler.status)
+                    // a saved schedule that didn't load, where it was kept, or entries kept as they are
+                    if let note = schedules.note {
+                        GroupFooter(note)
+                        if let file = schedules.keptCopy {
+                            Button("Show Copy in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                        }
+                    }
+                }
             }
 
             Section {

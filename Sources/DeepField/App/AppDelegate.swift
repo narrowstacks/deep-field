@@ -217,6 +217,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         scheduleItem.state = schedule.enabled ? .on : .off
         // with nothing scheduled yet, the item opens Customize to set it up
         scheduleItem.title = schedule.entries.isEmpty ? "Set Up Schedule…" : "Change on Schedule"
+        // the Schedule section says it in full; here, for someone who only uses the menu
+        scheduleItem.toolTip = ScheduleStore.shared.note
         skipItem.isHidden = !(schedule.enabled && schedule.mode == .rotate && schedule.entries.count > 1)
         switch SMAppService.mainApp.status {
         case .enabled: loginItem.state = .on

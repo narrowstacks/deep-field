@@ -1,6 +1,6 @@
-//! The Mac's saved settings and presets (the UserDefaults keys `config` and `userPresets`) under
-//! the core's saved-document rule (deepfield_core::saved), as Windows' files are. The app hands
-//! over the stored bytes; the core says what they hold and, for a save, what to write and whether
+//! The Mac's saved settings, presets and schedule (the UserDefaults keys `config`, `userPresets`
+//! and `schedule`) under the core's saved-document rule (deepfield_core::saved), as Windows' files
+//! are. The app hands over the stored bytes; the core says what they hold and, for a save, what to write and whether
 //! to keep the old bytes aside first; the app does the storing (`saved::Handed`). Each call starts
 //! from the bytes handed over, which is all the state there is: one process keeps these keys.
 
@@ -10,6 +10,7 @@ use deepfield_core::config::WallpaperConfig;
 use deepfield_core::config_store::ConfigJson;
 use deepfield_core::presets::PresetStore;
 use deepfield_core::saved::{Handed, Saved, State};
+use deepfield_core::schedule::{ScheduleStore, WallpaperSchedule};
 use serde_json::{json, Value};
 
 use crate::guard::guard;
@@ -18,6 +19,7 @@ use crate::{arg, out};
 
 /// How the core's notes name the presets.
 const PRESETS: &str = "the saved preset list";
+const SCHEDULE: &str = "the saved schedule";
 
 /// The bytes at `data`, or None (nothing stored) for NULL.
 ///
@@ -52,6 +54,17 @@ fn read(kind: &str, bytes: Option<Vec<u8>>) -> Option<Value> {
             let (name, reason) = state(store.state());
             let value: Vec<String> = store.presets().iter().map(serde_json::to_string).collect::<Result<_, _>>().ok()?;
             Some(json!({ "state": name, "reason": reason, "value": value, "note": store.problem() }))
+        }
+        "schedule" => {
+            // entries this build can't read (a newer version's scene, say) are left out of the
+            // value and kept in the stored schedule by every save
+            let store = ScheduleStore::open(Handed::new(bytes, SCHEDULE));
+            let (name, reason) = state(store.state());
+            let value = match store.state() {
+                State::Read => Some(serde_json::to_string(store.schedule()).ok()?),
+                _ => None,
+            };
+            Some(json!({ "state": name, "reason": reason, "value": value, "unread": store.unread() }))
         }
         _ => None,
     }
@@ -95,6 +108,20 @@ fn write(kind: &str, bytes: Option<Vec<u8>>, value: &str, rejected: Option<&str>
             let mut store = PresetStore::open(Handed::new(bytes, PRESETS));
             store.replace_keeping_copy(presets).map(|_| store.into_storage())
         }
+        "schedule" => {
+            // the schedule the app holds, read as is, so nothing in it is quietly dropped
+            let new: WallpaperSchedule = match serde_json::from_str(value) {
+                Ok(s) => s,
+                Err(e) => return Some(json!({ "error": format!("the schedule to save doesn't parse ({e})") })),
+            };
+            // one that doesn't read is kept aside and replaced, as the settings are: a Mac user
+            // can't fix UserDefaults by hand, and a blocked schedule would ignore every edit
+            let mut store = ScheduleStore::open(Handed::new(bytes, SCHEDULE));
+            if let Some(why) = rejected {
+                store.reject(why.to_string());
+            }
+            store.replace_keeping_copy(new).map(|_| store.into_storage())
+        }
         _ => return None,
     };
     Some(match saved {
@@ -106,7 +133,7 @@ fn write(kind: &str, bytes: Option<Vec<u8>>, value: &str, rejected: Option<&str>
     })
 }
 
-/// What the Mac's saved `kind` ("config" or "presets") holds; see the header.
+/// What the Mac's saved `kind` ("config", "presets" or "schedule") holds; see the header.
 ///
 /// # Safety
 /// `kind` is a NUL-terminated string; `stored_bytes` is NULL or holds `stored_len` bytes.
@@ -215,6 +242,69 @@ mod tests {
         let written: Value = serde_json::from_str(w["write"].as_str().unwrap()).unwrap();
         assert_eq!(written, json!([{ "id": "B", "name": "Newer", "config": 7 }]));
         assert_eq!(w["keep"], false);
+    }
+
+    /// A schedule as the app hands one over: two scene entries, running.
+    fn schedule_json() -> Value {
+        use deepfield_core::config::SceneKind;
+        use deepfield_core::schedule::{ScheduleEntry, ScheduleTarget};
+        let entries = SceneKind::listed().into_iter().take(2).map(|kind| ScheduleEntry::new(ScheduleTarget::Scene { kind })).collect();
+        serde_json::to_value(WallpaperSchedule { enabled: true, entries, anchor: 0.0, ..Default::default() }).unwrap()
+    }
+
+    #[test]
+    fn a_schedule_entry_this_build_cannot_read_is_kept_through_every_save() {
+        let mut stored = schedule_json();
+        let first = stored["entries"][0]["id"].clone();
+        let stranger = json!({ "id": "N", "target": { "scene": { "_0": "dysonSwarmV2" } }, "minute": 60, "weekdays": [2] });
+        stored["entries"].as_array_mut().unwrap().insert(1, stranger.clone());
+        let bytes = stored.to_string();
+        let r = call_read("schedule", Some(bytes.as_bytes()));
+        assert_eq!((r["state"].as_str(), r["unread"].as_u64()), (Some("read"), Some(1)));
+        let mut value: Value = serde_json::from_str(r["value"].as_str().unwrap()).unwrap();
+        assert_eq!(value["entries"].as_array().unwrap().len(), 2, "the readable entries all read");
+        // an edit: off, and the second readable entry removed
+        value["enabled"] = json!(false);
+        value["entries"].as_array_mut().unwrap().truncate(1);
+        let w = call_write("schedule", Some(bytes.as_bytes()), &value.to_string(), None);
+        assert_eq!(w["keep"], false);
+        let written: Value = serde_json::from_str(w["write"].as_str().unwrap()).unwrap();
+        assert_eq!(written["enabled"], false);
+        // still after the entry it followed
+        assert_eq!(written["entries"].as_array().unwrap().iter().map(|e| e["id"].clone()).collect::<Vec<_>>(), vec![first, json!("N")]);
+        assert_eq!(written["entries"][1], stranger);
+        // and every entry gone: it stays
+        value["entries"] = json!([]);
+        let w = call_write("schedule", Some(written.to_string().as_bytes()), &value.to_string(), None);
+        let written: Value = serde_json::from_str(w["write"].as_str().unwrap()).unwrap();
+        assert_eq!(written["entries"], json!([stranger]));
+    }
+
+    #[test]
+    fn a_schedule_that_does_not_read_is_kept_before_it_is_saved_over() {
+        let new = schedule_json().to_string();
+        for bad in [&b"{ \"entries\": "[..], &b"[1, 2]"[..], &br#"{"entries": {"a": 1}}"#[..]] {
+            let r = call_read("schedule", Some(bad));
+            assert_eq!((r["state"].as_str(), r["value"].is_null()), (Some("unreadable"), true), "{bad:?}");
+            let w = call_write("schedule", Some(bad), &new, None);
+            assert_eq!(w["keep"], true, "{bad:?}");
+            let again = call_read("schedule", Some(w["write"].as_str().unwrap().as_bytes()));
+            assert_eq!((again["state"].as_str(), again["unread"].as_u64()), (Some("read"), Some(0)));
+        }
+        // nothing stored, or one that reads, has nothing to keep
+        assert_eq!(call_read("schedule", None)["state"], "missing");
+        assert_eq!(call_write("schedule", None, &new, None)["keep"], false);
+        assert_eq!(call_write("schedule", Some(new.as_bytes()), &new, None)["keep"], false);
+        // one the app turned down is kept too
+        assert_eq!(call_write("schedule", Some(new.as_bytes()), &new, Some("the app couldn't decode it"))["keep"], true);
+    }
+
+    #[test]
+    fn a_schedule_to_save_that_does_not_parse_writes_nothing() {
+        let mut bad = schedule_json();
+        bad["entries"][0]["target"] = json!({ "scene": { "_0": "dysonSwarmV2" } });
+        let w = call_write("schedule", None, &bad.to_string(), None);
+        assert!(w["error"].is_string() && w.get("write").is_none());
     }
 
     #[test]
