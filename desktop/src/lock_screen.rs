@@ -24,6 +24,11 @@ pub trait LockScreenImage: Send + 'static {
     fn current_image(&self) -> Result<Vec<u8>, String>;
     /// Sets the picture in the image file at `path`.
     fn set_image(&self, path: &Path) -> Result<(), String>;
+    /// Whether the system picks the lock screen picture itself (Windows spotlight), which setting
+    /// a picture turns off. Only read, never set: a kept copy puts back the picture, not the mode.
+    fn spotlight(&self) -> bool {
+        false
+    }
     /// A moment (Swift reference seconds) as a time of day in the user's own format, for the
     /// status line ("Set at 9:41 PM.").
     fn local_time(&self, t: f64) -> String;
@@ -322,6 +327,8 @@ fn set_still(image: &impl LockScreenImage, state: &mut LockState, folder: &Path,
                 return;
             }
             state.original = Some(copy);
+            // read before ours is set, which turns spotlight off
+            state.spotlight = image.spotlight();
         }
         Showing::Ours => {}
     }
@@ -378,7 +385,7 @@ fn restore_original(image: &impl LockScreenImage, state: &mut LockState, folder:
         }
         Showing::Ours => match &state.original {
             Some(original) if original.exists() => match image.set_image(original) {
-                Ok(()) => state.status = "Restored your lock screen picture.".into(),
+                Ok(()) => state.status = restored_status(state.spotlight),
                 Err(e) => {
                     state.status = format!("Couldn't restore your lock screen picture ({e}); trying again shortly.");
                     return Done::Later;
@@ -407,6 +414,7 @@ fn restore_original(image: &impl LockScreenImage, state: &mut LockState, folder:
     }
     // restored, or moved aside: the copy at its old name is no longer needed
     let original = state.original.take();
+    state.spotlight = false;
     state.ours = None;
     state.ours_unread = false;
     state.current = None;
@@ -415,6 +423,47 @@ fn restore_original(image: &impl LockScreenImage, state: &mut LockState, folder:
         let _ = std::fs::remove_file(o);
     }
     Done::Yes
+}
+
+fn restored_status(spotlight: bool) -> String {
+    if spotlight {
+        format!("Restored your lock screen picture. {SPOTLIGHT_OFF}")
+    } else {
+        "Restored your lock screen picture.".into()
+    }
+}
+
+/// Windows has no supported way for an app to turn spotlight back on, so the user is told how.
+const SPOTLIGHT_OFF: &str =
+    "It came from Windows spotlight, which is now off: turn it back on in Settings > Personalization > Lock screen.";
+
+/// Puts the user's picture back now, from outside the wallpaper (`deepfield lock-screen restore`,
+/// which the uninstaller runs after quitting it): what it did, or why it couldn't. The wallpaper
+/// mustn't be running, since its worker is the one that writes lock-screen.json while it runs.
+pub fn restore_now(image: impl LockScreenImage) -> Result<String, String> {
+    image.init();
+    let mut w = Worker { image, doc: Saved::open(SavedFile::new(state_path())), folder: folder(), logged: None };
+    w.restore_once()
+}
+
+impl<I: LockScreenImage, S: Storage> Worker<I, S> {
+    fn restore_once(&mut self) -> Result<String, String> {
+        let _ = self.doc.reload();
+        if let Some(u) = self.doc.unreadable() {
+            return Err(format!("{} doesn't read ({}), so the lock screen is left alone. Fix or delete it; a picture \
+                                kept from before is in {}.", self.doc.storage().name(), u.reason(), self.folder.display()));
+        }
+        let before = self.doc.value();
+        if before.original.is_none() && before.current.is_none() {
+            return Ok("Deep Field hasn't set the lock screen picture; nothing to put back.".into());
+        }
+        let done = self.run(Job::Restore);
+        let status = self.doc.value().status.clone();
+        match done {
+            Done::Yes => Ok(status),
+            Done::Later => Err(status),
+        }
+    }
 }
 
 /// The pictures moved aside in `folder` (`original-<seconds>.<ext>`).
@@ -523,6 +572,8 @@ mod tests {
         failing: RefCell<usize>,
         fail_sets: RefCell<bool>,
         sets: RefCell<usize>,
+        /// spotlight chooses the picture until one is set
+        spotlight: RefCell<bool>,
     }
 
     impl LockScreenImage for Fake {
@@ -546,7 +597,11 @@ mod tests {
             *self.shown.borrow_mut() = b;
             *self.sets.borrow_mut() += 1;
             *self.failing.borrow_mut() = *self.fail_after_set.borrow();
+            *self.spotlight.borrow_mut() = false;
             Ok(())
+        }
+        fn spotlight(&self) -> bool {
+            *self.spotlight.borrow()
         }
         fn local_time(&self, _: f64) -> String {
             "noon".into()
@@ -767,6 +822,60 @@ mod tests {
         set(&mut w, true);
         assert_eq!(kept(&w).as_deref(), Some(USERS));
         assert!(set_aside_copies(&w).is_empty());
+        done(w);
+    }
+
+    #[test]
+    fn a_spotlight_picture_is_put_back_with_a_note_to_turn_spotlight_on() {
+        let mut w = worker("spotlight");
+        *w.image.spotlight.borrow_mut() = true;
+        set(&mut w, false);
+        assert!(w.doc.value().spotlight, "read before ours turned it off");
+        assert!(!*w.image.spotlight.borrow());
+        assert_eq!(w.run(Job::Restore), Done::Yes);
+        assert_eq!(&*w.image.shown.borrow(), &[b"stored:", USERS].concat());
+        assert!(w.doc.value().status.contains("Windows spotlight"));
+        assert!(!w.doc.value().spotlight);
+        // a plain picture says nothing of spotlight
+        set(&mut w, false);
+        assert!(!w.doc.value().spotlight);
+        assert_eq!(w.run(Job::Restore), Done::Yes);
+        assert_eq!(w.doc.value().status, "Restored your lock screen picture.");
+        done(w);
+    }
+
+    #[test]
+    fn spotlight_is_read_again_when_set_now_keeps_a_newer_picture() {
+        let mut w = worker("spotlight-forced");
+        set(&mut w, false);
+        assert!(!w.doc.value().spotlight);
+        // the user turns spotlight on, then Set Now: its picture is the one to put back
+        *w.image.shown.borrow_mut() = b"a spotlight picture".to_vec();
+        *w.image.spotlight.borrow_mut() = true;
+        set(&mut w, true);
+        assert!(w.doc.value().spotlight);
+        assert_eq!(kept(&w).as_deref(), Some(&b"a spotlight picture"[..]));
+        done(w);
+    }
+
+    #[test]
+    fn restoring_from_the_command_line_says_what_happened() {
+        let mut w = worker("cli");
+        assert!(w.restore_once().unwrap().contains("nothing to put back"));
+        assert_eq!(w.image.sets.take(), 0);
+        set(&mut w, false);
+        // a read that fails keeps the copy, and says so as an error
+        *w.image.fail_reads.borrow_mut() = Some("no stream".into());
+        let e = w.restore_once().unwrap_err();
+        assert!(e.contains("no stream"), "{e}");
+        assert_eq!(kept(&w).as_deref(), Some(USERS));
+        *w.image.fail_reads.borrow_mut() = None;
+        assert_eq!(w.restore_once().unwrap(), "Restored your lock screen picture.");
+        assert_eq!(&*w.image.shown.borrow(), &[b"stored:", USERS].concat());
+        assert!(w.restore_once().unwrap().contains("nothing to put back"));
+        // a record that doesn't read touches nothing
+        std::fs::write(w.doc.storage().path(), "{").unwrap();
+        assert!(w.restore_once().unwrap_err().contains("left alone"));
         done(w);
     }
 

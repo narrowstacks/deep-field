@@ -6,7 +6,9 @@
 //! Before replacing the picture it keeps a copy of the one it replaces, and puts that back when
 //! the setting is turned off. The still is re-rendered, a few seconds after the look of the scene
 //! changes; a picture the user has since chosen in Windows' settings is left alone until they
-//! press Set Now. Quitting leaves the still in place, which is the point.
+//! press Set Now. Quitting leaves the still in place, which is the point: the setting is still
+//! on, and the next launch would only set it again. Uninstalling puts the picture back
+//! (`deepfield lock-screen restore`, which the installer runs).
 //!
 //! The wallpaper does the work, since it has the renderer and runs all the time. The Customize
 //! window shows its status from `lock-screen.json` and asks for Set Now with a request file.
@@ -41,6 +43,9 @@ pub fn request_path() -> PathBuf {
 pub struct LockState {
     /// a copy of the picture the still replaced, to put back
     pub original: Option<PathBuf>,
+    /// Windows spotlight was choosing the lock screen picture when `original` was kept. Putting
+    /// that copy back sets it as a fixed picture, so the user has to turn spotlight on again.
+    pub spotlight: bool,
     /// A hash of the lock screen picture as Windows kept it after we set ours. Windows stores its
     /// own copy, so comparing the picture is the way to tell whether the user changed it since.
     pub ours: Option<u64>,

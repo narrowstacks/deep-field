@@ -92,7 +92,10 @@ Filename: "{app}\deepfield.exe"; Parameters: "install"; Flags: runhidden; Tasks:
 Filename: "{app}\deepfield-wallpaper.exe"; Description: "Start Deep Field"; Flags: nowait postinstall
 
 [UninstallRun]
+; quit first: the running wallpaper owns lock-screen.json, and the restore waits for it to be gone
 Filename: "{app}\deepfield.exe"; Parameters: "quit"; Flags: runhidden waituntilterminated; RunOnceId: "Quit"
+; nothing would put the user's lock screen picture back once the app is gone
+Filename: "{app}\deepfield.exe"; Parameters: "lock-screen restore"; Flags: runhidden waituntilterminated; RunOnceId: "LockScreen"
 Filename: "{app}\deepfield.exe"; Parameters: "login off"; Flags: runhidden waituntilterminated; RunOnceId: "Login"
 Filename: "{app}\deepfield.exe"; Parameters: "install --remove"; Flags: runhidden waituntilterminated; RunOnceId: "Path"
 

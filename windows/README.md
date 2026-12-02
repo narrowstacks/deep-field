@@ -146,9 +146,18 @@ picture (dithered like the wallpaper, or smooth), re-rendered a few seconds afte
 changes. The Mac does this through the desktop picture, which its lock screen shows; Windows has
 a lock screen picture of its own, set through WinRT's `LockScreen`, one for every display, at the
 primary display's size. The wallpaper does the work and keeps a copy of the picture it replaced
-in `%APPDATA%\DeepField\Lock Screen`, which goes back when the switch is turned off. A picture
-chosen in Windows' settings meanwhile is left alone until Set Now. Its status for this window is
-in `lock-screen.json`.
+in `%APPDATA%\DeepField\Lock Screen`, which goes back when the switch is turned off, or on
+uninstall (the uninstaller runs `deepfield lock-screen restore` after quitting the wallpaper).
+Quitting leaves the still, since the switch stays on and the next launch would set it again. A
+picture chosen in Windows' settings meanwhile is left alone until Set Now. Its status for this
+window is in `lock-screen.json`.
+
+Setting a picture turns Windows spotlight off, and there is no supported way for an app to turn
+it back on, so the spotlight picture showing when the still replaced it comes back as a fixed
+picture; turn spotlight on again in Settings > Personalization > Lock screen. The wallpaper notes
+whether spotlight was on (the `RotatingLockScreenEnabled` value under
+`HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager`, only read, since
+Microsoft doesn't document it), and the restore's status says so when it was.
 
 The still is recognized by its bytes as Windows hands them back. If Windows hands back different
 ones later, the still looks like a picture of the user's: turning the switch off then leaves it
@@ -175,8 +184,9 @@ need Apple's frameworks, so they stay Mac-only.
 
 `deepfield` has the Mac's commands: `status`, `scene`, `scenes`, `get`, `set`, `keys`, `reset`,
 `presets`, `preset`, `events`, `event`, `on`, `off`, `toggle`, `pause`, `resume`, `schedule`,
-`login`, `customize`, `render`, `launch`, `quit`, `install`, `completion`, `version` and `help`.
-`deepfield help COMMAND` explains each.
+`login`, `customize`, `render`, `launch`, `quit`, `install`, `completion`, `version` and `help`,
+plus `lock-screen restore`, Windows' own, which puts back the lock screen picture the still
+replaced. `deepfield help COMMAND` explains each.
 
 ```
 deepfield scene galaxy galaxyType=barred --fade 4 --style warp
