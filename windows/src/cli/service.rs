@@ -66,7 +66,7 @@ impl App for WinApp {
     fn settings(&mut self) -> (WallpaperConfig, Vec<UserPreset>) {
         let config = self.running.then(control::live_config).flatten().unwrap_or_else(ConfigStore::saved);
         let store = PresetStore::load();
-        let presets = store.presets.clone();
+        let presets = store.presets().to_vec();
         self.config = Some(config.clone());
         self.store = Some(store);
         (config, presets)

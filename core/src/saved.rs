@@ -1,0 +1,523 @@
+//! A saved document (config.json, presets.json and the like) and the one rule for what happens to
+//! it. Loading finds it read, missing (its default stands in) or unreadable. An unreadable one is
+//! never saved over: its bytes, or why they couldn't be read, are kept, and a save is refused until
+//! it reads again, or until the caller chooses `overwrite`, which keeps a copy first. An edit
+//! writes before it changes the value in memory, so a write that fails leaves memory and storage as
+//! they were and returns the error, and nothing shows a change that wasn't saved.
+//!
+//! Where the bytes live is a `Storage`: `SavedFile` (an atomic write, and a version stamp that
+//! notices another process's save) for the stores here; the Mac keeps its own elsewhere.
+
+use std::io;
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+use crate::store::write_atomic_bytes;
+
+/// Where a document's bytes live.
+pub trait Storage {
+    /// Tells one stored version from another: a new one is read, one already read is not.
+    type Version: PartialEq;
+    /// Taken before a read, so a write landing during it shows as a change next time.
+    fn version(&self) -> Self::Version;
+    /// The bytes stored now; Ok(None) when there are none.
+    fn read(&self) -> io::Result<Option<Vec<u8>>>;
+    /// Replaces the bytes whole: a reader sees the old ones or the new ones, never a mix.
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()>;
+    /// Keeps `bytes`, an unreadable version, apart from the document before it is saved over.
+    fn keep_copy(&mut self, bytes: &[u8]) -> io::Result<()>;
+    /// How a note names the document (a file's path).
+    fn name(&self) -> String;
+}
+
+/// How a document's value is stored as bytes.
+pub trait Format {
+    /// What stands in while the document is missing or unreadable.
+    type Value: Default;
+    /// Err with the reason, for a note to show, when the bytes aren't this document.
+    fn decode(bytes: &[u8]) -> Result<Self::Value, String>;
+    fn encode(value: &Self::Value) -> Result<Vec<u8>, String>;
+}
+
+/// Why the stored document didn't read.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Unreadable {
+    /// Read, but not this document (a typo, a newer version's shape). `overwrite` keeps these bytes
+    /// before it replaces them.
+    Invalid { reason: String, bytes: Vec<u8> },
+    /// Not read at all (locked, no permission): its contents are unknown and may be fine, so
+    /// nothing replaces it until a read works.
+    Blocked(String),
+}
+
+impl Unreadable {
+    pub fn reason(&self) -> &str {
+        match self {
+            Unreadable::Invalid { reason, .. } | Unreadable::Blocked(reason) => reason,
+        }
+    }
+}
+
+/// What the last read found.
+#[derive(Clone, Debug, PartialEq)]
+pub enum State {
+    Read,
+    /// Nothing stored; the value is the default.
+    Missing,
+    /// The value is what it was before (the default if nothing ever read).
+    Unreadable(Unreadable),
+}
+
+/// What `Saved::reload` found.
+#[derive(Debug, PartialEq)]
+pub enum Reload<T> {
+    /// Nothing new since the last look, or a version already reported as unreadable.
+    Unchanged,
+    /// A new version read, or is gone (`State::Missing`), and is now the value; this was the one
+    /// before. The two may be equal: the version changed, not necessarily what it holds.
+    Changed(T),
+    /// A new version doesn't read (why), reported once; it is tried again on every look.
+    Unreadable(String),
+}
+
+/// Why a save wrote nothing. Memory is as it was in every case.
+#[derive(Debug)]
+pub enum SaveError {
+    /// The document doesn't read (why), so it isn't saved over.
+    Unreadable(String),
+    /// The copy of the unreadable document couldn't be kept, so it wasn't replaced.
+    Copy(io::Error),
+    /// The write (or the encoding before it) failed.
+    Write(io::Error),
+}
+
+impl std::fmt::Display for SaveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            SaveError::Unreadable(e) => write!(f, "it doesn't read ({e})"),
+            SaveError::Copy(e) | SaveError::Write(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+/// One saved document: its value as last read or saved, and what the last read found.
+pub struct Saved<F: Format, S: Storage = SavedFile> {
+    storage: S,
+    value: F::Value,
+    state: State,
+    /// The version last read or written; None until one is.
+    seen: Option<S::Version>,
+    /// The version last reported as unreadable, so it is reported once while still retried.
+    failed: Option<S::Version>,
+}
+
+impl<F: Format, S: Storage> Saved<F, S> {
+    /// Reads the document now.
+    pub fn open(storage: S) -> Self {
+        let mut s = Self::unread(storage, State::Missing);
+        // what it found is the state
+        let _ = s.read_now();
+        s
+    }
+
+    /// A document that refuses saves for `why` without being read (there is nowhere to read it
+    /// from); `reload` and `catch_up` still try.
+    pub fn refusing(storage: S, why: String) -> Self {
+        Self::unread(storage, State::Unreadable(Unreadable::Blocked(why)))
+    }
+
+    fn unread(storage: S, state: State) -> Self {
+        Saved { storage, value: F::Value::default(), state, seen: None, failed: None }
+    }
+
+    pub fn value(&self) -> &F::Value {
+        &self.value
+    }
+
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    /// Why the document doesn't read, while it doesn't.
+    pub fn unreadable(&self) -> Option<&Unreadable> {
+        match &self.state {
+            State::Unreadable(u) => Some(u),
+            _ => None,
+        }
+    }
+
+    pub fn storage(&self) -> &S {
+        &self.storage
+    }
+
+    /// The stored bytes, decoded: Ok(None) when there are none.
+    fn fetch(&self) -> Result<Option<F::Value>, Unreadable> {
+        match self.storage.read() {
+            Ok(None) => Ok(None),
+            Ok(Some(bytes)) => match F::decode(&bytes) {
+                Ok(v) => Ok(Some(v)),
+                Err(reason) => Err(Unreadable::Invalid { reason, bytes }),
+            },
+            Err(e) => Err(Unreadable::Blocked(e.to_string())),
+        }
+    }
+
+    /// Takes a fetched version as the value, returning the one before.
+    fn adopt(&mut self, found: Option<F::Value>) -> F::Value {
+        let (value, state) = match found {
+            Some(v) => (v, State::Read),
+            None => (F::Value::default(), State::Missing),
+        };
+        self.state = state;
+        std::mem::replace(&mut self.value, value)
+    }
+
+    /// Reads whatever is stored, whether or not it changed.
+    fn read_now(&mut self) -> Result<F::Value, Unreadable> {
+        let version = self.storage.version();
+        match self.fetch() {
+            Ok(found) => {
+                self.seen = Some(version);
+                self.failed = None;
+                Ok(self.adopt(found))
+            }
+            Err(u) => {
+                self.failed = Some(version);
+                self.state = State::Unreadable(u.clone());
+                Err(u)
+            }
+        }
+    }
+
+    /// Picks up a version another program stored since the last look. A version that doesn't
+    /// read keeps the value as it was.
+    pub fn reload(&mut self) -> Reload<F::Value> {
+        let version = self.storage.version();
+        if self.seen.as_ref() == Some(&version) {
+            return Reload::Unchanged;
+        }
+        let quiet = self.failed.as_ref() == Some(&version);
+        match self.read_now() {
+            Ok(before) => Reload::Changed(before),
+            Err(_) if quiet => Reload::Unchanged,
+            Err(u) => Reload::Unreadable(u.reason().to_string()),
+        }
+    }
+
+    /// Before an edit: picks up another program's change, so the edit lands on the document as it
+    /// is now, and reads an unreadable one again, since a lock or a half-finished write may be
+    /// over. Err with why it still doesn't read.
+    pub fn catch_up(&mut self) -> Result<(), String> {
+        let _ = self.reload();
+        if matches!(self.state, State::Unreadable(_)) {
+            let _ = self.read_now();
+        }
+        match &self.state {
+            State::Unreadable(u) => Err(u.reason().to_string()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Writes `new`, then makes it the value. Refused while the document doesn't read.
+    pub fn save(&mut self, new: F::Value) -> Result<(), SaveError> {
+        if let State::Unreadable(u) = &self.state {
+            return Err(SaveError::Unreadable(u.reason().to_string()));
+        }
+        self.commit(new)
+    }
+
+    /// `save`, but over a document that is read and invalid too, after keeping a copy of it: for a
+    /// store whose user is told where the copy went. One that couldn't be read at all is still
+    /// refused. True when a copy was kept.
+    pub fn overwrite(&mut self, new: F::Value) -> Result<bool, SaveError> {
+        let kept = match &self.state {
+            State::Unreadable(Unreadable::Blocked(e)) => return Err(SaveError::Unreadable(e.clone())),
+            State::Unreadable(Unreadable::Invalid { bytes, .. }) => {
+                // the copy is extra, not the document, so it may stay even if the write then fails
+                self.storage.keep_copy(bytes).map_err(SaveError::Copy)?;
+                true
+            }
+            _ => false,
+        };
+        self.commit(new)?;
+        Ok(kept)
+    }
+
+    fn commit(&mut self, new: F::Value) -> Result<(), SaveError> {
+        let bytes = F::encode(&new).map_err(|e| SaveError::Write(io::Error::other(e)))?;
+        self.storage.write(&bytes).map_err(SaveError::Write)?;
+        self.seen = Some(self.storage.version());
+        self.failed = None;
+        self.state = State::Read;
+        self.value = new;
+        Ok(())
+    }
+}
+
+/// A modification time and length, what tells a file's new version from the one already read.
+pub type Stamp = Option<(SystemTime, u64)>;
+
+/// A document kept in a file, which other processes (the wallpaper, the Customize window, the
+/// command line) may write too. An unreadable version is kept beside it as `<name>.invalid.<ext>`.
+pub struct SavedFile {
+    path: PathBuf,
+}
+
+impl SavedFile {
+    pub fn new(path: PathBuf) -> SavedFile {
+        SavedFile { path }
+    }
+
+    pub fn path(&self) -> &PathBuf {
+        &self.path
+    }
+
+    /// Where `keep_copy` puts an unreadable version: config.json's is config.invalid.json.
+    pub fn copy_path(&self) -> PathBuf {
+        let stem = self.path.file_stem().unwrap_or_default().to_string_lossy();
+        let name = match self.path.extension() {
+            Some(ext) => format!("{stem}.invalid.{}", ext.to_string_lossy()),
+            None => format!("{stem}.invalid"),
+        };
+        self.path.with_file_name(name)
+    }
+}
+
+impl Storage for SavedFile {
+    type Version = Stamp;
+
+    fn version(&self) -> Stamp {
+        std::fs::metadata(&self.path).ok().and_then(|m| Some((m.modified().ok()?, m.len())))
+    }
+
+    fn read(&self) -> io::Result<Option<Vec<u8>>> {
+        match std::fs::read(&self.path) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        write_atomic_bytes(&self.path, bytes)
+    }
+
+    fn keep_copy(&mut self, bytes: &[u8]) -> io::Result<()> {
+        write_atomic_bytes(&self.copy_path(), bytes)
+    }
+
+    fn name(&self) -> String {
+        self.path.display().to_string()
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// What a `Memory` storage holds; the test keeps a handle to change it underneath.
+    #[derive(Default)]
+    pub(crate) struct Held {
+        pub bytes: Option<Vec<u8>>,
+        pub copy: Option<Vec<u8>>,
+        /// bumped by every write, the test's own included, as a file's stamp would be
+        pub version: u64,
+        pub fail_reads: Option<String>,
+        pub fail_writes: bool,
+        pub fail_copies: bool,
+        pub writes: usize,
+    }
+
+    /// Storage in memory, whose reads, writes and copies can be made to fail.
+    #[derive(Clone, Default)]
+    pub(crate) struct Memory(pub Rc<RefCell<Held>>);
+
+    impl Memory {
+        pub fn holding(text: &str) -> Memory {
+            let m = Memory::default();
+            m.set(text);
+            m
+        }
+
+        /// Another program's write.
+        pub fn set(&self, text: &str) {
+            let mut h = self.0.borrow_mut();
+            h.bytes = Some(text.as_bytes().to_vec());
+            h.version += 1;
+        }
+
+        pub fn text(&self) -> Option<String> {
+            self.0.borrow().bytes.as_ref().map(|b| String::from_utf8_lossy(b).into_owned())
+        }
+    }
+
+    impl Storage for Memory {
+        type Version = u64;
+
+        fn version(&self) -> u64 {
+            self.0.borrow().version
+        }
+
+        fn read(&self) -> io::Result<Option<Vec<u8>>> {
+            let h = self.0.borrow();
+            match &h.fail_reads {
+                Some(e) => Err(io::Error::other(e.clone())),
+                None => Ok(h.bytes.clone()),
+            }
+        }
+
+        fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+            let mut h = self.0.borrow_mut();
+            if h.fail_writes {
+                return Err(io::Error::other("disk full"));
+            }
+            h.bytes = Some(bytes.to_vec());
+            h.version += 1;
+            h.writes += 1;
+            Ok(())
+        }
+
+        fn keep_copy(&mut self, bytes: &[u8]) -> io::Result<()> {
+            let mut h = self.0.borrow_mut();
+            if h.fail_copies {
+                return Err(io::Error::other("read-only"));
+            }
+            h.copy = Some(bytes.to_vec());
+            Ok(())
+        }
+
+        fn name(&self) -> String {
+            "memory".into()
+        }
+    }
+
+    /// A number, stored as its digits.
+    struct Number;
+
+    impl Format for Number {
+        type Value = i64;
+        fn decode(bytes: &[u8]) -> Result<i64, String> {
+            std::str::from_utf8(bytes).map_err(|e| e.to_string())?.trim().parse().map_err(|_| "not a number".to_string())
+        }
+        fn encode(v: &i64) -> Result<Vec<u8>, String> {
+            Ok(v.to_string().into_bytes())
+        }
+    }
+
+    #[test]
+    fn loading_tells_read_missing_and_unreadable_apart() {
+        let read: Saved<Number, Memory> = Saved::open(Memory::holding("7"));
+        assert_eq!((read.state(), *read.value()), (&State::Read, 7));
+        let missing: Saved<Number, Memory> = Saved::open(Memory::default());
+        assert_eq!((missing.state(), *missing.value()), (&State::Missing, 0));
+        let invalid: Saved<Number, Memory> = Saved::open(Memory::holding("x"));
+        assert_eq!(invalid.unreadable(), Some(&Unreadable::Invalid { reason: "not a number".into(), bytes: b"x".to_vec() }));
+        let locked = Memory::holding("7");
+        locked.0.borrow_mut().fail_reads = Some("locked".into());
+        let blocked: Saved<Number, Memory> = Saved::open(locked);
+        assert_eq!(blocked.unreadable(), Some(&Unreadable::Blocked("locked".into())));
+    }
+
+    #[test]
+    fn a_failed_write_leaves_memory_and_storage_as_they_were() {
+        let m = Memory::holding("1");
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone());
+        m.0.borrow_mut().fail_writes = true;
+        assert!(matches!(s.save(2), Err(SaveError::Write(_))));
+        assert!(matches!(s.overwrite(2), Err(SaveError::Write(_))));
+        assert_eq!((*s.value(), m.text().as_deref(), s.state()), (1, Some("1"), &State::Read));
+        // and its own failed write isn't taken for another program's change
+        assert_eq!(s.reload(), Reload::Unchanged);
+        m.0.borrow_mut().fail_writes = false;
+        s.save(2).unwrap();
+        assert_eq!((*s.value(), m.text().as_deref()), (2, Some("2")));
+        assert_eq!(s.reload(), Reload::Unchanged, "its own save isn't a change");
+    }
+
+    #[test]
+    fn an_unreadable_document_is_saved_over_only_by_choice_and_after_a_copy() {
+        let m = Memory::holding("x");
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone());
+        assert!(matches!(s.save(3), Err(SaveError::Unreadable(_))));
+        assert!(s.catch_up().is_err());
+        // no copy, no write
+        m.0.borrow_mut().fail_copies = true;
+        assert!(matches!(s.overwrite(3), Err(SaveError::Copy(_))));
+        assert_eq!((m.text().as_deref(), *s.value()), (Some("x"), 0));
+        m.0.borrow_mut().fail_copies = false;
+        assert!(s.overwrite(3).unwrap(), "a copy kept");
+        assert_eq!((m.text().as_deref(), m.0.borrow().copy.clone()), (Some("3"), Some(b"x".to_vec())));
+        assert_eq!((*s.value(), s.state()), (3, &State::Read));
+        assert!(!s.overwrite(4).unwrap(), "nothing left to keep");
+    }
+
+    #[test]
+    fn a_document_that_cannot_be_read_is_never_saved_over() {
+        let m = Memory::holding("5");
+        m.0.borrow_mut().fail_reads = Some("locked".into());
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone());
+        assert!(matches!(s.overwrite(1), Err(SaveError::Unreadable(_))));
+        assert!(matches!(s.save(1), Err(SaveError::Unreadable(_))));
+        assert_eq!(m.0.borrow().writes, 0);
+        // the lock goes without the version changing: an edit's catch-up reads it again
+        m.0.borrow_mut().fail_reads = None;
+        assert_eq!(s.catch_up(), Ok(()));
+        assert_eq!(*s.value(), 5);
+        s.save(6).unwrap();
+        let mut r: Saved<Number, Memory> = Saved::refusing(Memory::default(), "no folder".into());
+        assert!(matches!(r.save(1), Err(SaveError::Unreadable(e)) if e == "no folder"));
+    }
+
+    #[test]
+    fn a_new_version_is_read_and_a_bad_one_reported_once() {
+        let m = Memory::holding("1");
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone());
+        assert_eq!(s.reload(), Reload::Unchanged);
+        m.set("x");
+        assert_eq!(s.reload(), Reload::Unreadable("not a number".into()));
+        assert_eq!(s.reload(), Reload::Unchanged, "reported once");
+        assert_eq!(*s.value(), 1, "the value stands");
+        m.set("2");
+        assert_eq!(s.reload(), Reload::Changed(1));
+        assert_eq!((*s.value(), s.state()), (2, &State::Read));
+        m.0.borrow_mut().bytes = None;
+        m.0.borrow_mut().version += 1;
+        assert_eq!(s.reload(), Reload::Changed(2));
+        assert_eq!((*s.value(), s.state()), (0, &State::Missing));
+    }
+
+    #[test]
+    fn a_file_fixed_within_the_same_clock_tick_is_read_and_its_bad_version_kept() {
+        use crate::store::tests::{set_mtime, temp_dir};
+        let dir = temp_dir("saved-file");
+        let path = dir.join("n.json");
+        std::fs::write(&path, "1").unwrap();
+        let mut s: Saved<Number> = Saved::open(SavedFile::new(path.clone()));
+        assert_eq!(s.reload(), Reload::Unchanged);
+        // a bad version, then a good one of the same length with the same time
+        let t = SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::write(&path, "x").unwrap();
+        set_mtime(&path, t);
+        assert!(matches!(s.reload(), Reload::Unreadable(_)));
+        assert_eq!(s.reload(), Reload::Unchanged);
+        std::fs::write(&path, "2").unwrap();
+        set_mtime(&path, t);
+        assert_eq!(s.reload(), Reload::Changed(1));
+        // and a bad one kept beside it when saved over
+        std::fs::write(&path, "y").unwrap();
+        set_mtime(&path, t + std::time::Duration::from_secs(1));
+        assert!(matches!(s.reload(), Reload::Unreadable(_)));
+        assert!(s.overwrite(3).unwrap());
+        assert_eq!(std::fs::read_to_string(dir.join("n.invalid.json")).unwrap(), "y");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "3");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copies_go_beside_the_file() {
+        assert_eq!(SavedFile::new(PathBuf::from("d/config.json")).copy_path(), PathBuf::from("d/config.invalid.json"));
+        assert_eq!(SavedFile::new(PathBuf::from("d/notes")).copy_path(), PathBuf::from("d/notes.invalid"));
+    }
+}

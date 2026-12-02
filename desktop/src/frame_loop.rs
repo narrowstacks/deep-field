@@ -213,7 +213,7 @@ pub fn run_schedule<'a>(schedules: &ScheduleStore, state: &mut ScheduleState, st
                         calendar: &impl LocalCalendar) -> Option<Result<(), String>> {
     let before = state.clone();
     let mut saved = None;
-    let e = schedule::evaluate(&schedules.schedule, schedule::now(), &store.config, &presets.presets, state, fade, calendar);
+    let e = schedule::evaluate(&schedules.schedule, schedule::now(), &store.config, presets.presets(), state, fade, calendar);
     if let Some(sw) = e.switch {
         log_info!("schedule: switching to {}", sw.config.scene.raw());
         start_transition(panes, r, &store.config, sw.config.scene, sw.seconds, sw.style);

@@ -72,7 +72,7 @@ impl Settings {
 
 pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings>) -> Rows {
     let sch = s.schedule.schedule.clone();
-    let presets = s.presets.presets.clone();
+    let presets = s.presets.presets().to_vec();
 
     // MARK: the schedule itself
     const ENABLED: &str = "Change the wallpaper on a schedule";
