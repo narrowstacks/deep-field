@@ -17,6 +17,9 @@ pub fn delay_load(bins: &[&str]) {
         for dll in DLLS {
             println!("cargo:rustc-link-arg-bin={bin}=/DELAYLOAD:{dll}");
         }
+        // the delayed loads search System32 only (LOAD_LIBRARY_SEARCH_SYSTEM32), as the
+        // writer's check does, so a stray copy on the search path can't stand in
+        println!("cargo:rustc-link-arg-bin={bin}=/DEPENDENTLOADFLAG:0x800");
         // the delay-load helper the linker's stubs call
         println!("cargo:rustc-link-arg-bin={bin}=delayimp.lib");
     }

@@ -24,7 +24,8 @@ pub trait Mp4Writer {
 }
 
 /// Starts a movie at `path`: `width` by `height` pixels (both even), `fps` frames a second,
-/// about `bit_rate` bits a second in `codec`.
+/// about `bit_rate` bits a second in `codec`. It replaces a file already at `path`, after checking
+/// the platform's encoder is there, so a missing one leaves that file alone.
 pub type OpenMp4 = fn(path: &Path, width: u32, height: u32, fps: u32, bit_rate: u32, codec: Codec)
                       -> Result<Box<dyn Mp4Writer>, String>;
 
@@ -33,7 +34,6 @@ pub type OpenMp4 = fn(path: &Path, width: u32, height: u32, fps: u32, bit_rate: 
 /// done.
 pub fn write_movie(open: OpenMp4, r: &Renderer, plan: &Plan, path: &Path, repeats: u32, mut progress: impl FnMut(f64))
                    -> Result<(), String> {
-    let _ = std::fs::remove_file(path);
     // 4:2:0 video needs even sizes; an odd last column or row is left out (iPhone 16: 1179)
     let (w, h) = (plan.width & !1, plan.height & !1);
     let fps = plan.loop_.fps;

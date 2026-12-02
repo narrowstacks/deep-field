@@ -98,6 +98,8 @@ pub mod mp4 {
             // before the first Media Foundation call, which is where a delay-loaded library
             // that's missing would end the program
             super::check_media_foundation(loads)?;
+            // the old file goes only now, so a Windows without Media Foundation leaves it alone
+            let _ = std::fs::remove_file(path);
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 MFStartup(MF_VERSION, MFSTARTUP_FULL).map_err(err)?;
