@@ -161,6 +161,81 @@ pub fn next_frame(next: Instant, now: Instant, interval: Duration) -> Instant {
     if after < now { now + interval } else { after }
 }
 
+/// How much later than a high-resolution timer the wait's millisecond timeout ends. The timeout
+/// only backs the timer up; at the system's 15.6 ms tick it could otherwise race it.
+pub const TIMER_BACKSTOP: Duration = Duration::from_millis(16);
+
+/// How the loop sleeps until its next pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoopSleep {
+    /// The high-resolution timer's relative due time in the 100 ns units SetWaitableTimer takes,
+    /// rounded up so the frame is never woken early; None when there's no timer or nothing to wait.
+    pub timer_100ns: Option<i64>,
+    /// The wait's timeout in whole milliseconds, rounded up so the loop doesn't spin through the
+    /// last fraction of one. Below INFINITE (u32::MAX), which would never time out.
+    pub millis: u32,
+}
+
+/// The sleep from `now` until the frame due at `next`, or sooner when another wake reason
+/// (`cap`, the display change settling) comes first. Messages wake the wait whatever it is.
+/// With `precise` (a high-resolution timer exists) the timer ends it; without, the millisecond
+/// timeout does, on the system tick.
+pub fn loop_sleep(now: Instant, next: Instant, cap: Option<Duration>, precise: bool) -> LoopSleep {
+    let d = next.saturating_duration_since(now);
+    let d = cap.map_or(d, |c| c.min(d));
+    if d.is_zero() {
+        return LoopSleep { timer_100ns: None, millis: 0 };
+    }
+    let ceil_div = |n: u128, unit: u128| n.div_ceil(unit);
+    let ms = |d: Duration| ceil_div(d.as_nanos(), 1_000_000).min(u32::MAX as u128 - 1) as u32;
+    if precise {
+        let ticks = ceil_div(d.as_nanos(), 100).min(i64::MAX as u128) as i64;
+        LoopSleep { timer_100ns: Some(ticks), millis: ms(d + TIMER_BACKSTOP) }
+    } else {
+        LoopSleep { timer_100ns: None, millis: ms(d) }
+    }
+}
+
+/// The time between presented frames over a stretch, for the verbose log, so pacing on a real
+/// machine can be measured. A gap spanning a stop in drawing (paused, covered) isn't counted.
+#[derive(Debug, Default)]
+pub struct FrameGaps {
+    last: Option<Instant>,
+    count: u32,
+    sum: Duration,
+    min: Duration,
+    max: Duration,
+}
+
+impl FrameGaps {
+    /// A pass presented a frame at `at`.
+    pub fn presented(&mut self, at: Instant) {
+        if let Some(last) = self.last {
+            let g = at.saturating_duration_since(last);
+            self.min = if self.count == 0 { g } else { self.min.min(g) };
+            self.max = self.max.max(g);
+            self.sum += g;
+            self.count += 1;
+        }
+        self.last = Some(at);
+    }
+
+    /// Drawing stopped: the next frame starts a new run of gaps.
+    pub fn stopped(&mut self) {
+        self.last = None;
+    }
+
+    /// The stretch's gaps as "min/mean/max ms", or None without any, and starts a new stretch.
+    pub fn take(&mut self) -> Option<String> {
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        let s = (self.count > 0).then(|| {
+            format!("{:.1}/{:.1}/{:.1} ms", ms(self.min), ms(self.sum / self.count), ms(self.max))
+        });
+        *self = FrameGaps { last: self.last, ..FrameGaps::default() };
+        s
+    }
+}
+
 /// A paused wallpaper still shows a change (a scene pick, a setting, a set without a fade) once,
 /// as the Mac's does. Pausing starts from what was just drawn, so only a later change counts.
 pub struct PausedLook {
@@ -292,6 +367,70 @@ mod tests {
         assert_eq!(next_frame(t, t, step), t + step);
         assert_eq!(next_frame(t, t + Duration::from_millis(10), step), t + step);
         assert_eq!(next_frame(t, t + Duration::from_secs(5), step), t + Duration::from_secs(5) + step);
+    }
+
+    #[test]
+    fn the_sleep_rounds_up_so_frames_are_never_early_and_the_loop_never_spins() {
+        let t = Instant::now();
+        let us = Duration::from_micros;
+        // 16.6667 ms: the timer gets it to 100 ns, rounded up; the fallback a whole 17 ms
+        let s = loop_sleep(t, t + us(16_667), None, true);
+        assert_eq!(s.timer_100ns, Some(166_670));
+        assert_eq!(s.millis, 17 + TIMER_BACKSTOP.as_millis() as u32);
+        assert_eq!(loop_sleep(t, t + us(16_667), None, false), LoopSleep { timer_100ns: None, millis: 17 });
+        // a part of a millisecond is a millisecond, not zero (which spun until the frame)
+        assert_eq!(loop_sleep(t, t + us(300), None, false).millis, 1);
+        assert_eq!(loop_sleep(t, t + Duration::from_nanos(1), None, true).timer_100ns, Some(1));
+        // exact values stay exact
+        assert_eq!(loop_sleep(t, t + Duration::from_millis(40), None, false).millis, 40);
+        assert_eq!(loop_sleep(t, t + Duration::from_millis(40), None, true).timer_100ns, Some(400_000));
+    }
+
+    #[test]
+    fn a_frame_already_due_does_not_sleep() {
+        let t = Instant::now() + Duration::from_secs(1);
+        let none = LoopSleep { timer_100ns: None, millis: 0 };
+        for precise in [false, true] {
+            assert_eq!(loop_sleep(t, t, None, precise), none);
+            assert_eq!(loop_sleep(t, t - Duration::from_millis(5), None, precise), none);
+            assert_eq!(loop_sleep(t, t + Duration::from_millis(5), Some(Duration::ZERO), precise), none);
+        }
+    }
+
+    #[test]
+    fn another_wake_reason_shortens_the_sleep_but_never_lengthens_it() {
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        // the display change settles before the frame is due
+        assert_eq!(loop_sleep(t, t + ms(1000), Some(ms(250)), false).millis, 250);
+        assert_eq!(loop_sleep(t, t + ms(1000), Some(ms(250)), true).timer_100ns, Some(2_500_000));
+        // the frame comes first
+        assert_eq!(loop_sleep(t, t + ms(20), Some(ms(250)), false).millis, 20);
+        assert_eq!(loop_sleep(t, t + ms(20), Some(ms(250)), true).timer_100ns, Some(200_000));
+        // a huge wait still times out
+        assert_eq!(loop_sleep(t, t + Duration::from_secs(10_000_000), None, false).millis, u32::MAX - 1);
+    }
+
+    #[test]
+    fn frame_gaps_report_min_mean_max_and_skip_stops() {
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        let mut g = FrameGaps::default();
+        assert_eq!(g.take(), None);
+        g.presented(t);
+        assert_eq!(g.take(), None);
+        g.presented(t + ms(10));
+        g.presented(t + ms(30));
+        g.presented(t + ms(60));
+        assert_eq!(g.take().as_deref(), Some("10.0/20.0/30.0 ms"));
+        // the stretch starts again but keeps the last frame, so its first gap counts
+        g.presented(t + ms(76));
+        assert_eq!(g.take().as_deref(), Some("16.0/16.0/16.0 ms"));
+        // a pause isn't a gap
+        g.stopped();
+        g.presented(t + ms(5000));
+        g.presented(t + ms(5017));
+        assert_eq!(g.take().as_deref(), Some("17.0/17.0/17.0 ms"));
     }
 
     #[test]
