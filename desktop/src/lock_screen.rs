@@ -173,7 +173,7 @@ const READ_BACK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 1 } else 
 
 fn worker(image: impl LockScreenImage, jobs: Receiver<Job>) {
     image.init();
-    let mut w = Worker { image, doc: Saved::open(SavedFile::new(state_path())), folder: folder() };
+    let mut w = Worker { image, doc: Saved::open(SavedFile::new(state_path())), folder: folder(), logged: None };
     let mut retry: Option<Instant> = None;
     loop {
         let job = match retry {
@@ -208,18 +208,25 @@ struct Worker<I: LockScreenImage, S: Storage> {
     image: I,
     doc: Saved<LockStateJson, S>,
     folder: PathBuf,
+    /// Why the record didn't read, as last logged, so a restore retried every 30 s logs it once.
+    logged: Option<String>,
 }
 
 impl<I: LockScreenImage, S: Storage> Worker<I, S> {
     fn run(&mut self, job: Job) -> Done {
         // the record as the file has it now; one that doesn't read can't say whether a picture of
         // the user's is kept, so nothing is done to the lock screen until it does
+        // (the Customize window says so too: `LockState::load`)
         let _ = self.doc.reload();
         if let Some(u) = self.doc.unreadable() {
-            log_warn!("{} doesn't read ({}); the lock screen is left alone until it does", self.doc.storage().name(),
-                      u.reason());
+            if self.logged.as_deref() != Some(u.reason()) {
+                log_warn!("{} doesn't read ({}); the lock screen is left alone until it does", self.doc.storage().name(),
+                          u.reason());
+                self.logged = Some(u.reason().to_string());
+            }
             return if matches!(job, Job::Restore) { Done::Later } else { Done::Yes };
         }
+        self.logged = None;
         let mut state = self.doc.value().clone();
         // ours couldn't be read back after it was set: the first read that works fills it in,
         // so "taken as ours" lasts one job, not until the next still
@@ -549,7 +556,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let image = Fake::default();
         *image.shown.borrow_mut() = USERS.to_vec();
-        Worker { image, doc: Saved::open(SavedFile::new(dir.join("lock-screen.json"))), folder: dir.join("Lock Screen") }
+        Worker { image, doc: Saved::open(SavedFile::new(dir.join("lock-screen.json"))), folder: dir.join("Lock Screen"),
+                 logged: None }
     }
 
     fn set(w: &mut Worker<Fake, SavedFile>, force: bool) {
@@ -736,6 +744,13 @@ mod tests {
         assert_eq!((&*w.image.shown.borrow(), w.image.sets.take()), (&shown, 1));
         assert_eq!(std::fs::read(w.folder.join("original.jpg")).unwrap(), USERS);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ \"original\": ", "not saved over");
+        // logged once, not on every 30 s retry, and again after it reads and breaks anew
+        let reason = w.logged.clone().unwrap();
+        assert_eq!(w.run(Job::Restore), Done::Later);
+        assert_eq!(w.logged.as_ref(), Some(&reason));
+        std::fs::write(&path, "{}").unwrap();
+        assert_eq!(w.run(Job::Busy), Done::Yes);
+        assert_eq!(w.logged, None);
         done(w);
     }
 }
