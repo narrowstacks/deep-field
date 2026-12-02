@@ -13,7 +13,7 @@ use std::io;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use crate::store::{write_atomic_bytes, write_atomic_stamped};
+use crate::store::write_atomic_stamped;
 
 /// Where a document's bytes live.
 pub trait Storage {
@@ -310,7 +310,8 @@ fn stamp(m: &std::fs::Metadata) -> Stamp {
 /// A document kept in a file, which other processes (the wallpaper, the Customize window, the
 /// command line) may write too. An unreadable version is kept beside it as `<name>.invalid.<ext>`,
 /// or, when that holds an earlier copy with other bytes, as `<name>.invalid-<unix seconds>.<ext>`
-/// (`-2` and on after that), the name the Mac gives its second copy (SavedCore.swift).
+/// (`-2` and on after that), the name the Mac gives its second copy (SavedCore.swift). A copy
+/// already holding the same bytes, under either name, is reused.
 pub struct SavedFile {
     path: PathBuf,
 }
@@ -339,23 +340,64 @@ impl SavedFile {
         self.path.with_file_name(name)
     }
 
-    /// Where `keep_copy` puts `bytes` at `secs` since 1970: the first free name, or one that holds
-    /// these bytes already. A taken one is never written over, since a second bad version would
-    /// replace the user's first (often the settings they actually had) with what came after.
-    fn copy_target(&self, bytes: &[u8], secs: u64) -> PathBuf {
-        let free = |p: &PathBuf| match std::fs::read(p) {
-            Ok(b) => b == bytes,
-            Err(e) => e.kind() == io::ErrorKind::NotFound,
-        };
+    /// Where `keep_copy` puts `bytes` at `secs` since 1970, and whether that copy is there
+    /// already: any copy holding these bytes (so a save that keeps failing doesn't add one per
+    /// try), else the first free name. A taken one is never written over, since a second bad
+    /// version would replace the user's first (often the settings they actually had) with what
+    /// came after.
+    fn copy_target(&self, bytes: &[u8], secs: u64) -> io::Result<(PathBuf, bool)> {
+        let holds = |p: &PathBuf| std::fs::read(p).is_ok_and(|b| b == bytes);
+        // a name that can't be looked at (no permission) counts as taken
+        let free = |p: &PathBuf| std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
         let first = self.copy_path();
-        if free(&first) {
-            return first;
+        if let Some(same) = std::iter::once(first.clone()).chain(self.stamped_copies()).find(holds) {
+            return Ok((same, true));
         }
-        (1..)
+        if free(&first) {
+            return Ok((first, false));
+        }
+        (1..=1000)
             .map(|n| self.copy_named(&if n == 1 { format!("-{secs}") } else { format!("-{secs}-{n}") }))
             .find(free)
-            .expect("an unbounded search ends")
+            .map(|p| (p, false))
+            .ok_or_else(|| io::Error::other(format!("no free name for a copy beside {}", first.display())))
     }
+
+    /// The copies kept under a timestamped name (`<stem>.invalid-<secs>[-<n>].<ext>`).
+    fn stamped_copies(&self) -> Vec<PathBuf> {
+        let stem = self.path.file_stem().unwrap_or_default().to_string_lossy();
+        let prefix = format!("{stem}.invalid-");
+        let suffix = self.path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+        let dir = self.path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+        let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+        let mut found: Vec<PathBuf> = entries
+            .flatten()
+            .filter(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                n.starts_with(&prefix) && n.ends_with(&suffix) && n.len() > prefix.len() + suffix.len()
+            })
+            .map(|e| e.path())
+            .collect();
+        found.sort();
+        found
+    }
+}
+
+/// Writes `bytes` as a new file at `path`, failing with AlreadyExists if one is there, so two
+/// processes keeping a copy in the same second can't replace each other's. A failed write
+/// removes what it made; a crash may leave a partial copy, which a later copy goes beside.
+fn write_new(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    let written = f.write_all(bytes).and_then(|_| f.sync_all());
+    if written.is_err() {
+        drop(f);
+        let _ = std::fs::remove_file(path);
+    }
+    written
 }
 
 impl Storage for SavedFile {
@@ -390,12 +432,19 @@ impl Storage for SavedFile {
     /// Returns the copy's path.
     fn keep_copy(&mut self, bytes: &[u8]) -> io::Result<String> {
         let secs = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let target = self.copy_target(bytes, secs);
-        // one holding these bytes is the copy already
-        if !std::fs::read(&target).is_ok_and(|b| b == bytes) {
-            write_atomic_bytes(&target, bytes)?;
+        // another process may take the name between the choice and the write: choose again
+        let mut tries = 0;
+        loop {
+            let (target, there) = self.copy_target(bytes, secs)?;
+            if there {
+                return Ok(target.display().to_string());
+            }
+            match write_new(&target, bytes) {
+                Ok(()) => return Ok(target.display().to_string()),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && tries < 3 => tries += 1,
+                Err(e) => return Err(e),
+            }
         }
-        Ok(target.display().to_string())
     }
 
     fn name(&self) -> String {
@@ -767,11 +816,22 @@ pub(crate) mod tests {
         let name = second.file_name().unwrap().to_string_lossy().into_owned();
         assert!(name.starts_with("n.invalid-") && name.ends_with(".json"), "{name}");
         assert_eq!((std::fs::read(&first).unwrap(), std::fs::read(&second).unwrap()), (b"x".to_vec(), b"y".to_vec()));
+        // the same bytes again, a second later, reuse that one rather than add another
+        assert_eq!(f.keep_copy(b"y").unwrap(), second.display().to_string());
+        assert_eq!(f.copy_target(b"y", 9).unwrap(), (second.clone(), true));
         // within the same second, a third is numbered
-        assert_eq!(f.copy_target(b"z", 7), dir.join("n.invalid-7.json"));
-        std::fs::write(dir.join("n.invalid-7.json"), "y").unwrap();
-        assert_eq!(f.copy_target(b"z", 7), dir.join("n.invalid-7-2.json"));
-        assert_eq!(f.copy_target(b"y", 7), dir.join("n.invalid-7.json"), "one holding these bytes is reused");
+        assert_eq!(f.copy_target(b"z", 7).unwrap(), (dir.join("n.invalid-7.json"), false));
+        std::fs::write(dir.join("n.invalid-7.json"), "w").unwrap();
+        assert_eq!(f.copy_target(b"z", 7).unwrap(), (dir.join("n.invalid-7-2.json"), false));
+        // and the search for a name ends
+        for n in 2..=1000 {
+            std::fs::write(dir.join(format!("n.invalid-5-{n}.json")), "t").unwrap();
+        }
+        std::fs::write(dir.join("n.invalid-5.json"), "t").unwrap();
+        assert!(f.copy_target(b"z", 5).is_err());
+        // a name taken meanwhile is never written over
+        assert_eq!(write_new(&first, b"q").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&first).unwrap(), b"x");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
