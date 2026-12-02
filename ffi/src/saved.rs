@@ -89,9 +89,11 @@ fn write(kind: &str, bytes: Option<Vec<u8>>, value: &str, rejected: Option<&str>
                     None => return Some(json!({ "error": format!("preset {} of the list to save doesn't parse", i + 1) })),
                 }
             }
-            // entries the core can't read stay in the stored list, at their places
+            // entries the core can't read stay in the stored list, at their places; a list that
+            // isn't one is kept aside and replaced, since a Mac user can't fix UserDefaults by
+            // hand (Windows' presets.json is a file they can, so it blocks saves instead)
             let mut store = PresetStore::open(Handed::new(bytes, PRESETS));
-            store.replace(presets).map(|_| store.into_storage())
+            store.replace_keeping_copy(presets).map(|_| store.into_storage())
         }
         _ => return None,
     };
@@ -216,12 +218,12 @@ mod tests {
     }
 
     #[test]
-    fn a_preset_list_that_does_not_read_is_not_saved_over() {
+    fn a_preset_list_that_does_not_read_is_kept_before_it_is_saved_over() {
         let r = call_read("presets", Some(b"{\"not\": \"a list\"}"));
         assert_eq!((r["state"].as_str(), r["value"].as_array().unwrap().len()), (Some("unreadable"), 0));
         assert!(r["note"].is_string());
         let w = call_write("presets", Some(b"{\"not\": \"a list\"}"), "[]", None);
-        assert!(w["error"].is_string() && w.get("write").is_none());
+        assert_eq!((w["write"].as_str(), w["keep"].as_bool()), (Some("[]"), Some(true)));
         assert_eq!(call_read("presets", None)["state"], "missing");
     }
 }

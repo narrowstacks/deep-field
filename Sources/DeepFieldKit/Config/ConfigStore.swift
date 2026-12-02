@@ -22,9 +22,9 @@ package final class ConfigStore: ObservableObject {
     package var note: String? { saveProblem ?? loadNote }
     private var loadNote: String?
     private var saveProblem: String?
-    /// Whether this run kept saved settings that didn't load in `keptFile`, which the menu offers
-    /// to show.
-    package private(set) var keptCopy = false
+    /// The file this run kept saved settings that didn't load in (`keptFile`, or a stamped name
+    /// beside it when an earlier copy is there), which the menu offers to show.
+    package private(set) var keptCopy: URL?
 
     @Published package var config: WallpaperConfig {
         didSet {
@@ -59,8 +59,7 @@ package final class ConfigStore: ObservableObject {
     @Published package var demoEvents: [UInt64: Double] = [:]
 
     private convenience init() {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        self.init(defaults: .standard, keptFile: support.appendingPathComponent("DeepField/config.invalid.json"))
+        self.init(defaults: .standard, keptFile: SavedCore.folder.appendingPathComponent("config.invalid.json"))
     }
 
     /// A store over `defaults`: the app's (`shared`), or a throwaway suite and folder for a check,
@@ -130,9 +129,10 @@ package final class ConfigStore: ObservableObject {
         switch SavedCore.write(.config, over: stored, value: json, rejected: rejected) {
         case .write(let data, let keep):
             if keep, let stored {
-                SavedCore.keepCopy(stored, of: "settings", defaults: defaults, key: keptKey, file: keptFile)
-                loadNote = "Your earlier settings didn't load; a copy is in \(keptFile.lastPathComponent)"
-                keptCopy = true
+                keptCopy = SavedCore.keepCopy(stored, of: "settings", defaults: defaults, key: keptKey, file: keptFile)
+                // without the file the copy is only in the side key, which the log names
+                loadNote = keptCopy.map { "Your earlier settings didn't load; a copy is in \($0.lastPathComponent)" }
+                    ?? "Your earlier settings didn't load; a copy is kept (see Show Logs)"
             }
             defaults.set(data, forKey: key)
             rejected = nil

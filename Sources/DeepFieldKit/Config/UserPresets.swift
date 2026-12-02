@@ -52,6 +52,12 @@ package final class PresetStore: ObservableObject {
     private var saveProblem: String?
     /// The core couldn't answer what's stored (logged), so nothing may be saved over it.
     private var unloaded = false
+    /// Where a stored list that didn't load is kept before a save replaces it: a side key, and a
+    /// file the user can find (`keptFile`).
+    private let keptKey = "userPresets.unreadable"
+    package let keptFile: URL
+    /// The file this run kept a list that didn't load in.
+    package private(set) var keptCopy: URL?
 
     /// What to tell the user about the saved presets, for the Presets menus; nil when all is well.
     package var note: String? {
@@ -61,11 +67,14 @@ package final class PresetStore: ObservableObject {
         return lines.isEmpty ? nil : lines.joined(separator: ". ")
     }
 
-    private convenience init() { self.init(defaults: .standard) }
+    private convenience init() {
+        self.init(defaults: .standard, keptFile: SavedCore.folder.appendingPathComponent("presets.invalid.json"))
+    }
 
-    /// A store over `defaults`: the app's (`shared`), or a throwaway suite for a check.
-    package init(defaults: UserDefaults) {
+    /// A store over `defaults`: the app's (`shared`), or a throwaway suite and folder for a check.
+    package init(defaults: UserDefaults, keptFile: URL) {
         self.defaults = defaults
+        self.keptFile = keptFile
         // each entry read by the core's lenient decoder, so a preset saved by an older or newer
         // version still loads; one it can't read stays stored as it was
         guard let found = SavedCore.read(.presets, defaults.data(forKey: key), as: [String].self) else {
@@ -74,9 +83,13 @@ package final class PresetStore: ObservableObject {
             coreNote = "Your presets didn't load; preset changes aren't saved"
             return
         }
-        coreNote = found.note
-        if let n = found.note {
-            if found.state == .unreadable { Log.error(n) } else { Log.warning(n) }
+        if found.state == .unreadable {
+            // the core's note is Windows' (a file the user can fix); here the next save keeps a copy
+            Log.error("the saved presets don't load (\(found.reason ?? "")); the next preset change keeps them in \(keptFile.path)")
+            coreNote = "Your saved presets didn't load; your next preset change keeps a copy of them"
+        } else if let n = found.note {
+            Log.warning(n)
+            coreNote = n
         }
         var list: [UserPreset] = []
         for (i, json) in found.value.enumerated() {
@@ -105,8 +118,14 @@ package final class PresetStore: ObservableObject {
         }
         // the ones the app couldn't decode back at their places, or at the end of a shorter list
         for h in held { entries.insert(h.json, at: min(h.index, entries.count)) }
-        switch SavedCore.write(.presets, over: defaults.data(forKey: key), value: "[\(entries.joined(separator: ","))]") {
-        case .write(let data, _):
+        let stored = defaults.data(forKey: key)
+        switch SavedCore.write(.presets, over: stored, value: "[\(entries.joined(separator: ","))]") {
+        case .write(let data, let keep):
+            if keep, let stored {
+                keptCopy = SavedCore.keepCopy(stored, of: "presets", defaults: defaults, key: keptKey, file: keptFile)
+                coreNote = keptCopy.map { "Your earlier presets didn't load; a copy is in \($0.lastPathComponent)" }
+                    ?? "Your earlier presets didn't load; a copy is kept (see Show Logs)"
+            }
             defaults.set(data, forKey: key)
             saveProblem = nil
             presets = list

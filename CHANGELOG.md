@@ -6,7 +6,7 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 
 - Deep Field now runs on Windows 10 and 11: every scene on every monitor, with Customize, presets, the schedule, the lock screen still, phone wallpapers and the same `deepfield` command line as the Mac. Download `DeepField-<version>-Windows-x64.exe` from the release; it updates itself.
 - The Mac app now draws its scenes with the same core as the Windows app, so both look and behave the same.
-- Mac: if your saved settings or presets can't be read, Deep Field keeps them instead of replacing them. The menu says so, and settings are copied to `config.invalid.json` in `~/Library/Application Support/DeepField` before your next change replaces them.
+- Mac: settings or presets that can't be read are no longer lost: they are copied to `config.invalid.json` or `presets.invalid.json` in `~/Library/Application Support/DeepField` before your next change replaces them, single presets that can't be read are kept as they are, and the menu says so.
 - Show Logs, Verbose Logging and Copy Diagnostics in the menu, and `deepfield logs` on the command line, for reporting a problem.
 - Scenes no longer jump every 13 hours 20 minutes of running. A screen that stays in view for 16 hours dissolves briefly instead.
 - Dyson Swarm's rings and Rogue Planet's spin no longer turn in visible steps after weeks without a restart.

@@ -55,17 +55,47 @@ enum SavedCore {
         return bytes.withUnsafeBufferPointer { body($0.baseAddress, stored.count) }
     }
 
+    /// Where the Mac keeps copies of saved settings and presets that didn't load.
+    static var folder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("DeepField", isDirectory: true)
+    }
+
     /// Keeps stored bytes that didn't read (`what`) under a side key and in a file the user can
-    /// find, before they are saved over. The side key can't fail; the file is for the user, and a
-    /// failure to write it is logged.
-    static func keepCopy(_ stored: Data, of what: String, defaults: UserDefaults, key: String, file: URL) {
-        defaults.set(stored, forKey: key)
+    /// find, before they are saved over. An earlier copy holding other bytes is never written
+    /// over, since a second time would replace the user's original with what they had since: the
+    /// new one goes beside it as `<key>-<seconds since 1970>` and `<name>-<seconds>.<ext>`, as
+    /// Windows' lock screen keeps its pictures. The side key can't fail; the file is for the user.
+    /// Returns the file, or nil (logged) when only the side key holds the copy.
+    @discardableResult
+    static func keepCopy(_ stored: Data, of what: String, defaults: UserDefaults, key: String, file: URL) -> URL? {
+        let fm = FileManager.default
+        func taken(_ k: String, _ f: URL) -> Bool {
+            let keyHolds = defaults.data(forKey: k).map { $0 != stored } ?? (defaults.object(forKey: k) != nil)
+            let fileHolds = fm.fileExists(atPath: f.path) && (try? Data(contentsOf: f)) != stored
+            return keyHolds || fileHolds
+        }
+        var (k, f) = (key, file)
+        if taken(k, f) {
+            let stamp = Int(Date().timeIntervalSince1970)
+            let base = file.deletingPathExtension().lastPathComponent, ext = file.pathExtension
+            var n = 1
+            repeat {
+                let suffix = n == 1 ? "-\(stamp)" : "-\(stamp)-\(n)"
+                k = key + suffix
+                f = file.deletingLastPathComponent().appendingPathComponent(ext.isEmpty ? base + suffix : "\(base)\(suffix).\(ext)")
+                n += 1
+            } while defaults.object(forKey: k) != nil || fm.fileExists(atPath: f.path)
+        }
+        defaults.set(stored, forKey: k)
         do {
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try stored.write(to: file, options: .atomic)
-            Log.warning("kept the \(what) that didn't load in \(file.path) and the \(key) default")
+            try fm.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try stored.write(to: f, options: .atomic)
+            Log.warning("kept the \(what) that didn't load in \(f.path) and the \(k) default")
+            return f
         } catch {
-            Log.error("kept the \(what) that didn't load in the \(key) default, but not in \(file.path): \(error.localizedDescription)")
+            Log.error("kept the \(what) that didn't load in the \(k) default, but not in \(f.path): \(error.localizedDescription)")
+            return nil
         }
     }
 }

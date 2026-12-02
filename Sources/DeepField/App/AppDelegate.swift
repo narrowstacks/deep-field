@@ -3,7 +3,7 @@ import DeepFieldKit
 import ServiceManagement
 
 /// Menu bar item, one wallpaper window per screen, and pausing when nobody can see them.
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private var windows: [WallpaperWindow] = []
     private var statusItem: NSStatusItem!
     private var userPaused = false
@@ -207,7 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let store = ConfigStore.shared
         settingsNoteItem.title = store.note ?? ""
         settingsNoteItem.isHidden = store.note == nil
-        settingsNoteItem.toolTip = store.keptCopy ? "Show the copy in Finder" : nil
+        settingsNoteItem.toolTip = store.keptCopy == nil ? nil : "Show the copy in Finder"
         wallpaperItem.state = Settings.wallpaperEnabled ? .on : .off
         pauseItem.title = userPaused ? "Resume Animation" : "Pause Animation"
         pauseItem.isHidden = !Settings.wallpaperEnabled
@@ -261,13 +261,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func showKeptSettings() {
-        let store = ConfigStore.shared
-        if store.keptCopy { NSWorkspace.shared.activateFileViewerSelecting([store.keptFile]) }
+        if let file = ConfigStore.shared.keptCopy { NSWorkspace.shared.activateFileViewerSelecting([file]) }
     }
 
-    /// The menu's note lines are enabled only when clicking one does something.
+    /// The settings note is enabled only when clicking it shows a kept copy; every other item this
+    /// targets stays enabled, as it was before this validated anything.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        item == settingsNoteItem ? ConfigStore.shared.keptCopy : true
+        item == settingsNoteItem ? ConfigStore.shared.keptCopy != nil : true
     }
 
     @objc private func applyPreset(_ item: NSMenuItem) {

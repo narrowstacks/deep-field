@@ -17,6 +17,7 @@ extension CoreCheck {
         var failures: [String] = []
         func expect(_ ok: Bool, _ what: String) { if !ok { failures.append("saved: \(what)") } }
         let kept = folder.appendingPathComponent("config.invalid.json")
+        let keptPresets = folder.appendingPathComponent("presets.invalid.json")
         func reset() {
             d.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: folder)
@@ -28,15 +29,46 @@ extension CoreCheck {
             let broken = Data(#"{ "scene": "#.utf8)
             d.set(broken, forKey: "config")
             let store = ConfigStore(defaults: d, keptFile: kept)
-            expect(store.config == WallpaperConfig() && store.note != nil && !store.keptCopy, "unreadable settings load as noted defaults")
+            expect(store.config == WallpaperConfig() && store.note != nil && store.keptCopy == nil, "unreadable settings load as noted defaults")
             expect(d.data(forKey: "config") == broken, "loading wrote over unreadable settings")
             store.config.bloom = 2
             store.flush()
             expect(d.data(forKey: "config.unreadable") == broken, "unreadable settings not in the side key")
             expect((try? Data(contentsOf: kept)) == broken, "unreadable settings not in \(kept.lastPathComponent)")
-            expect(store.keptCopy && store.note?.contains(kept.lastPathComponent) == true, "the note doesn't say where the copy went")
+            expect(store.keptCopy == kept && store.note?.contains(kept.lastPathComponent) == true, "the note doesn't say where the copy went")
             let again = ConfigStore(defaults: d, keptFile: kept)
             expect(again.config.bloom == 2 && again.note == nil, "the save after keeping a copy doesn't load")
+
+            // a second time: the first copy stays, the new one goes beside it
+            let broken2 = Data("not settings".utf8)
+            d.set(broken2, forKey: "config")
+            let second = ConfigStore(defaults: d, keptFile: kept)
+            second.config.bloom = 3
+            second.flush()
+            expect(d.data(forKey: "config.unreadable") == broken && (try? Data(contentsOf: kept)) == broken,
+                   "a second time wrote over the first kept copy")
+            let newFile = second.keptCopy
+            let newKey = d.dictionaryRepresentation().keys.first { $0.hasPrefix("config.unreadable-") }
+            expect(newFile != nil && newFile != kept && newFile.flatMap { try? Data(contentsOf: $0) } == broken2,
+                   "the second copy isn't in its own file: \(newFile?.lastPathComponent ?? "none")")
+            expect(newKey.flatMap { d.data(forKey: $0) } == broken2, "the second copy isn't in its own side key")
+            expect(second.note?.contains(newFile?.lastPathComponent ?? "?") == true, "the note doesn't name the second copy")
+        }
+
+        autoreleasepool {
+            // a copy whose file couldn't be written is only in the side key, and the note doesn't
+            // name a file
+            reset()
+            d.set(Data("x".utf8), forKey: "config")
+            // a folder made a file, which nothing can be written inside
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let blocked = folder.appendingPathComponent("blocked")
+            FileManager.default.createFile(atPath: blocked.path, contents: Data())
+            let store = ConfigStore(defaults: d, keptFile: blocked.appendingPathComponent("config.invalid.json"))
+            store.config.bloom = 2
+            store.flush()
+            expect(d.data(forKey: "config.unreadable") == Data("x".utf8), "the side key copy without a file")
+            expect(store.keptCopy == nil && store.note?.contains(".json") == false, "the note names a file that wasn't written: \(store.note ?? "none")")
         }
 
         autoreleasepool {
@@ -68,7 +100,7 @@ extension CoreCheck {
             let newer: [String: Any] = ["id": "B", "name": "Newer", "config": 7]
             let odd: [String: Any] = ["id": "not-a-uuid", "name": "Odd", "config": ["bloom": 2]]
             d.set(try? JSONSerialization.data(withJSONObject: [goodEntry, newer, odd]), forKey: "userPresets")
-            let store = PresetStore(defaults: d)
+            let store = PresetStore(defaults: d, keptFile: keptPresets)
             expect(store.presets.map(\.name) == ["Good"], "presets loaded: \(store.presets.map(\.name))")
             expect(store.note?.contains("1 preset in") == true && store.note?.contains("couldn't be loaded") == true,
                    "the presets note: \(store.note ?? "none")")
@@ -80,19 +112,25 @@ extension CoreCheck {
             expect(stored.contains { $0["id"] as? String == "B" && $0["config"] as? Int == 7 }, "the unreadable preset was dropped")
             expect(stored.contains { $0["id"] as? String == "not-a-uuid" && $0["name"] as? String == "Odd" }, "the turned-down preset was dropped")
             expect(stored.count == 3, "stored presets: \(stored.count)")
-            let again = PresetStore(defaults: d)
+            let again = PresetStore(defaults: d, keptFile: keptPresets)
             expect(again.presets == [fresh] && again.note != nil, "the presets after a reload")
         }
 
         autoreleasepool {
-            // a stored list that isn't a list is never saved over
+            // a stored list that isn't a list: loading writes nothing, the next save keeps it
             reset()
             let notAList = Data(#"{"not": "a list"}"#.utf8)
             d.set(notAList, forKey: "userPresets")
-            let store = PresetStore(defaults: d)
+            let store = PresetStore(defaults: d, keptFile: keptPresets)
             expect(store.presets.isEmpty && store.note != nil, "an unreadable preset list loads as noted and empty")
-            expect((try? store.replace([UserPreset(name: "X", config: WallpaperConfig())])) == nil, "saved over an unreadable preset list")
-            expect(d.data(forKey: "userPresets") == notAList && store.presets.isEmpty, "the unreadable preset list changed")
+            expect(d.data(forKey: "userPresets") == notAList, "loading wrote over an unreadable preset list")
+            let x = UserPreset(name: "X", config: WallpaperConfig())
+            do { try store.replace([x]) } catch { failures.append("saved: saving over an unreadable list failed: \(error)") }
+            expect(d.data(forKey: "userPresets.unreadable") == notAList && (try? Data(contentsOf: keptPresets)) == notAList,
+                   "the unreadable preset list wasn't kept")
+            expect(store.keptCopy == keptPresets && store.note?.contains(keptPresets.lastPathComponent) == true,
+                   "the presets note doesn't say where the copy went: \(store.note ?? "none")")
+            expect(PresetStore(defaults: d, keptFile: keptPresets).presets == [x], "the list saved over it doesn't load")
         }
         return failures
     }

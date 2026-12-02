@@ -209,9 +209,10 @@ char *df_preset_read(const char *json);
 char *df_saved_read(const char *kind, const uint8_t *stored_bytes, size_t stored_len);
 /// What to store to save `value` (the config's JSON, or a JSON list of every preset) over what's
 /// stored: {"write": the text to store, "keep": true when the stored bytes don't read and must be
-/// kept apart first}, or {"error": why nothing is to be stored}. A config that doesn't read is
-/// kept and saved over; a preset list that doesn't read is never saved over. `rejected` is NULL,
-/// or why the app couldn't use the config that read, which is then kept like one that doesn't.
+/// kept apart first}, or {"error": why nothing is to be stored}. A config or a preset list that
+/// doesn't read is kept and saved over (Windows' presets.json, a file the user can fix, isn't);
+/// preset entries that don't read are written back as they were. `rejected` is NULL, or why the
+/// app couldn't use the config that read, which is then kept like one that doesn't.
 char *df_saved_write(const char *kind, const uint8_t *stored_bytes, size_t stored_len, const char *value_json,
                      const char *rejected);
 
