@@ -302,7 +302,7 @@ fn set_still(image: &impl LockScreenImage, state: &mut LockState, folder: &Path,
             let copy = folder.join(format!("original.{}", image_extension(&shown)));
             // the record follows the kept copy, so a step that fails after it moved still finds it
             if let Some(old) = state.original.clone().filter(|o| o.exists()) {
-                match set_aside(&old, None) {
+                match set_aside(&old, None, state.ours) {
                     Ok(moved) => state.original = Some(moved),
                     Err(e) => {
                         state.status = format!("Couldn't keep a copy of your lock screen picture: {e}");
@@ -312,7 +312,7 @@ fn set_still(image: &impl LockScreenImage, state: &mut LockState, folder: &Path,
             }
             // a file at the new copy's name that the record doesn't know of
             if copy.exists() {
-                if let Err(e) = set_aside(&copy, state.original.as_deref()) {
+                if let Err(e) = set_aside(&copy, state.original.as_deref(), state.ours) {
                     state.status = format!("Couldn't keep a copy of your lock screen picture: {e}");
                     return;
                 }
@@ -395,7 +395,7 @@ fn restore_original(image: &impl LockScreenImage, state: &mut LockState, folder:
         Showing::Theirs(_) => {
             state.status.clear();
             if let Some(o) = state.original.as_ref().filter(|o| o.exists()) {
-                match set_aside(o, None) {
+                match set_aside(o, None, state.ours) {
                     Ok(p) => state.status = format!("Left the picture showing; your earlier one is kept as {}.", p.display()),
                     Err(e) => {
                         state.status = format!("Couldn't keep your earlier lock screen picture aside ({e}); trying again shortly.");
@@ -417,9 +417,6 @@ fn restore_original(image: &impl LockScreenImage, state: &mut LockState, folder:
     Done::Yes
 }
 
-/// How many moved-aside pictures are kept; older ones go.
-const SET_ASIDE_KEPT: usize = 5;
-
 /// The pictures moved aside in `folder` (`original-<seconds>.<ext>`).
 fn set_aside_files(folder: &Path) -> Vec<PathBuf> {
     let Ok(files) = std::fs::read_dir(folder) else { return Vec::new() };
@@ -428,9 +425,8 @@ fn set_aside_files(folder: &Path) -> Vec<PathBuf> {
 
 /// Moves a kept picture to `original-<seconds since 1970>.<ext>` beside it (a number added if
 /// that is taken), never over another file; where it went, which is logged. One already moved
-/// aside with the same bytes stands for it instead. Only the newest `SET_ASIDE_KEPT` stay, never
-/// counting `keep` (the record's original) as one to delete.
-fn set_aside(path: &Path, keep: Option<&Path>) -> std::io::Result<PathBuf> {
+/// aside with the same bytes stands for it instead. Then `prune_set_aside`.
+fn set_aside(path: &Path, keep: Option<&Path>, ours: Option<u64>) -> std::io::Result<PathBuf> {
     let folder = path.parent().unwrap_or(Path::new("."));
     let bytes = std::fs::read(path)?;
     if let Some(same) = set_aside_files(folder).into_iter().find(|p| p != path && std::fs::read(p).is_ok_and(|b| b == bytes)) {
@@ -451,21 +447,31 @@ fn set_aside(path: &Path, keep: Option<&Path>) -> std::io::Result<PathBuf> {
         n += 1;
     };
     std::fs::rename(path, &to)?;
-    // its time is when it was moved aside, which sets the order the oldest go in
-    let _ = std::fs::File::options().write(true).open(&to).and_then(|f| f.set_modified(now));
     log_info!("kept the earlier lock screen picture as {}", to.display());
-    let mut aside: Vec<(std::time::SystemTime, PathBuf)> = set_aside_files(folder)
-        .into_iter()
-        .filter(|p| *p != to && Some(p.as_path()) != keep)
-        .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), p))
-        .collect();
-    aside.sort();
-    // the newest, with the one just moved, make up the number kept
-    let over = (aside.len() + 1).saturating_sub(SET_ASIDE_KEPT);
-    for (_, p) in aside.into_iter().take(over) {
-        let _ = std::fs::remove_file(p);
-    }
+    prune_set_aside(folder, &to, keep, ours);
     Ok(to)
+}
+
+/// Deletes the moved-aside pictures that another kept file (`kept`, just moved aside, `keep`, the
+/// record's original, or an older one moved aside) holds too, and ones that are our own still as
+/// Windows handed it back (`ours`). A unique one is never deleted, however old: the oldest is the
+/// likeliest to be the user's own picture, from before a re-encoded still of ours was taken for
+/// theirs. Each new one takes a Set Now or turning the setting off, so they stay few.
+fn prune_set_aside(folder: &Path, kept: &Path, keep: Option<&Path>, ours: Option<u64>) {
+    let mut held: Vec<Vec<u8>> = [Some(kept), keep].into_iter().flatten().filter_map(|p| std::fs::read(p).ok()).collect();
+    let mut aside = set_aside_files(folder);
+    // in name order, so which of a duplicate pair stays doesn't depend on the folder's listing
+    aside.sort();
+    for p in aside.into_iter().filter(|p| p != kept && Some(p.as_path()) != keep) {
+        let Ok(b) = std::fs::read(&p) else { continue };
+        if held.contains(&b) || ours == Some(hash(&b)) {
+            if std::fs::remove_file(&p).is_ok() {
+                log_info!("deleted {}, a copy of a picture kept elsewhere or of our still", p.display());
+            }
+        } else {
+            held.push(b);
+        }
+    }
 }
 
 /// Deletes stills the lock screen doesn't use any more (Windows keeps its own copy, but the
@@ -664,31 +670,40 @@ mod tests {
     }
 
     #[test]
-    fn pictures_moved_aside_are_not_repeated_and_are_capped() {
+    fn pictures_moved_aside_are_not_repeated_and_unique_ones_all_stay() {
         let dir = std::env::temp_dir().join(format!("deepfield-lock-aside-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("original.jpg");
         // the same picture twice is kept once
         std::fs::write(&p, "same").unwrap();
-        let first = set_aside(&p, None).unwrap();
+        let first = set_aside(&p, None, None).unwrap();
         std::fs::write(&p, "same").unwrap();
-        assert_eq!(set_aside(&p, None).unwrap(), first);
+        assert_eq!(set_aside(&p, None, None).unwrap(), first);
         assert!(!p.exists());
         assert_eq!(set_aside_files(&dir).len(), 1);
-        // the newest few of many, and never the one the record keeps
-        let keep = first.clone();
-        let mut last = Vec::new();
+        // however many, every unique one stays, the oldest included
+        let mut all = vec![first.clone()];
         for i in 0..8 {
             std::fs::write(&p, format!("picture {i}")).unwrap();
-            last.push(set_aside(&p, Some(&keep)).unwrap());
+            all.push(set_aside(&p, Some(&first), None).unwrap());
         }
         let left = set_aside_files(&dir);
-        assert!(left.contains(&keep));
-        assert_eq!(left.len(), SET_ASIDE_KEPT + 1);
-        for newest in &last[last.len() - SET_ASIDE_KEPT..] {
-            assert!(left.contains(newest), "{newest:?} went");
-        }
+        assert_eq!(left.len(), all.len());
+        assert!(all.iter().all(|a| left.contains(a)));
+        // duplicates left by an earlier build, and our still as Windows hands it back, go; one of
+        // a pair stays
+        std::fs::write(dir.join("original-1-1.jpg"), "same").unwrap();
+        std::fs::write(dir.join("original-2.jpg"), "same").unwrap();
+        std::fs::write(dir.join("original-3.jpg"), "our still").unwrap();
+        std::fs::write(&p, "picture 9").unwrap();
+        let newest = set_aside(&p, None, Some(hash(b"our still"))).unwrap();
+        let left = set_aside_files(&dir);
+        assert!(left.contains(&dir.join("original-1-1.jpg")) && left.contains(&newest));
+        assert!(!left.contains(&dir.join("original-2.jpg")) && !left.contains(&dir.join("original-3.jpg")));
+        assert!(!left.contains(&first), "a duplicate of original-1-1.jpg, first by name");
+        // the eight others, original-1-1.jpg standing for `first`, and the newest
+        assert_eq!(left.len(), all.len() + 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
