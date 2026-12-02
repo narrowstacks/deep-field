@@ -175,7 +175,8 @@ fn targets_menu(mut menu: PopupMenu, presets: &[deepfield::presets::UserPreset],
     }
     for p in presets {
         let t = ScheduleTarget::Preset { id: p.id.clone() };
-        let checked = current == Some(&t);
+        // an entry may name the preset by an id it had before
+        let checked = matches!(current, Some(ScheduleTarget::Preset { id }) if schedule::is_preset(p, id));
         let pick = pick.clone();
         menu = menu.item(PopupMenuItem::new(p.name.clone()).checked(checked).on_click(move |_, _, cx| pick(t.clone(), cx)));
     }
