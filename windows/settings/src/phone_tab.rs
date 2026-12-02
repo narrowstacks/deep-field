@@ -304,7 +304,7 @@ impl Settings {
             .label("Save Still...")
             .small()
             .disabled(busy)
-            .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, _, cx| this.phone_export(false, cx)));
+            .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, window, cx| this.phone_export(false, window, cx)));
         let speeds = [1.0, 2.0, 4.0];
         let motion = segmented(
             "phone-motion",
@@ -321,7 +321,7 @@ impl Settings {
             .small()
             .disabled(busy)
             .tooltip("A 3-second MP4 that runs smoothly into itself")
-            .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, _, cx| this.phone_export(true, cx)));
+            .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, window, cx| this.phone_export(true, window, cx)));
         let mut rows = vec![
             row("Still (PNG)", None, still),
             row("Loop motion", Some("1\u{d7} is the desktop's speed. Faster makes the motion show in a short loop."),
@@ -359,17 +359,48 @@ impl Settings {
     }
 
     /// Asks where to save, then has the render thread write the still or the loop.
-    fn phone_export(&mut self, movie: bool, cx: &mut Context<Self>) {
+    fn phone_export(&mut self, movie: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // the dialog is open until it answers: busy keeps a second click from opening another
+        if self.phone.busy {
+            return;
+        }
         let plan = self.phone_plan();
         let dir = crate::platform::pictures_dir();
-        let ext = if movie { "mp4" } else { "png" };
+        let (ext, label) = if movie { ("mp4", "MP4 video") } else { ("png", "PNG image") };
         let suggested = format!("{}.{ext}", mobile_export::base_name(&plan));
-        let path = cx.prompt_for_new_path(&dir, Some(&suggested));
+        let dialog = crate::platform::save_dialog(crate::platform::window_owner(window), dir, suggested, label, ext);
+        self.phone.busy = true;
+        self.phone.progress = None;
+        self.phone.status = "Choosing where to save...".into();
+        cx.notify();
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(mut path))) = path.await else { return };
-            if path.extension().is_none() {
-                path.set_extension(ext);
-            }
+            // a dialog that fails is said so rather than treated as a cancel
+            let chosen = match dialog.await {
+                Ok(Ok(Some(path))) => deepfield::export_file::checked_extension(&path, ext).map(Some),
+                Ok(Ok(None)) => Ok(None),
+                Ok(Err(e)) => Err(e),
+                Err(_) => Err("the dialog closed without an answer".to_string()),
+            };
+            let path = match chosen {
+                Ok(Some(path)) => path,
+                // cancelled: nothing was asked of the renderer, so the tab is free again
+                Ok(None) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.phone.busy = false;
+                        this.phone.status.clear();
+                        cx.notify();
+                    });
+                    return;
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.phone.busy = false;
+                        this.phone.status = format!("Couldn't save it: {e}");
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
             let _ = this.update(cx, |this, cx| {
                 this.phone.busy = true;
                 this.phone.progress = movie.then_some(0.0);

@@ -74,14 +74,22 @@ pub fn snapshot(r: &Renderer, c: &WallpaperConfig, size: (u32, u32), time: f64, 
     out
 }
 
+/// Writes a PNG through a temporary file renamed over `path` once every byte is out, so a full
+/// disk is an error rather than a truncated file reported as saved.
 pub fn write_png(path: &str, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
-    let file = std::fs::File::create(path).map_err(|e| format!("could not write {path}: {e}"))?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    let mut writer = enc.write_header().map_err(|e| e.to_string())?;
-    writer.write_image_data(rgba).map_err(|e| e.to_string())?;
-    Ok(())
+    crate::export_file::write_replacing(std::path::Path::new(path), |temp| {
+        let file = std::fs::File::create(temp).map_err(|e| format!("could not write {}: {e}", temp.display()))?;
+        let mut out = std::io::BufWriter::new(file);
+        let mut enc = png::Encoder::new(&mut out, w, h);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(rgba).map_err(|e| e.to_string())?;
+        // finish writes the closing chunk; the flush is where a BufWriter would otherwise drop
+        // its last bytes and any error with them
+        writer.finish().map_err(|e| e.to_string())?;
+        std::io::Write::flush(&mut out).map_err(|e| format!("could not write {}: {e}", temp.display()))
+    })
 }
 
 /// Scales shaded cells up by a whole `factor` and crops them to `tw` x `th` from the top left
