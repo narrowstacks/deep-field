@@ -27,9 +27,7 @@ package final class LiveEarthFeeds {
         }
 
         private static let info: [Feed: Info] = Dictionary(uniqueKeysWithValues: allCases.map { feed in
-            let p = df_live_earth_feed(feed.rawValue)!
-            defer { df_string_free(p) }
-            return (feed, try! JSONDecoder().decode(Info.self, from: Data(bytes: p, count: strlen(p))))
+            (feed, CoreCall.required(Info.self, df_live_earth_feed(feed.rawValue), "live Earth feed \(feed)"))
         })
 
         var url: URL { URL(string: Self.info[self]!.url)! }

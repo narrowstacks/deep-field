@@ -188,9 +188,16 @@ final class LockScreenStill: ObservableObject {
             }   // else it already says why nothing was set
             return
         }
-        // the config is Codable with no failing values, so the core always reads it (--check-core)
+        // the config is Codable with no failing values, so a nil plan is a core bug (--check-core),
+        // logged by CoreCall; this display fails like any other and the rest still get theirs
         guard let plan = StillCore.lockPlan(c, width: t.width, height: t.height) else {
-            fatalError("the core couldn't read the config")
+            let why = "the core couldn't plan it"
+            let status = "Couldn't make the still: \(why)"
+            if self.status.isEmpty { self.status = status }
+            var tally = tally
+            tally.add(.failed(status: status, why: why))
+            render(targets.dropFirst(), config: c, force: force, generation: gen, tally: tally)
+            return
         }
         let factor = plan.factor
         let w = (t.width + factor - 1) / factor, h = (t.height + factor - 1) / factor
