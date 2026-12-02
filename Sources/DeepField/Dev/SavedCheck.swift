@@ -235,6 +235,30 @@ extension CoreCheck {
             expect(d.data(forKey: "schedule.unreadable") == original && (try? Data(contentsOf: keptSchedule)) == original,
                    "the turned-down schedule wasn't kept before the save")
         }
+
+        autoreleasepool {
+            // the real decoder: an entry the core reads but the app can't (an id that isn't a
+            // UUID) is skipped alone, and the stored schedule is kept before an edit replaces it
+            reset()
+            var s = WallpaperSchedule()
+            s.entries = [ScheduleEntry(target: .scene(scenes[0]))]
+            guard let encoded = try? JSONEncoder().encode(s),
+                  var dict = try? JSONSerialization.jsonObject(with: encoded) as? [String: Any],
+                  var list = dict["entries"] as? [Any] else { return failures.append("saved: encode schedule") }
+            list.append(["id": "not-a-uuid", "target": ["scene": ["_0": scenes[1].rawValue]], "minute": 60, "weekdays": [2]])
+            dict["entries"] = list
+            guard let original = try? JSONSerialization.data(withJSONObject: dict) else { return failures.append("saved: encode schedule") }
+            d.set(original, forKey: "schedule")
+            let store = ScheduleStore(defaults: d, keptFile: keptSchedule)
+            expect(store.schedule.entries == s.entries && store.note != nil,
+                   "an entry the app can't decode took others with it, or went unnoted: \(store.schedule.entries.count) entries")
+            expect(d.data(forKey: "schedule") == original, "loading wrote over a schedule the app couldn't fully decode")
+            store.schedule.fadeSeconds = 30
+            expect(d.data(forKey: "schedule.unreadable") == original && (try? Data(contentsOf: keptSchedule)) == original,
+                   "the schedule with an entry the app couldn't decode wasn't kept before the save")
+            expect(store.keptCopy == keptSchedule && ScheduleStore(defaults: d, keptFile: keptSchedule).schedule.fadeSeconds == 30,
+                   "the schedule saved after keeping it doesn't load")
+        }
         return failures
     }
 }

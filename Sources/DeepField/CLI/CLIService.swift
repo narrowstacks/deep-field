@@ -92,6 +92,7 @@ private final class CLIApp {
                                 "time": DateFormatter.localizedString(from: next, dateStyle: .none, timeStyle: .short),
                                 "dateTime": DateFormatter.localizedString(from: next, dateStyle: .short, timeStyle: .short)]
             }
+            if let note = ScheduleStore.shared.note { info["note"] = note }
             return info
         case "login":
             switch SMAppService.mainApp.status {
@@ -123,7 +124,14 @@ private final class CLIApp {
         case "setPaused":
             delegate?.animationPaused = r.paused ?? false
         case "setSchedule":
-            ScheduleStore.shared.schedule.enabled = r.enabled ?? false
+            // the core refuses this already; here too, so a schedule that didn't read (and shows
+            // as empty) is never replaced by a turned-on empty one without the user seeing why
+            let schedules = ScheduleStore.shared
+            if r.enabled == true && schedules.schedule.entries.isEmpty {
+                throw CLIError(schedules.note ?? "nothing is scheduled yet; set it up in Customize > Schedule")
+            }
+            schedules.schedule.enabled = r.enabled ?? false
+            if let problem = schedules.note, schedules.schedule.enabled != (r.enabled ?? false) { throw CLIError(problem) }
         case "skipSchedule":
             Scheduler.shared.skip()
         case "setLogin":

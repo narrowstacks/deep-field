@@ -84,7 +84,8 @@ impl App for WinApp {
     }
 
     fn schedule(&mut self) -> ScheduleInfo {
-        let s = ScheduleStore::load().schedule().clone();
+        let store = ScheduleStore::load();
+        let s = store.schedule().clone();
         let next = if s.enabled { s.slot(schedule::now(), &SystemCalendar).and_then(|x| x.next) } else { None };
         ScheduleInfo {
             enabled: s.enabled,
@@ -96,6 +97,8 @@ impl App for WinApp {
                 let local = schedule::local_time_string(at);
                 NextChange { at, time: local.clone(), date_time: local }
             }),
+            // as the Customize window's caption and the tray's tooltip say it
+            note: store.problem().or_else(|| store.note()),
         }
     }
 
