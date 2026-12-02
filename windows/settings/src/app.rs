@@ -76,8 +76,12 @@ const SAVE_RETRY_FIRST: Duration = Duration::from_secs(1);
 const SAVE_RETRY_MAX: Duration = Duration::from_secs(30);
 /// Tries at saving as the window closes, this far apart: a wallpaper busy for a moment (its tray
 /// menu open, a renderer being remade) shouldn't cost the last edit.
+/// All of them within CLOSE_WAIT: the window is frozen meanwhile, and Windows calls one that
+/// doesn't answer for 5 seconds Not Responding. A wallpaper answering "busy" (after PATCH_WAIT,
+/// 1.5 s) gets two or three tries in that; one stopped whole uses it up in the first.
 const CLOSE_ATTEMPTS: u32 = 3;
 const CLOSE_RETRY_PAUSE: Duration = Duration::from_millis(300);
+pub(crate) const CLOSE_WAIT: Duration = Duration::from_millis(4500);
 /// Thumbnails re-render once a change settles, not on every step of a drag.
 const THUMB_DELAY: Duration = Duration::from_millis(300);
 
@@ -297,17 +301,18 @@ impl Settings {
         false
     }
 
-    /// Saves pending changes and waits for the result: the change already on its way, then
-    /// whatever is still pending. Each wait is bounded by the send's deadline.
-    pub fn save_now(&mut self) {
-        self.wait_for_save();
+    /// Saves pending changes and waits for the result, until `cap` at the latest: the change
+    /// already on its way, then whatever is still pending. A change still unanswered at `cap`
+    /// counts as failed and stays pending.
+    pub fn save_now(&mut self, cap: Instant) {
+        self.wait_for_save(cap);
         self.flush();
-        self.wait_for_save();
+        self.wait_for_save(cap);
     }
 
-    fn wait_for_save(&mut self) {
+    fn wait_for_save(&mut self, cap: Instant) {
         if let Some((sending, sent)) = self.saving.take() {
-            self.save_answered(sending.wait(), &sent);
+            self.save_answered(sending.wait_until(cap), &sent);
         }
     }
 
@@ -318,7 +323,12 @@ impl Settings {
             // the wallpaper's settings now, with any edits made since the change left on top
             Some(Ok(reply)) => match serde_json::from_value::<WallpaperConfig>(reply["config"].clone()) {
                 Ok(saved) => {
-                    let (config, pending) = with_later_edits(sent, &self.store.config, &saved);
+                    let (config, pending) = with_later_edits(sent, &self.store.config, &saved).unwrap_or_else(|e| {
+                        // the wallpaper's version shows instead, as with a change read from disk
+                        deepfield::log::write_str(deepfield::log::Level::Warn, "settings/app.rs",
+                            &format!("this window's later changes don't apply to the settings the wallpaper saved: {e}"));
+                        (saved.clone(), false)
+                    });
                     self.saved = saved;
                     self.store.config = config;
                     Ok(pending)
@@ -364,11 +374,15 @@ impl Settings {
     /// when they still can't be saved, since closing would lose them without a word; `stays_open`
     /// when the window then stays open to keep trying.
     fn flush_for_close(&mut self, stays_open: bool) -> Result<(), String> {
+        let cap = Instant::now() + CLOSE_WAIT;
         for attempt in 0..CLOSE_ATTEMPTS {
             if attempt > 0 {
+                if Instant::now() + CLOSE_RETRY_PAUSE >= cap {
+                    break;
+                }
                 std::thread::sleep(CLOSE_RETRY_PAUSE);
             }
-            self.save_now();
+            self.save_now(cap);
             if !self.dirty {
                 return Ok(());
             }
@@ -963,8 +977,9 @@ impl Render for Settings {
                 match this.flush_for_close(true) {
                     Ok(()) => window.remove_window(),
                     // A window that can't save stays open, with the reason in its caption. The
-                    // box waits until this view is no longer borrowed, so the tick keeps running
-                    // while it is up.
+                    // box shows at the end of this effect cycle, still inside GPUI's update, so
+                    // the ticks that run under it fail and are skipped; the tick carries on once
+                    // it is closed.
                     Err(message) => cx.defer(move |_| platform::error_box(&message)),
                 }
             }))

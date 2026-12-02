@@ -162,7 +162,14 @@ impl Sending {
 
     /// Waits for the answer, up to the deadline.
     pub fn wait(self) -> Sent {
-        match self.reply.recv_timeout(self.deadline.saturating_duration_since(Instant::now())) {
+        let deadline = self.deadline;
+        self.wait_until(deadline)
+    }
+
+    /// Waits for the answer, up to the deadline or `cap`, whichever comes first: an error at
+    /// either. A cap already past (or a deadline already passed) doesn't wait at all.
+    pub fn wait_until(self, cap: Instant) -> Sent {
+        match self.reply.recv_timeout(self.deadline.min(cap).saturating_duration_since(Instant::now())) {
             Ok(sent) => sent,
             Err(RecvTimeoutError::Timeout) => self.late(),
             Err(RecvTimeoutError::Disconnected) => stopped(),
@@ -170,6 +177,10 @@ impl Sending {
     }
 
     fn late(&self) -> Sent {
+        if Instant::now() < self.deadline {
+            // stopped waiting early, at a cap
+            return Some(Err("Deep Field didn't answer in time".into()));
+        }
         let n = self.limit.as_secs_f64().ceil().max(1.0) as u64;
         Some(Err(format!("Deep Field didn't answer within {n} second{}", if n == 1 { "" } else { "s" })))
     }
@@ -182,17 +193,18 @@ fn stopped() -> Sent {
 
 /// After a settings change was answered: the settings the wallpaper saved (`answer`) with the
 /// edits made since the change left (`sent` to `now`) on top, and whether there are any, which
-/// are still to be sent. Edits that don't apply to the answer stay as they are rather than being
-/// dropped.
-pub fn with_later_edits(sent: &WallpaperConfig, now: &WallpaperConfig, answer: &WallpaperConfig) -> (WallpaperConfig, bool) {
-    let later = patch_between(sent, now);
+/// are still to be sent. An error when those edits don't apply to the answer: the caller then
+/// shows the answer, as it shows the file's version when its pending edits don't apply to a
+/// change read from disk, rather than sending them over another writer's change.
+pub fn with_later_edits(sent: &WallpaperConfig, now: &WallpaperConfig, answer: &WallpaperConfig) -> Result<(WallpaperConfig, bool), String> {
+    edits_on_top(&patch_between(sent, now), answer)
+}
+
+fn edits_on_top(later: &Patch, answer: &WallpaperConfig) -> Result<(WallpaperConfig, bool), String> {
     if later.is_empty() {
-        return (answer.clone(), false);
+        return Ok((answer.clone(), false));
     }
-    match apply_patch(&later, answer) {
-        Ok((config, _)) => (config, true),
-        Err(_) => (now.clone(), true),
-    }
+    apply_patch(later, answer).map(|(config, _)| (config, true))
 }
 
 // MARK: the wallpaper's end
@@ -589,8 +601,39 @@ mod tests {
         let sending = Sending::start(Tcp(addr), Request::Status, Duration::from_millis(1));
         std::thread::sleep(Duration::from_millis(20));
         assert!(sending.try_answer().unwrap().unwrap().unwrap_err().starts_with("Deep Field didn't answer within"));
-        let late = Sending::start(Tcp(addr), Request::Status, Duration::from_millis(2500)).late();
+        let late = Sending { reply: channel().1, deadline: Instant::now(), limit: Duration::from_millis(2500) }.late();
         assert_eq!(late.unwrap().unwrap_err(), "Deep Field didn't answer within 3 seconds");
+    }
+
+    #[test]
+    fn a_cap_cuts_the_wait_short() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let held: Vec<_> = listener.incoming().collect();
+            drop(held);
+        });
+        let start = Instant::now();
+        let sending = Sending::start(Tcp(addr), Request::Status, Duration::from_secs(30));
+        let e = sending.wait_until(start + Duration::from_millis(100)).unwrap().unwrap_err();
+        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+        assert_eq!(e, "Deep Field didn't answer in time");
+        // a cap already past doesn't wait at all
+        let start = Instant::now();
+        assert!(Sending::start(Tcp(addr), Request::Status, Duration::from_secs(30)).wait_until(start).unwrap().is_err());
+        assert!(start.elapsed() < Duration::from_millis(500));
+        // an answer that is already there is still taken at a past cap
+        assert_eq!(Sending::answered(Some(Ok(ok()))).wait_until(start).unwrap().unwrap(), ok());
+    }
+
+    #[test]
+    fn later_edits_that_dont_apply_leave_the_answer_showing() {
+        let answer = WallpaperConfig::default();
+        let mut bad = Patch::new();
+        bad.insert("scene".into(), Value::from("no such scene"));
+        assert!(edits_on_top(&bad, &answer).unwrap_err().contains("no scene called"));
+        // and with nothing later, the answer with nothing pending
+        assert_eq!(edits_on_top(&Patch::new(), &answer), Ok((answer.clone(), false)));
     }
 
     #[test]
@@ -610,12 +653,12 @@ mod tests {
         let mut answer = sent.clone();
         answer.lock_screen_still = true;
         // nothing changed since: the answer is the settings now, with nothing pending
-        assert_eq!(with_later_edits(&sent, &sent, &answer), (answer.clone(), false));
+        assert_eq!(with_later_edits(&sent, &sent, &answer), Ok((answer.clone(), false)));
         // the window moved on meanwhile: its later edits go on top, still to be sent
         let mut now = sent.clone();
         now.set_scene(SceneKind::GasGiant);
         now.fps = 30;
-        let (config, pending) = with_later_edits(&sent, &now, &answer);
+        let (config, pending) = with_later_edits(&sent, &now, &answer).unwrap();
         assert!(pending);
         assert_eq!((config.scene, config.fps), (SceneKind::GasGiant, 30));
         assert!(config.lock_screen_still, "the other writer's change is kept");

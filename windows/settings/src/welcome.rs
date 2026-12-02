@@ -106,8 +106,9 @@ impl Settings {
                 self.edit(cx, |c| c.lock_screen_still = on);
             }
         }
-        // saved before a wallpaper starts, which then reads it
-        self.save_now();
+        // saved before a wallpaper starts, which then reads it; the window is frozen meanwhile,
+        // so no longer than closing waits
+        self.save_now(std::time::Instant::now() + crate::app::CLOSE_WAIT);
         // Done leaves Show on Desktop as it is, in case it was switched off meanwhile
         if set_wallpaper && !g.on_desktop {
             AppState::update(|s| s.wallpaper_enabled = true);
@@ -116,7 +117,8 @@ impl Settings {
                     Ok(()) => {}
                     // the window and the process are about to end: shown before they do
                     Err(e) if g.alone => platform::error_box(&e),
-                    // once this view is no longer borrowed, so the tick keeps running under it
+                    // at the end of this effect cycle, still inside GPUI's update: the ticks that
+                    // run under the box fail and are skipped, and the tick carries on after it
                     Err(e) => cx.defer(move |_| platform::error_box(&e)),
                 }
             }
