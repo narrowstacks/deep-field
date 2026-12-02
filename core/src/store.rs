@@ -16,6 +16,13 @@ pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
 
 /// `write_atomic` for binary files (cached maps and flows).
 pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_atomic_stamped(path, bytes).map(|_| ())
+}
+
+/// `write_atomic_bytes`, returning the new file's metadata as it was before the rename (which
+/// keeps its time and length), so a save can tell its own version from one another process writes
+/// straight after.
+pub fn write_atomic_stamped(path: &Path, bytes: &[u8]) -> io::Result<std::fs::Metadata> {
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let name = path.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
@@ -28,9 +35,10 @@ pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .and_then(|mut f| {
             f.write_all(bytes)?;
             // on disk before the rename, so a power cut can't leave the new name on empty data
-            f.sync_all()
+            f.sync_all()?;
+            f.metadata()
         })
-        .and_then(|_| rename(&tmp, path));
+        .and_then(|m| rename(&tmp, path).map(|_| m));
     if written.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }

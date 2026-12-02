@@ -59,7 +59,7 @@ impl Settings {
         // label and value)
         let name = preset_name.map_or_else(|| "Presets".to_string(), |n| crate::controls::menu_name("Presets", &n));
         let list: Rc<Vec<(String, String, bool)>> =
-            Rc::new(self.presets.presets.iter().map(|p| (p.id.clone(), p.name.clone(), p.includes_place)).collect());
+            Rc::new(self.presets.presets().iter().map(|p| (p.id.clone(), p.name.clone(), p.includes_place)).collect());
         let problem = self.presets.problem();
         let view = cx.entity().downgrade();
         // each entry runs `f` on the window's view, with the window

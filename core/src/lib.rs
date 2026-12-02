@@ -35,6 +35,7 @@ pub mod palette;
 pub mod phone;
 pub mod planets;
 pub mod presets;
+pub mod saved;
 pub mod scene_params;
 pub mod scenes;
 pub mod schedule;

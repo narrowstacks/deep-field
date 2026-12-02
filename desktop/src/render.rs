@@ -53,7 +53,7 @@ pub fn run(argv: &[String], host: &impl Host) -> Result<(), String> {
     use deepfield_core::cli::render::{self, Output};
     let cwd = std::env::current_dir().unwrap_or_default();
     let home = host.home();
-    let saved = deepfield_core::presets::PresetStore::load().presets;
+    let saved = deepfield_core::presets::PresetStore::load().presets().to_vec();
     let plan_host = render::Host { platform: host.platform(), cwd: &cwd, home: &home, display: host.display_size(),
                                    presets: &saved };
     // the running wallpaper's settings (they may not be saved yet), or the saved ones

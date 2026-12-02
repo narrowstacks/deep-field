@@ -178,7 +178,7 @@ impl Tray {
         while self.presets_menu.remove_at(0).is_some() {}
         let current = model::current_preset(store, c);
         self.presets = store
-            .presets
+            .presets()
             .iter()
             .map(|p| (p.id.clone(), CheckMenuItem::new(&p.name, true, current.as_ref() == Some(&p.id), None)))
             .collect();
