@@ -62,11 +62,15 @@ package final class CoreConfig {
     let handle: OpaquePointer
     /// The core couldn't read `config`, so `handle` holds the default config, for drawing only.
     let fallback: Bool
+    /// The config `handle` holds: `config`, or the default one in a fallback. The renderer draws
+    /// this one whole (its scene's pipelines, bloom and textures), so the buffers fit the shaders.
+    let drawn: WallpaperConfig
 
     /// `c` in the core, kept under `key` (normally `c` itself).
     private init?(_ c: WallpaperConfig, key: WallpaperConfig? = nil) {
         guard let json = CoreCall.json(c), let h = json.withCString({ df_config_new($0) }) else { return nil }
         config = key ?? c
+        drawn = c
         handle = h
         fallback = key != nil
     }
