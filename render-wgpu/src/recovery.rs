@@ -147,18 +147,75 @@ pub struct Recovery {
     /// A frame was presented since the desktop picture was last set again. Explorer keeps the
     /// last frame drawn behind the icons until then, also after the windows are gone.
     drawn: bool,
+    /// A frame was presented since the screens were last made.
+    shown: bool,
 }
 
 impl Default for Recovery {
     fn default() -> Recovery {
         Recovery {
             gpu_failed: false,
-            renderer: Backoff::new(Duration::from_secs(1), Duration::from_secs(60), RENDERER_ATTEMPTS),
+            renderer: renderer_backoff(),
             screens: Backoff::new(Duration::from_secs(1), Duration::from_secs(10), u32::MAX),
             gave_up_reported: false,
             drawn: false,
+            shown: false,
         }
     }
+}
+
+/// The renderer's attempts: from a second to a minute apart, `RENDERER_ATTEMPTS` of them. Also
+/// the first renderer's at startup, where the GPU may not be ready yet (a driver installing at
+/// sign-in).
+pub fn renderer_backoff() -> Backoff {
+    Backoff::new(Duration::from_secs(1), Duration::from_secs(60), RENDERER_ATTEMPTS)
+}
+
+/// Failed attempts in a row at the screens before the user is told: by then (about 15 seconds)
+/// Explorer starting up at sign-in has usually made its desktop window.
+pub const SCREENS_REPORTED: u32 = 5;
+
+/// Why the wallpaper isn't showing, for the tray to say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// The screens keep failing to be made: no desktop window behind the icons, or a display's
+    /// surface failing.
+    NoScreens,
+    /// The renderer's attempts ran out (`Step::GiveUp`).
+    GpuGaveUp,
+}
+
+/// Which screens to keep and which monitors need one made, from `plan_screens`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ScreenPlan<T> {
+    /// One per screen, in order: whether it stays.
+    pub keep: Vec<bool>,
+    pub make: Vec<T>,
+}
+
+/// When the screens are made again: a screen stays while its window lives and its monitor is
+/// still there, and only the monitors without one get a new screen. So a display whose surface
+/// keeps failing is retried alone, without remaking (and restarting the scene on) the ones that
+/// work. `screens` is each screen's monitor and whether its window lives.
+pub fn plan_screens<T: PartialEq + Copy>(monitors: &[T], screens: &[(T, bool)]) -> ScreenPlan<T> {
+    let mut kept: Vec<T> = Vec::new();
+    let keep = screens
+        .iter()
+        .map(|&(m, alive)| {
+            let stays = alive && monitors.contains(&m) && !kept.contains(&m);
+            if stays {
+                kept.push(m);
+            }
+            stays
+        })
+        .collect();
+    let mut make: Vec<T> = Vec::new();
+    for &m in monitors {
+        if !kept.contains(&m) && !make.contains(&m) {
+            make.push(m);
+        }
+    }
+    ScreenPlan { keep, make }
 }
 
 impl Recovery {
@@ -181,9 +238,14 @@ impl Recovery {
             }
             return Step::Wait;
         }
-        if want_screens && !screens_ok && self.screens.due(now) {
-            // counted until a frame shows, so screens that are made but never present back off too
+        if want_screens && screens_ok && self.shown {
+            // every screen is up and drawing: a window lost later is replaced at once
+            self.screens.reset();
+        } else if want_screens && !screens_ok && self.screens.due(now) {
+            // Counted until every screen is up and a frame shows, so screens that are made but
+            // never present back off too, and so does a display that fails while the others draw.
             self.screens.failed(now);
+            self.shown = false;
             return Step::BuildScreens;
         }
         Step::Idle
@@ -212,10 +274,13 @@ impl Recovery {
         }
     }
 
-    /// A frame was presented: everything works, and later failures start counting from zero.
+    /// A frame was presented: the renderer works, and its later failures start counting from
+    /// zero. The screens' count starts over at the next step that finds every screen up.
     pub fn presented(&mut self) {
         self.drawn = true;
-        self.fresh_start();
+        self.shown = true;
+        self.renderer.reset();
+        self.gave_up_reported = false;
     }
 
     /// The screens were taken down for good (the GPU failed, Show on Desktop turned off): whether
@@ -237,6 +302,16 @@ impl Recovery {
     /// How long until the next renderer attempt, for the log.
     pub fn renderer_delay(&self) -> Duration {
         self.renderer.delay()
+    }
+
+    /// What to tell the user about the wallpaper not showing, if anything: after the renderer
+    /// gave up (until a frame shows or a fresh start), or once the screens have failed
+    /// `SCREENS_REPORTED` times in a row and still aren't all up. Arguments as for `step`.
+    pub fn trouble(&self, want_screens: bool, screens_ok: bool) -> Option<Trouble> {
+        if self.gave_up_reported {
+            return Some(Trouble::GpuGaveUp);
+        }
+        (want_screens && !screens_ok && self.screens.failures() >= SCREENS_REPORTED).then_some(Trouble::NoScreens)
     }
 }
 
@@ -453,8 +528,9 @@ mod tests {
         assert_eq!(rc.step(t + Duration::from_secs(1), false, true, false), Step::BuildScreens);
         assert_eq!(rc.step(t + Duration::from_secs(2), false, true, false), Step::Idle);
         assert_eq!(rc.step(t + Duration::from_secs(3), false, true, false), Step::BuildScreens);
-        // a frame shows; a window lost later is replaced at once
+        // a frame shows with every screen up; a window lost later is replaced at once
         rc.presented();
+        assert_eq!(rc.step(t + Duration::from_secs(3), false, true, true), Step::Idle);
         assert_eq!(rc.step(t + Duration::from_secs(3), false, true, false), Step::BuildScreens);
     }
 
@@ -634,6 +710,84 @@ mod tests {
         }
         rc.remade(true);
         assert_eq!(rc.step(t, false, true, false), Step::BuildScreens);
+    }
+
+    #[test]
+    fn a_display_that_keeps_failing_backs_off_while_the_others_draw() {
+        let mut now = Instant::now();
+        let mut rc = Recovery::default();
+        let mut builds = 0;
+        // ten minutes at 60 frames a second: one display draws every frame, the other's screen
+        // is never made
+        for _ in 0..36_000 {
+            if rc.step(now, false, true, false) == Step::BuildScreens {
+                builds += 1;
+            }
+            rc.frame_pass(true, false);
+            now += Duration::from_millis(16);
+        }
+        // backed off to every 10 s, as with no screens at all, not every frame
+        assert!((50..=70).contains(&builds), "{builds}");
+        // the user is told
+        assert_eq!(rc.trouble(true, false), Some(Trouble::NoScreens));
+        // it comes back: the note goes, and a window lost later is replaced at once
+        assert_eq!(rc.trouble(true, true), None);
+        assert_eq!(rc.step(now, false, true, true), Step::Idle);
+        assert_eq!(rc.step(now, false, true, false), Step::BuildScreens);
+    }
+
+    #[test]
+    fn screens_failing_are_reported_after_a_few_attempts() {
+        let mut now = Instant::now();
+        let mut rc = Recovery::default();
+        let mut builds = 0;
+        while builds < SCREENS_REPORTED {
+            assert_eq!(rc.trouble(true, false), None);
+            if rc.step(now, false, true, false) == Step::BuildScreens {
+                builds += 1;
+            }
+            now += Duration::from_secs(1);
+        }
+        assert_eq!(rc.trouble(true, false), Some(Trouble::NoScreens));
+        // not with Show on Desktop off, nor once every screen is up
+        assert_eq!(rc.trouble(false, false), None);
+        assert_eq!(rc.trouble(true, true), None);
+        // a fresh start (a display change, Show on Desktop turned on) counts again
+        rc.fresh_start();
+        assert_eq!(rc.trouble(true, false), None);
+    }
+
+    #[test]
+    fn giving_up_is_reported_until_a_frame_or_a_fresh_start() {
+        let mut now = Instant::now();
+        let mut rc = Recovery::default();
+        rc.gpu_failed();
+        fail_remakes(&mut rc, &mut now);
+        assert_eq!(rc.trouble(true, true), Some(Trouble::GpuGaveUp));
+        assert_eq!(rc.trouble(false, false), Some(Trouble::GpuGaveUp));
+        rc.fresh_start();
+        assert_eq!(rc.trouble(true, true), None);
+        rc.gpu_failed();
+        fail_remakes(&mut rc, &mut now);
+        rc.remade(true);
+        rc.presented();
+        assert_eq!(rc.trouble(true, true), None);
+    }
+
+    #[test]
+    fn working_screens_are_kept_and_only_missing_monitors_made() {
+        // monitors 1, 2 and 3; screens on 1 (alive), 2 (window gone), 9 (monitor unplugged)
+        let plan = plan_screens(&[1, 2, 3], &[(1, true), (2, false), (9, true)]);
+        assert_eq!(plan, ScreenPlan { keep: vec![true, false, false], make: vec![2, 3] });
+        // every screen fine: nothing to make
+        let plan = plan_screens(&[1, 2], &[(2, true), (1, true)]);
+        assert_eq!(plan, ScreenPlan { keep: vec![true, true], make: vec![] });
+        // two screens on one monitor keep only the first; a monitor listed twice gets one screen
+        let plan = plan_screens(&[1, 1, 2], &[(1, true), (1, true)]);
+        assert_eq!(plan, ScreenPlan { keep: vec![true, false], make: vec![2] });
+        // none yet
+        let plan = plan_screens(&[1, 2], &[]);
+        assert_eq!(plan, ScreenPlan { keep: vec![], make: vec![1, 2] });
     }
 
     #[test]
