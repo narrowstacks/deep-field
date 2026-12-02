@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use deepfield_core::config::{SceneKind, WallpaperConfig, PIXEL_SIZES};
 use deepfield_core::presets::PresetStore;
 use deepfield_core::schedule::{Mode, WallpaperSchedule};
+use deepfield_render::recovery::Trouble;
 
 pub enum TrayAction {
     /// Show on Desktop: the scene behind the icons, or the desktop picture back
@@ -156,10 +157,77 @@ pub fn write_customize_request(request: &str) {
     let _ = std::fs::write(customize_request_path(), request);
 }
 
+/// What the icon's tooltip can report, each until it clears, in the order shown: the most
+/// urgent first, since Windows cuts a tooltip at 127 characters and a settings file's message
+/// can be long.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// The wallpaper isn't showing though Show on Desktop is on (`wallpaper_note`).
+    Wallpaper,
+    /// Drawing in software, with no GPU the renderer can use.
+    Gpu,
+    /// config.json not reading or saving.
+    Config,
+    /// schedule.json not reading or saving.
+    Schedule,
+}
+
+pub const PROBLEMS: usize = 4;
+
+/// The tooltip's longest, in characters (Windows cuts it there).
+pub const TOOLTIP_MAX: usize = 127;
+
+/// The tooltip: the app's name, then each problem in `Problem` order, cut to `TOOLTIP_MAX`.
+pub fn tooltip(problems: &[Option<String>; PROBLEMS]) -> String {
+    let all: Vec<&str> = problems.iter().flatten().map(String::as_str).collect();
+    let text = if all.is_empty() { "Deep Field".to_string() } else { format!("Deep Field: {}", all.join("; ")) };
+    text.chars().take(TOOLTIP_MAX).collect()
+}
+
+/// Where a wallpaper problem's note points: the log says what failed, and the report is what a
+/// bug report needs.
+const SEE_TROUBLESHOOTING: &str = "(Troubleshooting: Show Logs, Copy Diagnostics)";
+
+/// The tooltip's note when the wallpaper isn't showing, from `Recovery::trouble`. `any_screens`:
+/// some displays show it, so only the others are missing.
+pub fn wallpaper_note(t: Trouble, any_screens: bool) -> String {
+    let what = match t {
+        Trouble::GpuGaveUp => "The GPU keeps failing, wallpaper off",
+        Trouble::NoScreens if any_screens => "A display has no wallpaper",
+        Trouble::NoScreens => "The wallpaper can't reach the desktop",
+    };
+    format!("{what} {SEE_TROUBLESHOOTING}")
+}
+
+/// The tooltip's note while the first renderer can't be made at startup: still trying, or
+/// stopped until the displays change or Explorer restarts.
+pub fn no_gpu_note(gave_up: bool) -> String {
+    // nothing about the wallpaper, which Show on Desktop may have off anyway
+    let what = if gave_up { "The GPU didn't start" } else { "Waiting for the GPU" };
+    format!("{what} {SEE_TROUBLESHOOTING}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use deepfield_core::schedule::{ScheduleEntry, ScheduleTarget};
+
+    #[test]
+    fn the_tooltip_puts_the_wallpaper_first_and_fits() {
+        let mut p: [Option<String>; PROBLEMS] = Default::default();
+        assert_eq!(tooltip(&p), "Deep Field");
+        p[Problem::Config as usize] = Some("x".repeat(300));
+        p[Problem::Wallpaper as usize] = Some(wallpaper_note(Trouble::NoScreens, false));
+        let t = tooltip(&p);
+        assert!(t.starts_with("Deep Field: The wallpaper can't reach the desktop (Troubleshooting"), "{t}");
+        assert_eq!(t.chars().count(), TOOLTIP_MAX);
+        // every note leaves room after "Deep Field: " for where to look
+        for note in [wallpaper_note(Trouble::GpuGaveUp, true), wallpaper_note(Trouble::NoScreens, true),
+                     wallpaper_note(Trouble::NoScreens, false), no_gpu_note(true), no_gpu_note(false)] {
+            assert!(note.len() + "Deep Field: ".len() <= TOOLTIP_MAX, "{note}");
+            assert!(note.ends_with("Copy Diagnostics)"), "{note}");
+        }
+    }
 
     #[test]
     fn the_guide_asks_customize_for_the_welcome() {

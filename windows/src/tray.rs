@@ -6,7 +6,7 @@ use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, Predefin
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use deepfield_desktop::tray_menu::{self as model, Item};
-pub use deepfield_desktop::tray_menu::{customize_request_path, TrayAction};
+pub use deepfield_desktop::tray_menu::{customize_request_path, Problem, TrayAction};
 
 use crate::config::{SceneKind, WallpaperConfig};
 
@@ -32,8 +32,8 @@ pub struct Tray {
     copy_diagnostics: MenuId,
     updates: Option<MenuId>,
     quit: MenuId,
-    /// what the tooltip shows about config.json, about schedule.json and about the GPU
-    problems: std::cell::RefCell<(Option<String>, Option<String>, Option<String>)>,
+    /// what the tooltip shows, by `Problem`
+    problems: std::cell::RefCell<[Option<String>; model::PROBLEMS]>,
 }
 
 /// The app icon embedded as resource 1 (`assets/icon.rs`), at the system's small-icon size for
@@ -140,40 +140,16 @@ impl Tray {
         fixed.into_iter().find(|(i, _)| *i == Some(&id)).map(|(_, item)| item.action())
     }
 
-    /// config.json not reading or writing, shown on the icon's tooltip until the next good save
-    /// or read (the tray crate has no balloon notifications); None clears it.
-    pub fn show_problem(&self, problem: Option<&str>) {
-        self.problems.borrow_mut().0 = problem.map(str::to_string);
-        self.show_problems();
-    }
-
-    /// `show_problem` for schedule.json, beside the settings' own: called every second, so the
-    /// tooltip is set only when it changes.
-    pub fn show_schedule_problem(&self, problem: Option<String>) {
-        if self.problems.borrow().1 != problem {
-            self.problems.borrow_mut().1 = problem;
-            self.show_problems();
+    /// Shows `problem` of its kind on the icon's tooltip until it clears (the tray crate has no
+    /// balloon notifications); None clears it. Some callers pass theirs every second or every
+    /// frame, so the tooltip is set only when it changes.
+    pub fn set_problem(&self, kind: Problem, problem: Option<&str>) {
+        let slot = kind as usize;
+        if self.problems.borrow()[slot].as_deref() == problem {
+            return;
         }
-    }
-
-    /// `show_problem` for drawing in software (no GPU the renderer can use), which stays until
-    /// a renderer made later finds one.
-    pub fn show_gpu_problem(&self, problem: Option<&str>) {
-        let problem = problem.map(str::to_string);
-        if self.problems.borrow().2 != problem {
-            self.problems.borrow_mut().2 = problem;
-            self.show_problems();
-        }
-    }
-
-    fn show_problems(&self) {
-        let problems = self.problems.borrow();
-        let (c, s, g) = &*problems;
-        // the GPU note first: Windows cuts the tooltip at 127 characters, and a config message can be long
-        let all: Vec<&str> = [g, c, s].into_iter().flatten().map(String::as_str).collect();
-        let text = if all.is_empty() { "Deep Field".to_string() } else { format!("Deep Field: {}", all.join("; ")) };
-        // Windows cuts tooltips at 127 characters
-        let _ = self._icon.set_tooltip(Some(text.chars().take(127).collect::<String>()));
+        self.problems.borrow_mut()[slot] = problem.map(str::to_string);
+        let _ = self._icon.set_tooltip(Some(model::tooltip(&self.problems.borrow())));
     }
 
     /// Check marks follow the config (a click toggles a check item on its own).
