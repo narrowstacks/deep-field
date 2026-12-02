@@ -169,7 +169,8 @@ impl Tray {
     fn show_problems(&self) {
         let problems = self.problems.borrow();
         let (c, s, g) = &*problems;
-        let all: Vec<&str> = [c, s, g].into_iter().flatten().map(String::as_str).collect();
+        // the GPU note first: Windows cuts the tooltip at 127 characters, and a config message can be long
+        let all: Vec<&str> = [g, c, s].into_iter().flatten().map(String::as_str).collect();
         let text = if all.is_empty() { "Deep Field".to_string() } else { format!("Deep Field: {}", all.join("; ")) };
         // Windows cuts tooltips at 127 characters
         let _ = self._icon.set_tooltip(Some(text.chars().take(127).collect::<String>()));

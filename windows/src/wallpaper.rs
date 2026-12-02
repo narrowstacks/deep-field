@@ -658,7 +658,10 @@ pub fn run() -> Result<(), String> {
             if !drawing {
                 next = now + idle_wait(hidden, paused, screens.len());
             } else {
-                next = next_frame(next, now, frame_interval(store.config.fps, fastest_display, power_saving()));
+                // a CPU adapter draws on this thread, which also runs the tray and the message
+                // loop, so it gets the power-saving rate to leave them responsive
+                let slow = power_saving() || r.software();
+                next = next_frame(next, now, frame_interval(store.config.fps, fastest_display, slow));
                 // Show Me in the Customize window: a stat of demo.json a frame is cheap next to a frame
                 demos.poll(r.elapsed());
                 let demo = demos.demo(r.elapsed());
