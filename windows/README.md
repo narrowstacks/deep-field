@@ -135,11 +135,15 @@ be hidden behind the scene, or lost in a bright sky, says so instead, as on the 
 
 The first launch opens the welcome guide in this window instead, as on the Mac: pick a scene, try
 a few looks, then Set as Wallpaper. The desktop stays as it was until then (Not Now leaves it
-alone; the tray's Show on Desktop turns it on later). The guide's choice and whether it has been
-seen are kept in `%APPDATA%\DeepField\app-state.json`, the Windows stand-in for the Mac's
-defaults, which the wallpaper reads. A first launch is one with none of the settings files there
-yet. The tray's Welcome Guide item opens it again, and `deepfield-settings --welcome` opens it
-directly.
+alone; Show on Desktop, in Customize's System section or the tray menu, turns it on later, and
+Customize keeps a line with a Set as Wallpaper button at the top while it's off). The guide's
+choice and whether it has been seen are kept in `%APPDATA%\DeepField\app-state.json`, the Windows
+stand-in for the Mac's defaults, which the wallpaper reads. A first launch is one with none of the
+settings files there yet. The guide counts as seen once one of its last buttons is clicked: closed
+with the X, it opens again the next time Deep Field starts, while the desktop is still off. The
+tray's Welcome Guide item opens it again, and `deepfield-settings --welcome` opens it directly,
+in the open window if there is one. A `customize-request` more than 15 seconds old when the
+window starts is left by a start that failed, and ignored.
 
 The System section's Lock screen switch keeps a still of the scene as the Windows lock screen
 picture (dithered like the wallpaper, or smooth), re-rendered a few seconds after the look
