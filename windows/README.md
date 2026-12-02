@@ -79,7 +79,8 @@ keeps it drawing under windows, and `DEEPFIELD_TRACE=1` prints each stop and sta
 The wallpaper and the Customize preview ask for the low-power GPU (the integrated one on a
 laptop with two), so the discrete GPU can stay asleep; snapshots, renders and the benchmark ask
 for the fast one. `DEEPFIELD_GPU=high` or `low` overrides that for any process, and the log
-names the adapter chosen.
+names the adapter chosen. Windows' own per-app GPU choice (Settings > System > Display >
+Graphics) has no effect, because wgpu picks the adapter, so `DEEPFIELD_GPU` is the override.
 
 ## Customize window
 

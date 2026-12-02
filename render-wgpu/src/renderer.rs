@@ -407,8 +407,15 @@ impl Renderer {
         .map_err(|_| if surface.is_some() { "no GPU adapter can present to the display" } else { "no GPU adapter found" })?;
         let adapter_info = adapter.get_info();
         trace(&format!("adapter {} {:?}", adapter_info.name, adapter_info.backend));
-        deepfield_core::log_info!("GPU {} ({:?}, {:?}), asked for {:?} for {:?}", adapter_info.name,
-                                  adapter_info.device_type, adapter_info.backend, preference, purpose);
+        // the adapter's own name is logged by the host ("rendering on ..."); info only for the
+        // long-running renderers, so a render or snapshot prints nothing extra
+        let line = format!("{preference:?} power asked for {purpose:?}, got a {:?} adapter ({})",
+                           adapter_info.device_type, adapter_info.name);
+        if purpose == Purpose::Live {
+            deepfield_core::log_info!("{line}");
+        } else {
+            deepfield_core::log_debug!("{line}");
+        }
         // the bake writes eight storage textures in one dispatch, over WebGPU's default of four
         let mut limits = wgpu::Limits::default();
         let supported = adapter.limits();
