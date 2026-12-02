@@ -213,7 +213,7 @@ pub fn run_schedule<'a>(schedules: &ScheduleStore, state: &mut ScheduleState, st
                         calendar: &impl LocalCalendar) -> Option<Result<(), String>> {
     let before = state.clone();
     let mut saved = None;
-    let e = schedule::evaluate(&schedules.schedule, schedule::now(), &store.config, presets.presets(), state, fade, calendar);
+    let e = schedule::evaluate(schedules.schedule(), schedule::now(), &store.config, presets.presets(), state, fade, calendar);
     if let Some(sw) = e.switch {
         log_info!("schedule: switching to {}", sw.config.scene.raw());
         start_transition(panes, r, &store.config, sw.config.scene, sw.seconds, sw.style);
@@ -230,7 +230,7 @@ pub fn run_schedule<'a>(schedules: &ScheduleStore, state: &mut ScheduleState, st
 
 /// Turning the schedule on shows the current entry now, even if its slot was already shown.
 pub fn schedule_changed(old: &WallpaperSchedule, schedules: &ScheduleStore, state: &mut ScheduleState) {
-    if schedules.schedule.enabled && !old.enabled {
+    if schedules.schedule().enabled && !old.enabled {
         state.last_slot = None;
     }
 }

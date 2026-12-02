@@ -117,9 +117,10 @@ pub trait App {
     fn set_wallpaper(&mut self, on: Option<bool>) -> bool;
     /// Pauses or resumes the running app's animation.
     fn set_paused(&mut self, paused: bool) -> Result;
-    fn set_schedule(&mut self, enabled: bool);
+    /// Turns the schedule on or off; Err when it couldn't be saved.
+    fn set_schedule(&mut self, enabled: bool) -> Result;
     /// Moves a rotating schedule on to its next entry now.
-    fn skip_schedule(&mut self);
+    fn skip_schedule(&mut self) -> Result;
     fn set_login(&mut self, on: bool) -> Result;
     /// Opens the Customize window, at one of `SECTIONS` when given.
     fn open_customize(&mut self, section: Option<&str>) -> Result;
@@ -632,13 +633,13 @@ impl Service<'_> {
                 if s.entries == 0 {
                     return Err("nothing is scheduled yet; set it up in Customize > Schedule".into());
                 }
-                self.app.set_schedule(sub == "on");
+                self.app.set_schedule(sub == "on")?;
             }
             "next" | "skip" => {
                 if !s.enabled || !s.rotating || s.entries < 2 {
                     return Err("skipping ahead needs a rotating schedule with more than one entry, turned on".into());
                 }
-                self.app.skip_schedule();
+                self.app.skip_schedule()?;
             }
             "status" => {
                 let next = s.next.as_ref().filter(|_| s.enabled);
@@ -840,11 +841,13 @@ mod tests {
             self.done.push(format!("paused {paused}"));
             Ok(())
         }
-        fn set_schedule(&mut self, enabled: bool) {
+        fn set_schedule(&mut self, enabled: bool) -> Result {
             self.done.push(format!("schedule {enabled}"));
+            Ok(())
         }
-        fn skip_schedule(&mut self) {
+        fn skip_schedule(&mut self) -> Result {
             self.done.push("skip".into());
+            Ok(())
         }
         fn set_login(&mut self, on: bool) -> Result {
             if let Some(r) = &self.refuse {
@@ -1130,8 +1133,12 @@ mod tests {
             fn set_paused(&mut self, _: bool) -> Result {
                 Ok(())
             }
-            fn set_schedule(&mut self, _: bool) {}
-            fn skip_schedule(&mut self) {}
+            fn set_schedule(&mut self, _: bool) -> Result {
+                Ok(())
+            }
+            fn skip_schedule(&mut self) -> Result {
+                Ok(())
+            }
             fn set_login(&mut self, _: bool) -> Result {
                 Ok(())
             }

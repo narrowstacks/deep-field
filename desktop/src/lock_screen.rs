@@ -5,11 +5,13 @@
 
 pub use deepfield_render::lock_screen::*;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use deepfield_core::config::WallpaperConfig;
+use deepfield_core::saved::{Saved, SavedFile, Storage};
+use deepfield_core::store::write_atomic_bytes;
 use deepfield_render::recovery::{StillRetries, StillRetry, STILL_RETRY};
 use deepfield_render::renderer::Renderer;
 
@@ -160,119 +162,309 @@ impl LockScreenStill {
     }
 }
 
+/// How long a restore that couldn't be done waits before trying again, unless the setting is
+/// turned back on first.
+const RESTORE_RETRY: Duration = Duration::from_secs(30);
+
+/// Reading the picture back right after setting it: how many tries, and the wait between them
+/// (the worker's thread may block).
+const READ_BACK_TRIES: usize = 3;
+const READ_BACK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 300 });
+
 fn worker(image: impl LockScreenImage, jobs: Receiver<Job>) {
     image.init();
-    for job in jobs {
-        let state = match job {
-            Job::Busy => {
-                let mut s = LockState::load();
-                s.busy = true;
-                s.status.clear();
-                s
-            }
-            Job::Set { rgba, width, height, force } => set_still(&image, &rgba, width, height, force),
-            Job::Failed(status) => {
-                let mut s = LockState::load();
-                s.busy = false;
-                s.status = status.into();
-                s
-            }
-            Job::Restore => {
-                let s = restore_original(&image);
-                if s == LockState::load() {
-                    continue;
-                }
-                s
-            }
+    let mut w = Worker { image, doc: Saved::open(SavedFile::new(state_path())), folder: folder() };
+    let mut retry: Option<Instant> = None;
+    loop {
+        let job = match retry {
+            Some(at) => match jobs.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                Ok(job) => job,
+                Err(mpsc::RecvTimeoutError::Timeout) => Job::Restore,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            },
+            None => match jobs.recv() {
+                Ok(job) => job,
+                Err(_) => return,
+            },
         };
-        state.save();
+        // a restore that wasn't done is tried again; any other job means the setting is on again
+        retry = match w.run(job) {
+            Done::Later => Some(Instant::now() + RESTORE_RETRY),
+            Done::Yes => None,
+        };
+    }
+}
+
+/// Whether a job is finished, or (a restore) to be tried again later.
+#[derive(Debug, PartialEq)]
+enum Done {
+    Yes,
+    Later,
+}
+
+/// The worker's side: the picture, the record of what was set and kept (lock-screen.json), and
+/// the folder the kept picture and the stills go in.
+struct Worker<I: LockScreenImage, S: Storage> {
+    image: I,
+    doc: Saved<LockStateJson, S>,
+    folder: PathBuf,
+}
+
+impl<I: LockScreenImage, S: Storage> Worker<I, S> {
+    fn run(&mut self, job: Job) -> Done {
+        // the record as the file has it now; one that doesn't read can't say whether a picture of
+        // the user's is kept, so nothing is done to the lock screen until it does
+        let _ = self.doc.reload();
+        if let Some(u) = self.doc.unreadable() {
+            log_warn!("{} doesn't read ({}); the lock screen is left alone until it does", self.doc.storage().name(),
+                      u.reason());
+            return if matches!(job, Job::Restore) { Done::Later } else { Done::Yes };
+        }
+        let mut state = self.doc.value().clone();
+        // ours couldn't be read back after it was set: the first read that works fills it in,
+        // so "taken as ours" lasts one job, not until the next still
+        if state.ours_unread {
+            if let Ok(b) = self.image.current_image() {
+                state.ours = Some(hash(&b));
+                state.ours_unread = false;
+            }
+        }
+        let done = match job {
+            Job::Busy => {
+                state.busy = true;
+                state.status.clear();
+                Done::Yes
+            }
+            Job::Set { rgba, width, height, force } => {
+                set_still(&self.image, &mut state, &self.folder, &rgba, width, height, force);
+                Done::Yes
+            }
+            Job::Failed(status) => {
+                state.busy = false;
+                state.status = status.into();
+                Done::Yes
+            }
+            Job::Restore => restore_original(&self.image, &mut state, &self.folder),
+        };
+        if state != *self.doc.value() {
+            if let Err(e) = self.doc.save(state) {
+                log_warn!("couldn't save {}: {e}", self.doc.storage().name());
+            }
+        }
+        done
+    }
+}
+
+/// What the lock screen shows, as far as the record can tell.
+#[derive(Debug, PartialEq)]
+enum Showing {
+    /// our still, or one we set and couldn't read back, which nothing says the user changed
+    Ours,
+    /// another picture (its bytes): the user chose it since, or ours was never set
+    Theirs(Vec<u8>),
+    /// it couldn't be read (why), so it may be either
+    Unknown(String),
+}
+
+fn showing(image: &impl LockScreenImage, state: &LockState) -> Showing {
+    match image.current_image() {
+        Err(e) => Showing::Unknown(e),
+        Ok(b) if state.ours_unread || state.ours == Some(hash(&b)) => Showing::Ours,
+        Ok(b) => Showing::Theirs(b),
     }
 }
 
 /// Saves the still and sets it, first keeping a copy of the picture it replaces.
-fn set_still(image: &impl LockScreenImage, rgba: &[u8], width: u32, height: u32, force: bool) -> LockState {
-    let mut state = LockState::load();
+fn set_still(image: &impl LockScreenImage, state: &mut LockState, folder: &Path, rgba: &[u8], width: u32, height: u32,
+             force: bool) {
     state.busy = false;
-    let shown = match image.current_image() {
-        Ok(b) => b,
-        Err(e) => {
+    match showing(image, state) {
+        Showing::Unknown(e) => {
             state.status = format!("Couldn't read the lock screen picture: {e}");
-            return state;
+            return;
         }
-    };
-    let ours = state.ours == Some(hash(&shown));
-    if !ours {
         // the user picked another picture since we last set ours: leave it unless forced
-        if state.original.is_some() && !force {
+        Showing::Theirs(_) if state.original.is_some() && !force => {
             state.status = LEFT_ALONE.into();
-            return state;
+            return;
         }
-        let _ = std::fs::create_dir_all(folder());
-        let copy = folder().join(format!("original.{}", image_extension(&shown)));
-        if let Err(e) = std::fs::write(&copy, &shown) {
-            state.status = format!("Couldn't keep a copy of your lock screen picture: {e}");
-            return state;
+        // the picture to put back: the first one replaced, or the user's newer choice. A copy
+        // kept before is moved aside, never written over: a picture that only looks new may be
+        // ours as Windows re-encoded it, and the older copy then the user's only one.
+        Showing::Theirs(shown) => {
+            let copy = folder.join(format!("original.{}", image_extension(&shown)));
+            // the record follows the kept copy, so a step that fails after it moved still finds it
+            if let Some(old) = state.original.clone().filter(|o| o.exists()) {
+                match set_aside(&old, None) {
+                    Ok(moved) => state.original = Some(moved),
+                    Err(e) => {
+                        state.status = format!("Couldn't keep a copy of your lock screen picture: {e}");
+                        return;
+                    }
+                }
+            }
+            // a file at the new copy's name that the record doesn't know of
+            if copy.exists() {
+                if let Err(e) = set_aside(&copy, state.original.as_deref()) {
+                    state.status = format!("Couldn't keep a copy of your lock screen picture: {e}");
+                    return;
+                }
+            }
+            if let Err(e) = write_atomic_bytes(&copy, &shown) {
+                state.status = format!("Couldn't keep a copy of your lock screen picture: {e}");
+                return;
+            }
+            state.original = Some(copy);
         }
-        state.original = Some(copy);
+        Showing::Ours => {}
     }
-    let _ = std::fs::create_dir_all(folder());
+    let _ = std::fs::create_dir_all(folder);
     let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    let path = folder().join(format!("still-{millis}.png"));
+    let path = folder.join(format!("still-{millis}.png"));
     if let Err(e) = deepfield_render::capture::write_png(&path.to_string_lossy(), width, height, rgba) {
         state.status = format!("Couldn't make the still: {e}");
-        return state;
+        return;
     }
     if let Err(e) = image.set_image(&path) {
         let _ = std::fs::remove_file(&path);
         state.status = format!("Couldn't set the lock screen picture: {e}");
-        return state;
+        return;
     }
-    state.ours = image.current_image().ok().map(|b| hash(&b));
+    // a moment's wait between tries: the read may fail while Windows is still storing it
+    let mut read = image.current_image();
+    for _ in 1..READ_BACK_TRIES {
+        if read.is_ok() {
+            break;
+        }
+        std::thread::sleep(READ_BACK_WAIT);
+        read = image.current_image();
+    }
+    match read {
+        Ok(b) => {
+            state.ours = Some(hash(&b));
+            state.ours_unread = false;
+        }
+        Err(e) => {
+            log_warn!("couldn't read the lock screen picture back after setting it: {e}; reading it with the next job");
+            state.ours = None;
+            state.ours_unread = true;
+        }
+    }
     state.current = Some(path);
     state.status = format!("Set at {}.", image.local_time(deepfield_core::schedule::now()));
-    clean_up(&state);
-    state
+    clean_up(state, folder);
 }
 
 /// Puts back the picture the still replaced, if the still is still showing. If the user has
-/// since chosen another, there's nothing to put back.
-fn restore_original(image: &impl LockScreenImage) -> LockState {
-    let mut state = LockState::load();
+/// since chosen another, there's nothing to put back. The kept copy is deleted only after it is
+/// back, or once a read shows another picture; a read or a restore that fails keeps it and the
+/// record, to try again later.
+fn restore_original(image: &impl LockScreenImage, state: &mut LockState, folder: &Path) -> Done {
     state.busy = false;
     if state.original.is_none() && state.current.is_none() {
-        return state;
+        return Done::Yes;
     }
-    let ours = image.current_image().ok().is_some_and(|b| Some(hash(&b)) == state.ours);
-    state.status.clear();
-    if ours {
-        match &state.original {
+    match showing(image, state) {
+        Showing::Unknown(e) => {
+            state.status = format!("Couldn't check the lock screen picture ({e}); trying again shortly.");
+            return Done::Later;
+        }
+        Showing::Ours => match &state.original {
             Some(original) if original.exists() => match image.set_image(original) {
                 Ok(()) => state.status = "Restored your lock screen picture.".into(),
                 Err(e) => {
-                    state.status = format!("Couldn't restore your lock screen picture: {e}");
-                    return state;
+                    state.status = format!("Couldn't restore your lock screen picture ({e}); trying again shortly.");
+                    return Done::Later;
                 }
             },
             _ => {
                 state.status = "The original picture is gone; the still stays.".into();
-                return state;
+                return Done::Yes;
+            }
+        },
+        // Another picture by its hash. That's no proof the user chose it (Windows may hand back
+        // ours re-encoded), so the kept copy is moved aside rather than deleted, and stays
+        // findable.
+        Showing::Theirs(_) => {
+            state.status.clear();
+            if let Some(o) = state.original.as_ref().filter(|o| o.exists()) {
+                match set_aside(o, None) {
+                    Ok(p) => state.status = format!("Left the picture showing; your earlier one is kept as {}.", p.display()),
+                    Err(e) => {
+                        state.status = format!("Couldn't keep your earlier lock screen picture aside ({e}); trying again shortly.");
+                        return Done::Later;
+                    }
+                }
             }
         }
     }
+    // restored, or moved aside: the copy at its old name is no longer needed
     let original = state.original.take();
     state.ours = None;
+    state.ours_unread = false;
     state.current = None;
-    clean_up(&state);
+    clean_up(state, folder);
     if let Some(o) = original {
         let _ = std::fs::remove_file(o);
     }
-    state
+    Done::Yes
+}
+
+/// How many moved-aside pictures are kept; older ones go.
+const SET_ASIDE_KEPT: usize = 5;
+
+/// The pictures moved aside in `folder` (`original-<seconds>.<ext>`).
+fn set_aside_files(folder: &Path) -> Vec<PathBuf> {
+    let Ok(files) = std::fs::read_dir(folder) else { return Vec::new() };
+    files.flatten().map(|f| f.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("original-"))).collect()
+}
+
+/// Moves a kept picture to `original-<seconds since 1970>.<ext>` beside it (a number added if
+/// that is taken), never over another file; where it went, which is logged. One already moved
+/// aside with the same bytes stands for it instead. Only the newest `SET_ASIDE_KEPT` stay, never
+/// counting `keep` (the record's original) as one to delete.
+fn set_aside(path: &Path, keep: Option<&Path>) -> std::io::Result<PathBuf> {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    let bytes = std::fs::read(path)?;
+    if let Some(same) = set_aside_files(folder).into_iter().find(|p| p != path && std::fs::read(p).is_ok_and(|b| b == bytes)) {
+        std::fs::remove_file(path)?;
+        log_info!("the earlier lock screen picture is already kept as {}", same.display());
+        return Ok(same);
+    }
+    let now = std::time::SystemTime::now();
+    let secs = now.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "jpg".into());
+    let mut n = 0;
+    let to = loop {
+        let name = if n == 0 { format!("original-{secs}.{ext}") } else { format!("original-{secs}-{n}.{ext}") };
+        let to = path.with_file_name(name);
+        if !to.exists() {
+            break to;
+        }
+        n += 1;
+    };
+    std::fs::rename(path, &to)?;
+    // its time is when it was moved aside, which sets the order the oldest go in
+    let _ = std::fs::File::options().write(true).open(&to).and_then(|f| f.set_modified(now));
+    log_info!("kept the earlier lock screen picture as {}", to.display());
+    let mut aside: Vec<(std::time::SystemTime, PathBuf)> = set_aside_files(folder)
+        .into_iter()
+        .filter(|p| *p != to && Some(p.as_path()) != keep)
+        .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), p))
+        .collect();
+    aside.sort();
+    // the newest, with the one just moved, make up the number kept
+    let over = (aside.len() + 1).saturating_sub(SET_ASIDE_KEPT);
+    for (_, p) in aside.into_iter().take(over) {
+        let _ = std::fs::remove_file(p);
+    }
+    Ok(to)
 }
 
 /// Deletes stills the lock screen doesn't use any more (Windows keeps its own copy, but the
 /// current one stays for reference).
-fn clean_up(state: &LockState) {
-    let Ok(files) = std::fs::read_dir(folder()) else { return };
+fn clean_up(state: &LockState, folder: &Path) {
+    let Ok(files) = std::fs::read_dir(folder) else { return };
     for f in files.flatten() {
         let p = f.path();
         let still = p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("still-") && n.ends_with(".png"));
@@ -300,5 +492,250 @@ mod tests {
         assert_eq!(hash(b"one picture"), hash(b"one picture"));
         // FNV-1a's offset basis, so a value saved in lock-screen.json keeps its meaning
         assert_eq!(hash(b""), 0xcbf2_9ce4_8422_2325);
+    }
+
+    use std::cell::RefCell;
+
+    /// A lock screen in memory. Setting a picture stores it re-encoded, as Windows keeps its own
+    /// copy, so its bytes differ from the file's.
+    #[derive(Default)]
+    struct Fake {
+        shown: RefCell<Vec<u8>>,
+        fail_reads: RefCell<Option<String>>,
+        /// how many reads fail after each set, as a read-back that doesn't work
+        fail_after_set: RefCell<usize>,
+        /// reads still to fail
+        failing: RefCell<usize>,
+        fail_sets: RefCell<bool>,
+        sets: RefCell<usize>,
+    }
+
+    impl LockScreenImage for Fake {
+        fn current_image(&self) -> Result<Vec<u8>, String> {
+            if let Some(e) = &*self.fail_reads.borrow() {
+                return Err(e.clone());
+            }
+            let mut failing = self.failing.borrow_mut();
+            if *failing > 0 {
+                *failing -= 1;
+                return Err("not now".into());
+            }
+            Ok(self.shown.borrow().clone())
+        }
+        fn set_image(&self, path: &Path) -> Result<(), String> {
+            if *self.fail_sets.borrow() {
+                return Err("busy".into());
+            }
+            let mut b = b"stored:".to_vec();
+            b.extend(std::fs::read(path).map_err(|e| e.to_string())?);
+            *self.shown.borrow_mut() = b;
+            *self.sets.borrow_mut() += 1;
+            *self.failing.borrow_mut() = *self.fail_after_set.borrow();
+            Ok(())
+        }
+        fn local_time(&self, _: f64) -> String {
+            "noon".into()
+        }
+    }
+
+    /// The user's own picture, as Windows hands it back.
+    const USERS: &[u8] = b"\xff\xd8\xff the user's picture";
+
+    /// A worker on a scratch folder, rather than the user's settings folder, with the user's
+    /// picture showing.
+    fn worker(name: &str) -> Worker<Fake, SavedFile> {
+        let dir = std::env::temp_dir().join(format!("deepfield-lock-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = Fake::default();
+        *image.shown.borrow_mut() = USERS.to_vec();
+        Worker { image, doc: Saved::open(SavedFile::new(dir.join("lock-screen.json"))), folder: dir.join("Lock Screen") }
+    }
+
+    fn set(w: &mut Worker<Fake, SavedFile>, force: bool) {
+        assert_eq!(w.run(Job::Set { rgba: vec![9, 9, 9, 255], width: 1, height: 1, force }), Done::Yes);
+    }
+
+    fn kept(w: &Worker<Fake, SavedFile>) -> Option<Vec<u8>> {
+        w.doc.value().original.as_ref().and_then(|p| std::fs::read(p).ok())
+    }
+
+    fn done(w: Worker<Fake, SavedFile>) {
+        let _ = std::fs::remove_dir_all(w.folder.parent().unwrap());
+    }
+
+    #[test]
+    fn the_users_picture_is_kept_and_put_back() {
+        let mut w = worker("restore");
+        set(&mut w, false);
+        assert_eq!(kept(&w).as_deref(), Some(USERS));
+        assert!(w.image.shown.borrow().starts_with(b"stored:"));
+        assert_eq!(w.run(Job::Restore), Done::Yes);
+        assert_eq!(&*w.image.shown.borrow(), &[b"stored:", USERS].concat());
+        assert_eq!(w.doc.value().original, None);
+        assert!(!w.folder.join("original.jpg").exists());
+        done(w);
+    }
+
+    #[test]
+    fn a_read_that_fails_keeps_the_users_picture_until_it_is_back() {
+        let mut w = worker("unread");
+        set(&mut w, false);
+        *w.image.fail_reads.borrow_mut() = Some("no stream".into());
+        assert_eq!(w.run(Job::Restore), Done::Later);
+        assert_eq!(kept(&w).as_deref(), Some(USERS), "not taken for the user choosing another");
+        assert!(w.doc.value().status.contains("no stream"));
+        // a restore that fails keeps it too
+        *w.image.fail_reads.borrow_mut() = None;
+        *w.image.fail_sets.borrow_mut() = true;
+        assert_eq!(w.run(Job::Restore), Done::Later);
+        assert_eq!(kept(&w).as_deref(), Some(USERS));
+        // and the retry puts it back
+        *w.image.fail_sets.borrow_mut() = false;
+        assert_eq!(w.run(Job::Restore), Done::Yes);
+        assert_eq!(&*w.image.shown.borrow(), &[b"stored:", USERS].concat());
+        assert_eq!(w.doc.value().original, None);
+        done(w);
+    }
+
+    /// The pictures moved aside in the folder (`original-<seconds>.<ext>`), by their bytes.
+    fn set_aside_copies(w: &Worker<Fake, SavedFile>) -> Vec<Vec<u8>> {
+        let mut v: Vec<Vec<u8>> = std::fs::read_dir(&w.folder).unwrap().flatten()
+            .filter(|f| f.file_name().to_string_lossy().starts_with("original-"))
+            .map(|f| std::fs::read(f.path()).unwrap())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn a_picture_that_only_looks_new_never_costs_the_users_copy() {
+        // Windows hands ours back with other bytes (re-encoded, say): turning the setting off
+        // leaves it showing, but the user's copy is moved aside, not deleted
+        let mut w = worker("theirs");
+        set(&mut w, false);
+        *w.image.shown.borrow_mut() = b"ours, re-encoded".to_vec();
+        set(&mut w, false);
+        assert_eq!(w.doc.value().status, LEFT_ALONE);
+        assert_eq!(w.run(Job::Restore), Done::Yes);
+        assert_eq!(&*w.image.shown.borrow(), b"ours, re-encoded");
+        assert_eq!((w.doc.value().original.as_ref(), w.image.sets.take()), (None, 1));
+        assert!(!w.folder.join("original.jpg").exists());
+        assert_eq!(set_aside_copies(&w), [USERS.to_vec()]);
+        assert!(w.doc.value().status.contains("kept as"));
+        done(w);
+    }
+
+    #[test]
+    fn set_now_over_a_picture_that_looks_new_keeps_the_older_copy() {
+        let mut w = worker("forced");
+        set(&mut w, false);
+        *w.image.shown.borrow_mut() = b"ours, re-encoded".to_vec();
+        set(&mut w, true);
+        // the new one is what a restore puts back, and the user's own stays beside it
+        assert_eq!(kept(&w).as_deref(), Some(&b"ours, re-encoded"[..]));
+        assert_eq!(set_aside_copies(&w), [USERS.to_vec()]);
+        done(w);
+    }
+
+    #[test]
+    fn the_record_follows_a_copy_moved_aside_when_the_next_step_fails() {
+        let mut w = worker("follows");
+        let users_png = b"\x89PNG the user's picture".to_vec();
+        *w.image.shown.borrow_mut() = users_png.clone();
+        set(&mut w, false);
+        assert!(w.folder.join("original.png").exists());
+        // Set Now over a picture that looks new, with its copy's name taken by something that
+        // can't be moved: nothing is set, and the record still finds the user's copy
+        *w.image.shown.borrow_mut() = b"ours, re-encoded".to_vec();
+        std::fs::create_dir_all(w.folder.join("original.jpg")).unwrap();
+        set(&mut w, true);
+        assert!(w.doc.value().status.starts_with("Couldn't keep a copy"));
+        assert_eq!(kept(&w), Some(users_png));
+        done(w);
+    }
+
+    #[test]
+    fn pictures_moved_aside_are_not_repeated_and_are_capped() {
+        let dir = std::env::temp_dir().join(format!("deepfield-lock-aside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("original.jpg");
+        // the same picture twice is kept once
+        std::fs::write(&p, "same").unwrap();
+        let first = set_aside(&p, None).unwrap();
+        std::fs::write(&p, "same").unwrap();
+        assert_eq!(set_aside(&p, None).unwrap(), first);
+        assert!(!p.exists());
+        assert_eq!(set_aside_files(&dir).len(), 1);
+        // the newest few of many, and never the one the record keeps
+        let keep = first.clone();
+        let mut last = Vec::new();
+        for i in 0..8 {
+            std::fs::write(&p, format!("picture {i}")).unwrap();
+            last.push(set_aside(&p, Some(&keep)).unwrap());
+        }
+        let left = set_aside_files(&dir);
+        assert!(left.contains(&keep));
+        assert_eq!(left.len(), SET_ASIDE_KEPT + 1);
+        for newest in &last[last.len() - SET_ASIDE_KEPT..] {
+            assert!(left.contains(newest), "{newest:?} went");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_read_back_is_tried_again_and_then_filled_in_by_the_next_job() {
+        let mut w = worker("readback");
+        // two failed reads: the tries right after setting get it
+        *w.image.fail_after_set.borrow_mut() = 2;
+        set(&mut w, false);
+        assert!(!w.doc.value().ours_unread && w.doc.value().ours.is_some());
+        // more than the tries: the next job's first read that works fills it in
+        *w.image.fail_after_set.borrow_mut() = 10;
+        set(&mut w, false);
+        assert!(w.doc.value().ours_unread);
+        *w.image.fail_after_set.borrow_mut() = 0;
+        *w.image.failing.borrow_mut() = 0;
+        assert_eq!(w.run(Job::Busy), Done::Yes);
+        assert!(!w.doc.value().ours_unread);
+        assert_eq!(w.doc.value().ours, Some(hash(&w.image.shown.borrow())));
+        // the user's copy was never replaced by ours, and a Set Now leaves it too
+        set(&mut w, true);
+        assert_eq!(kept(&w).as_deref(), Some(USERS));
+        assert_eq!(w.run(Job::Restore), Done::Yes);
+        assert_eq!(&*w.image.shown.borrow(), &[b"stored:", USERS].concat());
+        done(w);
+    }
+
+    #[test]
+    fn a_still_that_could_not_be_read_back_is_never_kept_as_the_original() {
+        let mut w = worker("unverified");
+        *w.image.fail_after_set.borrow_mut() = 10;
+        set(&mut w, false);
+        assert!(w.doc.value().ours_unread);
+        // reads work again by the next set, which takes the still showing as ours
+        *w.image.failing.borrow_mut() = 0;
+        *w.image.fail_after_set.borrow_mut() = 0;
+        set(&mut w, true);
+        assert_eq!(kept(&w).as_deref(), Some(USERS));
+        assert!(set_aside_copies(&w).is_empty());
+        done(w);
+    }
+
+    #[test]
+    fn a_record_that_does_not_read_leaves_the_lock_screen_alone() {
+        let mut w = worker("record");
+        set(&mut w, false);
+        let path = w.doc.storage().path().clone();
+        std::fs::write(&path, "{ \"original\": ").unwrap();
+        let shown = w.image.shown.borrow().clone();
+        // neither a new still (which would keep ours as the user's picture) nor a restore
+        set(&mut w, true);
+        assert_eq!(w.run(Job::Restore), Done::Later);
+        assert_eq!((&*w.image.shown.borrow(), w.image.sets.take()), (&shown, 1));
+        assert_eq!(std::fs::read(w.folder.join("original.jpg")).unwrap(), USERS);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ \"original\": ", "not saved over");
+        done(w);
     }
 }

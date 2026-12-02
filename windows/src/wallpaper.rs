@@ -371,7 +371,8 @@ pub fn run() -> Result<(), String> {
     let mut location = crate::location::LocationProvider::start(crate::location::locate);
     let mut schedules = ScheduleStore::load();
     let mut sched_state = ScheduleState::load_from(&ScheduleState::path());
-    tray.update_schedule(&schedules.schedule);
+    tray.update_schedule(schedules.schedule());
+    tray.show_schedule_problem(schedules.problem());
     // the first switch cuts straight over, since nothing is on screen yet
     if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, &r, false) {
         report_save(&tray, &store, saved);
@@ -440,10 +441,10 @@ pub fn run() -> Result<(), String> {
                 }
                 TrayAction::Request(r) => crate::tray::request_customize(r),
                 TrayAction::ToggleSchedule => {
-                    if schedules.schedule.entries.is_empty() {
+                    if schedules.schedule().entries.is_empty() {
                         crate::tray::request_customize("show-schedule");
                     } else {
-                        let mut s = schedules.schedule.clone();
+                        let mut s = schedules.schedule().clone();
                         s.enabled = !s.enabled;
                         if let Some(old) = schedules.set(s) {
                             schedule_changed(&old, &schedules, &mut sched_state);
@@ -453,10 +454,10 @@ pub fn run() -> Result<(), String> {
                             }
                         }
                     }
-                    tray.update_schedule(&schedules.schedule);
+                    tray.update_schedule(schedules.schedule());
                 }
                 TrayAction::SkipSchedule => {
-                    if let Some(s) = schedules.schedule.skipped(schedule::now(), &SystemCalendar) {
+                    if let Some(s) = schedules.schedule().skipped(schedule::now(), &SystemCalendar) {
                         if let Some(old) = schedules.set(s) {
                             schedule_changed(&old, &schedules, &mut sched_state);
                             if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets,
@@ -478,7 +479,7 @@ pub fn run() -> Result<(), String> {
                     gpu: gpu_name(&r),
                     on_desktop,
                     paused,
-                    schedule: schedules.schedule.enabled,
+                    schedule: schedules.schedule().enabled,
                     screens: screens.len(),
                 }),
                 TrayAction::CheckForUpdates => {
@@ -548,11 +549,13 @@ pub fn run() -> Result<(), String> {
             // the schedule edited in the Customize window
             if let Some(old) = schedules.reload_if_changed() {
                 schedule_changed(&old, &schedules, &mut sched_state);
-                tray.update_schedule(&schedules.schedule);
+                tray.update_schedule(schedules.schedule());
             }
+            // a schedule.json that doesn't read, or the tray's own edit that couldn't be saved
+            tray.show_schedule_problem(schedules.problem());
             // Each second, rather than only at the next switch's time: that also catches waking
             // from sleep, a new clock time or time zone, and an edit. A slot switches only once.
-            if schedules.schedule.enabled {
+            if schedules.schedule().enabled {
                 if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, &r,
                                                   true) {
                     report_save(&tray, &store, saved);

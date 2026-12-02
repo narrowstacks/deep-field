@@ -84,7 +84,7 @@ impl App for WinApp {
     }
 
     fn schedule(&mut self) -> ScheduleInfo {
-        let s = ScheduleStore::load().schedule;
+        let s = ScheduleStore::load().schedule().clone();
         let next = if s.enabled { s.slot(schedule::now(), &SystemCalendar).and_then(|x| x.next) } else { None };
         ScheduleInfo {
             enabled: s.enabled,
@@ -153,18 +153,20 @@ impl App for WinApp {
         control::send(&Request::Pause { paused }).unwrap_or(Err("Deep Field quit".into())).map(|_| ())
     }
 
-    fn set_schedule(&mut self, enabled: bool) {
+    fn set_schedule(&mut self, enabled: bool) -> Result {
         let mut st = ScheduleStore::load();
-        let mut s = st.schedule.clone();
+        let mut s = st.schedule().clone();
         s.enabled = enabled;
         st.set(s);
+        st.save_error.map_or(Ok(()), |e| Err(format!("couldn't save the schedule: {e}")))
     }
 
-    fn skip_schedule(&mut self) {
+    fn skip_schedule(&mut self) -> Result {
         let mut st = ScheduleStore::load();
-        if let Some(skipped) = st.schedule.skipped(schedule::now(), &SystemCalendar) {
+        if let Some(skipped) = st.schedule().skipped(schedule::now(), &SystemCalendar) {
             st.set(skipped);
         }
+        st.save_error.map_or(Ok(()), |e| Err(format!("couldn't save the schedule: {e}")))
     }
 
     fn set_login(&mut self, on: bool) -> Result {

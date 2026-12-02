@@ -37,11 +37,12 @@ fn including(values: &[f64], current: f64) -> Vec<f64> {
 
 impl Settings {
     /// Every schedule change goes through here: continued from the old schedule (so a running
-    /// rotation keeps its place) and written for the wallpaper, which runs it.
+    /// rotation keeps its place) and written for the wallpaper, which runs it. One that couldn't
+    /// be written leaves the section as the file has it, and the caption says why.
     pub fn edit_schedule(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut WallpaperSchedule)) {
-        let mut s = self.schedule.schedule.clone();
+        let mut s = self.schedule.schedule().clone();
         f(&mut s);
-        if self.schedule.set(s).is_some() {
+        if self.schedule.set(s).is_some() || self.schedule.save_error.is_some() {
             cx.notify();
         }
     }
@@ -71,7 +72,7 @@ impl Settings {
 }
 
 pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings>) -> Rows {
-    let sch = s.schedule.schedule.clone();
+    let sch = s.schedule.schedule().clone();
     let presets = s.presets.presets().to_vec();
 
     // MARK: the schedule itself
@@ -117,7 +118,12 @@ pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings
     let menu = s.schedule_menu("schedule-length".into(), "Length", length_title(sch.fade_seconds), opts,
                                Rc::new(move |s, i| s.fade_seconds = values[i]), cx);
     rows.push(row("Length", Some("How long each switch takes"), menu));
-    let status = schedule::status(&sch, s.config(), &presets, &s.schedule_state, false, schedule::now(), &SystemCalendar);
+    let mut status = schedule::status(&sch, s.config(), &presets, &s.schedule_state, false, schedule::now(), &SystemCalendar);
+    // entries this version can't read, or where a file that didn't read was kept (a problem shows
+    // in the caption instead)
+    if let Some(note) = s.schedule.note() {
+        status = format!("{status} {}.", crate::app::capitalized(&note));
+    }
     let head = Group::titled("Schedule").rows(rows).footer(status);
 
     // MARK: the entries
@@ -144,7 +150,7 @@ pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings
                 .small()
                 .tooltip("Moves on to the next look and starts the interval over")
                 .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, _, cx| {
-                    if let Some(s) = this.schedule.schedule.skipped(schedule::now(), &SystemCalendar) {
+                    if let Some(s) = this.schedule.schedule().skipped(schedule::now(), &SystemCalendar) {
                         this.edit_schedule(cx, |x| *x = s);
                     }
                 })),
