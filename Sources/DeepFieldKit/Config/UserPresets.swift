@@ -39,43 +39,105 @@ package final class PresetStore: ObservableObject {
     package static var fileType: UTType { UTType(filenameExtension: fileExtension, conformingTo: .json) ?? .json }
 
     private let key = "userPresets"
+    private let defaults: UserDefaults
+    /// Changed only by `commit`, after the list is stored.
     @Published package private(set) var presets: [UserPreset] = [] {
-        didSet {
-            save()
-            currentAnswer = nil
+        didSet { currentAnswer = nil }
+    }
+    /// Entries the core read but the app couldn't decode (a bug on our side: the two models
+    /// disagree), as the core gave them, with their place in the list. Every save writes them back.
+    private var held: [(index: Int, json: String)] = []
+    /// The core's note about entries, or a whole list, this version can't read.
+    private var coreNote: String?
+    private var saveProblem: String?
+    /// The core couldn't answer what's stored (logged), so nothing may be saved over it.
+    private var unloaded = false
+
+    /// What to tell the user about the saved presets, for the Presets menus; nil when all is well.
+    package var note: String? {
+        let unusable = held.isEmpty ? nil
+            : "\(held.count) saved preset\(held.count == 1 ? "" : "s") couldn't be loaded; kept as \(held.count == 1 ? "it is" : "they are")"
+        let lines = [saveProblem, coreNote, unusable].compactMap { $0 }
+        return lines.isEmpty ? nil : lines.joined(separator: ". ")
+    }
+
+    private convenience init() { self.init(defaults: .standard) }
+
+    /// A store over `defaults`: the app's (`shared`), or a throwaway suite for a check.
+    package init(defaults: UserDefaults) {
+        self.defaults = defaults
+        // each entry read by the core's lenient decoder, so a preset saved by an older or newer
+        // version still loads; one it can't read stays stored as it was
+        guard let found = SavedCore.read(.presets, defaults.data(forKey: key), as: [String].self) else {
+            // with nothing read, a save would drop every stored preset, so none is made
+            unloaded = true
+            coreNote = "Your presets didn't load; preset changes aren't saved"
+            return
         }
+        coreNote = found.note
+        if let n = found.note {
+            if found.state == .unreadable { Log.error(n) } else { Log.warning(n) }
+        }
+        var list: [UserPreset] = []
+        for (i, json) in found.value.enumerated() {
+            if let p = try? JSONDecoder().decode(UserPreset.self, from: Data(json.utf8)) {
+                list.append(p)
+            } else {
+                Log.error("BUG: saved preset \(i + 1) read in the core, but the app couldn't decode what the core made of it; it is kept as it is")
+                held.append((i, json))
+            }
+        }
+        presets = list
     }
 
-    private init() {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
-        // decoded one by one through the config's lenient decoder, so a preset saved by an older
-        // or newer version still loads (unknown or missing keys fall back to defaults)
-        presets = list.compactMap(Self.preset(from:))
-    }
-
-    private func save() {
-        guard let data = try? JSONEncoder().encode(presets) else { return }
-        UserDefaults.standard.set(data, forKey: key)
+    /// Stores `list` as the core decides (`SavedCore`), then makes it the list: a save that fails
+    /// leaves the menus showing what's stored. False, logged and noted, when nothing was stored.
+    @discardableResult
+    private func commit(_ list: [UserPreset]) -> Bool {
+        guard !unloaded else {
+            Log.error("couldn't save the presets: the stored ones didn't load")
+            return false
+        }
+        var entries: [String] = []
+        for p in list {
+            guard let json = CoreCall.json(p) else { return false }
+            entries.append(json)
+        }
+        // the ones the app couldn't decode back at their places, or at the end of a shorter list
+        for h in held { entries.insert(h.json, at: min(h.index, entries.count)) }
+        switch SavedCore.write(.presets, over: defaults.data(forKey: key), value: "[\(entries.joined(separator: ","))]") {
+        case .write(let data, _):
+            defaults.set(data, forKey: key)
+            saveProblem = nil
+            presets = list
+            return true
+        case .refused(let why):
+            Log.error("couldn't save the presets: \(why)")
+            saveProblem = "Couldn't save presets (\(why))"
+            // the menus read the note as they open; this redraws Customize's
+            objectWillChange.send()
+            return false
+        }
     }
 
     // MARK: editing
 
     /// Saves the current settings under `name`, replacing a preset of the same name (which keeps
-    /// its place option unless `includePlace` is given).
+    /// its place option unless `includePlace` is given). Nil, noted, if it couldn't be saved.
     @discardableResult
-    package func saveCurrent(as name: String, includePlace: Bool? = nil) -> UserPreset {
+    package func saveCurrent(as name: String, includePlace: Bool? = nil) -> UserPreset? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         var preset = UserPreset(name: trimmed.isEmpty ? "Untitled" : trimmed, config: ConfigStore.shared.config,
                                 includesPlace: includePlace ?? false)
-        if let i = presets.firstIndex(where: { $0.name.caseInsensitiveCompare(preset.name) == .orderedSame }) {
-            preset.id = presets[i].id
-            preset.includesPlace = includePlace ?? presets[i].includesPlace
-            presets[i] = preset
+        var list = presets
+        if let i = list.firstIndex(where: { $0.name.caseInsensitiveCompare(preset.name) == .orderedSame }) {
+            preset.id = list[i].id
+            preset.includesPlace = includePlace ?? list[i].includesPlace
+            list[i] = preset
         } else {
-            presets.append(preset)
+            list.append(preset)
         }
-        return preset
+        return commit(list) ? preset : nil
     }
 
     package func apply(_ preset: UserPreset) {
@@ -84,23 +146,29 @@ package final class PresetStore: ObservableObject {
 
     /// The preset keeps the place it was saved with either way, so this can be switched back.
     package func setIncludesPlace(_ on: Bool, for preset: UserPreset) {
-        guard let i = presets.firstIndex(where: { $0.id == preset.id }) else { return }
-        presets[i].includesPlace = on
+        var list = presets
+        guard let i = list.firstIndex(where: { $0.id == preset.id }) else { return }
+        list[i].includesPlace = on
+        commit(list)
     }
 
     /// Every preset at once, for the command line (the core works out the new list).
-    package func replace(_ list: [UserPreset]) { presets = list }
+    package func replace(_ list: [UserPreset]) throws {
+        guard commit(list) else { throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: saveProblem ?? "couldn't save presets"]) }
+    }
 
-    package func delete(_ preset: UserPreset) { presets.removeAll { $0.id == preset.id } }
+    package func delete(_ preset: UserPreset) { commit(presets.filter { $0.id != preset.id }) }
 
-    /// False, changing nothing, when the name is empty or another preset has it.
+    /// False, changing nothing, when the name is empty, another preset has it, or it couldn't be
+    /// saved.
     @discardableResult
     package func rename(_ preset: UserPreset, to name: String) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let i = presets.firstIndex(where: { $0.id == preset.id }) else { return false }
+        var list = presets
+        guard !trimmed.isEmpty, let i = list.firstIndex(where: { $0.id == preset.id }) else { return false }
         if let other = named(trimmed), other.id != preset.id { return false }
-        presets[i].name = trimmed
-        return true
+        list[i].name = trimmed
+        return commit(list)
     }
 
     /// The preset called `name`, ignoring case and surrounding space.
@@ -140,9 +208,8 @@ package final class PresetStore: ObservableObject {
         PresetCore.fileData(preset, includePlace: includePlace)
     }
 
-    /// A preset from a saved list entry or a file's JSON, read leniently (the core's loader), so
-    /// one saved by an older or newer version still loads. A file never makes someone else's Mac
-    /// use its location.
+    /// A preset from a file's JSON, read leniently (the core's loader), so one saved by an older
+    /// or newer version still loads. A file never makes someone else's Mac use its location.
     package static func preset(from dict: [String: Any]) -> UserPreset? {
         PresetCore.preset(from: dict)
     }
@@ -157,7 +224,9 @@ package final class PresetStore: ObservableObject {
         }
         preset.id = UUID()
         preset.name = unusedName(preset.name)
-        presets.append(preset)
+        guard commit(presets + [preset]) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: saveProblem ?? "couldn't save presets"])
+        }
         return preset
     }
 }

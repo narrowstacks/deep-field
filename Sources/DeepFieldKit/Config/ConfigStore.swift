@@ -7,7 +7,24 @@ package final class ConfigStore: ObservableObject {
     package static let changed = Notification.Name("DeepFieldConfigChanged")
 
     private let key = "config"
+    /// Where saved settings that didn't load are kept before a save replaces them: a side key, and
+    /// a file the user can find (`keptFile`).
+    private let keptKey = "config.unreadable"
+    private let defaults: UserDefaults
+    package let keptFile: URL
     private var saveWork: DispatchWorkItem?
+    /// Why the app's own decoder turned down the config the core read (a bug on our side, not the
+    /// user's), until a save has kept it apart and replaced it.
+    private var rejected: String?
+
+    /// What to tell the user about the saved settings, for the menu bar menu (read as it opens):
+    /// a save that failed, else that they didn't load or where they were kept; nil when all is well.
+    package var note: String? { saveProblem ?? loadNote }
+    private var loadNote: String?
+    private var saveProblem: String?
+    /// Whether this run kept saved settings that didn't load in `keptFile`, which the menu offers
+    /// to show.
+    package private(set) var keptCopy = false
 
     @Published package var config: WallpaperConfig {
         didSet {
@@ -41,21 +58,48 @@ package final class ConfigStore: ObservableObject {
     /// Transient "show me now" requests from the customize window: event kind id -> start time.
     @Published package var demoEvents: [UInt64: Double] = [:]
 
-    private init() {
-        let d = UserDefaults.standard
+    private convenience init() {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        self.init(defaults: .standard, keptFile: support.appendingPathComponent("DeepField/config.invalid.json"))
+    }
+
+    /// A store over `defaults`: the app's (`shared`), or a throwaway suite and folder for a check,
+    /// which can stand in for the app's decoder to act out it turning the core's answer down.
+    package init(defaults d: UserDefaults, keptFile: URL,
+                 decode: (Data) -> WallpaperConfig? = { try? JSONDecoder().decode(WallpaperConfig.self, from: $0) }) {
+        defaults = d
+        self.keptFile = keptFile
         // one-time carry-over of settings saved under the app's earlier name
         if d.data(forKey: key) == nil, let old = UserDefaults(suiteName: "local.eventhorizon.wallpaper")?.data(forKey: key) {
             d.set(old, forKey: key)
         }
-        if let data = d.data(forKey: key), var c = WallpaperConfig.decode(data) {
-            if !c.scene.isListed { c.scene = .blackHole }
-            config = c
-        } else {
+        let found = SavedCore.read(.config, d.data(forKey: key), as: String?.self)
+        // the next save keeps a copy (`save`), and the note then says where
+        let lost = "Your saved settings didn't load; showing the defaults"
+        switch found?.state {
+        case .read:
+            if let text = found?.value ?? nil, let c = decode(Data(text.utf8)) {
+                config = c
+            } else {
+                // the core read it, so the user's save is fine: the two config models disagree
+                rejected = "the app couldn't decode the settings the core read"
+                Log.error("BUG: the saved settings read in the core, but the app couldn't decode what the core made of them. Using the defaults; the next change keeps the saved ones in \(keptFile.path)")
+                config = WallpaperConfig()
+                loadNote = lost
+            }
+        case .missing:
             // carry over settings from the menu-only version, loaded (and clamped) like any old save
             let old = ["fps", "pixelSize", "levels"].filter { d.integer(forKey: $0) > 0 }
             let saved = Dictionary(uniqueKeysWithValues: old.map { ($0, d.integer(forKey: $0)) })
             config = (try? JSONSerialization.data(withJSONObject: saved)).flatMap(WallpaperConfig.decode) ?? WallpaperConfig()
+        case .unreadable, nil:
+            // nil: the core couldn't answer (logged), so it can't vouch for what's stored either
+            if found == nil { rejected = "the core couldn't read the settings" }
+            Log.error("the saved settings don't load (\(found?.reason ?? "the core couldn't read them")). Using the defaults; the next change keeps the saved ones in \(keptFile.path)")
+            config = WallpaperConfig()
+            loadNote = lost
         }
+        if !config.scene.isListed { config.scene = .blackHole }
     }
 
     /// Saves are debounced, so dragging a slider writes once when it settles.
@@ -76,11 +120,27 @@ package final class ConfigStore: ObservableObject {
     /// Off for dev captures, so they can switch scenes without touching the saved settings.
     package var persists = true
 
+    /// Stores the config as the core decides (`SavedCore`): saved settings that didn't load are
+    /// kept apart first. `config` is the working copy, as on Windows: a save that fails leaves the
+    /// change there, logged and noted, and the next save that works stores it.
     private func save() {
         saveWork = nil
-        guard persists else { return }
-        guard let data = try? JSONEncoder().encode(config) else { return }
-        UserDefaults.standard.set(data, forKey: key)
+        guard persists, let json = CoreCall.json(config) else { return }
+        let stored = defaults.data(forKey: key)
+        switch SavedCore.write(.config, over: stored, value: json, rejected: rejected) {
+        case .write(let data, let keep):
+            if keep, let stored {
+                SavedCore.keepCopy(stored, of: "settings", defaults: defaults, key: keptKey, file: keptFile)
+                loadNote = "Your earlier settings didn't load; a copy is in \(keptFile.lastPathComponent)"
+                keptCopy = true
+            }
+            defaults.set(data, forKey: key)
+            rejected = nil
+            saveProblem = nil
+        case .refused(let why):
+            Log.error("couldn't save the settings: \(why)")
+            saveProblem = "Couldn't save your settings (\(why))"
+        }
     }
 
     /// Why a sky event started now couldn't be seen on any display with these width / height

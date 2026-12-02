@@ -27,10 +27,16 @@ enum PresetCore {
         return out
     }
 
-    /// A preset from a saved list entry or a file's JSON object, read leniently; nil if it isn't one.
+    /// A preset from a `.deepfield` file's JSON object, read leniently; nil, logged, if the core
+    /// doesn't make one of it (it isn't one, or the core failed). The saved list goes through
+    /// `SavedCore`, which keeps the entries that don't read.
     static func preset(from dict: [String: Any]) -> UserPreset? {
         guard let data = try? JSONSerialization.data(withJSONObject: dict) else { return nil }
         let out = String(decoding: data, as: UTF8.self).withCString { df_preset_read($0) }
-        return CoreCall.decode(UserPreset.self, out, "preset", nullIsAnswer: true)
+        guard out != nil else {
+            Log.warning("the core didn't read a preset from that JSON: it isn't one, or the core failed")
+            return nil
+        }
+        return CoreCall.decode(UserPreset.self, out, "preset")
     }
 }

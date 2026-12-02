@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 
 use crate::config::WallpaperConfig;
 use crate::config_store::dir;
-use crate::saved::{Format, Reload, SaveError, Saved, SavedFile, Storage};
+use crate::saved::{Format, Reload, SaveError, Saved, SavedFile, State, Storage};
 
 pub const FILE_EXTENSION: &str = "deepfield";
 
@@ -222,6 +222,16 @@ impl<S: Storage> PresetStore<S> {
     /// The presets as last read or saved.
     pub fn presets(&self) -> &[UserPreset] {
         &self.doc.value().presets
+    }
+
+    /// What the last read found.
+    pub fn state(&self) -> &State {
+        self.doc.state()
+    }
+
+    /// The storage, for a caller that stores what was decided itself (`saved::Handed`).
+    pub fn into_storage(self) -> S {
+        self.doc.into_storage()
     }
 
     fn name(&self) -> String {

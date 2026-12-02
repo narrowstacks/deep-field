@@ -196,6 +196,25 @@ char *df_preset_file(const char *preset_json, bool include_place);
 /// A preset from a saved list entry or a `.deepfield` file's JSON, read leniently; NULL if it isn't one.
 char *df_preset_read(const char *json);
 
+// The Mac's saved settings and presets (ffi/src/saved.rs), kept in UserDefaults under the core's
+// rule for a saved document (core/src/saved.rs): one that doesn't read is never lost. The app
+// hands over the stored bytes (NULL when there are none) for each call and stores what comes back.
+// `kind` is "config" or "presets"; NULL for any other.
+
+/// What's stored: {"state": "read" | "missing" | "unreadable", "reason": why it doesn't read or
+/// null, "value"}. For "config" the value is the config's JSON (a string) when it read, else null,
+/// and the app uses its defaults. For "presets" it is a list of each readable preset's JSON (as
+/// strings), plus "note": what to tell the user about entries or a list this version can't read
+/// (which every save keeps as they were), or null.
+char *df_saved_read(const char *kind, const uint8_t *stored_bytes, size_t stored_len);
+/// What to store to save `value` (the config's JSON, or a JSON list of every preset) over what's
+/// stored: {"write": the text to store, "keep": true when the stored bytes don't read and must be
+/// kept apart first}, or {"error": why nothing is to be stored}. A config that doesn't read is
+/// kept and saved over; a preset list that doesn't read is never saved over. `rejected` is NULL,
+/// or why the app couldn't use the config that read, which is then kept like one that doesn't.
+char *df_saved_write(const char *kind, const uint8_t *stored_bytes, size_t stored_len, const char *value_json,
+                     const char *rejected);
+
 // The command line's parser, help and completion scripts (ffi/src/cli.rs). Argument lists are
 // JSON lists of strings. A call that can fail returns {"error": message} instead of its result.
 // df_cli_route, df_cli_parse and df_cli_number return NULL when an argument is NULL, isn't UTF-8

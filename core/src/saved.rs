@@ -6,7 +6,8 @@
 //! they were and returns the error, and nothing shows a change that wasn't saved.
 //!
 //! Where the bytes live is a `Storage`: `SavedFile` (an atomic write, and a version stamp that
-//! notices another process's save) for the stores here; the Mac keeps its own elsewhere.
+//! notices another process's save) for the stores here, and `Handed` for the Mac, which keeps the
+//! bytes in UserDefaults and hands them over for each decision (ffi/src/saved.rs).
 
 use std::io;
 use std::path::PathBuf;
@@ -159,6 +160,10 @@ impl<F: Format, S: Storage> Saved<F, S> {
         &self.storage
     }
 
+    pub fn into_storage(self) -> S {
+        self.storage
+    }
+
     /// The stored bytes, decoded: Ok(None) when there are none.
     fn fetch(&self) -> Result<Option<F::Value>, Unreadable> {
         match self.storage.read() {
@@ -267,6 +272,20 @@ impl<F: Format, S: Storage> Saved<F, S> {
         }
     }
 
+    /// The caller couldn't use the version that read (the Mac's own decoder turned down what the
+    /// core made of it, a bug on our side, not the user's), so from here it is treated as one
+    /// that doesn't read: `save` refuses it and `overwrite` keeps it before replacing it.
+    pub fn reject(&mut self, reason: String) {
+        if self.state != State::Read {
+            return;
+        }
+        let version = self.storage.version();
+        if let Ok(Some(bytes)) = self.storage.read() {
+            self.failed = Some(version);
+            self.state = State::Unreadable(Unreadable::Invalid { reason, bytes });
+        }
+    }
+
     fn commit(&mut self, new: F::Value) -> Result<(), SaveError> {
         let bytes = F::encode(&new).map_err(|e| SaveError::Write(io::Error::other(e)))?;
         let version = self.storage.write(&bytes).map_err(SaveError::Write)?;
@@ -346,6 +365,56 @@ impl Storage for SavedFile {
 
     fn name(&self) -> String {
         self.path.display().to_string()
+    }
+}
+
+/// A document whose bytes the caller keeps (the Mac's UserDefaults) and hands over for each
+/// decision. What a save writes, and what it keeps aside first, are collected here for the caller
+/// to store. One process holds the Mac's settings, so nothing else writes between the hand-over
+/// and the caller storing the answer.
+pub struct Handed {
+    bytes: Option<Vec<u8>>,
+    version: u64,
+    name: String,
+    /// What the last write stored, for the caller to store in its place.
+    pub written: Option<Vec<u8>>,
+    /// What a save kept aside before replacing it (the bytes handed over, which didn't read), for
+    /// the caller to keep apart from the document.
+    pub kept: Option<Vec<u8>>,
+}
+
+impl Handed {
+    /// `bytes` is None when nothing is stored; `name` is how notes name the document.
+    pub fn new(bytes: Option<Vec<u8>>, name: &str) -> Handed {
+        Handed { bytes, version: 0, name: name.to_string(), written: None, kept: None }
+    }
+}
+
+impl Storage for Handed {
+    type Version = u64;
+
+    fn version(&self) -> u64 {
+        self.version
+    }
+
+    fn read(&self) -> io::Result<Option<Vec<u8>>> {
+        Ok(self.bytes.clone())
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> io::Result<u64> {
+        self.bytes = Some(bytes.to_vec());
+        self.written = Some(bytes.to_vec());
+        self.version += 1;
+        Ok(self.version)
+    }
+
+    fn keep_copy(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.kept = Some(bytes.to_vec());
+        Ok(())
+    }
+
+    fn name(&self) -> String {
+        self.name.clone()
     }
 }
 
@@ -593,6 +662,32 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("n.invalid.json")).unwrap(), "y");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "3");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_rejected_version_is_kept_before_it_is_replaced() {
+        let m = Memory::holding("7");
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone());
+        s.reject("the app couldn't use it".into());
+        assert!(matches!(s.save(1), Err(SaveError::Unreadable(e)) if e == "the app couldn't use it"));
+        assert!(s.overwrite(1).unwrap(), "a copy kept");
+        assert_eq!((m.text().as_deref(), m.0.borrow().copy.clone()), (Some("1"), Some(b"7".to_vec())));
+        // only a version that read can be rejected: nothing else changes state
+        let mut missing: Saved<Number, Memory> = Saved::open(Memory::default());
+        missing.reject("x".into());
+        assert_eq!(missing.state(), &State::Missing);
+    }
+
+    #[test]
+    fn handed_bytes_come_back_as_what_to_write_and_keep() {
+        let mut s: Saved<Number, Handed> = Saved::open(Handed::new(Some(b"x".to_vec()), "n"));
+        assert!(s.unreadable().is_some());
+        assert!(s.overwrite(4).unwrap());
+        assert_eq!((s.storage().written.as_deref(), s.storage().kept.as_deref()), (Some(&b"4"[..]), Some(&b"x"[..])));
+        let mut fresh: Saved<Number, Handed> = Saved::open(Handed::new(None, "n"));
+        assert_eq!(fresh.state(), &State::Missing);
+        assert!(!fresh.overwrite(2).unwrap());
+        assert_eq!((fresh.storage().written.as_deref(), fresh.storage().kept.as_deref()), (Some(&b"2"[..]), None));
     }
 
     #[test]
