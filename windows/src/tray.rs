@@ -32,8 +32,8 @@ pub struct Tray {
     copy_diagnostics: MenuId,
     updates: Option<MenuId>,
     quit: MenuId,
-    /// what the tooltip shows about config.json and about schedule.json
-    problems: std::cell::RefCell<(Option<String>, Option<String>)>,
+    /// what the tooltip shows about config.json, about schedule.json and about the GPU
+    problems: std::cell::RefCell<(Option<String>, Option<String>, Option<String>)>,
 }
 
 /// The app icon embedded as resource 1 (`assets/icon.rs`), at the system's small-icon size for
@@ -156,13 +156,22 @@ impl Tray {
         }
     }
 
+    /// `show_problem` for drawing in software (no GPU the renderer can use), which stays until
+    /// a renderer made later finds one.
+    pub fn show_gpu_problem(&self, problem: Option<&str>) {
+        let problem = problem.map(str::to_string);
+        if self.problems.borrow().2 != problem {
+            self.problems.borrow_mut().2 = problem;
+            self.show_problems();
+        }
+    }
+
     fn show_problems(&self) {
         let problems = self.problems.borrow();
-        let text = match &*problems {
-            (None, None) => "Deep Field".to_string(),
-            (Some(p), None) | (None, Some(p)) => format!("Deep Field: {p}"),
-            (Some(c), Some(s)) => format!("Deep Field: {c}; {s}"),
-        };
+        let (c, s, g) = &*problems;
+        // the GPU note first: Windows cuts the tooltip at 127 characters, and a config message can be long
+        let all: Vec<&str> = [g, c, s].into_iter().flatten().map(String::as_str).collect();
+        let text = if all.is_empty() { "Deep Field".to_string() } else { format!("Deep Field: {}", all.join("; ")) };
         // Windows cuts tooltips at 127 characters
         let _ = self._icon.set_tooltip(Some(text.chars().take(127).collect::<String>()));
     }

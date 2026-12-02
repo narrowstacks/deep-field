@@ -173,6 +173,8 @@ pub struct Renderer {
     pub device: Arc<wgpu::Device>,
     pub queue: wgpu::Queue,
     pub adapter_info: wgpu::AdapterInfo,
+    /// The Direct3D 12 shader compiler, for Copy Diagnostics (None off Direct3D 12).
+    pub dx12_compiler: Option<ShaderCompiler>,
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
     start: Instant,
@@ -344,27 +346,121 @@ fn preference_from_env(purpose: Purpose) -> wgpu::PowerPreference {
     power_preference(purpose, over)
 }
 
+/// The compiler a Direct3D 12 renderer turns its shaders into DXIL or DXBC with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShaderCompiler {
+    Dxc,
+    Fxc,
+}
+
+/// An adapter one instance offered: what it is, and the Direct3D 12 compiler that instance
+/// uses (None off Direct3D 12).
+#[derive(Debug)]
+pub struct Offer<A> {
+    pub adapter: A,
+    pub device_type: wgpu::DeviceType,
+    pub compiler: Option<ShaderCompiler>,
+}
+
+impl<A> Offer<A> {
+    /// Drawing on the CPU: WARP, lavapipe or another software rasterizer.
+    pub fn software(&self) -> bool {
+        self.device_type == wgpu::DeviceType::Cpu
+    }
+}
+
+/// The adapter to draw with. With DXC loaded, wgpu's Direct3D 12 backend hides every GPU without
+/// Shader Model 6, which can leave only WARP, the software rasterizer Windows always lists; FXC
+/// drives those GPUs. So a software adapter under DXC asks `fxc` for an FXC instance's pick and
+/// takes it when that is a real GPU, and keeps the first otherwise (still software).
+pub fn choose_adapter<A>(first: Offer<A>, fxc: impl FnOnce() -> Option<Offer<A>>) -> Offer<A> {
+    if !first.software() || first.compiler != Some(ShaderCompiler::Dxc) {
+        return first;
+    }
+    match fxc() {
+        Some(o) if !o.software() => o,
+        _ => first,
+    }
+}
+
+/// A surface maker for `Renderer::for_surface`, called again on the FXC instance when that one
+/// is tried.
+type MakeSurface<'a> = &'a dyn Fn(&wgpu::Instance) -> Result<wgpu::Surface<'static>, String>;
+
+/// An instance, the adapter it picked and the surface made from it, before the device is opened.
+struct Picked {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    surface: Option<wgpu::Surface<'static>>,
+}
+
 impl Renderer {
     /// Picks a GPU for `purpose` and compiles every pipeline, for offscreen work and for
     /// hosts whose every adapter presents to every window (Direct3D 12 and HWNDs). Shader errors
     /// are reported through naga, so they name the WGSL file and line.
     pub fn new(purpose: Purpose) -> Result<Renderer, String> {
-        Self::with_instance(Self::instance(), None, purpose)
+        Self::open(purpose, None).map(|(r, _)| r)
     }
 
     /// A renderer on an adapter that can present to the surface `make` creates from its instance
     /// (on Vulkan not every adapter reaches the compositor), and that surface, for a
     /// `view::View`. Further surfaces come from `instance` and are checked by `View::new`.
     pub fn for_surface(purpose: Purpose,
-                       make: impl FnOnce(&wgpu::Instance) -> Result<wgpu::Surface<'static>, String>)
+                       make: impl Fn(&wgpu::Instance) -> Result<wgpu::Surface<'static>, String>)
                        -> Result<(Renderer, wgpu::Surface<'static>), String> {
-        let instance = Self::instance();
-        let surface = make(&instance)?;
-        let r = Self::with_instance(instance, Some(&surface), purpose)?;
+        let (r, surface) = Self::open(purpose, Some(&make))?;
+        Ok((r, surface.ok_or("no surface was made")?))
+    }
+
+    /// Drawing on the CPU (no GPU it can use), which ray-marches every scene slowly.
+    pub fn software(&self) -> bool {
+        self.adapter_info.device_type == wgpu::DeviceType::Cpu
+    }
+
+    fn open(purpose: Purpose, make: Option<MakeSurface<'_>>)
+            -> Result<(Renderer, Option<wgpu::Surface<'static>>), String> {
+        let preference = preference_from_env(purpose);
+        let first = Self::pick(Self::instance(dx12_compiler()), make, preference)?;
+        let chosen = choose_adapter(first, || {
+            deepfield_core::log_warn!("Direct3D 12 with DXC offered only a software adapter; trying FXC");
+            trace("FXC (DXC offered only software)");
+            match Self::pick(Self::instance(wgpu::Dx12Compiler::Fxc), make, preference) {
+                Ok(o) => Some(o),
+                Err(e) => {
+                    deepfield_core::log_warn!("FXC found no adapter either ({e})");
+                    None
+                }
+            }
+        });
+        let compiler = chosen.compiler;
+        let Picked { instance, adapter, surface } = chosen.adapter;
+        let r = Self::with_adapter(instance, adapter, compiler, preference, purpose)?;
         Ok((r, surface))
     }
 
-    fn instance() -> wgpu::Instance {
+    /// The adapter `instance` picks for `preference` (one that can present to the surface `make`
+    /// creates, if given).
+    fn pick((instance, compiler): (wgpu::Instance, Option<ShaderCompiler>), make: Option<MakeSurface<'_>>,
+            preference: wgpu::PowerPreference) -> Result<Offer<Picked>, String> {
+        let surface = make.map(|m| m(&instance)).transpose()?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: preference,
+            compatible_surface: surface.as_ref(),
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .map_err(|_| if surface.is_some() { "no GPU adapter can present to the display" } else { "no GPU adapter found" })?;
+        let info = adapter.get_info();
+        Ok(Offer {
+            device_type: info.device_type,
+            compiler: compiler.filter(|_| info.backend == wgpu::Backend::Dx12),
+            adapter: Picked { instance, adapter, surface },
+        })
+    }
+
+    /// An instance on the platform's backends, with Direct3D 12 compiling through `compiler`, and
+    /// the compiler it ended up with (None when Direct3D 12 isn't one of the backends).
+    fn instance(compiler: wgpu::Dx12Compiler) -> (wgpu::Instance, Option<ShaderCompiler>) {
         // Direct3D 12 on Windows; elsewhere (dev renders on a Mac, Linux CI) the platform's own
         // API: Metal, or Vulkan with lavapipe standing in for a GPU
         let backends = wgpu::Backends::from_env()
@@ -379,40 +475,32 @@ impl Renderer {
                 ..wgpu::InstanceDescriptor::new_without_display_handle()
             })
         };
-        let compiler = dx12_compiler();
+        let dx12 = backends.contains(wgpu::Backends::DX12);
         let dxc = matches!(compiler, wgpu::Dx12Compiler::DynamicDxc { .. });
         let instance = make(compiler);
         // a DXC that fails to load drops the whole DX12 backend, and then nothing draws; FXC
         // ships with Windows, so it always has a compiler
-        if dxc
-            && backends.contains(wgpu::Backends::DX12)
-            && pollster::block_on(instance.enumerate_adapters(wgpu::Backends::DX12)).is_empty()
-        {
+        if dxc && dx12 && pollster::block_on(instance.enumerate_adapters(wgpu::Backends::DX12)).is_empty() {
             deepfield_core::log_warn!("Direct3D 12 found no adapter with DXC; trying FXC");
             trace("FXC (DXC failed to load)");
-            return make(wgpu::Dx12Compiler::Fxc);
+            return (make(wgpu::Dx12Compiler::Fxc), Some(ShaderCompiler::Fxc));
         }
-        instance
+        let used = if dxc { ShaderCompiler::Dxc } else { ShaderCompiler::Fxc };
+        (instance, dx12.then_some(used))
     }
 
-    fn with_instance(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>, purpose: Purpose)
-                     -> Result<Renderer, String> {
-        let preference = preference_from_env(purpose);
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: preference,
-            compatible_surface: surface,
-            force_fallback_adapter: false,
-            apply_limit_buckets: false,
-        }))
-        .map_err(|_| if surface.is_some() { "no GPU adapter can present to the display" } else { "no GPU adapter found" })?;
+    fn with_adapter(instance: wgpu::Instance, adapter: wgpu::Adapter, dx12_compiler: Option<ShaderCompiler>,
+                    preference: wgpu::PowerPreference, purpose: Purpose) -> Result<Renderer, String> {
         let adapter_info = adapter.get_info();
-        trace(&format!("adapter {} {:?}", adapter_info.name, adapter_info.backend));
+        trace(&format!("adapter {} {:?} {:?}", adapter_info.name, adapter_info.backend, dx12_compiler));
         // the adapter's own name is logged by the host ("rendering on ..."); info only for the
         // long-running renderers, so a render or snapshot prints nothing extra
         let line = format!("{preference:?} power asked for {purpose:?}, got a {:?} adapter ({})",
                            adapter_info.device_type, adapter_info.name);
-        if purpose == Purpose::Live {
-            deepfield_core::log_info!("{line}");
+        if purpose != Purpose::Live {
+            deepfield_core::log_debug!("{line}");
+        } else if adapter_info.device_type == wgpu::DeviceType::Cpu {
+            deepfield_core::log_warn!("{line}: no usable GPU, so every frame is drawn in software on the CPU");
         } else {
             deepfield_core::log_debug!("{line}");
         }
@@ -670,6 +758,7 @@ impl Renderer {
             device,
             queue,
             adapter_info,
+            dx12_compiler,
             instance,
             adapter,
             start: Instant::now(),
@@ -1899,6 +1988,40 @@ mod tests {
         assert!(c.get(1, || unreachable!("a failed key isn't compiled again")).is_err());
         // and other keys still compile
         assert_eq!(*c.get(2, || Ok(4)).unwrap(), 4);
+    }
+
+    fn offer(name: &'static str, device_type: wgpu::DeviceType, compiler: Option<ShaderCompiler>) -> Offer<&'static str> {
+        Offer { adapter: name, device_type, compiler }
+    }
+
+    /// DXC hiding a GPU without Shader Model 6 leaves WARP; FXC's instance still has the GPU.
+    #[test]
+    fn software_under_dxc_takes_fxcs_gpu() {
+        let c = choose_adapter(offer("WARP", wgpu::DeviceType::Cpu, Some(ShaderCompiler::Dxc)),
+                               || Some(offer("HD 4600", wgpu::DeviceType::IntegratedGpu, Some(ShaderCompiler::Fxc))));
+        assert_eq!(c.adapter, "HD 4600");
+        assert_eq!(c.compiler, Some(ShaderCompiler::Fxc));
+        assert!(!c.software());
+    }
+
+    /// With no GPU under either compiler, the DXC software adapter stays and is flagged.
+    #[test]
+    fn software_under_both_compilers_stays_software() {
+        let c = choose_adapter(offer("WARP", wgpu::DeviceType::Cpu, Some(ShaderCompiler::Dxc)),
+                               || Some(offer("WARP", wgpu::DeviceType::Cpu, Some(ShaderCompiler::Fxc))));
+        assert_eq!(c.compiler, Some(ShaderCompiler::Dxc));
+        assert!(c.software());
+        let c = choose_adapter(offer("WARP", wgpu::DeviceType::Cpu, Some(ShaderCompiler::Dxc)), || None);
+        assert!(c.software());
+    }
+
+    /// A GPU under DXC, software under FXC already, and lavapipe off Direct3D 12 never retry.
+    #[test]
+    fn only_software_under_dxc_retries() {
+        let never = || -> Option<Offer<&'static str>> { panic!("FXC isn't tried") };
+        assert_eq!(choose_adapter(offer("RTX", wgpu::DeviceType::DiscreteGpu, Some(ShaderCompiler::Dxc)), never).adapter, "RTX");
+        assert!(choose_adapter(offer("WARP", wgpu::DeviceType::Cpu, Some(ShaderCompiler::Fxc)), never).software());
+        assert!(choose_adapter(offer("lavapipe", wgpu::DeviceType::Cpu, None), never).software());
     }
 
     /// A pipeline the GPU reported an error for (wgpu then hands back an invalid one rather than

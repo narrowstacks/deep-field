@@ -199,11 +199,23 @@ pub fn frame_rate_choices(displays: &[i64], current: i64) -> Vec<i64> {
 
 // MARK: the renderer
 
-/// The GPU, its backend and driver, as the log and Copy Diagnostics show it.
+/// The GPU, its backend, kind (integrated, discrete or CPU), shader compiler and driver, as the
+/// log and Copy Diagnostics show it.
 pub fn gpu_name(r: &Renderer) -> String {
     let a = &r.adapter_info;
+    let kind = if r.software() { "CPU, software rendering".to_string() } else { format!("{:?}", a.device_type) };
+    let compiler = r.dx12_compiler.map(|c| format!("{c:?}").to_uppercase());
     let driver = [a.driver.as_str(), a.driver_info.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
-    if driver.is_empty() { format!("{} ({:?})", a.name, a.backend) } else { format!("{} ({:?}, {driver})", a.name, a.backend) }
+    let details: Vec<String> = [Some(format!("{:?}", a.backend)), Some(kind), compiler, Some(driver).filter(|d| !d.is_empty())]
+        .into_iter()
+        .flatten()
+        .collect();
+    format!("{} ({})", a.name, details.join(", "))
+}
+
+/// The tray's note when the renderer draws on the CPU, or None on a GPU.
+pub fn software_note(r: &Renderer) -> Option<&'static str> {
+    r.software().then_some("No supported graphics card; drawing in software")
 }
 
 /// A new renderer on the old one's clock, or why there's none yet (a driver still installing,

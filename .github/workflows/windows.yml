@@ -101,8 +101,10 @@ jobs:
         env:
           DEEPFIELD_TRACE: 1
         run: |
-          .\target\ci\deepfield.exe --snapshot "$env:RUNNER_TEMP\frame.png" --scene blackHole --size 640x360 --defaults
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $log = .\target\ci\deepfield.exe --snapshot "$env:RUNNER_TEMP\frame.png" --scene blackHole --size 640x360 --defaults 2>&1 | Out-String
+          if ($LASTEXITCODE) { $log; exit $LASTEXITCODE }
+          # WARP is the runner's only adapter, so DXC's software pick must be retried with FXC
+          if ($log -notmatch 'FXC \(DXC offered only software\)') { $log; throw 'no FXC retry for a software adapter in the trace' }
           if ((Get-Item "$env:RUNNER_TEMP\frame.png").Length -eq 0) { throw 'empty frame' }
           # a DXC that can't load must fall back to FXC and still draw
           $env:DEEPFIELD_DXC_PATH = 'C:\nowhere\dxcompiler.dll'
