@@ -18,6 +18,8 @@ final class PhoneExporter: ObservableObject {
     }
     @Published var stillFormat = MobileExport.StillFormat.png
     @Published private(set) var preview: CGImage?
+    /// The core couldn't plan the export, so no preview is coming (not a load in progress).
+    @Published private(set) var previewFailed = false
     @Published private(set) var busy = false
     @Published private(set) var progress: Double?
     @Published private(set) var status = ""
@@ -86,8 +88,10 @@ final class PhoneExporter: ObservableObject {
         guard let plan = planOrNote() else {
             previewRender?.cancel()
             preview = nil
+            previewFailed = true
             return
         }
+        previewFailed = false
         // only a render that hasn't started can be cancelled, so at most one waits its turn
         previewRender?.cancel()
         let render = DispatchWorkItem {

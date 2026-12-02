@@ -46,6 +46,8 @@ struct PhoneStage: View {
                 Color.black
                 if let image = phone.preview {
                     Image(decorative: image, scale: 1).resizable().interpolation(.high)
+                } else if phone.previewFailed {
+                    Text("No preview").font(.caption).foregroundStyle(.secondary)
                 } else {
                     ProgressView()
                 }
