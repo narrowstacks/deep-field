@@ -16,13 +16,11 @@ pub fn show_logs() {
         Ok(dir) => {
             let _ = std::fs::create_dir_all(&dir);
             let file = dir.join(log::FILE);
-            let mut c = std::process::Command::new("explorer");
             if file.exists() {
-                c.arg(format!("/select,{}", file.display()));
+                crate::tray::show_in_folder(&file);
             } else {
-                c.arg(&dir);
+                crate::tray::open(dir.as_os_str());
             }
-            let _ = c.spawn();
         }
         Err(e) => crate::error_box(&format!("There's no log folder: {e}")),
     }

@@ -318,7 +318,76 @@ pub fn close_customize() {
     }
 }
 
-/// Opens a file with its default app (the settings JSON in a text editor).
+/// Runs `f` on a thread of its own, with COM set up as the shell's functions want it
+/// (single-threaded), and waits for it. The caller's thread may already be in the multithreaded
+/// apartment (the WinRT and imaging calls), which a shell call there can't change.
+fn on_shell_thread<T: Send>(f: impl FnOnce() -> T + Send) -> Option<T> {
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+    std::thread::scope(|s| {
+        s.spawn(|| unsafe {
+            let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            let result = f();
+            if com.is_ok() {
+                CoUninitialize();
+            }
+            result
+        })
+        .join()
+        .ok()
+    })
+}
+
+/// Opens a file with its default app (the settings JSON in a text editor), or a folder in
+/// Explorer. ShellExecuteW rather than `cmd /C start`: no console window flashes up, and cmd
+/// doesn't split a path holding `&`. A file type with no app asks which one to use.
 pub fn open(path: &std::ffi::OsStr) {
-    let _ = std::process::Command::new("cmd").arg("/C").arg("start").arg("").arg(path).spawn();
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    // what ShellExecuteW returns (an error when 32 or under) for a file type with no app
+    const SE_ERR_NOASSOC: isize = 31;
+    let file = HSTRING::from(path);
+    let code = on_shell_thread(|| unsafe {
+        let run = |verb: PCWSTR| {
+            ShellExecuteW(HWND::default(), verb, &file, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL).0 as isize
+        };
+        match run(PCWSTR::null()) {
+            SE_ERR_NOASSOC => run(w!("openas")),
+            code => code,
+        }
+    });
+    let shown = std::path::Path::new(path).display();
+    match code {
+        Some(code) if code > 32 => {}
+        Some(code) => log_warn!("couldn't open {shown}: ShellExecute error {code}"),
+        None => log_warn!("couldn't open {shown}"),
+    }
+}
+
+/// Opens `file`'s folder in Explorer with the file selected, or just the folder if that fails.
+pub fn show_in_folder(file: &std::path::Path) {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+    use windows::Win32::UI::Shell::{SHOpenFolderAndSelectItems, SHParseDisplayName};
+    let name = HSTRING::from(file.as_os_str());
+    let shown = on_shell_thread(|| unsafe {
+        let mut item: *mut ITEMIDLIST = std::ptr::null_mut();
+        SHParseDisplayName(&name, None, &mut item, 0, None)?;
+        // the file's whole ID list and no others: its folder opens with it selected
+        let r = SHOpenFolderAndSelectItems(item, None, 0);
+        CoTaskMemFree(Some(item as *const _));
+        r
+    });
+    match &shown {
+        Some(Ok(())) => {}
+        Some(Err(e)) => log_warn!("couldn't show {} in Explorer: {e}", file.display()),
+        None => log_warn!("couldn't show {} in Explorer", file.display()),
+    }
+    if !matches!(shown, Some(Ok(()))) {
+        if let Some(dir) = file.parent() {
+            open(dir.as_os_str());
+        }
+    }
 }
