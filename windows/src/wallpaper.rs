@@ -31,8 +31,8 @@ use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CON
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use deepfield_desktop::frame_loop::{
-    desktop_clock, frame_interval, gpu_name, idle_wait, next_frame, remake_renderer, schedule_changed, start_transition,
-    Pane, PausedLook, Rebuild, COVER_CHECK, IDLE_TICK,
+    desktop_clock, frame_interval, gpu_name, idle_wait, next_frame, remake_renderer, schedule_changed, software_note,
+    start_transition, Pane, PausedLook, Rebuild, COVER_CHECK, IDLE_TICK,
 };
 pub use deepfield_desktop::frame_loop::frame_rate_choices;
 
@@ -357,6 +357,8 @@ pub fn run() -> Result<(), String> {
     if let Some(e) = &store.unreadable {
         tray.show_problem(Some(&store.unreadable_note(e)));
     }
+    // a CPU adapter ray-marches every scene on this thread, so say why the wallpaper is slow
+    tray.show_gpu_problem(software_note(&r));
     let mut presets = crate::presets::PresetStore::load();
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
     let events = EventSchedule::new(seed);
@@ -613,6 +615,7 @@ pub fn run() -> Result<(), String> {
                     match remake_renderer(&r, &store) {
                         Ok(fresh) => {
                             r = fresh;
+                            tray.show_gpu_problem(software_note(&r));
                             recovery.remade(on_desktop);
                             if on_desktop {
                                 screens = build_screens(&r, &mut recovery);
