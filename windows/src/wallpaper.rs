@@ -44,7 +44,7 @@ use crate::config_store::{ConfigStore, PatchError};
 use crate::events::EventSchedule;
 use crate::recovery::{
     check_placement, plan_screens, renderer_backoff, Backoff, DisplaySettle, Placement, PlacementFixes, Recovery, Step,
-    RENDERER_ATTEMPTS,
+    PLACEMENT_ATTEMPTS, RENDERER_ATTEMPTS,
 };
 use crate::renderer::{Purpose, Renderer};
 use crate::transition::TransitionStyle;
@@ -521,6 +521,7 @@ pub fn run() -> Result<(), String> {
             screens.clear();
             built = None;
             recovery.fresh_start();
+            placement_fixes.reset();
             fastest_display = display_rates().into_iter().max().unwrap_or(60);
             woke = true;
         }
@@ -764,6 +765,10 @@ pub fn run() -> Result<(), String> {
                             let mut off = off.into_iter();
                             screens.retain(|_| !off.next().unwrap_or(false));
                         }
+                    }
+                    if placement_fixes.take_gave_up() {
+                        log_warn!("the wallpaper windows still don't match the displays after {PLACEMENT_ATTEMPTS} \
+                                   attempts; leaving them until the displays change");
                     }
                 }
                 if hidden != desktop_was_hidden {

@@ -288,26 +288,35 @@ pub fn check_placement<T: PartialEq + Copy>(monitors: &[T], built: &[T], screens
     }
 }
 
+/// Fixes in a row for what `check_placement` finds before it stops trying. A mismatch a rebuild
+/// never clears (a desktop window that places ours somewhere else, as a mirrored one might) would
+/// otherwise remake the screen, with a black frame each time, forever.
+pub const PLACEMENT_ATTEMPTS: u32 = 5;
+
 /// Backoff for fixing what `check_placement` finds, so a mismatch that a rebuild doesn't clear
-/// (a window Explorer keeps somewhere else) remakes the screens a second, then up to a minute,
-/// apart, rather than at every check.
+/// remakes the screens a second, then 2, 4 and 8 seconds, apart rather than at every check, and
+/// stops after `PLACEMENT_ATTEMPTS` until a check finds everything in place or the displays change.
 #[derive(Debug)]
 pub struct PlacementFixes {
     backoff: Backoff,
+    gave_up_reported: bool,
 }
 
 impl Default for PlacementFixes {
     fn default() -> PlacementFixes {
-        PlacementFixes { backoff: Backoff::new(Duration::from_secs(1), Duration::from_secs(60), u32::MAX) }
+        PlacementFixes {
+            backoff: Backoff::new(Duration::from_secs(1), Duration::from_secs(60), PLACEMENT_ATTEMPTS),
+            gave_up_reported: false,
+        }
     }
 }
 
 impl PlacementFixes {
-    /// What a check found, and whether to act on it now: `Fine` starts the backoff over and
-    /// returns None; a mismatch is returned when a fix is due, and counted.
+    /// What a check found, and whether to act on it now: `Fine` starts over and returns None; a
+    /// mismatch is returned when a fix is due, and counted.
     pub fn found(&mut self, now: Instant, placement: Placement) -> Option<Placement> {
         if placement == Placement::Fine {
-            self.backoff.reset();
+            self.reset();
             return None;
         }
         if !self.backoff.due(now) {
@@ -315,6 +324,19 @@ impl PlacementFixes {
         }
         self.backoff.failed(now);
         Some(placement)
+    }
+
+    /// True once when the attempts have run out, to log that it stopped.
+    pub fn take_gave_up(&mut self) -> bool {
+        let report = self.backoff.gave_up() && !self.gave_up_reported;
+        self.gave_up_reported |= report;
+        report
+    }
+
+    /// The displays changed and the screens were all made again: a fresh start.
+    pub fn reset(&mut self) {
+        self.backoff.reset();
+        self.gave_up_reported = false;
     }
 }
 
@@ -983,16 +1005,25 @@ mod tests {
         assert_eq!(f.found(t0 + Duration::from_secs(1), off()), Some(off()));
         assert_eq!(f.found(t0 + Duration::from_millis(2500), off()), None);
         assert_eq!(f.found(t0 + Duration::from_secs(3), Placement::DisplaysChanged), Some(Placement::DisplaysChanged));
-        // the waits grow to a minute
-        let mut now = t0 + Duration::from_secs(3);
-        for _ in 0..10 {
-            now += Duration::from_secs(61);
-            assert!(f.found(now, off()).is_some());
-        }
-        assert_eq!(f.found(now + Duration::from_secs(59), off()), None);
+        assert!(!f.take_gave_up());
+        // two more, then it stops trying, and says so once
+        assert!(f.found(t0 + Duration::from_secs(7), off()).is_some());
+        assert!(f.found(t0 + Duration::from_secs(15), off()).is_some());
+        assert!(f.take_gave_up());
+        assert!(!f.take_gave_up());
+        assert_eq!(f.found(t0 + Duration::from_secs(3600), off()), None);
         // a check that finds everything in place starts it over
+        let now = t0 + Duration::from_secs(3600);
         assert_eq!(f.found(now, Placement::Fine), None);
         assert_eq!(f.found(now, off()), Some(off()));
+        // and so does a settled display change
+        for s in 1..PLACEMENT_ATTEMPTS as u64 {
+            assert!(f.found(now + Duration::from_secs(60 * s), off()).is_some());
+        }
+        assert!(f.take_gave_up());
+        f.reset();
+        assert!(!f.take_gave_up());
+        assert_eq!(f.found(now + Duration::from_secs(600), off()), Some(off()));
     }
 
     #[test]
