@@ -14,6 +14,22 @@ pub fn write_movie(r: &Renderer, plan: &Plan, path: &Path, repeats: u32, progres
     deepfield_desktop::mp4::write_movie(mp4::open, r, plan, path, repeats, progress)
 }
 
+/// The Media Foundation libraries the MP4 writer calls. The programs that save movies
+/// delay-load them (windows/assets/media_foundation.rs keeps the same list), since Windows' N
+/// editions leave them out until the Media Feature Pack is added.
+const MEDIA_FOUNDATION_DLLS: [&str; 2] = ["mfplat.dll", "mfreadwrite.dll"];
+
+/// What saving a movie says on a Windows without Media Foundation.
+pub const NO_MEDIA_FOUNDATION: &str =
+    "MP4 video needs Windows' Media Feature Pack, which this edition of Windows leaves out (add it in Settings, under Optional features)";
+
+/// Ok when every Media Foundation library loads (`loads` tries one by name). A delay-loaded
+/// library that's missing would otherwise end the program at its first call.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn check_media_foundation(loads: impl Fn(&str) -> bool) -> Result<(), String> {
+    if MEDIA_FOUNDATION_DLLS.iter().all(|dll| loads(dll)) { Ok(()) } else { Err(NO_MEDIA_FOUNDATION.into()) }
+}
+
 /// Off Windows there's no MP4 writer yet: the dev flags that make movies say so.
 #[cfg(not(windows))]
 pub mod mp4 {
@@ -37,8 +53,10 @@ pub mod mp4 {
     use std::path::Path;
 
     use windows::core::HSTRING;
+    use windows::Win32::Foundation::FreeLibrary;
     use windows::Win32::Media::MediaFoundation::*;
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+    use windows::Win32::System::LibraryLoader::{LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 
     pub use deepfield_desktop::mp4::Codec;
     use deepfield_desktop::mp4::Mp4Writer;
@@ -61,8 +79,27 @@ pub mod mp4 {
         e.message().to_string()
     }
 
+    /// Whether `dll` loads from System32, where Windows keeps Media Foundation (and only there,
+    /// so a stray copy elsewhere on the search path can't stand in).
+    fn loads(dll: &str) -> bool {
+        unsafe {
+            match LoadLibraryExW(&HSTRING::from(dll), None, LOAD_LIBRARY_SEARCH_SYSTEM32) {
+                Ok(module) => {
+                    let _ = FreeLibrary(module);
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+    }
+
     impl Writer {
         pub fn new(path: &Path, width: u32, height: u32, fps: u32, bit_rate: u32, codec: Codec) -> Result<Writer, String> {
+            // before the first Media Foundation call, which is where a delay-loaded library
+            // that's missing would end the program
+            super::check_media_foundation(loads)?;
+            // the old file goes only now, so a Windows without Media Foundation leaves it alone
+            let _ = std::fs::remove_file(path);
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 MFStartup(MF_VERSION, MFSTARTUP_FULL).map_err(err)?;
@@ -160,6 +197,19 @@ pub mod mp4 {
 
         fn finish(self: Box<Self>) -> Result<(), String> {
             Writer::finish(*self)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn media_foundation_check_needs_every_library() {
+        assert_eq!(check_media_foundation(|_| true), Ok(()));
+        for missing in MEDIA_FOUNDATION_DLLS {
+            assert_eq!(check_media_foundation(|dll| dll != missing), Err(NO_MEDIA_FOUNDATION.to_string()), "{missing}");
         }
     }
 }

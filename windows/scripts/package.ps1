@@ -155,6 +155,8 @@ Copy-Item "$windows\settings\target\dist\deepfield-settings.exe" $stage
 $programs = 'deepfield.exe', 'deepfield-wallpaper.exe', 'deepfield-settings.exe' | ForEach-Object { Join-Path $stage $_ }
 & (Join-Path $PSScriptRoot 'check-icon.ps1') @programs
 if ($LASTEXITCODE) { throw 'a program has no loadable app icon' }
+& (Join-Path $PSScriptRoot 'check-imports.ps1') @programs
+if ($LASTEXITCODE) { throw 'a program imports Media Foundation at load time' }
 $dxc = Find-SdkBin @('dxcompiler.dll', 'dxil.dll')
 Copy-Item "$dxc\dxcompiler.dll", "$dxc\dxil.dll" $stage
 Copy-Item (Get-WinSparkle) $stage

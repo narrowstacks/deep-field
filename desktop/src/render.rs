@@ -99,7 +99,6 @@ pub fn run(argv: &[String], host: &impl Host) -> Result<(), String> {
                 let (w, h) = (size.0 & !1, size.1 & !1);
                 // dithered frames are mostly hard-edged cells, which need more bits than camera video
                 let bits = p.bitrate.unwrap_or(w as f64 * h as f64 * m.fps as f64 * 0.25);
-                let _ = std::fs::remove_file(&p.out);
                 Box::new(MovieSink {
                     writer: host.open_mp4(&p.out, w, h, m.fps, bits.min(u32::MAX as f64) as u32, codec)?,
                     stride: size.0,

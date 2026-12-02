@@ -90,6 +90,11 @@ jobs:
       - name: Check the app icon
         run: .\windows\scripts\check-icon.ps1 target\ci\deepfield.exe target\ci\deepfield-wallpaper.exe
 
+      - name: Check the Media Foundation imports
+        # delay-loaded in the command line, absent from the wallpaper, so both start on Windows N
+        # editions without the Media Feature Pack (windows/assets/media_foundation.rs)
+        run: .\windows\scripts\check-imports.ps1 target\ci\deepfield.exe target\ci\deepfield-wallpaper.exe
+
       - name: Render a frame
         # hosted runners have no GPU; Direct3D 12 falls back to WARP, its software rasterizer
         # (the trace logs the adapter and which shader compiler, DXC or FXC, was used)
@@ -136,6 +141,10 @@ jobs:
       - name: Check the app icon
         if: github.event_name != 'pull_request'
         run: ..\scripts\check-icon.ps1 target\release\deepfield-settings.exe
+
+      - name: Check the Media Foundation imports
+        if: github.event_name != 'pull_request'
+        run: ..\scripts\check-imports.ps1 target\release\deepfield-settings.exe
 
       # Runs the helpers that don't need the window (supervise.rs). Not on pull requests, which
       # only type-check this crate; after the build so it reuses the release artifacts.
