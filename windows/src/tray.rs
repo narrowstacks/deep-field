@@ -321,7 +321,7 @@ pub fn close_customize() {
 /// Runs `f` on a thread of its own, with COM set up as the shell's functions want it
 /// (single-threaded), and waits for it. The caller's thread may already be in the multithreaded
 /// apartment (the WinRT and imaging calls), which a shell call there can't change.
-fn on_shell_thread<T: Send>(f: impl FnOnce() -> T + Send) -> Option<T> {
+pub(crate) fn on_shell_thread<T: Send>(f: impl FnOnce() -> T + Send) -> Option<T> {
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
     std::thread::scope(|s| {
         s.spawn(|| unsafe {

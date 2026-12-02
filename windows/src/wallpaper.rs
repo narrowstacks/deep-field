@@ -427,14 +427,10 @@ fn primary_size() -> (u32, u32) {
     unsafe { (GetSystemMetrics(SM_CXSCREEN).max(1) as u32, GetSystemMetrics(SM_CYSCREEN).max(1) as u32) }
 }
 
-/// Explorer keeps the last frame we drew behind the icons; setting the wallpaper again repaints it.
+/// Explorer keeps the last frame we drew behind the icons; setting the background again as the
+/// user has it repaints it (`crate::desktop_picture`).
 pub fn restore_desktop() {
-    unsafe {
-        let mut path = [0u16; 260];
-        if SystemParametersInfoW(SPI_GETDESKWALLPAPER, path.len() as u32, Some(path.as_mut_ptr() as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).is_ok() {
-            let _ = SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(path.as_mut_ptr() as *mut _), SPIF_SENDCHANGE);
-        }
-    }
+    crate::desktop_picture::restore();
 }
 
 /// Battery saver on: the frame rate caps at 12, like Low Power Mode on a Mac.
