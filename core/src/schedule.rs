@@ -565,7 +565,7 @@ pub fn status(s: &WallpaperSchedule, config: &WallpaperConfig, presets: &[UserPr
 
 /// Whether `p` is the preset a schedule entry names by `id`. An entry made before the preset's
 /// id was turned into a UUID (`presets::usable_id`, for a hand-edited one) names the old id.
-fn is_preset(p: &UserPreset, id: &str) -> bool {
+pub fn is_preset(p: &UserPreset, id: &str) -> bool {
     p.id == id || p.id == usable_id(id)
 }
 
