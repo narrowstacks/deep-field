@@ -293,12 +293,21 @@ fn set_still(image: &impl LockScreenImage, state: &mut LockState, folder: &Path,
         // ours as Windows re-encoded it, and the older copy then the user's only one.
         Showing::Theirs(shown) => {
             let copy = folder.join(format!("original.{}", image_extension(&shown)));
-            for old in [state.original.clone(), Some(copy.clone())].into_iter().flatten() {
-                if old.exists() {
-                    if let Err(e) = set_aside(&old) {
+            // the record follows the kept copy, so a step that fails after it moved still finds it
+            if let Some(old) = state.original.clone().filter(|o| o.exists()) {
+                match set_aside(&old, None) {
+                    Ok(moved) => state.original = Some(moved),
+                    Err(e) => {
                         state.status = format!("Couldn't keep a copy of your lock screen picture: {e}");
                         return;
                     }
+                }
+            }
+            // a file at the new copy's name that the record doesn't know of
+            if copy.exists() {
+                if let Err(e) = set_aside(&copy, state.original.as_deref()) {
+                    state.status = format!("Couldn't keep a copy of your lock screen picture: {e}");
+                    return;
                 }
             }
             if let Err(e) = write_atomic_bytes(&copy, &shown) {
@@ -379,7 +388,7 @@ fn restore_original(image: &impl LockScreenImage, state: &mut LockState, folder:
         Showing::Theirs(_) => {
             state.status.clear();
             if let Some(o) = state.original.as_ref().filter(|o| o.exists()) {
-                match set_aside(o) {
+                match set_aside(o, None) {
                     Ok(p) => state.status = format!("Left the picture showing; your earlier one is kept as {}.", p.display()),
                     Err(e) => {
                         state.status = format!("Couldn't keep your earlier lock screen picture aside ({e}); trying again shortly.");
@@ -401,15 +410,33 @@ fn restore_original(image: &impl LockScreenImage, state: &mut LockState, folder:
     Done::Yes
 }
 
+/// How many moved-aside pictures are kept; older ones go.
+const SET_ASIDE_KEPT: usize = 5;
+
+/// The pictures moved aside in `folder` (`original-<seconds>.<ext>`).
+fn set_aside_files(folder: &Path) -> Vec<PathBuf> {
+    let Ok(files) = std::fs::read_dir(folder) else { return Vec::new() };
+    files.flatten().map(|f| f.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("original-"))).collect()
+}
+
 /// Moves a kept picture to `original-<seconds since 1970>.<ext>` beside it (a number added if
-/// that is taken), never over another file; where it went, which is logged.
-fn set_aside(path: &Path) -> std::io::Result<PathBuf> {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+/// that is taken), never over another file; where it went, which is logged. One already moved
+/// aside with the same bytes stands for it instead. Only the newest `SET_ASIDE_KEPT` stay, never
+/// counting `keep` (the record's original) as one to delete.
+fn set_aside(path: &Path, keep: Option<&Path>) -> std::io::Result<PathBuf> {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    let bytes = std::fs::read(path)?;
+    if let Some(same) = set_aside_files(folder).into_iter().find(|p| p != path && std::fs::read(p).is_ok_and(|b| b == bytes)) {
+        std::fs::remove_file(path)?;
+        log_info!("the earlier lock screen picture is already kept as {}", same.display());
+        return Ok(same);
+    }
+    let now = std::time::SystemTime::now();
+    let secs = now.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "jpg".into());
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "original".into());
     let mut n = 0;
     let to = loop {
-        let name = if n == 0 { format!("{stem}-{secs}.{ext}") } else { format!("{stem}-{secs}-{n}.{ext}") };
+        let name = if n == 0 { format!("original-{secs}.{ext}") } else { format!("original-{secs}-{n}.{ext}") };
         let to = path.with_file_name(name);
         if !to.exists() {
             break to;
@@ -417,7 +444,20 @@ fn set_aside(path: &Path) -> std::io::Result<PathBuf> {
         n += 1;
     };
     std::fs::rename(path, &to)?;
+    // its time is when it was moved aside, which sets the order the oldest go in
+    let _ = std::fs::File::options().write(true).open(&to).and_then(|f| f.set_modified(now));
     log_info!("kept the earlier lock screen picture as {}", to.display());
+    let mut aside: Vec<(std::time::SystemTime, PathBuf)> = set_aside_files(folder)
+        .into_iter()
+        .filter(|p| *p != to && Some(p.as_path()) != keep)
+        .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), p))
+        .collect();
+    aside.sort();
+    // the newest, with the one just moved, make up the number kept
+    let over = (aside.len() + 1).saturating_sub(SET_ASIDE_KEPT);
+    for (_, p) in aside.into_iter().take(over) {
+        let _ = std::fs::remove_file(p);
+    }
     Ok(to)
 }
 
@@ -596,6 +636,52 @@ mod tests {
         assert_eq!(kept(&w).as_deref(), Some(&b"ours, re-encoded"[..]));
         assert_eq!(set_aside_copies(&w), [USERS.to_vec()]);
         done(w);
+    }
+
+    #[test]
+    fn the_record_follows_a_copy_moved_aside_when_the_next_step_fails() {
+        let mut w = worker("follows");
+        let users_png = b"\x89PNG the user's picture".to_vec();
+        *w.image.shown.borrow_mut() = users_png.clone();
+        set(&mut w, false);
+        assert!(w.folder.join("original.png").exists());
+        // Set Now over a picture that looks new, with its copy's name taken by something that
+        // can't be moved: nothing is set, and the record still finds the user's copy
+        *w.image.shown.borrow_mut() = b"ours, re-encoded".to_vec();
+        std::fs::create_dir_all(w.folder.join("original.jpg")).unwrap();
+        set(&mut w, true);
+        assert!(w.doc.value().status.starts_with("Couldn't keep a copy"));
+        assert_eq!(kept(&w), Some(users_png));
+        done(w);
+    }
+
+    #[test]
+    fn pictures_moved_aside_are_not_repeated_and_are_capped() {
+        let dir = std::env::temp_dir().join(format!("deepfield-lock-aside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("original.jpg");
+        // the same picture twice is kept once
+        std::fs::write(&p, "same").unwrap();
+        let first = set_aside(&p, None).unwrap();
+        std::fs::write(&p, "same").unwrap();
+        assert_eq!(set_aside(&p, None).unwrap(), first);
+        assert!(!p.exists());
+        assert_eq!(set_aside_files(&dir).len(), 1);
+        // the newest few of many, and never the one the record keeps
+        let keep = first.clone();
+        let mut last = Vec::new();
+        for i in 0..8 {
+            std::fs::write(&p, format!("picture {i}")).unwrap();
+            last.push(set_aside(&p, Some(&keep)).unwrap());
+        }
+        let left = set_aside_files(&dir);
+        assert!(left.contains(&keep));
+        assert_eq!(left.len(), SET_ASIDE_KEPT + 1);
+        for newest in &last[last.len() - SET_ASIDE_KEPT..] {
+            assert!(left.contains(newest), "{newest:?} went");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

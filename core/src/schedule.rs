@@ -635,10 +635,15 @@ impl Format for ScheduleJson {
             let after = |anchor: &Option<String>| f.unread.iter().filter(|(a, _)| a == anchor).map(|(_, v)| v.clone()).collect::<Vec<_>>();
             let ids: Vec<Option<String>> = entries.iter().map(id).collect();
             let mut out = after(&None);
+            // each group once, after the first entry with its id (a pasted duplicate shares one)
+            let mut placed = Vec::new();
             for e in entries.drain(..) {
                 let anchor = id(&e);
                 out.push(e);
-                out.extend(after(&anchor));
+                if !placed.contains(&anchor) {
+                    out.extend(after(&anchor));
+                    placed.push(anchor);
+                }
             }
             out.extend(f.unread.iter().filter(|(a, _)| a.is_some() && !ids.contains(a)).map(|(_, v)| v.clone()));
             *entries = out;
@@ -926,6 +931,20 @@ mod tests {
         assert!(store.set(more).is_some());
         let ids: Vec<Value> = stored(&m)["entries"].as_array().unwrap().iter().map(|e| e["id"].clone()).collect();
         assert_eq!(ids[2..], [Value::from(a.id), Value::from("N"), Value::from(b.id)]);
+    }
+
+    #[test]
+    fn an_unread_entry_after_a_duplicated_id_is_written_once() {
+        let mut s = rotating(2, false);
+        s.entries[1].id = s.entries[0].id.clone();
+        let mut v = serde_json::to_value(&s).unwrap();
+        v["entries"].as_array_mut().unwrap().insert(1, serde_json::json!({"id": "N", "target": {"hologram": {}}}));
+        let mut bytes = v.to_string().into_bytes();
+        for _ in 0..3 {
+            let f = ScheduleJson::decode(&bytes).unwrap();
+            assert_eq!((f.unread.len(), f.schedule.entries.len()), (1, 2));
+            bytes = ScheduleJson::encode(&f).unwrap();
+        }
     }
 
     #[test]
