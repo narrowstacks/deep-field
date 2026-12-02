@@ -219,6 +219,105 @@ pub fn plan_screens<T: PartialEq + Copy>(monitors: &[T], screens: &[(T, bool)]) 
     ScreenPlan { keep, make }
 }
 
+/// How long after the last display message the screens are made again. Explorer moves and
+/// resizes its own desktop windows a moment after the displays change (a monitor added to the
+/// left moves the virtual screen's origin), and windows placed before that end up offset.
+pub const DISPLAY_SETTLE: Duration = Duration::from_millis(500);
+
+/// Waits for the displays to settle: each display message (or a check finding the displays
+/// changed) pushes the rebuild back to `DISPLAY_SETTLE` after it.
+#[derive(Debug, Default)]
+pub struct DisplaySettle {
+    due: Option<Instant>,
+}
+
+impl DisplaySettle {
+    /// The displays changed, or Explorer restarted.
+    pub fn changed(&mut self, now: Instant) {
+        self.due = Some(now + DISPLAY_SETTLE);
+    }
+
+    /// A change is waiting to settle.
+    pub fn pending(&self) -> bool {
+        self.due.is_some()
+    }
+
+    /// Whether to make the screens again now: true once, when the last change has settled.
+    pub fn take_due(&mut self, now: Instant) -> bool {
+        let due = self.due.is_some_and(|t| now >= t);
+        if due {
+            self.due = None;
+        }
+        due
+    }
+
+    /// How long the loop may sleep before the rebuild is due, if one is waiting.
+    pub fn wait(&self, now: Instant) -> Option<Duration> {
+        self.due.map(|t| t.saturating_duration_since(now))
+    }
+}
+
+/// What the periodic look at the windows finds, from `check_placement`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Placement {
+    /// Every window is where its monitor is, and the monitors are the ones the screens were made for.
+    Fine,
+    /// The monitors aren't the ones last built for: a display change whose message was missed.
+    DisplaysChanged,
+    /// One per screen, in order: whether its window is off its monitor (moved or resized under
+    /// it, as when Explorer's desktop window moved after the screen was placed).
+    Misplaced(Vec<bool>),
+}
+
+/// Compares what the screens were made for with what is there now. `monitors` is every monitor
+/// now, `built` the monitors the screens were last made for, and `screens` each screen's monitor
+/// with its window's rectangle now (None when it can't be read, as for a window already gone,
+/// which the screens' own check handles). The monitors are compared in any order.
+pub fn check_placement<T: PartialEq + Copy>(monitors: &[T], built: &[T], screens: &[(T, Option<T>)]) -> Placement {
+    let same = monitors.len() == built.len()
+        && monitors.iter().all(|m| built.contains(m))
+        && built.iter().all(|m| monitors.contains(m));
+    if !same {
+        return Placement::DisplaysChanged;
+    }
+    let off: Vec<bool> = screens.iter().map(|&(m, window)| window.is_some_and(|w| w != m)).collect();
+    if off.contains(&true) {
+        Placement::Misplaced(off)
+    } else {
+        Placement::Fine
+    }
+}
+
+/// Backoff for fixing what `check_placement` finds, so a mismatch that a rebuild doesn't clear
+/// (a window Explorer keeps somewhere else) remakes the screens a second, then up to a minute,
+/// apart, rather than at every check.
+#[derive(Debug)]
+pub struct PlacementFixes {
+    backoff: Backoff,
+}
+
+impl Default for PlacementFixes {
+    fn default() -> PlacementFixes {
+        PlacementFixes { backoff: Backoff::new(Duration::from_secs(1), Duration::from_secs(60), u32::MAX) }
+    }
+}
+
+impl PlacementFixes {
+    /// What a check found, and whether to act on it now: `Fine` starts the backoff over and
+    /// returns None; a mismatch is returned when a fix is due, and counted.
+    pub fn found(&mut self, now: Instant, placement: Placement) -> Option<Placement> {
+        if placement == Placement::Fine {
+            self.backoff.reset();
+            return None;
+        }
+        if !self.backoff.due(now) {
+            return None;
+        }
+        self.backoff.failed(now);
+        Some(placement)
+    }
+}
+
 impl Recovery {
     /// A frame or a screen failed in a way only a new renderer fixes (a panic, out of memory).
     pub fn gpu_failed(&mut self) {
@@ -832,6 +931,68 @@ mod tests {
         // none yet
         let plan = plan_screens(&[1, 2], &[]);
         assert_eq!(plan, ScreenPlan { keep: vec![], make: vec![1, 2] });
+    }
+
+    #[test]
+    fn a_rebuild_waits_for_the_last_display_message_to_settle() {
+        let t0 = Instant::now();
+        let mut s = DisplaySettle::default();
+        assert!(!s.pending());
+        assert!(!s.take_due(t0));
+        assert_eq!(s.wait(t0), None);
+        s.changed(t0);
+        assert!(s.pending());
+        assert!(!s.take_due(t0 + Duration::from_millis(300)));
+        // another message pushes it back
+        s.changed(t0 + Duration::from_millis(300));
+        assert!(!s.take_due(t0 + DISPLAY_SETTLE));
+        assert_eq!(s.wait(t0 + DISPLAY_SETTLE), Some(Duration::from_millis(300)));
+        assert!(s.take_due(t0 + Duration::from_millis(800)));
+        // once
+        assert!(!s.take_due(t0 + Duration::from_secs(5)));
+        assert!(!s.pending());
+    }
+
+    #[test]
+    fn placement_finds_changed_displays_and_moved_windows() {
+        // same monitors, in another order, each window on its monitor
+        assert_eq!(check_placement(&[1, 2], &[2, 1], &[(2, Some(2)), (1, Some(1))]), Placement::Fine);
+        // a window that can't be read is left to the screens' own check
+        assert_eq!(check_placement(&[1, 2], &[1, 2], &[(1, None), (2, Some(2))]), Placement::Fine);
+        // a monitor plugged in, removed or replaced while the message was dropped
+        assert_eq!(check_placement(&[1, 2, 3], &[1, 2], &[(1, Some(1)), (2, Some(2))]), Placement::DisplaysChanged);
+        assert_eq!(check_placement(&[1], &[1, 2], &[(1, Some(1)), (2, Some(2))]), Placement::DisplaysChanged);
+        assert_eq!(check_placement(&[1, 3], &[1, 2], &[(1, Some(1))]), Placement::DisplaysChanged);
+        // a window left where the desktop window was before Explorer moved it
+        assert_eq!(check_placement(&[1, 2], &[1, 2], &[(1, Some(1)), (2, Some(7))]),
+                   Placement::Misplaced(vec![false, true]));
+        // a monitor whose screen couldn't be made isn't a placement problem
+        assert_eq!(check_placement(&[1, 2], &[1, 2], &[(1, Some(1))]), Placement::Fine);
+    }
+
+    #[test]
+    fn a_mismatch_that_persists_is_fixed_with_backoff() {
+        let t0 = Instant::now();
+        let mut f = PlacementFixes::default();
+        let off = || Placement::Misplaced(vec![true]);
+        assert_eq!(f.found(t0, off()), Some(off()));
+        // the checks five times a second don't remake it again until the wait is over
+        for ms in (200..1000).step_by(200) {
+            assert_eq!(f.found(t0 + Duration::from_millis(ms), off()), None);
+        }
+        assert_eq!(f.found(t0 + Duration::from_secs(1), off()), Some(off()));
+        assert_eq!(f.found(t0 + Duration::from_millis(2500), off()), None);
+        assert_eq!(f.found(t0 + Duration::from_secs(3), Placement::DisplaysChanged), Some(Placement::DisplaysChanged));
+        // the waits grow to a minute
+        let mut now = t0 + Duration::from_secs(3);
+        for _ in 0..10 {
+            now += Duration::from_secs(61);
+            assert!(f.found(now, off()).is_some());
+        }
+        assert_eq!(f.found(now + Duration::from_secs(59), off()), None);
+        // a check that finds everything in place starts it over
+        assert_eq!(f.found(now, Placement::Fine), None);
+        assert_eq!(f.found(now, off()), Some(off()));
     }
 
     #[test]
