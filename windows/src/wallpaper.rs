@@ -675,6 +675,7 @@ pub fn run() -> Result<(), String> {
         if crate::updater::Updater::quit_requested() {
             break 'run;
         }
+        show_pipe(&tray, &control);
         while let Some((request, reply)) = control.try_next() {
             use crate::control::Request;
             let answer = match request {
@@ -1089,6 +1090,7 @@ fn first_renderer(tray: &Tray, store: &mut ConfigStore, presets: &PresetStore, u
             tray.update_desktop(*on_desktop);
             tray.update_verbose(crate::log::verbose());
         }
+        show_pipe(tray, control);
         while let Some((request, reply)) = control.try_next() {
             let answer = match request {
                 Request::Status => serde_json::json!({ "paused": false, "onDesktop": *on_desktop }),
@@ -1152,6 +1154,13 @@ fn change_config(tray: &Tray, store: &mut ConfigStore, f: impl FnOnce(&mut Wallp
     if !patch.is_empty() {
         let saved = store.patch(&patch).map(|_| ()).map_err(|e| e.reason().to_string());
         report_save(tray, store, saved);
+    }
+}
+
+/// The command line's pipe not being up shows on the tray icon until it is.
+fn show_pipe(tray: &Tray, control: &crate::control::Server) {
+    if let Some(up) = control.pipe_change() {
+        tray.set_problem(Problem::Pipe, (!up).then_some(deepfield_desktop::tray_menu::PIPE_NOTE));
     }
 }
 
