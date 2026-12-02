@@ -173,7 +173,7 @@ const READ_BACK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 1 } else 
 
 fn worker(image: impl LockScreenImage, jobs: Receiver<Job>) {
     image.init();
-    let mut w = Worker { image, doc: Saved::open(SavedFile::new(state_path())), folder: folder() };
+    let mut w = Worker { image, doc: Saved::open(SavedFile::new(state_path())), folder: folder(), logged: None };
     let mut retry: Option<Instant> = None;
     loop {
         let job = match retry {
@@ -208,18 +208,25 @@ struct Worker<I: LockScreenImage, S: Storage> {
     image: I,
     doc: Saved<LockStateJson, S>,
     folder: PathBuf,
+    /// Why the record didn't read, as last logged, so a restore retried every 30 s logs it once.
+    logged: Option<String>,
 }
 
 impl<I: LockScreenImage, S: Storage> Worker<I, S> {
     fn run(&mut self, job: Job) -> Done {
         // the record as the file has it now; one that doesn't read can't say whether a picture of
         // the user's is kept, so nothing is done to the lock screen until it does
+        // (the Customize window says so too: `LockState::load`)
         let _ = self.doc.reload();
         if let Some(u) = self.doc.unreadable() {
-            log_warn!("{} doesn't read ({}); the lock screen is left alone until it does", self.doc.storage().name(),
-                      u.reason());
+            if self.logged.as_deref() != Some(u.reason()) {
+                log_warn!("{} doesn't read ({}); the lock screen is left alone until it does", self.doc.storage().name(),
+                          u.reason());
+                self.logged = Some(u.reason().to_string());
+            }
             return if matches!(job, Job::Restore) { Done::Later } else { Done::Yes };
         }
+        self.logged = None;
         let mut state = self.doc.value().clone();
         // ours couldn't be read back after it was set: the first read that works fills it in,
         // so "taken as ours" lasts one job, not until the next still
@@ -410,9 +417,6 @@ fn restore_original(image: &impl LockScreenImage, state: &mut LockState, folder:
     Done::Yes
 }
 
-/// How many moved-aside pictures are kept; older ones go.
-const SET_ASIDE_KEPT: usize = 5;
-
 /// The pictures moved aside in `folder` (`original-<seconds>.<ext>`).
 fn set_aside_files(folder: &Path) -> Vec<PathBuf> {
     let Ok(files) = std::fs::read_dir(folder) else { return Vec::new() };
@@ -421,8 +425,7 @@ fn set_aside_files(folder: &Path) -> Vec<PathBuf> {
 
 /// Moves a kept picture to `original-<seconds since 1970>.<ext>` beside it (a number added if
 /// that is taken), never over another file; where it went, which is logged. One already moved
-/// aside with the same bytes stands for it instead. Only the newest `SET_ASIDE_KEPT` stay, never
-/// counting `keep` (the record's original) as one to delete.
+/// aside with the same bytes stands for it instead. Then `prune_set_aside`.
 fn set_aside(path: &Path, keep: Option<&Path>) -> std::io::Result<PathBuf> {
     let folder = path.parent().unwrap_or(Path::new("."));
     let bytes = std::fs::read(path)?;
@@ -444,21 +447,33 @@ fn set_aside(path: &Path, keep: Option<&Path>) -> std::io::Result<PathBuf> {
         n += 1;
     };
     std::fs::rename(path, &to)?;
-    // its time is when it was moved aside, which sets the order the oldest go in
-    let _ = std::fs::File::options().write(true).open(&to).and_then(|f| f.set_modified(now));
     log_info!("kept the earlier lock screen picture as {}", to.display());
-    let mut aside: Vec<(std::time::SystemTime, PathBuf)> = set_aside_files(folder)
-        .into_iter()
-        .filter(|p| *p != to && Some(p.as_path()) != keep)
-        .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), p))
-        .collect();
-    aside.sort();
-    // the newest, with the one just moved, make up the number kept
-    let over = (aside.len() + 1).saturating_sub(SET_ASIDE_KEPT);
-    for (_, p) in aside.into_iter().take(over) {
-        let _ = std::fs::remove_file(p);
-    }
+    prune_set_aside(folder, &to, keep);
     Ok(to)
+}
+
+/// Deletes the moved-aside pictures whose bytes another moved-aside one that stays holds too
+/// (`kept`, just moved aside, or one earlier in name order). Nothing else is deleted: not a unique
+/// one, however old, since the oldest is the likeliest to be the user's own picture, from before a
+/// re-encoded still of ours was taken for theirs; not one that looks like our still, since `ours`
+/// may have been read from the user's picture after a failed read-back; and not `keep`, the
+/// record's original, nor a copy of it, since a restore deletes that once it is back. Each new one
+/// takes a Set Now or turning the setting off, so they stay few.
+fn prune_set_aside(folder: &Path, kept: &Path, keep: Option<&Path>) {
+    let mut held: Vec<Vec<u8>> = std::fs::read(kept).ok().into_iter().collect();
+    let mut aside = set_aside_files(folder);
+    // in name order, so which of a duplicate pair stays doesn't depend on the folder's listing
+    aside.sort();
+    for p in aside.into_iter().filter(|p| p != kept && Some(p.as_path()) != keep) {
+        let Ok(b) = std::fs::read(&p) else { continue };
+        if held.contains(&b) {
+            if std::fs::remove_file(&p).is_ok() {
+                log_info!("deleted {}, a copy of a picture kept beside it", p.display());
+            }
+        } else {
+            held.push(b);
+        }
+    }
 }
 
 /// Deletes stills the lock screen doesn't use any more (Windows keeps its own copy, but the
@@ -549,7 +564,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let image = Fake::default();
         *image.shown.borrow_mut() = USERS.to_vec();
-        Worker { image, doc: Saved::open(SavedFile::new(dir.join("lock-screen.json"))), folder: dir.join("Lock Screen") }
+        Worker { image, doc: Saved::open(SavedFile::new(dir.join("lock-screen.json"))), folder: dir.join("Lock Screen"),
+                 logged: None }
     }
 
     fn set(w: &mut Worker<Fake, SavedFile>, force: bool) {
@@ -656,7 +672,7 @@ mod tests {
     }
 
     #[test]
-    fn pictures_moved_aside_are_not_repeated_and_are_capped() {
+    fn pictures_moved_aside_are_not_repeated_and_unique_ones_all_stay() {
         let dir = std::env::temp_dir().join(format!("deepfield-lock-aside-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -668,20 +684,51 @@ mod tests {
         assert_eq!(set_aside(&p, None).unwrap(), first);
         assert!(!p.exists());
         assert_eq!(set_aside_files(&dir).len(), 1);
-        // the newest few of many, and never the one the record keeps
-        let keep = first.clone();
-        let mut last = Vec::new();
+        // however many, every unique one stays, the oldest included
+        let mut all = vec![first.clone()];
         for i in 0..8 {
             std::fs::write(&p, format!("picture {i}")).unwrap();
-            last.push(set_aside(&p, Some(&keep)).unwrap());
+            all.push(set_aside(&p, Some(&first)).unwrap());
         }
         let left = set_aside_files(&dir);
-        assert!(left.contains(&keep));
-        assert_eq!(left.len(), SET_ASIDE_KEPT + 1);
-        for newest in &last[last.len() - SET_ASIDE_KEPT..] {
-            assert!(left.contains(newest), "{newest:?} went");
-        }
+        assert_eq!(left.len(), all.len());
+        assert!(all.iter().all(|a| left.contains(a)));
+        // duplicates left by an earlier build go, one of each set staying
+        std::fs::write(dir.join("original-1-1.jpg"), "same").unwrap();
+        std::fs::write(dir.join("original-2.jpg"), "same").unwrap();
+        std::fs::write(&p, "picture 9").unwrap();
+        let newest = set_aside(&p, None).unwrap();
+        let left = set_aside_files(&dir);
+        assert!(left.contains(&dir.join("original-1-1.jpg")) && left.contains(&newest));
+        assert!(!left.contains(&dir.join("original-2.jpg")));
+        assert!(!left.contains(&first), "a duplicate of original-1-1.jpg, first by name");
+        // the eight others, original-1-1.jpg standing for `first`, and the newest
+        assert_eq!(left.len(), all.len() + 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_picture_taken_for_ours_after_a_failed_read_back_is_never_deleted() {
+        let mut w = worker("ours-misread");
+        // the user's P is kept; they pick R, and Set Now moves P aside
+        set(&mut w, false);
+        *w.image.shown.borrow_mut() = b"R".to_vec();
+        set(&mut w, true);
+        assert_eq!(set_aside_copies(&w), [USERS.to_vec()]);
+        // a still whose read-back fails, then the user picks P again, which the next job takes
+        // as ours
+        *w.image.fail_after_set.borrow_mut() = 10;
+        set(&mut w, false);
+        *w.image.fail_after_set.borrow_mut() = 0;
+        *w.image.failing.borrow_mut() = 0;
+        *w.image.shown.borrow_mut() = USERS.to_vec();
+        assert_eq!(w.run(Job::Busy), Done::Yes);
+        assert_eq!(w.doc.value().ours, Some(hash(USERS)));
+        // they pick Q and Set Now: R is moved aside, and P stays
+        *w.image.shown.borrow_mut() = b"Q".to_vec();
+        set(&mut w, true);
+        assert_eq!(set_aside_copies(&w), [b"R".to_vec(), USERS.to_vec()]);
+        done(w);
     }
 
     #[test]
@@ -736,6 +783,13 @@ mod tests {
         assert_eq!((&*w.image.shown.borrow(), w.image.sets.take()), (&shown, 1));
         assert_eq!(std::fs::read(w.folder.join("original.jpg")).unwrap(), USERS);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ \"original\": ", "not saved over");
+        // logged once, not on every 30 s retry, and again after it reads and breaks anew
+        let reason = w.logged.clone().unwrap();
+        assert_eq!(w.run(Job::Restore), Done::Later);
+        assert_eq!(w.logged.as_ref(), Some(&reason));
+        std::fs::write(&path, "{}").unwrap();
+        assert_eq!(w.run(Job::Busy), Done::Yes);
+        assert_eq!(w.logged, None);
         done(w);
     }
 }

@@ -65,8 +65,9 @@ enum SavedCore {
     /// find, before they are saved over. An earlier copy holding other bytes is never written
     /// over, since a second time would replace the user's original with what they had since: the
     /// new one goes beside it as `<key>-<seconds since 1970>` and `<name>-<seconds>.<ext>`, as
-    /// Windows' lock screen keeps its pictures. The side key can't fail; the file is for the user.
-    /// Returns the file, or nil (logged) when only the side key holds the copy.
+    /// Windows' lock screen keeps its pictures; a copy already holding the same bytes is reused.
+    /// The side key can't fail; the file is for the user. Returns the file, or nil (logged) when
+    /// only the side key holds the copy.
     @discardableResult
     static func keepCopy(_ stored: Data, of what: String, defaults: UserDefaults, key: String, file: URL) -> URL? {
         let fm = FileManager.default
@@ -75,17 +76,32 @@ enum SavedCore {
             let fileHolds = fm.fileExists(atPath: f.path) && (try? Data(contentsOf: f)) != stored
             return keyHolds || fileHolds
         }
+        let base = file.deletingPathExtension().lastPathComponent, ext = file.pathExtension
+        func named(_ suffix: String) -> (String, URL) {
+            (key + suffix, file.deletingLastPathComponent().appendingPathComponent(ext.isEmpty ? base + suffix : "\(base)\(suffix).\(ext)"))
+        }
         var (k, f) = (key, file)
         if taken(k, f) {
-            let stamp = Int(Date().timeIntervalSince1970)
-            let base = file.deletingPathExtension().lastPathComponent, ext = file.pathExtension
-            var n = 1
-            repeat {
-                let suffix = n == 1 ? "-\(stamp)" : "-\(stamp)-\(n)"
-                k = key + suffix
-                f = file.deletingLastPathComponent().appendingPathComponent(ext.isEmpty ? base + suffix : "\(base)\(suffix).\(ext)")
-                n += 1
-            } while defaults.object(forKey: k) != nil || fm.fileExists(atPath: f.path)
+            // a stamped copy holding these bytes already is reused, so a save that keeps failing
+            // doesn't add one per try (as SavedFile does in core/src/saved.rs)
+            let fileSuffixes = ((try? fm.contentsOfDirectory(atPath: file.deletingLastPathComponent().path)) ?? []).compactMap { name -> String? in
+                let stripped = ext.isEmpty ? name : (name.hasSuffix(".\(ext)") ? String(name.dropLast(ext.count + 1)) : nil)
+                return stripped.flatMap { $0.hasPrefix(base + "-") ? String($0.dropFirst(base.count)) : nil }
+            }
+            let keySuffixes = defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(key + "-") }.map { String($0.dropFirst(key.count)) }
+            let same = Set(fileSuffixes + keySuffixes).sorted().map(named).first { k, f in
+                !taken(k, f) && (defaults.data(forKey: k) == stored || (try? Data(contentsOf: f)) == stored)
+            }
+            if let same {
+                (k, f) = same
+            } else {
+                let stamp = Int(Date().timeIntervalSince1970)
+                var n = 1
+                repeat {
+                    (k, f) = named(n == 1 ? "-\(stamp)" : "-\(stamp)-\(n)")
+                    n += 1
+                } while defaults.object(forKey: k) != nil || fm.fileExists(atPath: f.path)
+            }
         }
         defaults.set(stored, forKey: k)
         do {

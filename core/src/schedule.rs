@@ -659,7 +659,8 @@ impl Format for ScheduleJson {
 }
 
 /// schedule.json, re-read when another program changes it. A file that isn't a schedule is kept
-/// as schedule.invalid.json by the next edit, as config.json is, rather than blocking edits as
+/// as schedule.invalid.json (or a timestamped name beside it, when that holds an earlier copy) by
+/// the next edit, as config.json is, rather than blocking edits as
 /// presets.json does: a schedule is quick to make again, while a blocked one would leave the
 /// Schedule section and the tray's switch doing nothing until the file is fixed by hand. One that
 /// can't be read at all (locked, no permission) is never saved over. An edit is written first and
@@ -669,8 +670,8 @@ pub struct ScheduleStore<S: Storage = SavedFile> {
     /// Why the last `set` wrote nothing, until a save works or the file changes; the schedule
     /// stays as the file has it.
     pub save_error: Option<String>,
-    /// A save replaced a file that wasn't a schedule, keeping it as schedule.invalid.json.
-    kept_copy: bool,
+    /// A save replaced a file that wasn't a schedule, keeping it under this name.
+    kept_copy: Option<String>,
     /// The schedule before an outside change that `set` read first, for `reload_if_changed` to
     /// report, so the wallpaper still hears of it.
     pending: Option<WallpaperSchedule>,
@@ -692,7 +693,7 @@ impl<S: Storage> ScheduleStore<S> {
         if let Some(u) = doc.unreadable() {
             crate::log_warn!("{} doesn't read: {}", doc.storage().name(), u.reason());
         }
-        ScheduleStore { doc, save_error: None, kept_copy: false, pending: None }
+        ScheduleStore { doc, save_error: None, kept_copy: None, pending: None }
     }
 
     /// The schedule as last read or saved; the default while the file is missing or hasn't read.
@@ -730,7 +731,7 @@ impl<S: Storage> ScheduleStore<S> {
     pub fn set(&mut self, new: WallpaperSchedule) -> Option<WallpaperSchedule> {
         // the file as it is now: an outside edit since the last look that reads was made on a
         // schedule this edit didn't see, so it isn't saved over (the next reload reports it); one
-        // that doesn't read is kept as schedule.invalid.json by the overwrite below
+        // that doesn't read is kept aside by the overwrite below
         let before = self.doc.value().clone();
         if let Reload::Changed(_) | Reload::Gone(_) = self.doc.reload() {
             if *self.doc.value() != before {
@@ -749,7 +750,10 @@ impl<S: Storage> ScheduleStore<S> {
         let file = ScheduleFile { schedule: new, unread: self.doc.value().unread.clone() };
         match self.doc.overwrite(file) {
             Ok(kept) => {
-                self.kept_copy |= kept;
+                if let Some(path) = kept {
+                    let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned());
+                    self.kept_copy = name.or(Some(path));
+                }
                 self.save_error = None;
                 Some(old)
             }
@@ -779,7 +783,7 @@ impl<S: Storage> ScheduleStore<S> {
         match self.doc.unreadable()? {
             Unreadable::Blocked(e) => Some(format!("can't read schedule.json ({e}); not saving over it until it reads")),
             Unreadable::Invalid { reason, .. } => {
-                Some(format!("schedule.json isn't valid ({reason}); the next change keeps it as schedule.invalid.json"))
+                Some(format!("schedule.json isn't valid ({reason}); the next change keeps a copy of it first"))
             }
         }
     }
@@ -787,8 +791,8 @@ impl<S: Storage> ScheduleStore<S> {
     /// What the user should know that isn't a problem: where a replaced file went, or entries
     /// this version can't read, which are kept as they are.
     pub fn note(&self) -> Option<String> {
-        if self.kept_copy {
-            return Some("kept the schedule that didn't read as schedule.invalid.json".into());
+        if let Some(name) = &self.kept_copy {
+            return Some(format!("kept the schedule that didn't read as {name}"));
         }
         match self.doc.value().unread.len() {
             0 => None,
@@ -874,7 +878,7 @@ mod tests {
     fn a_file_that_isnt_a_schedule_is_kept_aside_by_the_next_edit() {
         let m = Memory::holding("{ \"entries\": [");
         let mut store = ScheduleStore::open(m.clone());
-        assert!(store.problem().unwrap().contains("schedule.invalid.json"));
+        assert!(store.problem().unwrap().contains("keeps a copy"));
         assert!(store.schedule().entries.is_empty());
         // loading wrote nothing
         assert_eq!(m.0.borrow().writes, 0);
@@ -887,7 +891,7 @@ mod tests {
         assert_eq!(m.0.borrow().copy.as_deref(), Some(&b"{ \"entries\": ["[..]));
         assert_eq!(stored(&m)["entries"].as_array().unwrap().len(), 1);
         assert_eq!(store.problem(), None);
-        assert!(store.note().unwrap().contains("schedule.invalid.json"));
+        assert!(store.note().unwrap().ends_with("as copy"), "names the copy the storage made");
         // entries that aren't a list don't make a schedule either
         assert!(ScheduleJson::decode(br#"{"entries": {"a": 1}}"#).is_err());
         assert_eq!(ScheduleJson::decode(b"  \n").unwrap().schedule.entries, Vec::new());

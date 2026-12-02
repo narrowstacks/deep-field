@@ -39,7 +39,8 @@ pub struct ConfigStore {
     pub unreadable: Option<String>,
     /// Where a save put the unreadable file it replaced, if one did, so the user can be told.
     pub kept_copy: Option<PathBuf>,
-    /// An invalid file is kept as config.invalid.json by the next save (`Saved::overwrite`), so a
+    /// An invalid file is kept as config.invalid.json (or a timestamped name beside it, when that
+    /// holds an earlier copy) by the next save (`Saved::overwrite`), so a
     /// bad hand edit costs one change rather than every one after; a file that can't be read at
     /// all is never saved over.
     doc: Saved<ConfigJson>,
@@ -254,7 +255,8 @@ impl ConfigStore {
         self.doc.storage().path()
     }
 
-    /// Where an unreadable config.json is kept before a save replaces it.
+    /// Where the first unreadable config.json is kept before a save replaces it; a later one with
+    /// other bytes goes beside it under a timestamped name (`kept_copy` says which).
     pub fn invalid_path(&self) -> PathBuf {
         self.doc.storage().copy_path()
     }
@@ -265,22 +267,23 @@ impl ConfigStore {
         if matches!(self.doc.unreadable(), Some(Unreadable::Blocked(_))) {
             format!("can't read config.json ({e}); not saving over it until it reads")
         } else {
-            "config.json isn't valid; the next change keeps it as config.invalid.json".to_string()
+            "config.json isn't valid; the next change keeps a copy of it first".to_string()
         }
     }
 
     /// What to tell the user after a good save: where an unreadable file went, if one was kept.
     pub fn kept_note(&self) -> Option<String> {
-        self.kept_copy.as_ref().map(|_| "kept your unreadable settings as config.invalid.json".to_string())
+        let name = self.kept_copy.as_ref()?.file_name()?.to_string_lossy().into_owned();
+        Some(format!("kept your unreadable settings as {name}"))
     }
 
-    /// Saves `config`. An invalid file is kept as config.invalid.json first; one that can't be
+    /// Saves `config`. An invalid file is kept aside first (`kept_copy`); one that can't be
     /// read at all isn't saved over.
     pub fn save(&mut self) -> io::Result<()> {
         match self.doc.overwrite(self.config.clone()) {
             Ok(kept) => {
-                if kept {
-                    self.kept_copy = Some(self.invalid_path());
+                if let Some(path) = kept {
+                    self.kept_copy = Some(PathBuf::from(path));
                 }
                 Ok(())
             }
@@ -385,7 +388,13 @@ mod tests {
         set_mtime(&path, std::time::SystemTime::now() + Duration::from_secs(5));
         assert!(store.reload_if_changed().is_err());
         store.save().unwrap();
-        assert_eq!(std::fs::read_to_string(store.invalid_path()).unwrap(), "oops");
+        // the first copy stands; this one goes beside it, and the note names it
+        assert_eq!(std::fs::read_to_string(store.invalid_path()).unwrap(), "{ \"scene\": ");
+        let second = store.kept_copy.clone().unwrap();
+        assert_ne!(second, store.invalid_path());
+        assert_eq!(std::fs::read_to_string(&second).unwrap(), "oops");
+        let name = second.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("config.invalid-") && store.kept_note().unwrap().ends_with(&name));
         assert_eq!(saved_scene(&path), SceneKind::GasGiant);
         let _ = std::fs::remove_dir_all(&dir);
     }

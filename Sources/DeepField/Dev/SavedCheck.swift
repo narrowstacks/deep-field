@@ -53,6 +53,14 @@ extension CoreCheck {
                    "the second copy isn't in its own file: \(newFile?.lastPathComponent ?? "none")")
             expect(newKey.flatMap { d.data(forKey: $0) } == broken2, "the second copy isn't in its own side key")
             expect(second.note?.contains(newFile?.lastPathComponent ?? "?") == true, "the note doesn't name the second copy")
+
+            // the same bytes again reuse that copy rather than add a third
+            d.set(broken2, forKey: "config")
+            let third = ConfigStore(defaults: d, keptFile: kept)
+            third.config.bloom = 4
+            third.flush()
+            let keys = d.dictionaryRepresentation().keys.filter { $0.hasPrefix("config.unreadable-") }
+            expect(third.keptCopy == newFile && keys.count == 1, "the same bytes again made another copy: \(keys.sorted())")
         }
 
         autoreleasepool {

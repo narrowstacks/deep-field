@@ -13,7 +13,7 @@
 
 // Off Windows only the still itself is built (--snapshot --lock-screen); setting it is Windows'.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -57,10 +57,28 @@ pub struct LockState {
 }
 
 impl LockState {
-    /// For showing the status: one that doesn't read shows as nothing done. The wallpaper, which
-    /// acts on it, reads it through `LockStateJson` instead.
+    /// For showing the status. The wallpaper, which acts on it, reads it through `LockStateJson`
+    /// instead.
     pub fn load() -> LockState {
-        std::fs::read_to_string(state_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        Self::read(&state_path())
+    }
+
+    /// A missing file is nothing done yet. One that doesn't read has the wallpaper leave the lock
+    /// screen alone until it does, so its status says that, or the user would see nothing happen
+    /// and not know why.
+    fn read(path: &Path) -> LockState {
+        let read = match std::fs::read(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return LockState::default(),
+            Err(e) => Err(e.to_string()),
+            Ok(b) => serde_json::from_slice(&b).map_err(|e| e.to_string()),
+        };
+        read.unwrap_or_else(|e| LockState {
+            status: format!(
+                "lock-screen.json in the settings folder doesn't read ({e}), so the lock screen is left alone until it \
+                 does. Fix or delete it; a picture kept from before is in the Lock Screen folder."
+            ),
+            ..LockState::default()
+        })
     }
 }
 
@@ -90,3 +108,20 @@ pub fn render_still(r: &Renderer, c: &WallpaperConfig, size: (u32, u32)) -> Vec<
     crate::capture::upscaled(&cells, w, h, p.factor, tw, th, p.nearest)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_record_that_does_not_read_says_so() {
+        let dir = std::env::temp_dir().join(format!("deepfield-lock-state-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("lock-screen.json");
+        assert_eq!(LockState::read(&path), LockState::default(), "missing is nothing done");
+        std::fs::write(&path, "{ \"original\": ").unwrap();
+        assert!(LockState::read(&path).status.contains("left alone"));
+        std::fs::write(&path, r#"{"status": "Set at noon."}"#).unwrap();
+        assert_eq!(LockState::read(&path).status, "Set at noon.");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

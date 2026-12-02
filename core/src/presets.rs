@@ -380,7 +380,10 @@ impl<S: Storage> PresetStore<S> {
             _ => self.doc.value().unread.clone(),
         };
         let name = self.name();
-        self.doc.overwrite(PresetList { presets: list, unread }).map_err(|e| format!("{name} wasn't saved over: {e}"))
+        self.doc
+            .overwrite(PresetList { presets: list, unread })
+            .map(|kept| kept.is_some())
+            .map_err(|e| format!("{name} wasn't saved over: {e}"))
     }
 
     /// The preset keeps the place it was saved with either way, so this can be switched back.
