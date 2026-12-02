@@ -48,6 +48,7 @@ enum CoreCheck {
         failures += liveEarthFeeds()
         failures += catalog()
         failures += customizeSections()
+        failures += savedSettings()
 
         // a panic in the core comes back as the call's failure value, logged, in the library the
         // app links (an abort here would mean unwinding is off in its build)

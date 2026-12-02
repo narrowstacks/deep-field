@@ -3,7 +3,7 @@ import DeepFieldKit
 import ServiceManagement
 
 /// Menu bar item, one wallpaper window per screen, and pausing when nobody can see them.
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private var windows: [WallpaperWindow] = []
     private var statusItem: NSStatusItem!
     private var userPaused = false
@@ -129,6 +129,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.button?.image = NSImage(systemSymbolName: "circle.circle", accessibilityDescription: "Deep Field")
         let menu = NSMenu()
         menu.delegate = self
+        // saved settings that didn't load or save, shown while it's so (menuNeedsUpdate)
+        settingsNoteItem.target = self
+        settingsNoteItem.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
+        menu.addItem(settingsNoteItem)
         pauseItem.target = self
         wallpaperItem.target = self
         menu.addItem(wallpaperItem)
@@ -187,6 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func checkForUpdates() { Updater.checkForUpdates() }
 
+    private let settingsNoteItem = NSMenuItem(title: "", action: #selector(showKeptSettings), keyEquivalent: "")
     private let presetsItem = NSMenuItem(title: "Presets", action: nil, keyEquivalent: "")
     private let wallpaperItem = NSMenuItem(title: "Show on Desktop", action: #selector(toggleWallpaper), keyEquivalent: "")
     private let pauseItem = NSMenuItem(title: "Pause Animation", action: #selector(togglePause), keyEquivalent: "")
@@ -199,6 +204,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Refreshed on every open, since the login item can also be changed in System Settings.
     func menuNeedsUpdate(_ menu: NSMenu) {
         rebuildPresetsMenu()
+        let store = ConfigStore.shared
+        settingsNoteItem.title = store.note ?? ""
+        settingsNoteItem.isHidden = store.note == nil
+        settingsNoteItem.toolTip = store.keptCopy == nil ? nil : "Show the copy in Finder"
         wallpaperItem.state = Settings.wallpaperEnabled ? .on : .off
         pauseItem.title = userPaused ? "Resume Animation" : "Pause Animation"
         pauseItem.isHidden = !Settings.wallpaperEnabled
@@ -235,6 +244,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.state = preset.id == current?.id ? .on : .off
             sub.addItem(item)
         }
+        // entries or a whole list that didn't load, which saving leaves as they are, or a failed save
+        if let note = store.note {
+            let line = NSMenuItem(title: note, action: nil, keyEquivalent: "")
+            line.isEnabled = false
+            sub.addItem(line)
+        }
         sub.addItem(.separator())
         for (title, action) in [("Save Current Settings as Preset…", #selector(savePreset)),
                                 ("Import Preset…", #selector(importPreset)),
@@ -243,6 +258,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.target = self
             sub.addItem(item)
         }
+    }
+
+    @objc private func showKeptSettings() {
+        if let file = ConfigStore.shared.keptCopy { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+    }
+
+    /// The settings note is enabled only when clicking it shows a kept copy; every other item this
+    /// targets stays enabled, as it was before this validated anything.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item == settingsNoteItem ? ConfigStore.shared.keptCopy != nil : true
     }
 
     @objc private func applyPreset(_ item: NSMenuItem) {

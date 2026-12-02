@@ -109,7 +109,7 @@ private final class CLIApp {
             }
         case "savePresets":
             guard let list = r.list else { throw CLIError("no preset list to save") }
-            PresetStore.shared.replace(list)
+            try PresetStore.shared.replace(list)
         case "startEvent":
             guard let id = r.id, let kind = EventSchedule.named.first(where: { $0.kind.id == id })?.kind else {
                 throw CLIError("no event with id \(r.id.map(String.init) ?? "?") here")
