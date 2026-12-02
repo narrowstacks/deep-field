@@ -304,22 +304,63 @@ fn sampler_entry(binding: u32, vis: wgpu::ShaderStages) -> wgpu::BindGroupLayout
 const UNFILTERABLE: wgpu::TextureSampleType = wgpu::TextureSampleType::Float { filterable: false };
 const FILTERABLE: wgpu::TextureSampleType = wgpu::TextureSampleType::Float { filterable: true };
 
+/// What a renderer is for, which decides the GPU it asks for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Purpose {
+    /// The wallpaper and the Customize preview: always on, so the low-power GPU (the integrated
+    /// one on a laptop with two) keeps the discrete GPU asleep and the battery lasting.
+    Live,
+    /// Snapshots, renders and the benchmark: short jobs, where the fast GPU is the point.
+    Command,
+}
+
+/// The `DEEPFIELD_GPU` value (`high` or `low`, any case) as a preference, or `None` if unknown.
+pub fn parse_gpu_override(value: &str) -> Option<wgpu::PowerPreference> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "high" => Some(wgpu::PowerPreference::HighPerformance),
+        "low" => Some(wgpu::PowerPreference::LowPower),
+        _ => None,
+    }
+}
+
+/// The preference for `purpose`, unless `over` (a parsed `DEEPFIELD_GPU`) says otherwise.
+pub fn power_preference(purpose: Purpose, over: Option<wgpu::PowerPreference>) -> wgpu::PowerPreference {
+    over.unwrap_or(match purpose {
+        Purpose::Live => wgpu::PowerPreference::LowPower,
+        Purpose::Command => wgpu::PowerPreference::HighPerformance,
+    })
+}
+
+/// `power_preference` with `DEEPFIELD_GPU` read from the environment; an unknown value is logged
+/// and ignored.
+fn preference_from_env(purpose: Purpose) -> wgpu::PowerPreference {
+    let over = std::env::var("DEEPFIELD_GPU").ok().and_then(|v| {
+        let parsed = parse_gpu_override(&v);
+        if parsed.is_none() {
+            deepfield_core::log_warn!("DEEPFIELD_GPU={v:?} is not 'high' or 'low'; ignoring it");
+        }
+        parsed
+    });
+    power_preference(purpose, over)
+}
+
 impl Renderer {
-    /// Picks the high-performance GPU and compiles every pipeline, for offscreen work and for
+    /// Picks a GPU for `purpose` and compiles every pipeline, for offscreen work and for
     /// hosts whose every adapter presents to every window (Direct3D 12 and HWNDs). Shader errors
     /// are reported through naga, so they name the WGSL file and line.
-    pub fn new() -> Result<Renderer, String> {
-        Self::with_instance(Self::instance(), None)
+    pub fn new(purpose: Purpose) -> Result<Renderer, String> {
+        Self::with_instance(Self::instance(), None, purpose)
     }
 
     /// A renderer on an adapter that can present to the surface `make` creates from its instance
     /// (on Vulkan not every adapter reaches the compositor), and that surface, for a
     /// `view::View`. Further surfaces come from `instance` and are checked by `View::new`.
-    pub fn for_surface(make: impl FnOnce(&wgpu::Instance) -> Result<wgpu::Surface<'static>, String>)
+    pub fn for_surface(purpose: Purpose,
+                       make: impl FnOnce(&wgpu::Instance) -> Result<wgpu::Surface<'static>, String>)
                        -> Result<(Renderer, wgpu::Surface<'static>), String> {
         let instance = Self::instance();
         let surface = make(&instance)?;
-        let r = Self::with_instance(instance, Some(&surface))?;
+        let r = Self::with_instance(instance, Some(&surface), purpose)?;
         Ok((r, surface))
     }
 
@@ -354,9 +395,11 @@ impl Renderer {
         instance
     }
 
-    fn with_instance(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<Renderer, String> {
+    fn with_instance(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>, purpose: Purpose)
+                     -> Result<Renderer, String> {
+        let preference = preference_from_env(purpose);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
+            power_preference: preference,
             compatible_surface: surface,
             force_fallback_adapter: false,
             apply_limit_buckets: false,
@@ -364,6 +407,15 @@ impl Renderer {
         .map_err(|_| if surface.is_some() { "no GPU adapter can present to the display" } else { "no GPU adapter found" })?;
         let adapter_info = adapter.get_info();
         trace(&format!("adapter {} {:?}", adapter_info.name, adapter_info.backend));
+        // the adapter's own name is logged by the host ("rendering on ..."); info only for the
+        // long-running renderers, so a render or snapshot prints nothing extra
+        let line = format!("{preference:?} power asked for {purpose:?}, got a {:?} adapter ({})",
+                           adapter_info.device_type, adapter_info.name);
+        if purpose == Purpose::Live {
+            deepfield_core::log_info!("{line}");
+        } else {
+            deepfield_core::log_debug!("{line}");
+        }
         // the bake writes eight storage textures in one dispatch, over WebGPU's default of four
         let mut limits = wgpu::Limits::default();
         let supported = adapter.limits();
@@ -1734,6 +1786,32 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
+
+    #[test]
+    fn live_renderers_ask_for_low_power_and_commands_for_high() {
+        use wgpu::PowerPreference as P;
+        assert_eq!(power_preference(Purpose::Live, None), P::LowPower);
+        assert_eq!(power_preference(Purpose::Command, None), P::HighPerformance);
+    }
+
+    #[test]
+    fn the_gpu_override_wins_for_every_purpose() {
+        use wgpu::PowerPreference as P;
+        for purpose in [Purpose::Live, Purpose::Command] {
+            assert_eq!(power_preference(purpose, parse_gpu_override("high")), P::HighPerformance);
+            assert_eq!(power_preference(purpose, parse_gpu_override("low")), P::LowPower);
+        }
+    }
+
+    #[test]
+    fn the_gpu_override_parses_case_and_space_and_ignores_the_unknown() {
+        assert_eq!(parse_gpu_override(" High "), Some(wgpu::PowerPreference::HighPerformance));
+        assert_eq!(parse_gpu_override("LOW"), Some(wgpu::PowerPreference::LowPower));
+        assert_eq!(parse_gpu_override("fast"), None);
+        assert_eq!(parse_gpu_override(""), None);
+        // an unknown value leaves the purpose's own choice
+        assert_eq!(power_preference(Purpose::Live, parse_gpu_override("fast")), wgpu::PowerPreference::LowPower);
+    }
 
     #[test]
     fn sizes_past_the_gpu_limit_are_refused() {

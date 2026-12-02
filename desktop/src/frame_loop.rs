@@ -14,7 +14,7 @@ use deepfield_core::presets::PresetStore;
 use deepfield_core::scene_params::DesktopClock;
 use deepfield_core::schedule::{self, LocalCalendar, ScheduleState, ScheduleStore, WallpaperSchedule};
 use deepfield_core::transition::TransitionStyle;
-use deepfield_render::renderer::Renderer;
+use deepfield_render::renderer::{Purpose, Renderer};
 use deepfield_render::view::{self, View};
 
 /// What a failed frame needs made again.
@@ -195,7 +195,7 @@ pub fn gpu_name(r: &Renderer) -> String {
 /// A new renderer on the old one's clock, or why there's none yet (a driver still installing,
 /// the adapter disabled). The old renderer's shader warm-up stops when it is dropped.
 pub fn remake_renderer(old: &Renderer, store: &ConfigStore) -> Result<Renderer, String> {
-    let mut r = catch_unwind(Renderer::new).unwrap_or_else(|_| Err("the GPU failed while starting".into()))?;
+    let mut r = catch_unwind(|| Renderer::new(Purpose::Live)).unwrap_or_else(|_| Err("the GPU failed while starting".into()))?;
     r.set_clock_start(old.clock_start());
     r.warm(store.config.scene, &Renderer::scene_formats(&store.config), 6);
     log_info!("rendering again on {}", gpu_name(&r));

@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use crate::config::{SceneKind, WallpaperConfig};
 use crate::events::EventSchedule;
-use crate::renderer::Renderer;
+use crate::renderer::{Purpose, Renderer};
 use crate::transition::TransitionStyle;
 
 pub use deepfield_desktop::render::remove_spoiled;
@@ -175,7 +175,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
         crate::historical_clouds::prefetch(start, span, source);
         return Ok(());
     }
-    let r = Renderer::new()?;
+    let r = Renderer::new(Purpose::Command)?;
     // Live Earth renders never fetch, and read the bundled cloud and aurora maps so they come
     // out the same every time (or the last fetched ones with --live-earth-cache); a past moment
     // waits for that day's clouds, which don't change, so it stays deterministic.
