@@ -13,7 +13,7 @@ serde_json.workspace = true
 getrandom.workspace = true
 # The Unix desktops' time zone, for the schedule (system_calendar). Optional and without the
 # bundled database, so the Mac library doesn't carry it; the Windows crate turns it on off Windows.
-jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"], optional = true }
+jiff = { version = "1.0", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"], optional = true }
 
 [features]
 system-calendar = ["dep:jiff"]
