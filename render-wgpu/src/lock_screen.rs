@@ -44,8 +44,9 @@ pub struct LockState {
     /// A hash of the lock screen picture as Windows kept it after we set ours. Windows stores its
     /// own copy, so comparing the picture is the way to tell whether the user changed it since.
     pub ours: Option<u64>,
-    /// Ours was set but couldn't be read back, so `ours` is unknown: the picture showing is
-    /// taken as ours, since nothing says the user changed it, rather than kept as their original.
+    /// Ours was set but couldn't be read back, so `ours` is unknown until the next read that
+    /// works fills it in; until then the picture showing is taken as ours, since nothing says the
+    /// user changed it, rather than kept as their original.
     pub ours_unread: bool,
     /// the still the lock screen shows
     pub current: Option<PathBuf>,

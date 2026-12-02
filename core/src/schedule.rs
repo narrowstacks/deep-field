@@ -193,8 +193,8 @@ impl WallpaperSchedule {
     }
 
     /// `decode`, with the entries this build can't read (a newer version's, say) as the JSON they
-    /// were and their places in the list, for a save to write back. None when it isn't a schedule
-    /// at all: not a JSON object, or entries that aren't a list.
+    /// were, each after the readable entry it followed, for a save to write back. None when it
+    /// isn't a schedule at all: not a JSON object, or entries that aren't a list.
     fn decode_keeping(json: &str) -> Option<(WallpaperSchedule, Unread)> {
         let Value::Object(mut saved) = serde_json::from_str::<Value>(json).ok()? else { return None };
         // one at a time, so an entry that doesn't read is set aside instead of emptying the list
@@ -202,11 +202,15 @@ impl WallpaperSchedule {
         match saved.get_mut("entries") {
             Some(Value::Array(list)) => {
                 let mut read = Vec::new();
-                for (i, v) in std::mem::take(list).into_iter().enumerate() {
-                    if serde_json::from_value::<ScheduleEntry>(v.clone()).is_ok() {
-                        read.push(v);
-                    } else {
-                        unread.push((i, v));
+                let mut after = None;
+                for v in std::mem::take(list) {
+                    match serde_json::from_value::<ScheduleEntry>(v.clone()) {
+                        // re-encoded, so an id made up for an entry without one is the one kept
+                        Ok(e) => {
+                            after = Some(e.id.clone());
+                            read.push(serde_json::to_value(e).ok()?);
+                        }
+                        Err(_) => unread.push((after.clone(), v)),
                     }
                 }
                 *list = read;
@@ -594,8 +598,10 @@ fn changed_by_hand(target: &ScheduleTarget, config: &WallpaperConfig, presets: &
 
 // MARK: the saved schedule
 
-/// Entries this build can't read, as the JSON they were, each with its place in the list.
-type Unread = Vec<(usize, Value)>;
+/// Entries this build can't read, as the JSON they were, each with the id of the readable entry
+/// it followed (None at the top), so entries added or removed elsewhere don't move it among its
+/// neighbors.
+type Unread = Vec<(Option<String>, Value)>;
 
 /// What schedule.json holds: the schedule, and the entries this build can't read, which every
 /// save writes back where they were.
@@ -623,10 +629,19 @@ impl Format for ScheduleJson {
     fn encode(f: &ScheduleFile) -> Result<Vec<u8>, String> {
         let mut v = serde_json::to_value(&f.schedule).map_err(|e| e.to_string())?;
         if let Some(Value::Array(entries)) = v.get_mut("entries") {
-            // each unread entry at its old place, or at the end if the list is shorter now
-            for (i, e) in &f.unread {
-                entries.insert((*i).min(entries.len()), e.clone());
+            // each unread entry after the one it followed, in the order they were; at the end
+            // when that one has been removed
+            let id = |e: &Value| e.get("id").and_then(Value::as_str).map(str::to_string);
+            let after = |anchor: &Option<String>| f.unread.iter().filter(|(a, _)| a == anchor).map(|(_, v)| v.clone()).collect::<Vec<_>>();
+            let ids: Vec<Option<String>> = entries.iter().map(id).collect();
+            let mut out = after(&None);
+            for e in entries.drain(..) {
+                let anchor = id(&e);
+                out.push(e);
+                out.extend(after(&anchor));
             }
+            out.extend(f.unread.iter().filter(|(a, _)| a.is_some() && !ids.contains(a)).map(|(_, v)| v.clone()));
+            *entries = out;
         }
         serde_json::to_string_pretty(&v).map(String::into_bytes).map_err(|e| e.to_string())
     }
@@ -645,6 +660,9 @@ pub struct ScheduleStore<S: Storage = SavedFile> {
     pub save_error: Option<String>,
     /// A save replaced a file that wasn't a schedule, keeping it as schedule.invalid.json.
     kept_copy: bool,
+    /// The schedule before an outside change that `set` read first, for `reload_if_changed` to
+    /// report, so the wallpaper still hears of it.
+    pending: Option<WallpaperSchedule>,
 }
 
 impl ScheduleStore {
@@ -663,7 +681,7 @@ impl<S: Storage> ScheduleStore<S> {
         if let Some(u) = doc.unreadable() {
             crate::log_warn!("{} doesn't read: {}", doc.storage().name(), u.reason());
         }
-        ScheduleStore { doc, save_error: None, kept_copy: false }
+        ScheduleStore { doc, save_error: None, kept_copy: false, pending: None }
     }
 
     /// The schedule as last read or saved; the default while the file is missing or hasn't read.
@@ -675,6 +693,12 @@ impl<S: Storage> ScheduleStore<S> {
     /// which leaves the default). A file that doesn't read keeps the schedule as it was, is read
     /// again next time, and shows in `problem`.
     pub fn reload_if_changed(&mut self) -> Option<WallpaperSchedule> {
+        // a change `set` found first
+        if let Some(before) = self.pending.take() {
+            if before != *self.schedule() {
+                return Some(before);
+            }
+        }
         match self.doc.reload() {
             Reload::Changed(before) | Reload::Gone(before) => {
                 // what the file holds now is what runs, so a failed edit's error is stale
@@ -693,6 +717,19 @@ impl<S: Storage> ScheduleStore<S> {
     /// place). The schedule before, if the edit was saved; None when nothing changed or the save
     /// failed (`save_error` says why, and the schedule is as it was).
     pub fn set(&mut self, new: WallpaperSchedule) -> Option<WallpaperSchedule> {
+        // the file as it is now: an outside edit since the last look that reads was made on a
+        // schedule this edit didn't see, so it isn't saved over (the next reload reports it); one
+        // that doesn't read is kept as schedule.invalid.json by the overwrite below
+        let before = self.doc.value().clone();
+        if let Reload::Changed(_) | Reload::Gone(_) = self.doc.reload() {
+            if *self.doc.value() != before {
+                self.pending = self.pending.take().or(Some(before.schedule));
+                let why = "schedule.json was changed elsewhere meanwhile, so this change isn't saved; try again".to_string();
+                crate::log_warn!("couldn't save {}: {why}", self.doc.storage().name());
+                self.save_error = Some(why);
+                return None;
+            }
+        }
         let old = self.schedule().clone();
         let new = new.continued(&old, now());
         if new == old {
@@ -870,6 +907,54 @@ mod tests {
         assert_eq!(stored(&m)["entries"], serde_json::json!([stranger]));
         // the lenient decode leaves it out alone rather than emptying the list
         assert_eq!(WallpaperSchedule::decode(&v.to_string()).unwrap().entries.len(), 2);
+    }
+
+    #[test]
+    fn an_unread_entry_keeps_its_place_among_its_neighbors() {
+        let s = rotating(2, false);
+        let (a, b) = (s.entries[0].clone(), s.entries[1].clone());
+        let mut v = serde_json::to_value(&s).unwrap();
+        let stranger = serde_json::json!({"id": "N", "target": {"hologram": {"_0": "x"}}});
+        v["entries"].as_array_mut().unwrap().insert(1, stranger.clone());
+        let m = Memory::holding(&v.to_string());
+        let mut store = ScheduleStore::open(m.clone());
+        // two added at the top: it still follows the entry it followed
+        let mut more = store.schedule().clone();
+        more.enabled = false;
+        more.entries.insert(0, ScheduleEntry::new(ScheduleTarget::Scene { kind: SceneKind::GasGiant }));
+        more.entries.insert(0, ScheduleEntry::new(ScheduleTarget::Scene { kind: SceneKind::GasGiant }));
+        assert!(store.set(more).is_some());
+        let ids: Vec<Value> = stored(&m)["entries"].as_array().unwrap().iter().map(|e| e["id"].clone()).collect();
+        assert_eq!(ids[2..], [Value::from(a.id), Value::from("N"), Value::from(b.id)]);
+    }
+
+    #[test]
+    fn an_edit_never_replaces_an_outside_change_it_did_not_see() {
+        let m = Memory::default();
+        let mut store = ScheduleStore::open(m.clone());
+        assert!(store.set(rotating(2, false)).is_some());
+        // a hand edit that reads, before the next look: refused, and reported by the next reload
+        let mut theirs = store.schedule().clone();
+        theirs.shuffle = true;
+        m.set(&serde_json::to_string(&theirs).unwrap());
+        let mut mine = store.schedule().clone();
+        mine.fade_seconds = 2.0;
+        assert_eq!(store.set(mine.clone()), None);
+        assert!(store.problem().unwrap().contains("try again"));
+        assert!(stored(&m)["shuffle"].as_bool().unwrap());
+        assert_eq!(store.reload_if_changed().map(|s| s.shuffle), Some(false));
+        assert_eq!(store.reload_if_changed(), None);
+        // the retry, on the file as it is now, saves
+        let mut mine = store.schedule().clone();
+        mine.fade_seconds = 2.0;
+        assert!(store.set(mine).is_some());
+        assert_eq!(store.problem(), None);
+        // a hand edit with a typo, before the next look: kept aside by the edit
+        m.set("{ typo");
+        let mut off = store.schedule().clone();
+        off.enabled = false;
+        assert!(store.set(off).is_some());
+        assert_eq!(m.0.borrow().copy.as_deref(), Some(&b"{ typo"[..]));
     }
 
     #[test]
