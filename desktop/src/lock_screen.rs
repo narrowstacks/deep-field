@@ -434,8 +434,9 @@ fn restored_status(spotlight: bool) -> String {
 }
 
 /// Windows has no supported way for an app to turn spotlight back on, so the user is told how.
+/// Hedged, since spotlight is told from a registry value Microsoft doesn't document.
 const SPOTLIGHT_OFF: &str =
-    "It came from Windows spotlight, which is now off: turn it back on in Settings > Personalization > Lock screen.";
+    "If it was a Windows spotlight picture, turn spotlight on again in Settings > Personalization > Lock screen.";
 
 /// Puts the user's picture back now, from outside the wallpaper (`deepfield lock-screen restore`,
 /// which the uninstaller runs after quitting it): what it did, or why it couldn't. The wallpaper
@@ -460,6 +461,8 @@ impl<I: LockScreenImage, S: Storage> Worker<I, S> {
         let done = self.run(Job::Restore);
         let status = self.doc.value().status.clone();
         match done {
+            // another picture shows, and no copy was kept to set aside
+            Done::Yes if status.is_empty() => Ok("Left the lock screen picture showing: it isn't Deep Field's still.".into()),
             Done::Yes => Ok(status),
             Done::Later => Err(status),
         }
@@ -834,7 +837,7 @@ mod tests {
         assert!(!*w.image.spotlight.borrow());
         assert_eq!(w.run(Job::Restore), Done::Yes);
         assert_eq!(&*w.image.shown.borrow(), &[b"stored:", USERS].concat());
-        assert!(w.doc.value().status.contains("Windows spotlight"));
+        assert!(w.doc.value().status.contains("turn spotlight on again"));
         assert!(!w.doc.value().spotlight);
         // a plain picture says nothing of spotlight
         set(&mut w, false);
@@ -873,6 +876,11 @@ mod tests {
         assert_eq!(w.restore_once().unwrap(), "Restored your lock screen picture.");
         assert_eq!(&*w.image.shown.borrow(), &[b"stored:", USERS].concat());
         assert!(w.restore_once().unwrap().contains("nothing to put back"));
+        // the user chose another picture and no copy is kept: said, not an empty line
+        set(&mut w, false);
+        std::fs::remove_file(w.doc.value().original.clone().unwrap()).unwrap();
+        *w.image.shown.borrow_mut() = b"another".to_vec();
+        assert!(w.restore_once().unwrap().contains("isn't Deep Field's still"));
         // a record that doesn't read touches nothing
         std::fs::write(w.doc.storage().path(), "{").unwrap();
         assert!(w.restore_once().unwrap_err().contains("left alone"));

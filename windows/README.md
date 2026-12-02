@@ -157,7 +157,8 @@ it back on, so the spotlight picture showing when the still replaced it comes ba
 picture; turn spotlight on again in Settings > Personalization > Lock screen. The wallpaper notes
 whether spotlight was on (the `RotatingLockScreenEnabled` value under
 `HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager`, only read, since
-Microsoft doesn't document it), and the restore's status says so when it was.
+Microsoft doesn't document it), and when it seems to have been, the restore's status suggests
+turning it back on.
 
 The still is recognized by its bytes as Windows hands them back. If Windows hands back different
 ones later, the still looks like a picture of the user's: turning the switch off then leaves it

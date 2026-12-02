@@ -62,12 +62,18 @@ fn logs(args: &[String]) -> Result<(), String> {
 }
 
 /// `deepfield lock-screen restore`: the picture the still replaced, put back. The wallpaper's own
-/// worker writes lock-screen.json while it runs, so this waits for it to quit; quitting itself
-/// leaves the still, since the setting stays on and the next launch would set it again.
+/// worker writes lock-screen.json while it runs, so this waits up to 20 s for one that is quitting
+/// (`deepfield quit` stops waiting after 5, and the uninstaller runs this right after it), then
+/// refuses. Quitting itself leaves the still, since the setting stays on and the next launch would
+/// set it again.
 fn lock_screen(args: &[String]) -> Result<(), String> {
     let a = ParsedArgs::new(args, &[], &[])?;
     if a.positional.len() != 1 || a.positional[0] != "restore" {
         return Err("usage: deepfield lock-screen restore".into());
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while crate::app_state::wallpaper_running() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
     if crate::app_state::wallpaper_running() {
         return Err("Deep Field is running: turn the lock screen switch off in Customize, which puts your picture \
