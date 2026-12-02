@@ -42,9 +42,47 @@ pub fn edit(raw: &str, dir: &str, on: bool) -> Option<String> {
     Some(raw.split(';').filter(|p| !same_dir(p, dir)).collect::<Vec<_>>().join(";"))
 }
 
+/// The longest an environment variable can be, in UTF-16 characters: past it, Windows leaves the
+/// variable out of new programs' environments, so no command on the PATH is found.
+pub const PATH_MAX: usize = 32_767;
+/// Past this the Environment Variables window can't edit the value, and older tools (`setx`
+/// among them) cut it short when they write it back.
+pub const PATH_EDITABLE: usize = 2_047;
+
+/// What adding to the user's PATH would do, by the new value's length.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PathLength {
+    Fine,
+    /// Long enough for the note to say so, with its length.
+    Long(usize),
+    /// Too long to work; nothing should be written.
+    TooLong(usize),
+}
+
+pub fn path_length(new: &str) -> PathLength {
+    let n = new.encode_utf16().count();
+    if n > PATH_MAX {
+        PathLength::TooLong(n)
+    } else if n > PATH_EDITABLE {
+        PathLength::Long(n)
+    } else {
+        PathLength::Fine
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_near_the_limits_is_flagged() {
+        assert_eq!(path_length(D), PathLength::Fine);
+        assert_eq!(path_length(&"a".repeat(PATH_EDITABLE)), PathLength::Fine);
+        assert_eq!(path_length(&"a".repeat(PATH_EDITABLE + 1)), PathLength::Long(PATH_EDITABLE + 1));
+        assert_eq!(path_length(&"a".repeat(PATH_MAX + 1)), PathLength::TooLong(PATH_MAX + 1));
+        // counted in UTF-16 units, as Windows counts them
+        assert_eq!(path_length(&"\u{1F30C}".repeat(1024)), PathLength::Long(2048));
+    }
 
     const D: &str = r"C:\Users\me\AppData\Local\Deep Field";
 

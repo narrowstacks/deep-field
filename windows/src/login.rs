@@ -141,15 +141,28 @@ pub fn set_login_item(on: bool) -> Result<(), String> {
 /// other failure to read it is an error and nothing is written, since writing back a PATH we
 /// couldn't read would replace the user's own. The value keeps its type (REG_EXPAND_SZ as Windows
 /// stores it, so `%USERPROFILE%` entries keep working) and every other entry stays as it was (see
-/// `deepfield_desktop::path_list::edit`). Returns whether anything changed.
+/// `deepfield_desktop::path_list::edit`). A PATH that adding would take past what Windows can use
+/// is left alone, with an error. Returns whether anything changed.
 pub fn set_on_user_path(dir: &str, on: bool) -> Result<bool, String> {
+    use deepfield_desktop::path_list::{path_length, PathLength, PATH_MAX};
     let (raw, kind) = read_string("Environment", "Path")?.unwrap_or((String::new(), REG_EXPAND_SZ));
     let Some(new) = deepfield_desktop::path_list::edit(&raw, dir, on) else {
         return Ok(false);
     };
+    if let (true, PathLength::TooLong(n)) = (on, path_length(&new)) {
+        return Err(format!("your PATH would be {n} characters, past the {PATH_MAX} Windows allows, so it was left \
+                            as it is; remove entries you no longer need (Settings > System > About > Advanced \
+                            system settings > Environment Variables) and try again"));
+    }
     write_string("Environment", "Path", &new, kind)?;
     broadcast_environment();
     Ok(true)
+}
+
+/// How long the user's PATH is, as `deepfield_desktop::path_list::path_length` judges it.
+pub fn user_path_length() -> Result<deepfield_desktop::path_list::PathLength, String> {
+    let raw = read_string("Environment", "Path")?.map(|(s, _)| s).unwrap_or_default();
+    Ok(deepfield_desktop::path_list::path_length(&raw))
 }
 
 fn broadcast_environment() {
