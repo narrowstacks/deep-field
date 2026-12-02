@@ -104,7 +104,7 @@ package final class SceneLayerDriver {
     }
 
     deinit {
-        clock.forget(self)
+        clock.forget(self, now: Renderer.shared.elapsed)
         observers.forEach(NotificationCenter.default.removeObserver)
     }
 
@@ -133,7 +133,7 @@ package final class SceneLayerDriver {
             return
         }
         // a new scene can't draw from the old scene's bake, so that one re-bakes right away
-        if let baked, !baked.matches(config), baked.key.scene == config.scene {
+        if let baked, !baked.matches(config), baked.key.scene == CoreConfig.for(config).drawn.scene {
             // Re-trace as a slider moves, so a tilt turns smoothly: every change for the flat
             // scenes (a bake is about a millisecond), at most every 0.1 s for the lensed ones
             // (tens of ms), plus once more when the slider stops.
@@ -216,7 +216,7 @@ package final class SceneLayerDriver {
         if bakedSize != (w, h) || !(baked?.matches(config) ?? false) {
             // a new scene cuts in on a fresh clock (a transition has restarted it already); the
             // clock ignores a screen baking again for the scene the others already show
-            if fade == nil, baked?.key.scene != config.scene { clock.cut(now: Renderer.shared.elapsed, config: config) }
+            if fade == nil, baked?.key.scene != CoreConfig.for(config).drawn.scene { clock.cut(now: Renderer.shared.elapsed, config: config) }
             let t0 = CACurrentMediaTime()
             // while fading, the outgoing frame may still be drawing from the current textures
             baked = Renderer.shared.bake(width: w, height: h, config: config, wait: RenderFlags.debug,

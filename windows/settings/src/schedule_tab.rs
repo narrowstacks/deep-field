@@ -272,7 +272,7 @@ fn entry_row(_s: &mut Settings, e: &ScheduleEntry, index: usize, mode: Mode, pre
                 }),
         );
     }
-    let deleted = matches!(&e.target, ScheduleTarget::Preset { id } if !presets.iter().any(|p| &p.id == id));
+    let deleted = matches!(&e.target, ScheduleTarget::Preset { id } if !presets.iter().any(|p| schedule::is_preset(p, id)));
     let title = e.target.title(presets);
     let current = e.target.clone();
     let list = presets.to_vec();

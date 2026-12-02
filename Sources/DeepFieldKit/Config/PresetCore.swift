@@ -15,8 +15,14 @@ enum PresetCore {
     /// False, logged, if the core couldn't tell.
     static func matches(_ p: UserPreset, _ current: WallpaperConfig) -> Bool {
         guard let preset = CoreCall.json(p) else { return false }
+        return matches(json: preset, name: p.name, current)
+    }
+
+    /// The same for a preset already encoded (`CoreCall.json`), so a list asked on every settings
+    /// change encodes each preset once.
+    static func matches(json preset: String, name: String, _ current: WallpaperConfig) -> Bool {
         let r = CoreConfig.with(current) { c in preset.withCString { df_preset_matches($0, c) } }
-        if r < 0 { Log.error("the core couldn't compare preset \(p.name)") }
+        if r < 0 { Log.error("the core couldn't compare preset \(name)") }
         return r == 1
     }
 

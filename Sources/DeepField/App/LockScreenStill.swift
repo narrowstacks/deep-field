@@ -56,14 +56,16 @@ final class LockScreenStill: ObservableObject {
 
     private func configChanged() {
         let c = config
-        let look = Self.look(c)
         if c.lockScreenStill != wasEnabled {
             wasEnabled = c.lockScreenStill
-            lastLook = look
+            lastLook = Self.look(c)
             if wasEnabled { refresh(force: true) } else { cancel(); restore() }
             return
         }
-        guard wasEnabled, look != lastLook else { return }
+        // the look is a round trip through the core, so it's only asked for while the still is on
+        guard wasEnabled else { return }
+        let look = Self.look(c)
+        guard look != lastLook else { return }
         lastLook = look
         scheduleRefresh(after: 3)
     }

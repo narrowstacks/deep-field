@@ -135,12 +135,33 @@ jobs:
           test -d build/DeepField.app/Contents/Frameworks/Sparkle.framework
           codesign --verify --deep --strict build/DeepField.app
 
+      - name: The App Intents metadata lists the Focus filter and both Shortcuts actions
+        # build.sh extracts it (only checking the file exists); without an entry macOS doesn't
+        # offer that intent (App/FocusFilter.swift)
+        run: |
+          python3 - build/DeepField.app/Contents/Resources/Metadata.appintents/extract.actionsdata <<'EOF'
+          import json, sys
+          actions = set(json.load(open(sys.argv[1]))["actions"])
+          missing = {"DeepFieldFocusFilter", "ApplyPresetIntent", "SetSceneIntent"} - actions
+          if missing:
+              sys.exit(f"the App Intents metadata lacks {sorted(missing)}; it lists {sorted(actions)}")
+          EOF
+
       - name: Render a frame
         # needs a Metal device; hosted runners have a paravirtual GPU
         run: |
           build/DeepField.app/Contents/MacOS/DeepField --snapshot "$RUNNER_TEMP/frame.png" \
             --scene blackHole --size 640x360 --defaults
           test -s "$RUNNER_TEMP/frame.png"
+
+      - name: Render a frame on the Intel slice
+        # only the universal build (main, manual runs) has one; it runs under Rosetta
+        if: env.UNIVERSAL == '1'
+        run: |
+          arch -x86_64 /usr/bin/true 2>/dev/null || softwareupdate --install-rosetta --agree-to-license
+          arch -x86_64 build/DeepField.app/Contents/MacOS/DeepField --snapshot "$RUNNER_TEMP/frame-x86_64.png" \
+            --scene blackHole --size 640x360 --defaults
+          test -s "$RUNNER_TEMP/frame-x86_64.png"
 
       - name: Release notes exist for VERSION
         run: |

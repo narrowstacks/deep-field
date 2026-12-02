@@ -50,6 +50,18 @@ enum CoreCheck {
         failures += customizeSections()
         failures += savedSettings()
 
+        // every screen gone (Show on Desktop off) counts as out of sight, so the shader clock
+        // restarts when a screen comes back an hour later, not only when one was seen hidden
+        let clock = CoreClock(), t = 5e5
+        autoreleasepool {
+            let screen = NSObject()
+            clock.seen(screen, onScreen: true, asleep: false, now: t)
+            clock.forget(screen, now: t + 1)
+        }
+        let before = clock.base
+        clock.seen(NSObject(), onScreen: true, asleep: false, now: t + 3600)
+        if clock.base == before { failures.append("clock: a screen shown an hour after every screen went didn't restart it") }
+
         // a panic in the core comes back as the call's failure value, logged, in the library the
         // app links (an abort here would mean unwinding is off in its build)
         let logged = Core.panicsLogged

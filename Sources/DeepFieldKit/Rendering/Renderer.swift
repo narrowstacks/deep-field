@@ -19,7 +19,12 @@ package struct Baked {
     package var size: (Int, Int) { (textures[Renderer.Slot.dir.rawValue].width, textures[Renderer.Slot.dir.rawValue].height) }
 
     /// Whether this bake still serves `c`, or it needs a new one.
-    package func matches(_ c: WallpaperConfig) -> Bool { key == c.bakeKey && shells == CoreConfig.for(c).needsShells }
+    /// Compared with what the core holds for `c` (the default look if it couldn't read `c`), so a
+    /// fallback bake is never kept for a config that reads, nor another scene's for one that doesn't.
+    package func matches(_ c: WallpaperConfig) -> Bool {
+        let core = CoreConfig.for(c)
+        return key == core.drawn.bakeKey && shells == core.needsShells
+    }
 }
 
 package final class Renderer {
@@ -161,9 +166,13 @@ package final class Renderer {
     /// Encodes the ray bake and the sky pass into `cb` without committing it.
     func encodeBake(_ cb: MTLCommandBuffer, width w: Int, height h: Int, config c: WallpaperConfig,
                     reusing old: Baked? = nil) -> Baked? {
+        // what the core holds for `c`: the default look whole if it couldn't read `c`, so the
+        // pipeline and textures fit its buffers, and the bake is kept under it
+        let core = CoreConfig.for(c)
+        let look = core.drawn
         var textures: [MTLTexture] = []
         var bytes = 0
-        for (i, format) in Self.formats(for: c).enumerated() {
+        for (i, format) in Self.formats(for: look).enumerated() {
             guard let format else { textures.append(placeholder); continue }
             if let prev = old?.textures[i], prev !== placeholder, prev.pixelFormat == format,
                prev.width == w, prev.height == h {
@@ -175,14 +184,14 @@ package final class Renderer {
             bytes += textures[i].allocatedSize
         }
         // the core's half first: an encoder left open by a failed bake would fail Metal's checks
-        guard let pipeline = bakePipelines[c.scene], let core = CoreBake(CoreConfig.for(c), width: w, height: h),
+        guard let pipeline = bakePipelines[look.scene], let bake = CoreBake(core, width: w, height: h),
               let enc = cb.makeComputeCommandEncoder() else { return nil }
-        let shells = core.shells
-        var p = core.params
+        let shells = bake.shells
+        var p = bake.params
         enc.setComputePipelineState(pipeline)
         enc.setTextures(textures, range: 0..<textures.count)
         enc.setBytes(&p, length: MemoryLayout<BakeParams>.stride, index: 0)
-        var tde = core.scene
+        var tde = bake.scene
         UniformTap.record("bake", p)
         UniformTap.record("bakeScene", tde)
         enc.setBytes(&tde, length: MemoryLayout<SceneParamsGPU>.stride, index: 1)
@@ -200,7 +209,7 @@ package final class Renderer {
         skyEnc.setBytes(&p, length: MemoryLayout<BakeParams>.stride, index: 0)
         skyEnc.dispatchThreads(grid, threadsPerThreadgroup: group)
         skyEnc.endEncoding()
-        return Baked(textures: textures, key: c.bakeKey, shells: shells, bytes: bytes, core: core)
+        return Baked(textures: textures, key: look.bakeKey, shells: shells, bytes: bytes, core: bake)
     }
 
     /// `elapsed` is seconds since launch (Double, so long orbital periods stay precise).
@@ -219,13 +228,16 @@ package final class Renderer {
                      orbitTime: Double? = nil, demo: [UInt64: Double] = ConfigStore.shared.demoEvents,
                      earthTimeLapse: Double = LiveEarthClock.timeLapse,
                      wallClock: Double = Date().timeIntervalSince1970) -> Bool {
+        // the look the core's buffers are for, drawn whole (see `encodeBake`)
+        let core = CoreConfig.for(c)
+        let c = core.drawn
         let bloomAmount = c.bloom + c.scene.extraBloom
         let bloom = bloomAmount > 0 ? bloomResources(for: c.scene, width: target.width, height: target.height) : nil
         // the core's Live Earth and the past clouds below see the same moment
         let now = wallClock
 
         // nil only when the core failed this view's first frame; nothing to draw until it doesn't
-        guard let built = Core.frame(CoreConfig.for(c), elapsed: elapsed, clockBase: clockBase, width: target.width,
+        guard let built = Core.frame(core, elapsed: elapsed, clockBase: clockBase, width: target.width,
                                      height: target.height,
                                      bake: baked.core, events: events.core, demo: demo, orbitTime: orbitTime,
                                      bloomOn: bloom != nil, wallClock: now,

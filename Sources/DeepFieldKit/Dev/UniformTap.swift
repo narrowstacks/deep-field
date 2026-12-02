@@ -15,7 +15,12 @@ package final class UniformTap {
 
     package init() {}
 
-    static func record<T>(_ key: String, _ value: T) { record(key, [value]) }
+    /// Checks `shared` first: the renderer calls this several times a frame, and the array would
+    /// be allocated for nothing.
+    static func record<T>(_ key: String, _ value: T) {
+        guard shared != nil else { return }
+        record(key, [value])
+    }
 
     static func record<T>(_ key: String, _ items: [T]) {
         guard let tap = shared else { return }
