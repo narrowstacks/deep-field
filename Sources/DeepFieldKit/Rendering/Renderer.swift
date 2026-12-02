@@ -19,7 +19,12 @@ package struct Baked {
     package var size: (Int, Int) { (textures[Renderer.Slot.dir.rawValue].width, textures[Renderer.Slot.dir.rawValue].height) }
 
     /// Whether this bake still serves `c`, or it needs a new one.
-    package func matches(_ c: WallpaperConfig) -> Bool { key == c.bakeKey && shells == CoreConfig.for(c).needsShells }
+    /// Compared with what the core holds for `c` (the default look if it couldn't read `c`), so a
+    /// fallback bake is never kept for a config that reads, nor another scene's for one that doesn't.
+    package func matches(_ c: WallpaperConfig) -> Bool {
+        let core = CoreConfig.for(c)
+        return key == core.drawn.bakeKey && shells == core.needsShells
+    }
 }
 
 package final class Renderer {
@@ -162,7 +167,7 @@ package final class Renderer {
     func encodeBake(_ cb: MTLCommandBuffer, width w: Int, height h: Int, config c: WallpaperConfig,
                     reusing old: Baked? = nil) -> Baked? {
         // what the core holds for `c`: the default look whole if it couldn't read `c`, so the
-        // pipeline and textures fit its buffers; the bake is still kept under `c`
+        // pipeline and textures fit its buffers, and the bake is kept under it
         let core = CoreConfig.for(c)
         let look = core.drawn
         var textures: [MTLTexture] = []
@@ -204,7 +209,7 @@ package final class Renderer {
         skyEnc.setBytes(&p, length: MemoryLayout<BakeParams>.stride, index: 0)
         skyEnc.dispatchThreads(grid, threadsPerThreadgroup: group)
         skyEnc.endEncoding()
-        return Baked(textures: textures, key: c.bakeKey, shells: shells, bytes: bytes, core: bake)
+        return Baked(textures: textures, key: look.bakeKey, shells: shells, bytes: bytes, core: bake)
     }
 
     /// `elapsed` is seconds since launch (Double, so long orbital periods stay precise).
