@@ -155,7 +155,8 @@ mod imp {
     /// The native handle of `window`, as the owner of a dialog (0 when it has none).
     pub fn window_owner(window: &gpui_kit::Window) -> isize {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        match window.window_handle().map(|h| h.as_raw()) {
+        // by the trait's path: Window's own `window_handle` is gpui's, a different thing
+        match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
             Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
             _ => 0,
         }
