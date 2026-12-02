@@ -81,6 +81,13 @@ and Photos code:
   So are the sliders (`core/src/sliders.rs`: title, range, value text, help and when each
   shows): a new slider is a spec there, placed by id in each app's layout
   (`SliderRow("id", value:)` on the Mac, `slider!("id", field)` on Windows).
+  What happens to a saved document (settings, presets, the schedule, Windows' lock screen
+  record) is one rule, `core/src/saved.rs`: one that doesn't read is never saved over until it
+  does, or until a save keeps a copy of it first (a later, different copy goes beside the first
+  under a timestamped name, never over it), and an edit is written before it changes memory.
+  Windows' files use its `SavedFile`; the Mac's UserDefaults go through
+  `Config/SavedCore.swift`, which hands the stored bytes to the core for each decision and keeps
+  the copies.
 - `Scenes/` (Kit): what the app needs of the scenes outside their frames: event kind ids and the
   core's answers about them (`Events.swift`) and Live Earth's clock. The scene physics, astronomy, camera, planets, star systems and
   events are the Rust core's (`core/src/`); the renderer binds its buffers
