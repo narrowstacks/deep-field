@@ -146,8 +146,9 @@ pub struct Settings {
     focus: FocusHandle,
 }
 
-/// The core's notes about config.json, which start lowercase for the tray tooltip.
-fn capitalized(note: &str) -> String {
+/// The core's notes about config.json and schedule.json, which start lowercase for the tray
+/// tooltip.
+pub(crate) fn capitalized(note: &str) -> String {
     let mut c = note.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
@@ -314,8 +315,9 @@ impl Settings {
         if let Some(e) = &self.save_error {
             return Some((e.clone(), true));
         }
-        if let Some(e) = &self.schedule.save_error {
-            return Some((format!("Couldn't save the schedule: {e}. The wallpaper won't see the change."), true));
+        // a failed edit, or a schedule.json that doesn't read
+        if let Some(p) = self.schedule.problem() {
+            return Some((capitalized(&p), true));
         }
         self.status.as_ref().map(|(m, _)| (m.clone(), false))
     }
@@ -434,8 +436,10 @@ impl Settings {
                     changed = true;
                 }
             }
-            // the schedule turned on or skipped from the tray menu
-            if self.schedule.reload_if_changed().is_some() {
+            // the schedule turned on or skipped from the tray menu, or a schedule.json that stops
+            // or starts reading (the caption says so)
+            let problem = self.schedule.problem();
+            if self.schedule.reload_if_changed().is_some() || self.schedule.problem() != problem {
                 changed = true;
             }
             // the wallpaper's record of the schedule's switches

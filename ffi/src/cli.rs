@@ -251,12 +251,14 @@ impl service::App for MacApp {
         self.done(json!({ "do": "setPaused", "paused": paused }))
     }
 
-    fn set_schedule(&mut self, enabled: bool) {
+    fn set_schedule(&mut self, enabled: bool) -> Result<(), String> {
         self.tell(json!({ "do": "setSchedule", "enabled": enabled }));
+        Ok(())
     }
 
-    fn skip_schedule(&mut self) {
+    fn skip_schedule(&mut self) -> Result<(), String> {
         self.tell(json!({ "do": "skipSchedule" }));
+        Ok(())
     }
 
     fn set_login(&mut self, on: bool) -> Result<(), String> {

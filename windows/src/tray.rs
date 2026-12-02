@@ -32,6 +32,8 @@ pub struct Tray {
     copy_diagnostics: MenuId,
     updates: Option<MenuId>,
     quit: MenuId,
+    /// what the tooltip shows about config.json and about schedule.json
+    problems: std::cell::RefCell<(Option<String>, Option<String>)>,
 }
 
 /// The app icon embedded as resource 1 (`assets/icon.rs`), at the system's small-icon size for
@@ -99,6 +101,7 @@ impl Tray {
             customize: customize.id().clone(), edit: edit.id().clone(), show_logs: show_logs.id().clone(), verbose,
             copy_diagnostics: copy_diagnostics.id().clone(),
             updates: updates.then(|| check_updates.id().clone()), quit: quit.id().clone(), pause,
+            problems: Default::default(),
         };
         tray.set_presets(&crate::presets::PresetStore::load(), c);
         Ok(tray)
@@ -137,15 +140,31 @@ impl Tray {
         fixed.into_iter().find(|(i, _)| *i == Some(&id)).map(|(_, item)| item.action())
     }
 
-    /// A saved file that didn't read or write, shown on the icon's tooltip until the next good
-    /// save or read (the tray crate has no balloon notifications); None clears it.
+    /// config.json not reading or writing, shown on the icon's tooltip until the next good save
+    /// or read (the tray crate has no balloon notifications); None clears it.
     pub fn show_problem(&self, problem: Option<&str>) {
-        let text = match problem {
-            // Windows cuts tooltips at 127 characters
-            Some(p) => format!("Deep Field: {p}").chars().take(127).collect(),
-            None => "Deep Field".to_string(),
+        self.problems.borrow_mut().0 = problem.map(str::to_string);
+        self.show_problems();
+    }
+
+    /// `show_problem` for schedule.json, beside the settings' own: called every second, so the
+    /// tooltip is set only when it changes.
+    pub fn show_schedule_problem(&self, problem: Option<String>) {
+        if self.problems.borrow().1 != problem {
+            self.problems.borrow_mut().1 = problem;
+            self.show_problems();
+        }
+    }
+
+    fn show_problems(&self) {
+        let problems = self.problems.borrow();
+        let text = match &*problems {
+            (None, None) => "Deep Field".to_string(),
+            (Some(p), None) | (None, Some(p)) => format!("Deep Field: {p}"),
+            (Some(c), Some(s)) => format!("Deep Field: {c}; {s}"),
         };
-        let _ = self._icon.set_tooltip(Some(text));
+        // Windows cuts tooltips at 127 characters
+        let _ = self._icon.set_tooltip(Some(text.chars().take(127).collect::<String>()));
     }
 
     /// Check marks follow the config (a click toggles a check item on its own).
