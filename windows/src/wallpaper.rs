@@ -159,6 +159,18 @@ static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 /// rather than a thread message: a modal loop (the tray menu, a message box) running at the time
 /// would take a thread message off the queue and drop it, and the change would be missed.
 static REBUILD_REQUESTED: AtomicBool = AtomicBool::new(false);
+/// Set once the session's end has put the desktop back and logged the quit, so the loop's own
+/// exit doesn't do either again.
+static SESSION_ENDED: AtomicBool = AtomicBool::new(false);
+
+/// What quitting does, done inside `WM_ENDSESSION` while the process still has the time.
+fn end_session() {
+    if !SESSION_ENDED.swap(true, Ordering::SeqCst) {
+        log_info!("the session is ending");
+        restore_desktop();
+        log_info!("quit");
+    }
+}
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
@@ -172,10 +184,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             REBUILD_REQUESTED.store(true, Ordering::Relaxed);
             LRESULT(0)
         }
-        WM_DEEPFIELD_QUIT => {
+        // `taskkill` without /F, and Restart Manager when an install finds the tray menu open,
+        // close the hidden system window; left to DefWindowProcW that destroys it and the process
+        // runs on without its notifications, so it quits instead
+        WM_DEEPFIELD_QUIT | WM_CLOSE => {
             PostQuitMessage(0);
             LRESULT(0)
         }
+        // sign-out, shutdown, or Restart Manager: the process may be ended as soon as this
+        // returns, so the desktop goes back and the last log line is written now, not when the
+        // loop gets the quit message
+        WM_ENDSESSION if wp.0 != 0 => {
+            end_session();
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        // nothing to save, so the session may always end
+        WM_QUERYENDSESSION => LRESULT(1),
         WM_ERASEBKGND => LRESULT(1),
         // the displays sleeping, the session locking or switching users (crate::visibility)
         _ if crate::visibility::handle_message(msg, wp, lp) => LRESULT(1),
@@ -483,7 +508,9 @@ pub fn run() -> Result<(), String> {
     let mut presets = crate::presets::PresetStore::load();
     let Some(mut r) = first_renderer(&tray, &mut store, &presets, updater.as_ref(), &control, &mut on_desktop) else {
         drop(updater);
-        log_info!("quit");
+        if !SESSION_ENDED.load(Ordering::SeqCst) {
+            log_info!("quit");
+        }
         return Ok(());
     };
     log_info!("rendering on {}", gpu_name(&r));
@@ -942,9 +969,13 @@ pub fn run() -> Result<(), String> {
         }
     }
     drop(screens);
-    restore_desktop();
+    if !SESSION_ENDED.load(Ordering::SeqCst) {
+        restore_desktop();
+    }
     drop(updater);
-    log_info!("quit");
+    if !SESSION_ENDED.load(Ordering::SeqCst) {
+        log_info!("quit");
+    }
     Ok(())
 }
 
