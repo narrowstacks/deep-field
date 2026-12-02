@@ -59,10 +59,16 @@ impl Pane {
             log_error!("{e}");
             return Err(Rebuild::Renderer);
         }
-        desktop_clock(|k| self.view.draw(r, c, events, elapsed, demo, Some(k))).map_err(|e| match e {
+        let errors = r.error_count();
+        let drawn = desktop_clock(|k| self.view.draw(r, c, events, elapsed, demo, Some(k))).map_err(|e| match e {
             view::Rebuild::Surface => Rebuild::Screens,
             view::Rebuild::Renderer => Rebuild::Renderer,
-        })
+        });
+        let new_errors = r.error_count() != errors;
+        if new_errors {
+            log_error!("the GPU reported an error during a frame; making a new renderer");
+        }
+        with_gpu_errors(drawn, new_errors)
     }
 
     /// `draw`, with a panic counted as a GPU failure: some wgpu calls panic rather than return
@@ -85,6 +91,14 @@ impl Pane {
     pub fn wants_frame(&self, paused: bool) -> bool {
         self.uncovered && (!paused || self.needs_draw)
     }
+}
+
+/// A frame's outcome given whether the GPU reported errors while it was drawn. wgpu reports an
+/// error (out of memory on a bake or bloom texture, an invalid pipeline) and carries on, so the
+/// frame presents black or stale and looks healthy; it counts as a failed frame instead, and the
+/// recovery makes a new renderer with its usual backoff.
+fn with_gpu_errors(drawn: Result<bool, Rebuild>, new_errors: bool) -> Result<bool, Rebuild> {
+    if new_errors { Err(Rebuild::Renderer) } else { drawn }
 }
 
 thread_local! {
@@ -284,6 +298,14 @@ mod tests {
         // a change while running is drawn anyway, and pausing again starts from it
         assert!(!look.changed(false, &c));
         assert!(!look.changed(true, &c));
+    }
+
+    #[test]
+    fn a_frame_with_new_gpu_errors_makes_a_new_renderer() {
+        for drawn in [Ok(true), Ok(false), Err(Rebuild::Screens), Err(Rebuild::Renderer)] {
+            assert_eq!(with_gpu_errors(drawn, true), Err(Rebuild::Renderer), "{drawn:?}");
+            assert_eq!(with_gpu_errors(drawn, false), drawn);
+        }
     }
 
     #[test]

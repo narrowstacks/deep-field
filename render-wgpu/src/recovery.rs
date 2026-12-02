@@ -198,6 +198,20 @@ impl Recovery {
         }
     }
 
+    /// One pass of the frame loop over every screen: whether any screen presented, and whether
+    /// any frame failed in a way only a new renderer fixes. A failure wins: one display presenting
+    /// before another fails would otherwise reset the backoff every pass, and a renderer that
+    /// keeps failing would be made again every second forever. The frame shown still has to be
+    /// replaced by the desktop picture.
+    pub fn frame_pass(&mut self, presented: bool, renderer_failed: bool) {
+        if renderer_failed {
+            self.drawn |= presented;
+            self.gpu_failed();
+        } else if presented {
+            self.presented();
+        }
+    }
+
     /// A frame was presented: everything works, and later failures start counting from zero.
     pub fn presented(&mut self) {
         self.drawn = true;
@@ -572,6 +586,38 @@ mod tests {
         // the frame shown before the failure is replaced by the desktop picture, once
         assert_eq!(restored, 1);
         assert_eq!(rc.step(now + Duration::from_secs(3600), false, true, true), Step::Wait);
+    }
+
+    #[test]
+    fn one_display_presenting_while_another_fails_still_gives_up() {
+        let mut now = Instant::now();
+        let mut rc = Recovery::default();
+        let mut remakes = 0;
+        let mut restored = 0;
+        // every pass the first display presents and the second finds GPU errors
+        rc.frame_pass(true, true);
+        loop {
+            match rc.step(now, false, true, true) {
+                Step::RemakeRenderer => {
+                    remakes += 1;
+                    restored += rc.take_restore() as u32;
+                    rc.remade(true);
+                    rc.frame_pass(true, true);
+                }
+                Step::Wait => now += Duration::from_secs(1),
+                Step::GiveUp => break,
+                s => panic!("unexpected {s:?}"),
+            }
+        }
+        assert_eq!(remakes, RENDERER_ATTEMPTS);
+        // each renderer's frame on the first display is replaced by the desktop picture
+        assert_eq!(restored, RENDERER_ATTEMPTS);
+        // a pass where every display presents is a working renderer again
+        rc.remade(true);
+        rc.frame_pass(true, false);
+        assert_eq!(rc.step(now, false, true, true), Step::Idle);
+        rc.frame_pass(false, true);
+        assert_eq!(rc.step(now, false, true, true), Step::RemakeRenderer);
     }
 
     #[test]

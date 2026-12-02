@@ -661,6 +661,7 @@ pub fn run() -> Result<(), String> {
                 let demo = demos.demo(r.elapsed());
                 let elapsed = r.elapsed();
                 let mut rebuild = None;
+                let mut presented = false;
                 for s in screens.iter_mut().filter(|s| s.pane.uncovered) {
                     // its window went with Explorer: the screens are made again at the next pass
                     if !s.alive() {
@@ -672,7 +673,7 @@ pub fn run() -> Result<(), String> {
                     if !paused || s.pane.end_fade() || s.pane.needs_draw {
                         match s.pane.draw_guarded(&r, &store, &events, elapsed, &demo) {
                             Ok(true) => {
-                                recovery.presented();
+                                presented = true;
                                 frames += 1;
                                 s.pane.needs_draw = false;
                             }
@@ -685,11 +686,10 @@ pub fn run() -> Result<(), String> {
                         }
                     }
                 }
-                match rebuild {
-                    Some(Rebuild::Renderer) => recovery.gpu_failed(),
-                    // made again at the next pass, through the same backoff as a missing desktop
-                    Some(Rebuild::Screens) => screens.clear(),
-                    None => {}
+                recovery.frame_pass(presented, rebuild == Some(Rebuild::Renderer));
+                // made again at the next pass, through the same backoff as a missing desktop
+                if rebuild == Some(Rebuild::Screens) {
+                    screens.clear();
                 }
             }
         }
