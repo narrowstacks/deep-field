@@ -54,9 +54,10 @@ package enum MobileExport {
         package var stillOffset: Double { duration / 2 }
     }
 
-    package static func plan(_ base: WallpaperConfig, _ o: MobileOptions) -> Plan {
-        // the config is Codable with no failing values, so the core always reads it (--check-core)
-        guard let plan = StillCore.plan(base, o) else { fatalError("the core couldn't read the config") }
-        return plan
+    /// The core's plan, or nil (logged by `CoreCall`) if it couldn't make one. That's a bug, since
+    /// the config is Codable with no failing values (--check-core), so callers say the export isn't
+    /// available instead of stopping the app.
+    package static func plan(_ base: WallpaperConfig, _ o: MobileOptions) -> Plan? {
+        StillCore.plan(base, o)
     }
 }

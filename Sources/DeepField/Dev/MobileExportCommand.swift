@@ -25,7 +25,7 @@ enum MobileExportCommand {
         o.framing.shift = args.value("--shift").flatMap(Double.init) ?? 0
         o.motionSpeed = args.value("--speed").flatMap(Double.init) ?? o.motionSpeed
 
-        let plan = MobileExport.plan(config, o)
+        guard let plan = MobileExport.plan(config, o) else { fail("the core couldn't plan the export") }
         let folder = URL(fileURLWithPath: out, isDirectory: true)
         let name = plan.baseName
         do {

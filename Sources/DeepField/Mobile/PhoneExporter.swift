@@ -18,6 +18,8 @@ final class PhoneExporter: ObservableObject {
     }
     @Published var stillFormat = MobileExport.StillFormat.png
     @Published private(set) var preview: CGImage?
+    /// The core couldn't plan the export, so no preview is coming (not a load in progress).
+    @Published private(set) var previewFailed = false
     @Published private(set) var busy = false
     @Published private(set) var progress: Double?
     @Published private(set) var status = ""
@@ -34,12 +36,25 @@ final class PhoneExporter: ObservableObject {
     private var lastPlan: (config: WallpaperConfig, options: MobileOptions, plan: MobileExport.Plan)?
 
     /// The core's plan for the current settings, made again only when they change (main thread).
-    private var plan: MobileExport.Plan {
+    /// Nil if the core couldn't make one; the Phone section then says so.
+    private var plan: MobileExport.Plan? {
         let c = ConfigStore.shared.config
         if let last = lastPlan, last.config == c, last.options == options { return last.plan }
-        let p = MobileExport.plan(c, options)
+        guard let p = MobileExport.plan(c, options) else { return nil }
         lastPlan = (c, options, p)
         return p
+    }
+
+    private static let noPlan = "Couldn't plan the export: the core couldn't read the settings."
+
+    /// The plan, or nil with the error note up (unless an export is running and owns the status).
+    private func planOrNote() -> MobileExport.Plan? {
+        if let p = plan {
+            if status == Self.noPlan { status = "" }
+            return p
+        }
+        if !busy { status = Self.noPlan }
+        return nil
     }
 
     // MARK: preview
@@ -69,7 +84,14 @@ final class PhoneExporter: ObservableObject {
 
     private func renderPreview() {
         previewGeneration += 1
-        let gen = previewGeneration, plan = plan
+        let gen = previewGeneration
+        guard let plan = planOrNote() else {
+            previewRender?.cancel()
+            preview = nil
+            previewFailed = true
+            return
+        }
+        previewFailed = false
         // only a render that hasn't started can be cancelled, so at most one waits its turn
         previewRender?.cancel()
         let render = DispatchWorkItem {
@@ -83,7 +105,8 @@ final class PhoneExporter: ObservableObject {
     // MARK: exports
 
     func saveStill() {
-        let plan = plan, format = stillFormat
+        guard let plan = planOrNote() else { return }
+        let format = stillFormat
         let panel = NSSavePanel()
         panel.allowedContentTypes = [format == .png ? .png : .heic]
         panel.nameFieldStringValue = plan.baseName + (format == .png ? ".png" : ".heic")
@@ -97,7 +120,7 @@ final class PhoneExporter: ObservableObject {
 
     /// The HEIC and MOV pair into a folder the user picks (to AirDrop, say).
     func saveLivePhotoFiles() {
-        let plan = plan
+        guard let plan = planOrNote() else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -114,7 +137,7 @@ final class PhoneExporter: ObservableObject {
 
     /// Renders the pair to a temporary folder and adds it to the Photos library as one Live Photo.
     func addLivePhotoToPhotos() {
-        let plan = plan
+        guard let plan = planOrNote() else { return }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Deep Field \(UUID().uuidString)")
         busy = true
         progress = 0
