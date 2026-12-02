@@ -210,7 +210,10 @@ impl<F: Format, S: Storage> Saved<F, S> {
     /// check `unreadable()`, so the edit lands on the document as it is now.
     pub fn reload(&mut self) -> Reload<F::Value> {
         let version = self.storage.version();
-        if self.seen.as_ref() == Some(&version) {
+        // while unreadable, the version last read is read again: a good file put back with the
+        // time and length it had then (a restore, an editor's undo) shows that old stamp. Not the
+        // one `reject` turned down, which is both.
+        if self.seen.as_ref() == Some(&version) && (self.unreadable().is_none() || self.failed.as_ref() == Some(&version)) {
             return Reload::Unchanged;
         }
         let quiet = self.failed.as_ref() == Some(&version);
@@ -661,6 +664,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_good_version_restored_with_its_old_stamp_is_read() {
+        let m = Memory::holding("1");
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone());
+        let good = m.0.borrow().version;
+        m.set("x");
+        assert!(matches!(s.reload(), Reload::Unreadable(_)));
+        // put back as it was, time and length included
+        {
+            let mut h = m.0.borrow_mut();
+            h.bytes = Some(b"1".to_vec());
+            h.version = good;
+        }
+        // an edit before the next look leaves it alone, and that look reads it
+        assert!(matches!(s.overwrite(3), Err(SaveError::Changed)));
+        assert_eq!(s.reload(), Reload::Changed(1));
+        assert_eq!((s.state(), *s.value()), (&State::Read, 1));
+        assert_eq!(s.reload(), Reload::Unchanged);
+    }
+
+    #[test]
     fn a_write_landing_straight_after_its_own_is_still_read() {
         let m = Memory::holding("1");
         let mut s: Saved<Number, Memory> = Saved::open(m.clone());
@@ -702,6 +725,7 @@ pub(crate) mod tests {
         let m = Memory::holding("7");
         let mut s: Saved<Number, Memory> = Saved::open(m.clone());
         s.reject("the app couldn't use it".into());
+        assert_eq!(s.reload(), Reload::Unchanged, "a look doesn't take back the rejection");
         assert!(matches!(s.save(1), Err(SaveError::Unreadable(e)) if e == "the app couldn't use it"));
         assert!(s.overwrite(1).unwrap().is_some(), "a copy kept");
         assert_eq!((m.text().as_deref(), m.0.borrow().copy.clone()), (Some("1"), Some(b"7".to_vec())));
