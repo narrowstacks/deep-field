@@ -104,7 +104,7 @@ package final class SceneLayerDriver {
     }
 
     deinit {
-        clock.forget(self)
+        clock.forget(self, now: Renderer.shared.elapsed)
         observers.forEach(NotificationCenter.default.removeObserver)
     }
 

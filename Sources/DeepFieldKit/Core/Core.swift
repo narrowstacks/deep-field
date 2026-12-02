@@ -154,8 +154,13 @@ package final class CoreClock {
         df_clock_seen(handle, now, hidden.values.contains(false), asleep)
     }
 
-    /// `view` is gone, so it no longer counts as showing.
-    package func forget(_ view: AnyObject) { hidden[ObjectIdentifier(view)] = nil }
+    /// `view` is gone, so it no longer counts as showing. The clock hears it too: with every view
+    /// gone (Show on Desktop off) it counts as unseen, so it restarts when one shows again later.
+    package func forget(_ view: AnyObject, now: Double) {
+        hidden[ObjectIdentifier(view)] = nil
+        guard let handle else { return }
+        df_clock_seen(handle, now, hidden.values.contains(false), false)
+    }
 
     /// `config`'s scene cutting in at `now`; nothing if the clock last restarted for that scene.
     package func cut(now: Double, config: WallpaperConfig) {
