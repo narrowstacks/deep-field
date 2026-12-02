@@ -231,19 +231,36 @@ fn worker(rx: &Receiver<Job>, out: &Sender<Output>, restarted: bool) -> Exit {
         // previews hold still meanwhile.
         if !exports.is_empty() {
             let (plan, path, movie) = exports.remove(0);
+            // A lost device can leave a blank or partial picture without an error of its own, so
+            // it fails the export before anything replaces the file at `path`.
+            let lost = || supervise::export_unavailable("the GPU device was lost");
             let result = if movie {
+                // the movie is written beside `path` and renamed over it only when whole, so a
+                // failure, or a window closed partway, leaves the old file alone
                 let tx = out.clone();
-                crate::platform::write_movie(&r, &plan, &path, move |p| {
-                    let _ = tx.send(Output::Progress(p));
+                let closed = std::cell::Cell::new(false);
+                deepfield::export_file::write_replacing(&path, |temp| {
+                    crate::platform::write_movie(&r, &plan, temp, |p| {
+                        if tx.send(Output::Progress(p)).is_err() {
+                            closed.set(true);
+                        }
+                    })?;
+                    if closed.get() {
+                        Err("the window was closed".to_string())
+                    } else if r.is_lost() {
+                        Err(lost())
+                    } else {
+                        Ok(())
+                    }
                 })
             } else {
                 let still = deepfield::mobile_export::render_still(&r, &plan);
-                deepfield::capture::write_png(&path.to_string_lossy(), plan.width, plan.height, &still)
-            };
-            // a lost device can leave a blank or partial file without an error of its own
-            let result = match result {
-                Ok(_) if r.is_lost() => Err(supervise::export_unavailable("the GPU device was lost")),
-                other => other,
+                if r.is_lost() {
+                    Err(lost())
+                } else {
+                    // write_png goes through a temporary file of its own
+                    deepfield::capture::write_png(&path.to_string_lossy(), plan.width, plan.height, &still)
+                }
             };
             if out.send(Output::Exported(result.map(|_| path))).is_err() {
                 return Exit::Closed;

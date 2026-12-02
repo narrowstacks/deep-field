@@ -30,6 +30,26 @@ fn check_media_foundation(loads: impl Fn(&str) -> bool) -> Result<(), String> {
     if MEDIA_FOUNDATION_DLLS.iter().all(|dll| loads(dll)) { Ok(()) } else { Err(NO_MEDIA_FOUNDATION.into()) }
 }
 
+/// A sentence for a Media Foundation (or file system) HRESULT a movie export commonly fails
+/// with, so the status says what to do rather than quoting the system's terse text. None for any
+/// other code, which keeps the system's own message.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn describe_hresult(code: i32) -> Option<&'static str> {
+    // the codes are written as the unsigned values the SDK headers list
+    Some(match code as u32 {
+        0x8007_0070 | 0x8007_0027 => "the disk is full; free some space or save to another drive",
+        0x8007_0005 => "Windows denied access to that folder; pick one you can write to",
+        0x8007_0013 => "that disk is write-protected",
+        0x8007_0020 | 0x8007_0021 => "another program is using that file; close it and try again",
+        0x8007_0002 | 0x8007_0003 => "that folder no longer exists",
+        0x8007_000E => "Windows ran out of memory encoding the video; try a smaller phone size",
+        0xC00D_36B4 | 0xC00D_6D60 => "this PC's video encoder doesn't accept that size; try another phone or a smaller size",
+        0xC00D_5212 => "this PC has no video encoder for MP4; the Media Feature Pack may be missing",
+        0xC00D_3EA2 => "the GPU's video encoder failed to start; update the graphics driver and try again",
+        _ => return None,
+    })
+}
+
 /// Off Windows there's no MP4 writer yet: the dev flags that make movies say so.
 #[cfg(not(windows))]
 pub mod mp4 {
@@ -76,7 +96,10 @@ pub mod mp4 {
     }
 
     fn err(e: windows::core::Error) -> String {
-        e.message().to_string()
+        match super::describe_hresult(e.code().0) {
+            Some(sentence) => sentence.to_string(),
+            None => e.message().to_string(),
+        }
     }
 
     /// Whether `dll` loads from System32, where Windows keeps Media Foundation (and only there,
@@ -211,6 +234,16 @@ mod tests {
         for missing in MEDIA_FOUNDATION_DLLS {
             assert_eq!(check_media_foundation(|dll| dll != missing), Err(NO_MEDIA_FOUNDATION.to_string()), "{missing}");
         }
+    }
+
+    #[test]
+    fn common_hresults_get_a_sentence() {
+        // ERROR_DISK_FULL as an HRESULT (the signed value windows::core::Error carries)
+        assert!(describe_hresult(0x8007_0070u32 as i32).unwrap().contains("disk is full"));
+        assert!(describe_hresult(0xC00D_36B4u32 as i32).unwrap().contains("encoder"));
+        assert!(describe_hresult(0x8007_0005u32 as i32).unwrap().contains("denied"));
+        assert_eq!(describe_hresult(0x8000_4005u32 as i32), None);
+        assert_eq!(describe_hresult(0), None);
     }
 }
 

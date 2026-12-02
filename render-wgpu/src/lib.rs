@@ -13,6 +13,7 @@ pub use deepfield_core::{
 pub mod blue_noise;
 pub mod capture;
 pub mod earth_maps;
+pub mod export_file;
 pub mod historical_clouds;
 pub mod live_earth_feeds;
 pub mod lock_screen;

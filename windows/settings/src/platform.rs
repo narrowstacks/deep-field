@@ -139,6 +139,57 @@ mod imp {
         deepfield::error_box(msg)
     }
 
+    /// Windows' own Save dialog for one file type (`ext` without the dot, `label` its name in the
+    /// type list): it appends the extension when none is typed, and asks before replacing a
+    /// file. GPUI's dialog sets neither. Blocks until the dialog closes, so call it off the UI
+    /// thread. Ok(None) when the user cancels.
+    pub fn save_dialog(dir: &Path, suggested: &str, label: &str, ext: &str) -> Result<Option<PathBuf>, String> {
+        use windows::core::HRESULT;
+        use windows::Win32::Foundation::ERROR_CANCELLED;
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx, CLSCTX_ALL,
+            COINIT_APARTMENTTHREADED,
+        };
+        use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+        use windows::Win32::UI::Shell::{
+            FileSaveDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM,
+            FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, SIGDN_FILESYSPATH,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+        unsafe {
+            // a pool thread may already be in another apartment, which is fine for this dialog
+            let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let shown = (|| -> windows::core::Result<Option<PathBuf>> {
+                let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL)?;
+                let options = dialog.GetOptions()?;
+                dialog.SetOptions(options | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM)?;
+                let name = HSTRING::from(label);
+                let spec = HSTRING::from(format!("*.{ext}"));
+                dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(spec.as_ptr()) }])?;
+                dialog.SetFileTypeIndex(1)?;
+                dialog.SetDefaultExtension(&HSTRING::from(ext))?;
+                dialog.SetFileName(&HSTRING::from(suggested))?;
+                // a folder that can't be opened just leaves the dialog where Windows puts it
+                if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir.as_os_str()), None::<&IBindCtx>) {
+                    let _ = dialog.SetFolder(&folder);
+                }
+                if let Err(e) = dialog.Show(GetForegroundWindow()) {
+                    return if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) { Ok(None) } else { Err(e) };
+                }
+                let item = dialog.GetResult()?;
+                let picked = item.GetDisplayName(SIGDN_FILESYSPATH)?;
+                let path = picked.to_string();
+                CoTaskMemFree(Some(picked.0 as _));
+                Ok(path.ok().map(PathBuf::from))
+            })();
+            if initialized {
+                CoUninitialize();
+            }
+            shown.map_err(|e| e.message().to_string())
+        }
+    }
+
     /// Opens a folder or file with its default app.
     pub fn open(path: &Path) {
         let _ = std::process::Command::new("explorer").arg(path).spawn();
@@ -298,6 +349,10 @@ mod imp {
 
     pub fn error_box(msg: &str) {
         eprintln!("Deep Field: {msg}");
+    }
+
+    pub fn save_dialog(_dir: &Path, _suggested: &str, _label: &str, _ext: &str) -> Result<Option<PathBuf>, String> {
+        Err("there is no Save dialog on this system".into())
     }
 
     pub fn open(_path: &Path) {}

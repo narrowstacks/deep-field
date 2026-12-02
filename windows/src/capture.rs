@@ -10,7 +10,6 @@ use crate::events::EventSchedule;
 use crate::renderer::{Purpose, Renderer};
 use crate::transition::TransitionStyle;
 
-pub use deepfield_desktop::render::remove_spoiled;
 pub use deepfield_render::capture::*;
 
 struct Opts {
@@ -315,6 +314,16 @@ fn benchmark(r: &Renderer, c: &WallpaperConfig, size: (u32, u32), frames: u32) -
 /// exports without the UI. Always writes the portrait still as `<name>.png` (deterministic for a given config and
 /// device). With `--live` it also writes the loop, `<name>.mp4`, standing in for the Mac's Live
 /// Photo pair, and `<name> preview.mp4`, the loop played three times.
+/// A phone movie written beside `path` and renamed over it only if the GPU hit no error, so a
+/// failure leaves any earlier file at `path` alone.
+fn write_movie_checked(r: &Renderer, plan: &crate::mobile_export::Plan, path: &std::path::Path, repeats: u32)
+                       -> Result<(), String> {
+    crate::export_file::write_replacing(path, |temp| {
+        crate::mobile_export::write_movie(r, plan, temp, repeats, |_| {})?;
+        r.check()
+    })
+}
+
 fn mobile_export(r: &Renderer, c: &WallpaperConfig, o: &Opts, folder: &std::path::Path) -> Result<(), String> {
     use crate::mobile_export::{self as m, MobileOptions, PHONES};
     let mut opts = MobileOptions::default();
@@ -348,19 +357,11 @@ fn mobile_export(r: &Renderer, c: &WallpaperConfig, o: &Opts, folder: &std::path
     }
     let t0 = std::time::Instant::now();
     let movie = folder.join(format!("{name}.mp4"));
-    m::write_movie(r, &plan, &movie, 1, |_| {})?;
-    if let Err(e) = r.check() {
-        remove_spoiled(&movie);
-        return Err(e);
-    }
+    write_movie_checked(r, &plan, &movie, 1)?;
     println!("{} ({} frames, {} s at {}x, in {} ms)", movie.display(), plan.loop_.frames(), plan.loop_.duration,
              plan.loop_.speed, t0.elapsed().as_millis());
     let preview = folder.join(format!("{name} preview.mp4"));
-    m::write_movie(r, &plan, &preview, 3, |_| {})?;
-    if let Err(e) = r.check() {
-        remove_spoiled(&preview);
-        return Err(e);
-    }
+    write_movie_checked(r, &plan, &preview, 3)?;
     println!("{}", preview.display());
     Ok(())
 }

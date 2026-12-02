@@ -362,14 +362,30 @@ impl Settings {
     fn phone_export(&mut self, movie: bool, cx: &mut Context<Self>) {
         let plan = self.phone_plan();
         let dir = crate::platform::pictures_dir();
-        let ext = if movie { "mp4" } else { "png" };
+        let (ext, label) = if movie { ("mp4", "MP4 video") } else { ("png", "PNG image") };
         let suggested = format!("{}.{ext}", mobile_export::base_name(&plan));
-        let path = cx.prompt_for_new_path(&dir, Some(&suggested));
+        // the dialog blocks, so it runs off the UI thread; it adds the extension and asks before
+        // replacing a file itself
+        let dialog = cx
+            .background_executor()
+            .spawn(async move { crate::platform::save_dialog(&dir, &suggested, label, ext) });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(mut path))) = path.await else { return };
-            if path.extension().is_none() {
-                path.set_extension(ext);
-            }
+            // a dialog that fails is said so rather than treated as a cancel
+            let chosen = dialog.await.and_then(|chosen| match chosen {
+                Some(path) => deepfield::export_file::checked_extension(&path, ext).map(Some),
+                None => Ok(None),
+            });
+            let path = match chosen {
+                Ok(Some(path)) => path,
+                Ok(None) => return,
+                Err(e) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.phone.status = format!("Couldn't save it: {e}");
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
             let _ = this.update(cx, |this, cx| {
                 this.phone.busy = true;
                 this.phone.progress = movie.then_some(0.0);
