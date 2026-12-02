@@ -17,7 +17,7 @@ pub fn commands(p: Platform) -> Vec<Command> {
     let mac = p == Platform::Mac;
     let linux = p == Platform::Linux;
     let c = |name, summary, usage: &str, service| Command { name, summary, usage: usage.to_string(), service };
-    vec![
+    let mut list = vec![
         c("status", "What's showing, and whether Deep Field is running", "deepfield status [--json]", true),
         c("scene", "Show the current scene, or switch to one", "\
 deepfield scene [NAME|random] [KEY=VALUE...] [--preset NAME] [--fade SECONDS] [--style STYLE]
@@ -102,7 +102,18 @@ again if you move the folder; --remove takes it off. The installer does this for
         c("completion", "Print a shell completion script", &completions::usage(p), false),
         c("version", "Print the version", "deepfield version", false),
         c("help", "Help for a command", if p != Platform::Windows { "deepfield help [COMMAND]" } else { "deepfield help [COMMAND|dev]" }, false),
-    ]
+    ];
+    // Windows has a lock screen picture of its own, which the wallpaper replaces when asked
+    if p == Platform::Windows {
+        let at = list.iter().position(|c| c.name == "quit").map_or(list.len(), |i| i + 1);
+        list.insert(at, c("lock-screen", "Put back the lock screen picture the still replaced", "\
+deepfield lock-screen restore
+
+Puts back the picture Deep Field replaced with its still, as turning the switch off does, for
+when Deep Field isn't running (the uninstaller runs it). Quit Deep Field first. A picture from
+Windows spotlight comes back as a fixed picture; turn spotlight on again in Settings.", false));
+    }
+    list
 }
 
 pub fn is_command(name: &str) -> bool {
@@ -345,6 +356,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 3 * (27 + 1) + 3 + 4 + 3);
+        // lock-screen is Windows' alone
+        assert_eq!(checked, 3 * (27 + 1) + 1 + 3 + 4 + 3);
     }
 }

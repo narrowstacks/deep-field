@@ -21,9 +21,32 @@ impl LockScreenImage for WinRtLockScreen {
         winrt::set_image(path)
     }
 
+    fn spotlight(&self) -> bool {
+        spotlight_on()
+    }
+
     fn local_time(&self, t: f64) -> String {
         crate::schedule::local_time_string(t)
     }
+}
+
+/// Whether Windows spotlight picks the lock screen picture: `RotatingLockScreenEnabled` is 1 under
+/// the user's ContentDeliveryManager key, which Settings writes when Personalization > Lock screen
+/// is set to spotlight (and 0 for a picture or slideshow). Microsoft doesn't document the value, so
+/// it's only read, for a note to the user; a missing or unreadable one is taken as no spotlight.
+/// Writing it back on restore isn't a supported way to turn spotlight on, so that's left to the user.
+#[cfg(windows)]
+fn spotlight_on() -> bool {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let key = HSTRING::from(r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager");
+    let mut value = 0u32;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, &key, &HSTRING::from("RotatingLockScreenEnabled"), RRF_RT_REG_DWORD, None,
+                     Some((&mut value as *mut u32).cast()), Some(&mut size))
+    };
+    r.is_ok() && value == 1
 }
 
 #[cfg(windows)]

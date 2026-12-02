@@ -37,6 +37,7 @@ pub fn run(args: &[String]) -> i32 {
         "render" => render::run(rest),
         "install" => install(rest),
         "logs" => logs(rest),
+        "lock-screen" => lock_screen(rest),
         _ => service::run(name, rest),
     };
     match result {
@@ -58,6 +59,32 @@ fn logs(args: &[String]) -> Result<(), String> {
     let host = deepfield_core::cli::logs::Host { dir: crate::config_store::try_log_dir(), home: home.as_deref(), config: &config };
     let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
     deepfield_core::cli::logs::run(args, &host, &mut out, &mut err, &mut || true, std::time::Duration::from_millis(500))
+}
+
+/// `deepfield lock-screen restore`: the picture the still replaced, put back. The wallpaper's own
+/// worker writes lock-screen.json while it runs, so this waits up to 20 s for one that is quitting
+/// (`deepfield quit` stops waiting after 5, and the uninstaller runs this right after it), then
+/// refuses. Quitting itself leaves the still, since the setting stays on and the next launch would
+/// set it again.
+fn lock_screen(args: &[String]) -> Result<(), String> {
+    let a = ParsedArgs::new(args, &[], &[])?;
+    if a.positional.len() != 1 || a.positional[0] != "restore" {
+        return Err("usage: deepfield lock-screen restore".into());
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while crate::app_state::wallpaper_running() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    if crate::app_state::wallpaper_running() {
+        return Err("Deep Field is running: turn the lock screen switch off in Customize, which puts your picture \
+                    back, or `deepfield quit` first"
+            .into());
+    }
+    println!("{}", crate::lock_screen::restore_now(crate::lock_screen::WinRtLockScreen)?);
+    if crate::config_store::ConfigStore::saved().lock_screen_still {
+        println!("The lock screen switch is still on, so Deep Field sets the still again when it next starts.");
+    }
+    Ok(())
 }
 
 /// `deepfield install`: the folder this program is in, on the user's PATH.

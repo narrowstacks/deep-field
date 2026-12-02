@@ -1032,7 +1032,8 @@ fn lock_screen_group(s: &mut Settings, c: &WallpaperConfig, cx: &mut Context<Set
         rows.push(div().py(px(8.0)).flex().child(status_text(lock.status.clone())).into_any_element());
     }
     Group::titled("Lock screen").rows(rows).footer(
-        "The lock screen shows a picture, not the animation. Turning this off puts your own picture back; Windows \
-         spotlight has to be turned on again in Settings.",
+        "The lock screen shows a picture, not the animation. Turning this off, or uninstalling, puts your own picture \
+         back; Windows spotlight comes back as a fixed picture, so turn it on again in Settings > Personalization > \
+         Lock screen.",
     )
 }

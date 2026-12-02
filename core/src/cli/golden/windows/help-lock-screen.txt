@@ -1,0 +1,7 @@
+Put back the lock screen picture the still replaced.
+
+deepfield lock-screen restore
+
+Puts back the picture Deep Field replaced with its still, as turning the switch off does, for
+when Deep Field isn't running (the uninstaller runs it). Quit Deep Field first. A picture from
+Windows spotlight comes back as a fixed picture; turn spotlight on again in Settings.
