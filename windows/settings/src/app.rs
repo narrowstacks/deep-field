@@ -84,6 +84,9 @@ const SAVE_RETRY_MAX: Duration = Duration::from_secs(30);
 const CLOSE_ATTEMPTS: u32 = 3;
 const CLOSE_RETRY_PAUSE: Duration = Duration::from_millis(300);
 pub(crate) const CLOSE_WAIT: Duration = Duration::from_millis(4500);
+/// How long a wallpaper this window started counts as running before its mutex shows: a cold
+/// start (a virus scan of a new install) can take a few seconds.
+const START_GRACE: Duration = Duration::from_secs(10);
 /// Thumbnails re-render once a change settles, not on every step of a drag.
 const THUMB_DELAY: Duration = Duration::from_millis(300);
 
@@ -134,6 +137,9 @@ pub struct Settings {
     pub wallpaper_running: bool,
     /// Show on Desktop (`AppState::wallpaper_enabled`), which the tray menu can change too
     pub on_desktop: bool,
+    /// when this window last started the wallpaper, which counts as running for `START_GRACE`
+    /// while it starts, so the "isn't running" line doesn't come back meanwhile
+    started_wallpaper: Option<Instant>,
     /// the wallpaper's record of the schedule's last switch, read again when the file changes
     pub schedule_state: deepfield::schedule::ScheduleState,
     schedule_state_stamp: Option<std::time::SystemTime>,
@@ -226,6 +232,7 @@ impl Settings {
             location_state: platform::LocationState::load(),
             wallpaper_running: platform::wallpaper_running(),
             on_desktop: deepfield::app_state::AppState::load().wallpaper_enabled,
+            started_wallpaper: None,
             schedule_state: deepfield::schedule::ScheduleState::load_from(&deepfield::schedule::ScheduleState::path()),
             schedule_state_stamp: std::fs::metadata(deepfield::schedule::ScheduleState::path()).and_then(|m| m.modified()).ok(),
             shown_minute: 0,
@@ -429,7 +436,11 @@ impl Settings {
     /// follows. Turned on with no wallpaper running, it starts one, once this window's pending
     /// changes are saved so it starts with the look shown here.
     pub fn set_on_desktop(&mut self, on: bool) -> Result<(), String> {
-        self.on_desktop = deepfield::app_state::AppState::update(|s| s.wallpaper_enabled = on).wallpaper_enabled;
+        self.on_desktop = deepfield::app_state::AppState::update(|s| s.set_on_desktop(on)).wallpaper_enabled;
+        // `update` only logs a failed save; read back, so the caption says so
+        if deepfield::app_state::AppState::load().wallpaper_enabled != on {
+            self.flash(format!("Couldn't save Show on Desktop to {}", deepfield::app_state::path().display()));
+        }
         if !on || platform::wallpaper_running() {
             return Ok(());
         }
@@ -437,6 +448,7 @@ impl Settings {
         self.save_now(Instant::now() + CLOSE_WAIT);
         platform::start_wallpaper()?;
         self.wallpaper_running = true;
+        self.started_wallpaper = Some(Instant::now());
         Ok(())
     }
 
@@ -567,7 +579,8 @@ impl Settings {
                 self.schedule_state = deepfield::schedule::ScheduleState::load_from(&path);
                 changed = true;
             }
-            let running = platform::wallpaper_running();
+            let starting = self.started_wallpaper.is_some_and(|t| t.elapsed() < START_GRACE);
+            let running = platform::wallpaper_running() || starting;
             if running != self.wallpaper_running {
                 self.wallpaper_running = running;
                 changed = true;

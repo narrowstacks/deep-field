@@ -530,7 +530,7 @@ pub fn run() -> Result<(), String> {
                 TrayAction::ToggleWallpaper => {
                     on_desktop = !on_desktop;
                     log_info!("Show on Desktop {}", if on_desktop { "on" } else { "off" });
-                    crate::app_state::AppState::update(|s| s.wallpaper_enabled = on_desktop);
+                    crate::app_state::AppState::update(|s| s.set_on_desktop(on_desktop));
                     set_on_desktop(on_desktop, &mut screens, &mut recovery);
                     tray.update_desktop(on_desktop);
                 }
@@ -949,7 +949,7 @@ fn first_renderer(tray: &Tray, store: &mut ConfigStore, presets: &PresetStore, u
                 TrayAction::ToggleWallpaper => {
                     *on_desktop = !*on_desktop;
                     log_info!("Show on Desktop {}", if *on_desktop { "on" } else { "off" });
-                    crate::app_state::AppState::update(|s| s.wallpaper_enabled = *on_desktop);
+                    crate::app_state::AppState::update(|s| s.set_on_desktop(*on_desktop));
                 }
                 TrayAction::Customize => crate::tray::open_customize(),
                 TrayAction::Request(r) => crate::tray::request_customize(r),

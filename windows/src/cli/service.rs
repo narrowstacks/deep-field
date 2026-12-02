@@ -149,7 +149,7 @@ impl App for WinApp {
     }
 
     fn set_wallpaper(&mut self, on: Option<bool>) -> bool {
-        AppState::update(|s| s.wallpaper_enabled = on.unwrap_or(!s.wallpaper_enabled)).wallpaper_enabled
+        AppState::update(|s| s.set_on_desktop(on.unwrap_or(!s.wallpaper_enabled))).wallpaper_enabled
     }
 
     fn set_paused(&mut self, paused: bool) -> Result {

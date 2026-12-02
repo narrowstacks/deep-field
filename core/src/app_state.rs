@@ -47,6 +47,15 @@ impl AppState {
         !self.welcome_shown && !self.wallpaper_enabled
     }
 
+    /// Show on Desktop, from any control (Customize, the tray, the command line). Turning it on
+    /// does the guide's job, so the guide counts as seen and stays away if it's turned off later.
+    pub fn set_on_desktop(&mut self, on: bool) {
+        self.wallpaper_enabled = on;
+        if on {
+            self.welcome_shown = true;
+        }
+    }
+
     pub fn load() -> AppState {
         parse(std::fs::read_to_string(path())).unwrap_or_default()
     }
@@ -110,9 +119,17 @@ mod tests {
         // Not Now
         s.welcome_shown = true;
         assert!(!s.guide_due());
-        // closed with the X, then the desktop turned on from Customize or the tray
-        let on = AppState { wallpaper_enabled: true, ..AppState::first_launch() };
+        // closed with the X, then the desktop turned on from Customize or the tray, and off again
+        let mut on = AppState::first_launch();
+        on.set_on_desktop(true);
         assert!(!on.guide_due());
+        on.set_on_desktop(false);
+        assert!(!on.guide_due(), "turned off later, the guide stays away");
+        assert!(!on.wallpaper_enabled);
+        // turning it off never marks the guide seen
+        let mut off = AppState::first_launch();
+        off.set_on_desktop(false);
+        assert!(off.guide_due());
         // an older state file without the field, or none at all, has the desktop on
         assert!(!AppState::default().guide_due());
         assert!(!parse(Ok("{}".into())).unwrap().guide_due());
