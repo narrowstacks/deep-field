@@ -32,6 +32,8 @@ pub enum TrayAction {
     ShowLogs,
     /// Troubleshooting's Verbose Logging
     ToggleVerbose,
+    /// Troubleshooting's Ignore Covering Windows
+    ToggleIgnoreOcclusion,
     /// Troubleshooting: version, system, GPU, settings and the recent log on the clipboard
     CopyDiagnostics,
     /// the updater's check, in a copy that can update itself
@@ -52,6 +54,9 @@ pub enum Item {
     EditSettings,
     ShowLogs,
     Verbose,
+    /// Keeps every screen drawing under windows that seem to cover it: a full-screen see-through
+    /// overlay (capture and overlay tools) otherwise stops it, as `DEEPFIELD_IGNORE_OCCLUSION` does.
+    IgnoreOcclusion,
     CopyDiagnostics,
     CheckForUpdates,
     Quit,
@@ -72,6 +77,7 @@ impl Item {
             Item::EditSettings => "Edit Settings File...",
             Item::ShowLogs => "Show Logs",
             Item::Verbose => "Verbose Logging",
+            Item::IgnoreOcclusion => "Draw Under Covering Windows",
             Item::CopyDiagnostics => "Copy Diagnostics",
             Item::CheckForUpdates => "Check for Updates...",
             Item::Quit => "Quit Deep Field",
@@ -90,6 +96,7 @@ impl Item {
             Item::EditSettings => TrayAction::EditSettings,
             Item::ShowLogs => TrayAction::ShowLogs,
             Item::Verbose => TrayAction::ToggleVerbose,
+            Item::IgnoreOcclusion => TrayAction::ToggleIgnoreOcclusion,
             Item::CopyDiagnostics => TrayAction::CopyDiagnostics,
             Item::CheckForUpdates => TrayAction::CheckForUpdates,
             Item::Quit => TrayAction::Quit,

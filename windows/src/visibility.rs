@@ -8,7 +8,7 @@
 //! sleep, the session locking and another user taking the console come from a hidden top-level
 //! window registered for power and session notifications.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use windows::core::w;
 use windows::Win32::Foundation::*;
@@ -34,10 +34,37 @@ pub fn desktop_hidden() -> bool {
     DISPLAYS_OFF.load(Ordering::Relaxed) || LOCKED.load(Ordering::Relaxed) || SESSION_AWAY.load(Ordering::Relaxed)
 }
 
-/// `DEEPFIELD_IGNORE_OCCLUSION=1` keeps every screen drawing under other windows, like the Mac's
-/// `ignoreOcclusion` default, for measuring or recording.
+/// Troubleshooting's Draw Under Covering Windows: 0 until read from the app state, then 1 off
+/// or 2 on.
+static IGNORE_SETTING: AtomicU8 = AtomicU8::new(0);
+
+/// Every screen keeps drawing under other windows, like the Mac's `ignoreOcclusion` default:
+/// with the tray's Draw Under Covering Windows on (for a see-through overlay that counts as
+/// covering the screen), or `DEEPFIELD_IGNORE_OCCLUSION=1` (for measuring or recording).
 pub fn ignore_occlusion() -> bool {
-    std::env::var_os("DEEPFIELD_IGNORE_OCCLUSION").is_some_and(|v| v != "0")
+    let setting = match IGNORE_SETTING.load(Ordering::Relaxed) {
+        0 => {
+            let on = crate::app_state::AppState::load().ignore_occlusion;
+            IGNORE_SETTING.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+            on
+        }
+        n => n == 2,
+    };
+    setting || std::env::var_os("DEEPFIELD_IGNORE_OCCLUSION").is_some_and(|v| v != "0")
+}
+
+/// Turns Draw Under Covering Windows on or off, for this run and the next. The environment
+/// variable, when set, still keeps every screen drawing.
+pub fn set_ignore_occlusion(on: bool) {
+    IGNORE_SETTING.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+    crate::app_state::AppState::update(|s| s.ignore_occlusion = on);
+    log_info!("drawing under covering windows {}", if on { "on" } else { "off" });
+}
+
+/// The setting alone, without the environment variable, for the tray's toggle.
+pub fn ignore_occlusion_setting() -> bool {
+    ignore_occlusion();
+    IGNORE_SETTING.load(Ordering::Relaxed) == 2
 }
 
 /// Handles the notifications `watch_system` asks for. Returns true when the message was one.

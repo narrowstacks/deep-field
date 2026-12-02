@@ -29,6 +29,7 @@ pub struct Tray {
     edit: MenuId,
     show_logs: MenuId,
     verbose: CheckMenuItem,
+    ignore_occlusion: CheckMenuItem,
     copy_diagnostics: MenuId,
     updates: Option<MenuId>,
     quit: MenuId,
@@ -76,8 +77,10 @@ impl Tray {
         let troubleshooting = Submenu::new("Troubleshooting", true);
         let show_logs = MenuItem::new(Item::ShowLogs.title(), true, None);
         let verbose = CheckMenuItem::new(Item::Verbose.title(), true, crate::log::verbose(), None);
+        let ignore_occlusion =
+            CheckMenuItem::new(Item::IgnoreOcclusion.title(), true, crate::visibility::ignore_occlusion(), None);
         let copy_diagnostics = MenuItem::new(Item::CopyDiagnostics.title(), true, None);
-        let _ = troubleshooting.append_items(&[&show_logs, &verbose, &copy_diagnostics]);
+        let _ = troubleshooting.append_items(&[&show_logs, &verbose, &ignore_occlusion, &copy_diagnostics]);
         let check_updates = MenuItem::new(Item::CheckForUpdates.title(), true, None);
         let quit = MenuItem::new(Item::Quit.title(), true, None);
         // the Mac's order, with the scene and pixel size submenus it doesn't have after Customize
@@ -99,7 +102,7 @@ impl Tray {
             _icon: icon, scenes, sizes, presets_menu, presets: Vec::new(), requests: Vec::new(), menu, schedule, skip,
             skip_shown: false, wallpaper, lock_screen, guide: guide.id().clone(),
             customize: customize.id().clone(), edit: edit.id().clone(), show_logs: show_logs.id().clone(), verbose,
-            copy_diagnostics: copy_diagnostics.id().clone(),
+            ignore_occlusion, copy_diagnostics: copy_diagnostics.id().clone(),
             updates: updates.then(|| check_updates.id().clone()), quit: quit.id().clone(), pause,
             problems: Default::default(),
         };
@@ -133,6 +136,7 @@ impl Tray {
             (Some(&self.edit), Item::EditSettings),
             (Some(&self.show_logs), Item::ShowLogs),
             (Some(self.verbose.id()), Item::Verbose),
+            (Some(self.ignore_occlusion.id()), Item::IgnoreOcclusion),
             (Some(&self.copy_diagnostics), Item::CopyDiagnostics),
             (self.updates.as_ref(), Item::CheckForUpdates),
             (Some(&self.quit), Item::Quit),
@@ -167,6 +171,11 @@ impl Tray {
     /// Verbose Logging's check (a click toggles a check item on its own).
     pub fn update_verbose(&self, on: bool) {
         self.verbose.set_checked(on);
+    }
+
+    /// Draw Under Covering Windows' check: on with the setting or the environment variable.
+    pub fn update_ignore_occlusion(&self) {
+        self.ignore_occlusion.set_checked(crate::visibility::ignore_occlusion());
     }
 
     /// Show on Desktop's check, and Pause, which has nothing to pause with the scene off the

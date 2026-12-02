@@ -653,6 +653,12 @@ pub fn run() -> Result<(), String> {
                     crate::troubleshooting::set_verbose(!crate::log::verbose());
                     tray.update_verbose(crate::log::verbose());
                 }
+                TrayAction::ToggleIgnoreOcclusion => {
+                    crate::visibility::set_ignore_occlusion(!crate::visibility::ignore_occlusion_setting());
+                    tray.update_ignore_occlusion();
+                    // the screens' covered state is worked out again on the next pass
+                    last_cover_check = Instant::now() - COVER_CHECK;
+                }
                 TrayAction::CopyDiagnostics => crate::troubleshooting::copy_diagnostics(&crate::troubleshooting::State {
                     config: &store.config,
                     gpu: gpu_name(&r),
@@ -1072,6 +1078,9 @@ fn first_renderer(tray: &Tray, store: &mut ConfigStore, presets: &PresetStore, u
                 TrayAction::EditSettings => crate::tray::open(store.path().as_os_str()),
                 TrayAction::ShowLogs => crate::troubleshooting::show_logs(),
                 TrayAction::ToggleVerbose => crate::troubleshooting::set_verbose(!crate::log::verbose()),
+                TrayAction::ToggleIgnoreOcclusion => {
+                    crate::visibility::set_ignore_occlusion(!crate::visibility::ignore_occlusion_setting())
+                }
                 TrayAction::CopyDiagnostics => crate::troubleshooting::copy_diagnostics(&crate::troubleshooting::State {
                     config: &store.config,
                     gpu: "none yet (waiting for the GPU to start)".into(),
@@ -1089,6 +1098,7 @@ fn first_renderer(tray: &Tray, store: &mut ConfigStore, presets: &PresetStore, u
             tray.update_presets(presets, &store.config);
             tray.update_desktop(*on_desktop);
             tray.update_verbose(crate::log::verbose());
+            tray.update_ignore_occlusion();
         }
         show_pipe(tray, control);
         while let Some((request, reply)) = control.try_next() {
