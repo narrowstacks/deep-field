@@ -202,7 +202,8 @@ pub fn wallpaper_note(t: Trouble, any_screens: bool) -> String {
 /// The tooltip's note while the first renderer can't be made at startup: still trying, or
 /// stopped until the displays change or Explorer restarts.
 pub fn no_gpu_note(gave_up: bool) -> String {
-    let what = if gave_up { "The GPU didn't start, wallpaper off" } else { "Waiting for the GPU" };
+    // nothing about the wallpaper, which Show on Desktop may have off anyway
+    let what = if gave_up { "The GPU didn't start" } else { "Waiting for the GPU" };
     format!("{what} {SEE_TROUBLESHOOTING}")
 }
 

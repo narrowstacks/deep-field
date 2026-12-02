@@ -160,6 +160,8 @@ pub struct Screen {
     /// the monitor's rectangle in virtual-screen pixels, for whether windows cover it
     monitor: RECT,
     pane: Pane,
+    /// It presented a frame since it was made (`Recovery::screens_shown`).
+    shown: bool,
     /// After `pane`, so its surface is dropped before the window it draws to is destroyed.
     window: OwnedWindow,
 }
@@ -176,7 +178,7 @@ impl Screen {
                 WS_EX_NOACTIVATE,
                 w!("DeepFieldWallpaper"),
                 w!("Deep Field"),
-                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+                WS_CHILD | WS_CLIPSIBLINGS,
                 pts[0].x, pts[0].y, w as i32, h as i32,
                 host.parent,
                 HMENU::default(),
@@ -204,7 +206,10 @@ impl Screen {
             let view = View::new(r, surface, (w, h))
                 .map_err(|e| log_warn!("the display at {},{} can't show the wallpaper: {e}", rect.left, rect.top))
                 .ok()?;
-            Some(Screen { monitor: rect, pane: Pane::new(view), window })
+            // shown only now that it can draw, so a display that can't isn't given a window that
+            // flashes up and goes at every attempt
+            let _ = ShowWindow(hwnd, SW_SHOWNA);
+            Some(Screen { monitor: rect, pane: Pane::new(view), shown: false, window })
         }
     }
 
@@ -275,10 +280,15 @@ fn build_screens(r: &Renderer, recovery: &mut Recovery, screens: &mut Vec<Screen
     count
 }
 
-/// Whether every monitor (`monitor_count`, from the last `build_screens`) has its screen and
-/// every screen's window still exists.
-fn screens_ok(screens: &[Screen], monitor_count: usize) -> bool {
-    !screens.is_empty() && screens.len() == monitor_count && screens.iter().all(|s| s.alive())
+/// Whether every monitor (`monitor_count`, from the last `build_screens`, None before one since
+/// the displays changed) has its screen and every screen's window still exists. With no
+/// monitors there's nothing to show, which isn't a failure to report.
+fn screens_ok(screens: &[Screen], monitor_count: Option<usize>) -> bool {
+    match monitor_count {
+        None => false,
+        Some(0) => screens.is_empty(),
+        Some(n) => screens.len() == n && screens.iter().all(|s| s.alive()),
+    }
 }
 
 /// Show on Desktop: a window per monitor, or none and the desktop picture back. The process
@@ -388,7 +398,8 @@ pub fn run() -> Result<(), String> {
     if let Some(e) = &store.unreadable {
         tray.set_problem(Problem::Config, Some(&store.unreadable_note(e)));
     }
-    let Some(mut r) = first_renderer(&tray, &mut store, &control, &mut on_desktop) else {
+    let mut presets = crate::presets::PresetStore::load();
+    let Some(mut r) = first_renderer(&tray, &mut store, &presets, updater.as_ref(), &control, &mut on_desktop) else {
         drop(updater);
         log_info!("quit");
         return Ok(());
@@ -398,16 +409,15 @@ pub fn run() -> Result<(), String> {
     r.warm(store.config.scene, &Renderer::scene_formats(&store.config), 6);
     // a CPU adapter ray-marches every scene on this thread, so say why the wallpaper is slow
     tray.set_problem(Problem::Gpu, software_note(&r));
-    let mut presets = crate::presets::PresetStore::load();
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
     let events = EventSchedule::new(seed);
     // making the renderer or the screens again after Explorer restarts or the GPU fails
     let mut recovery = Recovery::default();
     let mut screens = Vec::new();
     // how many monitors the last `build_screens` found
-    let mut monitor_count = 0;
+    let mut monitor_count = None;
     if on_desktop {
-        monitor_count = build_screens(&r, &mut recovery, &mut screens);
+        monitor_count = Some(build_screens(&r, &mut recovery, &mut screens));
     }
     tray.update_desktop(on_desktop);
     if first_launch {
@@ -459,6 +469,7 @@ pub fn run() -> Result<(), String> {
                 if msg.message == WM_DEEPFIELD_REBUILD {
                     // made again by the recovery step below, unless a GPU failure is pending
                     screens.clear();
+                    monitor_count = None;
                     recovery.fresh_start();
                     fastest_display = display_rates().into_iter().max().unwrap_or(60);
                     continue;
@@ -646,7 +657,7 @@ pub fn run() -> Result<(), String> {
         // others are kept), with the backoff.
         match recovery.step(Instant::now(), r.is_lost(), on_desktop, screens_ok(&screens, monitor_count)) {
             Step::Idle => {}
-            Step::BuildScreens => monitor_count = build_screens(&r, &mut recovery, &mut screens),
+            Step::BuildScreens => monitor_count = Some(build_screens(&r, &mut recovery, &mut screens)),
             step @ (Step::RemakeRenderer | Step::Wait | Step::GiveUp) => {
                 take_down(&mut screens, &mut recovery);
                 if step == Step::GiveUp {
@@ -660,7 +671,7 @@ pub fn run() -> Result<(), String> {
                             tray.set_problem(Problem::Gpu, software_note(&r));
                             recovery.remade(on_desktop);
                             if on_desktop {
-                                monitor_count = build_screens(&r, &mut recovery, &mut screens);
+                                monitor_count = Some(build_screens(&r, &mut recovery, &mut screens));
                             }
                         }
                         Err(e) => log_warn!("no GPU yet ({e}); trying again in {:?}", recovery.renderer_delay()),
@@ -731,6 +742,7 @@ pub fn run() -> Result<(), String> {
                                 presented = true;
                                 frames += 1;
                                 s.pane.needs_draw = false;
+                                s.shown = true;
                             }
                             Ok(false) => {}
                             Err(Rebuild::Renderer) => {
@@ -745,6 +757,11 @@ pub fn run() -> Result<(), String> {
                     }
                 }
                 recovery.frame_pass(presented, rebuild == Some(Rebuild::Renderer));
+                // one display drawing isn't enough: a screen made again that never presents must
+                // not start the screens' backoff over
+                if rebuild.is_none() && screens.iter().filter(|s| s.pane.uncovered).all(|s| s.shown) {
+                    recovery.screens_shown();
+                }
                 // Made again at the next pass, through the same backoff as a missing desktop. Only
                 // those: the others keep drawing.
                 if rebuild == Some(Rebuild::Screens) {
@@ -804,11 +821,11 @@ fn make_tray(c: &WallpaperConfig, updates: bool) -> Result<Tray, String> {
 /// The first renderer. A GPU that isn't ready at sign-in (a driver installing, the adapter still
 /// starting) gets the backoff a GPU lost later does, with the tray up to say so, rather than an
 /// error box and no wallpaper. After `RENDERER_ATTEMPTS` it waits for the displays to change or
-/// Explorer to restart, as the main loop does. Meanwhile the tray's Quit, Show on Desktop,
-/// Customize and Troubleshooting work, and the command line's status, settings and quit; the
-/// rest waits for the renderer. None: quit while waiting.
-fn first_renderer(tray: &Tray, store: &mut ConfigStore, control: &crate::control::Server, on_desktop: &mut bool)
-                  -> Option<Renderer> {
+/// Explorer to restart, as the main loop does. Meanwhile the tray works, but for Pause and the
+/// schedule (which wait for the renderer), and so do the command line's status, settings,
+/// changes and quit. None: quit while waiting.
+fn first_renderer(tray: &Tray, store: &mut ConfigStore, presets: &PresetStore, updater: Option<&crate::updater::Updater>,
+                  control: &crate::control::Server, on_desktop: &mut bool) -> Option<Renderer> {
     use crate::control::Request;
     let mut backoff = renderer_backoff();
     loop {
@@ -858,6 +875,20 @@ fn first_renderer(tray: &Tray, store: &mut ConfigStore, control: &crate::control
                 }
                 TrayAction::Customize => crate::tray::open_customize(),
                 TrayAction::Request(r) => crate::tray::request_customize(r),
+                // the look is saved now and shows once the renderer starts
+                TrayAction::Scene(s) => change_config(tray, store, |c| c.set_scene(s)),
+                TrayAction::ToggleLockScreen => change_config(tray, store, |c| c.lock_screen_still = !c.lock_screen_still),
+                TrayAction::PixelSize(n) => change_config(tray, store, |c| c.pixel_size = n),
+                TrayAction::Preset(id) => {
+                    if let Some(p) = presets.by_id(&id) {
+                        change_config(tray, store, |c| *c = p.applied(c));
+                    }
+                }
+                TrayAction::CheckForUpdates => {
+                    if let Some(u) = updater {
+                        u.check_now();
+                    }
+                }
                 TrayAction::EditSettings => crate::tray::open(store.path().as_os_str()),
                 TrayAction::ShowLogs => crate::troubleshooting::show_logs(),
                 TrayAction::ToggleVerbose => crate::troubleshooting::set_verbose(!crate::log::verbose()),
@@ -869,10 +900,13 @@ fn first_renderer(tray: &Tray, store: &mut ConfigStore, control: &crate::control
                     schedule: false,
                     screens: 0,
                 }),
-                _ => log_info!("that menu item waits until the GPU starts"),
+                TrayAction::TogglePause | TrayAction::ToggleSchedule | TrayAction::SkipSchedule => {
+                    log_info!("that menu item waits until the GPU starts")
+                }
             }
             // a click toggles a check item on its own; put the marks back as they are
             tray.update(&store.config, false);
+            tray.update_presets(presets, &store.config);
             tray.update_desktop(*on_desktop);
             tray.update_verbose(crate::log::verbose());
         }

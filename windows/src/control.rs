@@ -59,36 +59,67 @@ impl Server {
     /// Listens on a thread of its own, posting `WM_DEEPFIELD_CONTROL` to `thread` (the
     /// wallpaper's loop) as each request arrives. The pipe exists once this returns, so a command
     /// sent while the wallpaper is still starting waits for its answer instead of finding nothing.
+    ///
+    /// When the name is still taken, it tries again every few seconds in the background: a copy
+    /// that stopped on an error keeps its pipe until its message is closed, though it lets this
+    /// copy start while the message is up.
     pub fn start(thread: u32) -> Server {
-        Server::listen(pipe_name(), thread).unwrap_or_else(|e| {
-            log_error!("the command line pipe couldn't be created: {e}");
-            // no listener: commands find the pipe missing, as if the wallpaper weren't running
-            Server { inbox: wire::queue().1 }
-        })
+        let (outbox, inbox) = wire::queue();
+        let name = pipe_name();
+        // until it's made, commands find the pipe missing, as if the wallpaper weren't running
+        if let Err(e) = listen_with(name.clone(), thread, outbox.clone()) {
+            log_error!("the command line pipe couldn't be created ({e}); trying again every {LISTEN_RETRY:?}");
+            let retry = std::thread::Builder::new().name("deepfield-control-retry".into()).spawn(move || loop {
+                std::thread::sleep(LISTEN_RETRY);
+                match listen_with(name.clone(), thread, outbox.clone()) {
+                    Ok(()) => {
+                        log_info!("the command line pipe is up");
+                        return;
+                    }
+                    Err(e) => log_debug!("the command line pipe still couldn't be created: {e}"),
+                }
+            });
+            if let Err(e) = retry {
+                log_error!("the command line pipe won't be tried again: {e}");
+            }
+        }
+        Server { inbox }
     }
 
     /// Listens on the pipe `name`; an error when it can't be made, or another process has it.
     pub fn listen(name: String, thread: u32) -> Result<Server, String> {
-        let name = HSTRING::from(name);
-        let sd = owner_only();
-        let first = create(&name, sd, true).map_err(|e| e.to_string())?;
         let (outbox, inbox) = wire::queue();
-        let pipe = first.0 as usize;
-        std::thread::Builder::new()
-            .name("deepfield-control".into())
-            .spawn(move || accept(name, sd, HANDLE(pipe as _), outbox, thread))
-            .map_err(|e| {
-                unsafe {
-                    let _ = windows::Win32::Foundation::CloseHandle(first);
-                }
-                e.to_string()
-            })?;
+        listen_with(name, thread, outbox)?;
         Ok(Server { inbox })
     }
 
     pub fn try_next(&self) -> Option<(Request, Reply)> {
         self.inbox.try_next()
     }
+}
+
+/// How often `Server::start` tries for the pipe again while another process has its name.
+const LISTEN_RETRY: Duration = Duration::from_secs(5);
+
+/// Makes the pipe's first instance and starts accepting clients on it, their requests going to
+/// `outbox`.
+fn listen_with(name: String, thread: u32, outbox: Outbox) -> Result<(), String> {
+    // made once, since `Server::start` may try again and again
+    static SD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let name = HSTRING::from(name);
+    let sd = *SD.get_or_init(owner_only);
+    let first = create(&name, sd, true).map_err(|e| e.to_string())?;
+    let pipe = first.0 as usize;
+    std::thread::Builder::new()
+        .name("deepfield-control".into())
+        .spawn(move || accept(name, sd, HANDLE(pipe as _), outbox, thread))
+        .map_err(|e| {
+            unsafe {
+                let _ = windows::Win32::Foundation::CloseHandle(first);
+            }
+            e.to_string()
+        })?;
+    Ok(())
 }
 
 /// A security descriptor (as an address, so it can cross threads) whose DACL lets only this user

@@ -147,7 +147,8 @@ pub struct Recovery {
     /// A frame was presented since the desktop picture was last set again. Explorer keeps the
     /// last frame drawn behind the icons until then, also after the windows are gone.
     drawn: bool,
-    /// A frame was presented since the screens were last made.
+    /// Every screen showing presented a frame since the screens were last made
+    /// (`screens_shown`).
     shown: bool,
 }
 
@@ -242,8 +243,9 @@ impl Recovery {
             // every screen is up and drawing: a window lost later is replaced at once
             self.screens.reset();
         } else if want_screens && !screens_ok && self.screens.due(now) {
-            // Counted until every screen is up and a frame shows, so screens that are made but
-            // never present back off too, and so does a display that fails while the others draw.
+            // Counted until every screen is up and each has shown a frame, so a screen that is
+            // made but never presents backs off too, also while the other displays draw, and so
+            // does a display that can't be made at all.
             self.screens.failed(now);
             self.shown = false;
             return Step::BuildScreens;
@@ -275,12 +277,18 @@ impl Recovery {
     }
 
     /// A frame was presented: the renderer works, and its later failures start counting from
-    /// zero. The screens' count starts over at the next step that finds every screen up.
+    /// zero.
     pub fn presented(&mut self) {
         self.drawn = true;
-        self.shown = true;
         self.renderer.reset();
         self.gave_up_reported = false;
+    }
+
+    /// Every screen that isn't covered has presented a frame since it was made. The screens'
+    /// count starts over at the next step that finds every screen up; one display presenting
+    /// isn't enough, or a screen made again that never presents would be made again at once.
+    pub fn screens_shown(&mut self) {
+        self.shown = true;
     }
 
     /// The screens were taken down for good (the GPU failed, Show on Desktop turned off): whether
@@ -528,8 +536,9 @@ mod tests {
         assert_eq!(rc.step(t + Duration::from_secs(1), false, true, false), Step::BuildScreens);
         assert_eq!(rc.step(t + Duration::from_secs(2), false, true, false), Step::Idle);
         assert_eq!(rc.step(t + Duration::from_secs(3), false, true, false), Step::BuildScreens);
-        // a frame shows with every screen up; a window lost later is replaced at once
+        // a frame shows on every screen; a window lost later is replaced at once
         rc.presented();
+        rc.screens_shown();
         assert_eq!(rc.step(t + Duration::from_secs(3), false, true, true), Step::Idle);
         assert_eq!(rc.step(t + Duration::from_secs(3), false, true, false), Step::BuildScreens);
     }
@@ -723,7 +732,9 @@ mod tests {
             if rc.step(now, false, true, false) == Step::BuildScreens {
                 builds += 1;
             }
+            // every screen there is presents
             rc.frame_pass(true, false);
+            rc.screens_shown();
             now += Duration::from_millis(16);
         }
         // backed off to every 10 s, as with no screens at all, not every frame
@@ -734,6 +745,39 @@ mod tests {
         assert_eq!(rc.trouble(true, true), None);
         assert_eq!(rc.step(now, false, true, true), Step::Idle);
         assert_eq!(rc.step(now, false, true, false), Step::BuildScreens);
+    }
+
+    #[test]
+    fn a_screen_made_that_never_presents_backs_off_while_the_others_draw() {
+        let mut now = Instant::now();
+        let mut rc = Recovery::default();
+        let mut builds = 0;
+        let mut missing = true;
+        let mut frames_on_new = 0;
+        // ten minutes at 60 frames a second: the first display draws every frame; the second's
+        // screen is made, never presents, and is dropped (`RebuildSurface`) a few frames later
+        for _ in 0..36_000 {
+            if rc.step(now, false, true, !missing) == Step::BuildScreens {
+                builds += 1;
+                missing = false;
+                frames_on_new = 0;
+            }
+            rc.frame_pass(true, false);
+            if missing {
+                // the one screen there is presents
+                rc.screens_shown();
+            } else {
+                // the new screen hasn't presented, so not every screen has
+                frames_on_new += 1;
+                if frames_on_new > 4 {
+                    missing = true;
+                }
+            }
+            now += Duration::from_millis(16);
+        }
+        // backed off to every 10 s, not made again as soon as it is dropped
+        assert!((50..=70).contains(&builds), "{builds}");
+        assert_eq!(rc.trouble(true, false), Some(Trouble::NoScreens));
     }
 
     #[test]
