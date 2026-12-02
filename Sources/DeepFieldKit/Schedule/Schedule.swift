@@ -113,7 +113,18 @@ package struct WallpaperSchedule: Codable, Equatable {
         let d = WallpaperSchedule()
         enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? d.enabled
         mode = (try? c.decodeIfPresent(Mode.self, forKey: .mode)) ?? d.mode
-        entries = (try? c.decodeIfPresent([ScheduleEntry].self, forKey: .entries)) ?? d.entries
+        // one at a time, so an entry that doesn't decode doesn't take the others with it (the
+        // store notices one went missing and keeps the saved schedule before an edit replaces it)
+        if var list = try? c.nestedUnkeyedContainer(forKey: .entries) {
+            struct Skipped: Decodable { init(from decoder: Decoder) {} }
+            var read: [ScheduleEntry] = []
+            while !list.isAtEnd {
+                if let e = try? list.decode(ScheduleEntry.self) { read.append(e) } else { _ = try? list.decode(Skipped.self) }
+            }
+            entries = read
+        } else {
+            entries = d.entries
+        }
         intervalMinutes = (try? c.decodeIfPresent(Double.self, forKey: .intervalMinutes)) ?? d.intervalMinutes
         shuffle = (try? c.decodeIfPresent(Bool.self, forKey: .shuffle)) ?? d.shuffle
         fadeSeconds = (try? c.decodeIfPresent(Double.self, forKey: .fadeSeconds)) ?? d.fadeSeconds

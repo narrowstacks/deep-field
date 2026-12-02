@@ -19,7 +19,7 @@ use crate::config::{SceneKind, WallpaperConfig};
 use crate::config_store::dir;
 use crate::customization::visible_settings;
 use crate::presets::{new_id, usable_id, UserPreset};
-use crate::saved::{Format, Reload, SaveError, Saved, SavedFile, Storage, Unreadable};
+use crate::saved::{Format, Reload, SaveError, Saved, SavedFile, State, Storage, Unreadable};
 use crate::store::write_atomic;
 use crate::transition::TransitionStyle;
 
@@ -772,6 +772,34 @@ impl<S: Storage> ScheduleStore<S> {
                 None
             }
         }
+    }
+
+    /// The Mac's save (ffi/src/saved.rs): `new` as it is, since the app has already continued it,
+    /// with the entries this build can't read written back where they were. A stored schedule
+    /// that isn't one is kept aside first, as `set` does. Whether a copy was kept.
+    pub fn replace_keeping_copy(&mut self, new: WallpaperSchedule) -> Result<bool, String> {
+        let file = ScheduleFile { schedule: new, unread: self.doc.value().unread.clone() };
+        let name = self.doc.storage().name();
+        self.doc.overwrite(file).map(|kept| kept.is_some()).map_err(|e| format!("{name} wasn't saved over: {e}"))
+    }
+
+    /// The app couldn't use the schedule that read (its own decoder turned down what the core
+    /// made of it), so the next save keeps the stored one aside first (`Saved::reject`).
+    pub fn reject(&mut self, why: String) {
+        self.doc.reject(why);
+    }
+
+    pub fn state(&self) -> &State {
+        self.doc.state()
+    }
+
+    /// How many stored entries this build can't read (kept as they are).
+    pub fn unread(&self) -> usize {
+        self.doc.value().unread.len()
+    }
+
+    pub fn into_storage(self) -> S {
+        self.doc.into_storage()
     }
 
     /// What is wrong, for the Customize window's caption and the tray's tooltip: a save that

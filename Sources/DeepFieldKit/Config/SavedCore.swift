@@ -1,11 +1,11 @@
 import CDeepFieldCore
 import Foundation
 
-/// The settings and presets the Mac keeps in UserDefaults follow the core's rule for a saved
-/// document (`core/src/saved.rs`, `ffi/src/saved.rs`), as Windows' files do: the app hands over
-/// the stored bytes, the core says what they hold and what a save stores, and the app stores it.
-enum SavedCore {
-    enum Kind: String { case config, presets }
+/// The settings, presets and schedule the Mac keeps in UserDefaults follow the core's rule for a
+/// saved document (`core/src/saved.rs`, `ffi/src/saved.rs`), as Windows' files do: the app hands
+/// over the stored bytes, the core says what they hold and what a save stores, and the app stores it.
+package enum SavedCore {
+    enum Kind: String { case config, presets, schedule }
     enum State: String, Decodable { case read, missing, unreadable }
 
     struct Found<Value: Decodable>: Decodable {
@@ -16,6 +16,8 @@ enum SavedCore {
         let value: Value
         /// For presets: what to tell the user about entries this version can't read.
         let note: String?
+        /// For the schedule: how many entries this version can't read (left out of `value`).
+        let unread: Int?
     }
 
     enum Save {
@@ -55,8 +57,8 @@ enum SavedCore {
         return bytes.withUnsafeBufferPointer { body($0.baseAddress, stored.count) }
     }
 
-    /// Where the Mac keeps copies of saved settings and presets that didn't load.
-    static var folder: URL {
+    /// Where the Mac keeps copies of saved settings, presets and schedules that didn't load.
+    package static var folder: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("DeepField", isDirectory: true)
     }
@@ -69,7 +71,7 @@ enum SavedCore {
     /// The side key can't fail; the file is for the user. Returns the file, or nil (logged) when
     /// only the side key holds the copy.
     @discardableResult
-    static func keepCopy(_ stored: Data, of what: String, defaults: UserDefaults, key: String, file: URL) -> URL? {
+    package static func keepCopy(_ stored: Data, of what: String, defaults: UserDefaults, key: String, file: URL) -> URL? {
         let fm = FileManager.default
         func taken(_ k: String, _ f: URL) -> Bool {
             let keyHolds = defaults.data(forKey: k).map { $0 != stored } ?? (defaults.object(forKey: k) != nil)

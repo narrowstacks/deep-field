@@ -2,9 +2,10 @@ import DeepFieldKit
 import Foundation
 
 extension CoreCheck {
-    /// Saved settings and presets that don't load go through the real stores, over a throwaway
-    /// UserDefaults suite and folder, and nothing is lost across a save: settings the core can't
-    /// read, settings the app's decoder turns down, and a preset list with entries of each kind.
+    /// Saved settings, presets and schedules that don't load go through the real stores, over a
+    /// throwaway UserDefaults suite and folder, and nothing is lost across a save: settings the
+    /// core can't read, settings the app's decoder turns down, a preset list with entries of each
+    /// kind, and a schedule with an entry this build can't read or that doesn't read at all.
     static func savedSettings() -> [String] {
         // one fixed name, emptied before and after: macOS leaves an empty plist behind for a suite
         let suite = "deepfield.check.saved"
@@ -149,6 +150,90 @@ extension CoreCheck {
             expect(store.keptCopy == keptPresets && store.note?.contains(keptPresets.lastPathComponent) == true,
                    "the presets note doesn't say where the copy went: \(store.note ?? "none")")
             expect(PresetStore(defaults: d, keptFile: keptPresets).presets == [x], "the list saved over it doesn't load")
+        }
+
+        let keptSchedule = folder.appendingPathComponent("schedule.invalid.json")
+        let scenes = SceneKind.listed
+        autoreleasepool {
+            // the schedule: an entry naming a scene this build lacks (a newer build's, or one
+            // left after a rollback) loads the rest, and edits keep it where it was
+            reset()
+            var s = WallpaperSchedule()
+            s.entries = [ScheduleEntry(target: .scene(scenes[0])), ScheduleEntry(target: .scene(scenes[1]), minute: 600)]
+            s.fadeSeconds = 15
+            guard let encoded = try? JSONEncoder().encode(s),
+                  var dict = try? JSONSerialization.jsonObject(with: encoded) as? [String: Any],
+                  var list = dict["entries"] as? [Any] else { return failures.append("saved: encode schedule") }
+            let stranger: [String: Any] = ["id": UUID().uuidString, "target": ["scene": ["_0": "dysonSwarmV2"]], "minute": 60, "weekdays": [2]]
+            list.insert(stranger, at: 1)
+            dict["entries"] = list
+            d.set(try? JSONSerialization.data(withJSONObject: dict), forKey: "schedule")
+            var heard = 0
+            let store = ScheduleStore(defaults: d, keptFile: keptSchedule, changed: { _ in heard += 1 })
+            expect(store.schedule == s, "a schedule with an unknown scene's entry loads the rest: \(store.schedule.entries.count) entries")
+            expect(store.note?.contains("1 schedule entry") == true, "the schedule note: \(store.note ?? "none")")
+            store.schedule.entries.removeAll { $0.id == s.entries[1].id }
+            store.schedule.entries = []
+            let storedEntries = d.data(forKey: "schedule")
+                .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["entries"] as? [[String: Any]] ?? []
+            expect(storedEntries.count == 1 && storedEntries.first?["id"] as? String == stranger["id"] as? String,
+                   "the unknown scene's entry was dropped by an edit: \(storedEntries.count) stored")
+            expect(heard == 2 && store.keptCopy == nil && d.object(forKey: "schedule.unreadable") == nil, "an edit kept a copy of a schedule that read")
+            let again = ScheduleStore(defaults: d, keptFile: keptSchedule)
+            expect(again.schedule.entries.isEmpty && again.schedule.fadeSeconds == 15 && again.note != nil, "the schedule after a reload")
+
+            // what the core stores reads in this app's decoder (the model 0.4.10 has too), field for field
+            again.schedule.entries = [ScheduleEntry(target: .scene(scenes[2]), minute: 75, weekdays: [1, 7])]
+            again.schedule.transition = .warp
+            let decoded = d.data(forKey: "schedule").flatMap { try? JSONDecoder().decode(WallpaperSchedule.self, from: $0) }
+            expect(decoded?.transition == .warp && decoded?.fadeSeconds == 15 && decoded?.anchor == again.schedule.anchor
+                   && decoded?.entries.first.map { [$0] } == again.schedule.entries, "the stored schedule doesn't decode as it was")
+        }
+
+        autoreleasepool {
+            // a stored schedule that isn't valid JSON: loading writes nothing, the next edit keeps it
+            reset()
+            let broken = Data(#"{ "entries": "#.utf8)
+            d.set(broken, forKey: "schedule")
+            let store = ScheduleStore(defaults: d, keptFile: keptSchedule)
+            expect(store.schedule.entries.isEmpty && store.note != nil && store.keptCopy == nil, "an unreadable schedule loads as noted and empty")
+            expect(d.data(forKey: "schedule") == broken, "loading wrote over an unreadable schedule")
+            let entry = ScheduleEntry(target: .scene(scenes[0]))
+            store.schedule.entries.append(entry)
+            expect(d.data(forKey: "schedule.unreadable") == broken && (try? Data(contentsOf: keptSchedule)) == broken,
+                   "the unreadable schedule wasn't kept")
+            expect(store.keptCopy == keptSchedule && store.note?.contains(keptSchedule.lastPathComponent) == true,
+                   "the schedule note doesn't say where the copy went: \(store.note ?? "none")")
+            let again = ScheduleStore(defaults: d, keptFile: keptSchedule)
+            expect(again.schedule.entries == [entry] && again.note == nil, "the schedule saved over it doesn't load")
+
+            // a second time: the first copy stays, the new one goes beside it
+            let broken2 = Data("not a schedule".utf8)
+            d.set(broken2, forKey: "schedule")
+            let second = ScheduleStore(defaults: d, keptFile: keptSchedule)
+            second.schedule.enabled = true
+            expect(d.data(forKey: "schedule.unreadable") == broken && (try? Data(contentsOf: keptSchedule)) == broken,
+                   "a second time wrote over the first kept schedule")
+            let newFile = second.keptCopy
+            let newKey = d.dictionaryRepresentation().keys.first { $0.hasPrefix("schedule.unreadable-") }
+            expect(newFile != nil && newFile != keptSchedule && newFile.flatMap { try? Data(contentsOf: $0) } == broken2,
+                   "the second schedule copy isn't in its own file: \(newFile?.lastPathComponent ?? "none")")
+            expect(newKey.flatMap { d.data(forKey: $0) } == broken2, "the second schedule copy isn't in its own side key")
+            expect(ScheduleStore(defaults: d, keptFile: keptSchedule).schedule.enabled, "the schedule saved the second time doesn't load")
+        }
+
+        autoreleasepool {
+            // a schedule the core reads but the app's decoder turns down (a bug of ours): kept the same way
+            reset()
+            var s = WallpaperSchedule()
+            s.entries = [ScheduleEntry(target: .scene(scenes[0]))]
+            guard let original = try? JSONEncoder().encode(s) else { return failures.append("saved: encode schedule") }
+            d.set(original, forKey: "schedule")
+            let store = ScheduleStore(defaults: d, keptFile: keptSchedule, decode: { _ in nil })
+            expect(store.schedule.entries.isEmpty && store.note != nil, "a turned-down schedule loads as noted and empty")
+            store.schedule.shuffle = true
+            expect(d.data(forKey: "schedule.unreadable") == original && (try? Data(contentsOf: keptSchedule)) == original,
+                   "the turned-down schedule wasn't kept before the save")
         }
         return failures
     }
