@@ -28,13 +28,16 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-use windows::Win32::System::Threading::INFINITE;
+use windows::Win32::System::Threading::{
+    CancelWaitableTimer, CreateWaitableTimerExW, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, INFINITE,
+    TIMER_ALL_ACCESS,
+};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use deepfield_desktop::frame_loop::{
-    desktop_clock, frame_interval, gpu_name, idle_wait, next_frame, remake_renderer, schedule_changed, software_note,
-    start_transition, Pane, PausedLook, Rebuild, COVER_CHECK, IDLE_TICK,
+    desktop_clock, frame_interval, gpu_name, idle_wait, loop_sleep, next_frame, remake_renderer, schedule_changed,
+    software_note, start_transition, FrameGaps, Pane, PausedLook, Rebuild, COVER_CHECK, IDLE_TICK,
 };
 use deepfield_desktop::tray_menu::{no_gpu_note, wallpaper_note};
 pub use deepfield_desktop::frame_loop::frame_rate_choices;
@@ -253,6 +256,50 @@ impl Screen {
 
 /// What MsgWaitForMultipleObjects returns when its time ran out (WAIT_TIMEOUT).
 const WAIT_TIMEOUT_CODE: u32 = 0x102;
+
+/// A high-resolution waitable timer that ends the loop's wait at the next frame's time. A plain
+/// wait timeout lands on the system's 15.6 ms tick, so frames would come unevenly and high frame
+/// rates would never be reached; nothing else paces frames under Mailbox present.
+struct FrameTimer(HANDLE);
+
+impl FrameTimer {
+    /// None before Windows 10 1803, which lacks high-resolution timers; the wait's millisecond
+    /// timeout paces frames then, as it did before.
+    fn new() -> Option<FrameTimer> {
+        let flags = CREATE_WAITABLE_TIMER_HIGH_RESOLUTION;
+        match unsafe { CreateWaitableTimerExW(None, PCWSTR::null(), flags, TIMER_ALL_ACCESS.0) } {
+            Ok(h) => Some(FrameTimer(h)),
+            Err(e) => {
+                log_info!("no high-resolution timer ({e}); frames are paced by the system timer");
+                None
+            }
+        }
+    }
+
+    /// Sets it to signal `due_100ns` from now. Setting it again also clears a signal the last
+    /// wait didn't take (a message woke it first).
+    fn set(&self, due_100ns: i64) -> bool {
+        // a negative due time is relative to now
+        let due = -due_100ns;
+        unsafe { SetWaitableTimer(self.0, &due, 0, None, None, false) }.is_ok()
+    }
+
+    /// Stops a pending due time. While one is pending Windows runs its clock at the fastest
+    /// rate, which costs battery, so an idle wait must not leave the last frame's set behind.
+    fn cancel(&self) {
+        unsafe {
+            let _ = CancelWaitableTimer(self.0);
+        }
+    }
+}
+
+impl Drop for FrameTimer {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
 
 /// A window destroyed when dropped, including on an early return or a panic partway through
 /// making a screen, so no black window is left over a monitor.
@@ -496,6 +543,11 @@ pub fn run() -> Result<(), String> {
     let mut woke_in_wait = false;
     let mut paused_look = PausedLook::new(&store.config);
     let (mut wakeups, mut frames, mut wakeup_log) = (0u32, 0u32, Instant::now());
+    let mut frame_gaps = FrameGaps::default();
+    let mut frame_timer = FrameTimer::new();
+    // whether the next wait is a frame at a full rate, the only one worth the high-resolution
+    // timer; idle waits and the 12 fps power-saving rate keep the plain timeout
+    let mut fine_pacing = false;
 
     'run: loop {
         // whether a message arrived: it may have changed what shows
@@ -789,11 +841,14 @@ pub fn run() -> Result<(), String> {
             // the displays sleep, the session is locked or another user has the console
             drawing = !hidden && screens.iter().any(|s| s.pane.wants_frame(paused));
             if !drawing {
+                frame_gaps.stopped();
+                fine_pacing = false;
                 next = now + idle_wait(hidden, paused, screens.len());
             } else {
                 // a CPU adapter draws on this thread, which also runs the tray and the message
                 // loop, so it gets the power-saving rate to leave them responsive
                 let slow = power_saving() || r.software();
+                fine_pacing = !slow;
                 next = next_frame(next, now, frame_interval(store.config.fps, fastest_display, slow));
                 // Show Me in the Customize window: a stat of demo.json a frame is cheap next to a frame
                 demos.poll(r.elapsed());
@@ -832,6 +887,9 @@ pub fn run() -> Result<(), String> {
                         }
                     }
                 }
+                if presented {
+                    frame_gaps.presented(Instant::now());
+                }
                 recovery.frame_pass(presented, rebuild == Some(Rebuild::Renderer));
                 // one display drawing isn't enough: a screen made again that never presents must
                 // not start the screens' backoff over
@@ -851,19 +909,35 @@ pub fn run() -> Result<(), String> {
         }
         // wakes for a settled display change too
         let now = Instant::now();
-        let until_next = next.saturating_duration_since(now);
-        let wait = settle.wait(now).map_or(until_next, |d| d.min(until_next)).as_millis() as u32;
-        unsafe {
-            // Anything but a timeout is a message. Sent ones (display power, session lock and
-            // unlock) are handled inside the wait or the peek and never reach the loop's own
-            // message handling, so the return value is the only sign of them.
-            let got = MsgWaitForMultipleObjects(None, false, wait.min(INFINITE - 1), QS_ALLINPUT);
-            woke_in_wait = got.0 != WAIT_TIMEOUT_CODE;
+        let mut sleep = loop_sleep(now, next, settle.wait(now), fine_pacing && frame_timer.is_some());
+        let armed = match (sleep.timer_100ns, &frame_timer) {
+            (Some(due), Some(t)) => t.set(due),
+            (None, Some(t)) => {
+                t.cancel();
+                false
+            }
+            _ => false,
+        };
+        if sleep.timer_100ns.is_some() && !armed {
+            log_warn!("couldn't set the high-resolution timer; frames are paced by the system timer");
+            frame_timer = None;
+            sleep = loop_sleep(now, next, settle.wait(now), false);
         }
-        // with verbose logging, shows what the loop costs: about one wakeup a second when idle
+        let handles = frame_timer.as_ref().filter(|_| armed).map(|t| [t.0]);
+        unsafe {
+            // Anything but a timeout or the timer is a message. Sent ones (display power, session
+            // lock and unlock) are handled inside the wait or the peek and never reach the loop's
+            // own message handling, so the return value is the only sign of them.
+            let got = MsgWaitForMultipleObjects(handles.as_ref().map(|h| &h[..]), false,
+                                                sleep.millis.min(INFINITE - 1), QS_ALLINPUT);
+            woke_in_wait = got.0 != WAIT_TIMEOUT_CODE && !(armed && got == WAIT_OBJECT_0);
+        }
+        // with verbose logging, shows what the loop costs (about one wakeup a second when idle)
+        // and how evenly frames come: the gaps between them, min/mean/max
         wakeups += 1;
         if wakeup_log.elapsed() >= Duration::from_secs(1) {
-            log_debug!("loop: {wakeups} wakeups, {frames} frames in the last second (drawing: {drawing})");
+            let gaps = frame_gaps.take().map(|g| format!(", gaps {g}")).unwrap_or_default();
+            log_debug!("loop: {wakeups} wakeups, {frames} frames in the last second{gaps} (drawing: {drawing})");
             (wakeups, frames, wakeup_log) = (0, 0, Instant::now());
         }
     }
