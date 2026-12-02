@@ -154,7 +154,7 @@ The still is recognized by its bytes as Windows hands them back. If Windows hand
 ones later, the still looks like a picture of the user's: turning the switch off then leaves it
 showing, and Set Now keeps it as the one to put back. The earlier copy is never deleted in either
 case; it is moved aside in the same folder as `original-<seconds since 1970>.<ext>`. Only a
-moved-aside copy that duplicates another kept picture, or the still, is ever deleted.
+moved-aside copy whose bytes another moved-aside copy holds is ever deleted.
 
 Narrator and Voice Access see every control by name, role and value, after the Mac's
 VoiceOver labels. GPUI reports an element to UI Automation only when it has an id and a role,
