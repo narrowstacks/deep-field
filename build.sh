@@ -49,8 +49,15 @@ if xcrun --find appintentsmetadataprocessor >/dev/null 2>&1; then
   # .build/out or .build/apple (Release) for a universal or newer build, DeepField.swiftconstvalues
   # under .build/<arch>/release for a single-arch one. Only those exact names are matched, so
   # DeepFieldKit's never is. A universal build has one per architecture with the same metadata;
-  # arm64's is taken first.
-  FOUND=$(find .build \( -name 'DeepField-primary.swiftconstvalues' -o -name 'DeepField.swiftconstvalues' \) \
+  # arm64's is taken first. Only the layout this build wrote is searched (where $PRODUCTS is,
+  # .build/release being a link to it), so values an older build of the other kind left in
+  # .build can't stand in for this one's. Deleting them before the build instead would leave none
+  # when the module is up to date on a toolchain that doesn't track them as outputs.
+  LAYOUT=${PRODUCTS:A}
+  [[ $LAYOUT == */Products/Release ]] && LAYOUT=${LAYOUT:h:h}
+  # relative again, so the Release/release test below sees only the path inside .build
+  LAYOUT=${LAYOUT#${PWD:A}/}
+  FOUND=$(find "$LAYOUT" \( -name 'DeepField-primary.swiftconstvalues' -o -name 'DeepField.swiftconstvalues' \) \
     \( -path '*Release*' -o -path '*release*' \))
   CONSTVALS=$({ grep /arm64/ <<<"$FOUND"; grep -v /arm64/ <<<"$FOUND"; } | grep . | head -1 || true)
   if [[ -z "$CONSTVALS" ]]; then
@@ -60,7 +67,8 @@ if xcrun --find appintentsmetadataprocessor >/dev/null 2>&1; then
   fi
   LISTS=$(mktemp -d)
   find "$PWD/Sources/DeepField" -name '*.swift' > "$LISTS/sources"
-  echo "$PWD/$CONSTVALS" > "$LISTS/constvals"
+  [[ $CONSTVALS == /* ]] || CONSTVALS=$PWD/$CONSTVALS
+  echo "$CONSTVALS" > "$LISTS/constvals"
   xcrun appintentsmetadataprocessor --quiet-warnings \
     --output "$APP/Contents/Resources" \
     --toolchain-dir "$(dirname "$(dirname "$(dirname "$(xcrun --find swift)")")")" \
