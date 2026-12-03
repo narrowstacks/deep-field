@@ -2261,6 +2261,36 @@ fn cometFragment(in: VOut) -> @location(0) vec4<f32> {
     return finalize(col, vec2<u32>(in.pos.xy));
 }
 
+// nebula.metal:191
+fn nebulaScene(in: VOut, T: f32) -> vec3<f32> {
+    let p = vec2<u32>(in.pos.xy);
+    let rd = octDecode(textureLoad(dirTex, vec2<i32>(p), 0).xy);
+    let A = textureLoad(hitA, vec2<i32>(p), 0);
+    let B = textureLoad(hitB, vec2<i32>(p), 0);
+    let phase = fbm(vec3<f32>(vec2<f32>(p) * 0.004, 2.0)) * 6.2831853;
+    let w = 0.5 + 0.5 * sin(T * 6.2831853 / S.a.x + phase * 2.0);
+    let v = mix(A, B, w);
+    let shimmer = 0.9 + 0.1 * sin(T * 0.3 + phase * 3.0);
+    var col = skyColor(textureLoad(skyTex, vec2<i32>(p), 0), textureLoad(idTex, vec2<i32>(p), 0).r, rd, false, T) * v.w;
+    col += (S.b.rgb * v.x + S.c.rgb * v.y + S.d.rgb * v.z) * shimmer;
+    if (i32(F.nebulaType) == 1) {
+        let ro = F.camPos.xyz;
+        let dmin = length(ro - rd * dot(ro, rd));
+        col += vec3<f32>(0.85, 0.92, 1.0) * exp(-dmin / 0.18) * 2.5;
+    }
+    return col;
+}
+
+// nebula.metal:212
+@fragment
+fn nebulaFragment(in: VOut) -> @location(0) vec4<f32> {
+    var col = vec3<f32>(0.0);
+    for (var k = 0; k < clockPasses(); k++) {
+        col += clockWeight(k) * nebulaScene(in, clockTime(k));
+    }
+    return finalize(col, vec2<u32>(in.pos.xy));
+}
+
 // planetary.metal:16
 fn spheroidSpan(ro: vec3<f32>, rd: vec3<f32>, ax: vec3<f32>, a: f32, c: f32) -> vec2<f32> {
     let k = 1.0 / c - 1.0 / a;

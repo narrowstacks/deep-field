@@ -36,15 +36,6 @@ package final class Renderer {
     private let skyPipeline: MTLComputePipelineState
     private let framePipelines: [SceneKind: MTLRenderPipelineState]
     private let library: MTLLibrary
-    /// Each scene's fragment function, by scene.
-    private static let fragmentNames: [SceneKind: String] = [
-        .blackHole: "lensedFragment", .wormhole: "lensedFragment", .tidalDisruption: "tdeFragment",
-        .binary: "systemFragment", .trinary: "systemFragment", .galaxy: "galaxyFragment",
-        .pulsar: "pulsarFragment", .nebula: "nebulaFragment", .comet: "cometFragment",
-        .stellarSurface: "stellarFragment", .planetaryNebula: "planetaryFragment", .ringedPlanet: "ringedFragment", .auroraOrbit: "auroraFragment", .liveEarth: "liveEarthFragment", .gasGiant: "gasGiantFragment",
-        .protoplanetaryDisk: "protoDiskFragment",
-        .neutronMerger: "neutronMergerFragment", .blackHoleMerger: "blackHoleMergerFragment", .dysonSwarm: "dysonFragment", .roguePlanet: "rogueFragment", .eclipse: "eclipseFragment", .quasar: "quasarFragment",
-    ]
     /// Bloom: the scene passes writing linear light to a float target (built on first use), the
     /// bright pass, the blur, the composite, and the intermediate textures per target size.
     private var linearPipelines: [String: MTLRenderPipelineState] = [:]
@@ -91,19 +82,18 @@ package final class Renderer {
                 try Self.renderPipeline(device, lib, fragment, format: .bgra8Unorm)
             }
             library = lib
-            let flat = try compute("bakeFlat"), blackHole = try compute("bakeBlackHole")
-            bakePipelines = [.blackHole: blackHole, .tidalDisruption: blackHole, .wormhole: try compute("bakeWormhole"),
-                             .binary: flat, .trinary: flat, .galaxy: flat, .pulsar: flat, .comet: flat,
-                             .stellarSurface: flat, .planetaryNebula: flat, .ringedPlanet: flat, .auroraOrbit: flat, .liveEarth: flat, .gasGiant: flat,
-                             .protoplanetaryDisk: flat, .neutronMerger: flat, .blackHoleMerger: flat, .dysonSwarm: flat, .roguePlanet: flat, .eclipse: flat, .quasar: flat, .nebula: try compute("bakeNebula")]
+            // each scene's kernel and fragment function are its recipe's, each built once
+            var kernels: [String: MTLComputePipelineState] = [:]
+            for s in SceneKind.allCases where kernels[s.recipe.bake] == nil { kernels[s.recipe.bake] = try compute(s.recipe.bake) }
+            bakePipelines = Dictionary(uniqueKeysWithValues: SceneKind.allCases.map { ($0, kernels[$0.recipe.bake]!) })
             skyPipeline = try compute("skyPass")
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: 1, height: 1, mipmapped: false)
             d.usage = [.shaderRead, .shaderWrite]
             d.storageMode = .private
             placeholder = device.makeTexture(descriptor: d)!
             var byName: [String: MTLRenderPipelineState] = [:]
-            for name in Set(Self.fragmentNames.values) { byName[name] = try render(name) }
-            framePipelines = Self.fragmentNames.mapValues { byName[$0]! }
+            for s in SceneKind.allCases where byName[s.recipe.fragment] == nil { byName[s.recipe.fragment] = try render(s.recipe.fragment) }
+            framePipelines = Dictionary(uniqueKeysWithValues: SceneKind.allCases.map { ($0, byName[$0.recipe.fragment]!) })
             bloomBright = try compute("bloomBright")
             bloomBlur = try compute("bloomBlur")
             bloomDown = try compute("bloomDown")
@@ -133,23 +123,24 @@ package final class Renderer {
         return device.makeTexture(descriptor: d)
     }
 
-    /// Pixel format of each slot for a config; nil = unused (placeholder bound).
-    /// Ray hits keep float32 (radii and angles feed fine noise); directions and shell
-    /// crossing angles are 16-bit fixed point (well under a pixel), the sky scalars half floats.
+    /// Pixel format of each slot for a config, from the scene's recipe; nil = unused (placeholder
+    /// bound).
     static func formats(for c: WallpaperConfig) -> [MTLPixelFormat?] {
-        let lens = c.scene.lensing
-        let shells = CoreConfig.for(c).needsShells
-        let tde = c.scene == .tidalDisruption   // no planets; its stream and star use the shell slots
-        return Slot.allCases.map { slot -> MTLPixelFormat? in
-            switch slot {
-            case .hitA, .hitB: lens == 1 ? .rgba32Float : (c.scene == .nebula ? .rgba16Float : nil)
-            case .sky: .rgba16Float
-            case .shell0P, .shell1P: shells ? .rgba16Unorm : (tde ? .rgba16Float : nil)
-            case .shell0D, .shell1D: shells ? .rgba16Snorm : nil
-            case .dir: .rg16Snorm
-            case .info: lens > 0 ? (tde ? .rgba32Float : .r32Float) : nil
-            case .starId: .r16Uint
-            }
+        let r = c.scene.recipe
+        return (CoreConfig.for(c).needsShells ? r.shellSlots : r.slots).map { $0.map(pixelFormat) }
+    }
+
+    /// The Metal format the core names.
+    private static func pixelFormat(_ name: String) -> MTLPixelFormat {
+        switch name {
+        case "rgba32Float": .rgba32Float
+        case "rgba16Float": .rgba16Float
+        case "rgba16Unorm": .rgba16Unorm
+        case "rgba16Snorm": .rgba16Snorm
+        case "rg16Snorm": .rg16Snorm
+        case "r32Float": .r32Float
+        case "r16Uint": .r16Uint
+        default: fatalError("the core named a bake format the renderer doesn't know: \(name)")
         }
     }
 
@@ -417,7 +408,7 @@ package final class Renderer {
         -> (scene: MTLRenderPipelineState, targets: BloomTargets)? {
         bloomLock.lock()
         defer { bloomLock.unlock() }
-        let name = Self.fragmentNames[scene]!
+        let name = scene.recipe.fragment
         if linearPipelines[name] == nil {
             linearPipelines[name] = try? Self.renderPipeline(device, library, name, format: .rgba16Float)
         }

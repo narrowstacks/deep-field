@@ -49,8 +49,10 @@ dev command line; read it before touching rendering or adding a scene.
 ## Adding a scene
 
 Copy the shape of an existing one, for example the Gas Giant Storms commit (`git log --grep
-"Gas Giant Storms scene"`): a `shaders/metal/<name>.metal` file (listed in `shaders/metal/order.txt`), its `SceneKind` case, renderer entries,
-`SceneParams` builder (`core/src/scenes/<name>.rs`), config fields on both sides, event `Kind` (in
+"Gas Giant Storms scene"`): a `shaders/metal/<name>.metal` file (listed in `shaders/metal/order.txt`), its `SceneKind` case, its
+render recipe (`core/src/render_recipe.rs`: the fragment function, plus the bake kernel and slots
+if it doesn't bake flat; both renderers read it) and that fragment in the translator's `MODULES`
+(`shaders/msl2wgsl/src/lib.rs`; a render-wgpu test checks the two match), `SceneParams` builder (`core/src/scenes/<name>.rs`), config fields on both sides, event `Kind` (in
 `core/src/events.rs`, its id in `DeepFieldKit/Scenes/Events.swift`), color presets (`core/src/color_presets.rs`),
 and the Customize UI. `SceneKind::shader_index`
 (`core/src/config.rs`) and event ids must be unique; check the existing ones.

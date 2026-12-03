@@ -71,6 +71,11 @@ void df_config_free(DFConfig *c);
 char *df_palette_presets(void);
 /// Each star type's swatch color (its blackbody color), as a JSON object by StarType raw value.
 char *df_star_colors(void);
+/// Each scene's render recipe, as a JSON object by SceneKind raw value: {"fragment": its fragment
+/// function, "bake": its bake kernel, "slots": the format of each bake texture slot (in texture
+/// index order, a Metal pixel format name such as "rgba16Float", or null where the scene binds a
+/// placeholder), "shellSlots": the same for a bake that traces the orbit shells}.
+char *df_render_recipes(void);
 
 /// The scene's color presets (`scene` is a SceneKind raw value), its default look first, as a
 /// JSON array of {"name", "swatches": [RGB], "matches": whether the config wears it}. Empty for a

@@ -19,7 +19,7 @@ use std::path::Path;
 pub const MODULES: &[ModuleSpec] = &[
     ModuleSpec {
         name: "bake",
-        entries: &["bakeBlackHole", "bakeWormhole", "bakeFlat", "skyPass"],
+        entries: &["bakeBlackHole", "bakeWormhole", "bakeFlat", "bakeNebula", "skyPass"],
         externals: &[],
         renames: &[
             ("skyPass", "dirTex", "skyDirIn"),
@@ -31,6 +31,7 @@ pub const MODULES: &[ModuleSpec] = &[
             ("bakeBlackHole", (8, 8), Some("gid.x >= u32(P.width) || gid.y >= u32(P.height)")),
             ("bakeWormhole", (8, 8), Some("gid.x >= u32(P.width) || gid.y >= u32(P.height)")),
             ("bakeFlat", (8, 8), Some("gid.x >= u32(P.width) || gid.y >= u32(P.height)")),
+            ("bakeNebula", (8, 8), Some("gid.x >= u32(P.width) || gid.y >= u32(P.height)")),
             ("skyPass", (8, 8), None),
         ],
     },
@@ -44,6 +45,7 @@ pub const MODULES: &[ModuleSpec] = &[
             "stellarFragment",
             "galaxyFragment",
             "pulsarFragment",
+            "nebulaFragment",
             "cometFragment",
             "planetaryFragment",
             "ringedFragment",

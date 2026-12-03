@@ -199,6 +199,19 @@ fn noise3(x: vec3<f32>) -> f32 {
     return mix(mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y), mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
 }
 
+// common.metal:170
+fn fbm(p_in: vec3<f32>) -> f32 {
+    var p = p_in;
+    var s = 0.0;
+    var a = 0.5;
+    for (var i = 0; i < 4; i++) {
+        s += a * noise3(p);
+        p = p * 2.03 + 17.1;
+        a *= 0.5;
+    }
+    return s / 0.9375;
+}
+
 // common.metal:181
 fn fbmLOD(p_in: vec3<f32>, fp: f32) -> f32 {
     var p = p_in;
@@ -811,5 +824,199 @@ fn skyPass(@builtin(global_invocation_id) gid3: vec3<u32>) {
     }
     textureStore(skyOut, vec2<i32>(gid), sky);
     textureStore(idOut, vec2<i32>(gid), vec4<u32>(select(0u, 1u + u32(floor(id * 4094.0)), id > 0.0)));
+}
+
+// nebula.metal:3
+fn fbmN(p_in: vec3<f32>, octaves: i32) -> f32 {
+    var p = p_in;
+    var sum = 0.0;
+    var amp = 0.5;
+    var norm = 0.0;
+    for (var i = 0; i < octaves; i++) {
+        sum += amp * noise3(p);
+        norm += amp;
+        p = p * 2.03 + 17.1;
+        amp *= 0.5;
+    }
+    return sum / norm;
+}
+
+// nebula.metal:14
+fn sdCapsule(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
+    let pa = p - a;
+    let ba = b - a;
+    let h = saturate(dot(pa, ba) / dot(ba, ba));
+    return length(pa - ba * h) - r;
+}
+
+// nebula.metal:20
+fn sdEllipse(p: vec2<f32>, c: vec2<f32>, radii: vec2<f32>, angle: f32) -> f32 {
+    var d = p - c;
+    let cs = cos(angle);
+    let sn = sin(angle);
+    d = vec2<f32>(cs * d.x + sn * d.y, -sn * d.x + cs * d.y);
+    return (length(d / radii) - 1.0) * min(radii.x, radii.y);
+}
+
+// nebula.metal:28
+fn dustShape(xy: vec2<f32>, type_: i32, seed: f32) -> f32 {
+    if (type_ == 3) {
+        var d = 1e3;
+        let count = 2 + i32(hash13(vec3<f32>(seed, 0.0, 9.0)) * 2.99);
+        for (var i = 0; i < 4; i++) {
+            if (i >= count) {
+                break;
+            }
+            let fi = f32(i);
+            let cx = -9.0 + 18.0 * (fi + 0.5) / f32(count) + (hash13(vec3<f32>(seed, fi, 1.0)) - 0.5) * 3.0;
+            let top = -1.0 + 7.5 * hash13(vec3<f32>(seed, fi, 2.0));
+            let lean = (hash13(vec3<f32>(seed, fi, 3.0)) - 0.5) * 0.35;
+            let w0 = 1.6 + 1.1 * hash13(vec3<f32>(seed, fi, 4.0));
+            let base = vec2<f32>(cx - lean * 14.0, -14.0);
+            let tip = vec2<f32>(cx, top);
+            let h = saturate((xy.y - base.y) / (tip.y - base.y));
+            var col = sdCapsule(xy, base, tip, mix(w0, w0 * 0.45, h));
+            for (var k = 0; k < 2; k++) {
+                let fk = f32(k);
+                let fbase = mix(base, tip, 0.75 + 0.1 * fk) + vec2<f32>((fk - 0.5) * w0 * 0.7, 0.0);
+                let ftip = fbase + vec2<f32>((hash13(vec3<f32>(seed, fi, 5.0 + fk)) - 0.5) * 2.0, 1.5 + 1.5 * hash13(vec3<f32>(seed, fi, 7.0 + fk)));
+                col = min(col, sdCapsule(xy, fbase, ftip, 0.25 + 0.15 * hash13(vec3<f32>(seed, fi, 9.0 + fk))));
+            }
+            d = min(d, col);
+        }
+        return d;
+    }
+    let bank = xy.y - (-4.0 + 1.6 * (fbmN(vec3<f32>(xy.x * 0.12, 0.0, seed), 4) - 0.5) * 2.0);
+    let hx = (hash13(vec3<f32>(seed, 1.0, 1.0)) - 0.5) * 8.0;
+    let dir = select(1.0, -1.0, hash13(vec3<f32>(seed, 2.0, 1.0)) < 0.5);
+    let hy = 1.5 + 2.5 * hash13(vec3<f32>(seed, 3.0, 1.0));
+    let neck = sdCapsule(xy, vec2<f32>(hx - dir * 0.6, -4.5), vec2<f32>(hx + dir * 0.4, hy - 1.0), 1.15);
+    let head = sdEllipse(xy, vec2<f32>(hx + dir * 1.1, hy), vec2<f32>(1.9, 1.2), dir * 0.35);
+    let snout = sdEllipse(xy, vec2<f32>(hx + dir * 2.7, hy - 0.9), vec2<f32>(1.0, 0.75), dir * 0.9);
+    let ear = sdCapsule(xy, vec2<f32>(hx + dir * 0.2, hy + 0.6), vec2<f32>(hx - dir * 0.3, hy + 1.9), 0.3);
+    var k = 0.6;
+    var d = neck;
+    for (var i = 0; i < 3; i++) {
+        let o = select(select(ear, snout, i == 1), head, i == 0);
+        let hh = saturate(0.5 + 0.5 * (o - d) / k);
+        d = mix(o, d, hh) - k * hh * (1.0 - hh);
+    }
+    return min(min(d, bank), 1e3);
+}
+
+// nebula.metal:75
+fn nebulaSample(p: vec3<f32>, type_: i32, seed: f32, k: f32, em: ptr<function, vec3<f32>>, dust: ptr<function, f32>) {
+    let sd = vec3<f32>(seed * 17.3, seed * 5.1, seed * 11.7);
+    let r = length(p);
+    (*em) = vec3<f32>(0.0);
+    (*dust) = 0.0;
+    if (type_ == 0) {
+        let q = p * 0.11 + sd;
+        let warp = vec3<f32>(fbmN(q, 4), fbmN(q + 5.2, 4), fbmN(q - 3.7, 4)) - 0.5;
+        let qf = q + vec3<f32>(0.0, 0.0, k * 0.25);
+        let env = exp(-dot(p, p) / 60.0) * smoothstep(12.0, 7.0, r);
+        let ridge = 1.0 - abs(2.0 * fbmN(qf * 1.6 + warp * 1.6, 6) - 1.0);
+        let glow = fbmN(qf * 1.2 + warp, 5);
+        (*em).x = (pow(abs(ridge), 4.0) * 2.5 + smoothstep(0.45, 0.8, glow) * 1.2) * env;
+        (*em).y = smoothstep(0.5, 0.85, fbmN(qf * 2.0 + 4.0 + warp, 5)) * exp(-dot(p, p) / 25.0) * 2.4;
+        (*em).z = pow(abs(1.0 - abs(2.0 * fbmN(qf * 2.4 - 2.0 + warp, 6) - 1.0)), 6.0) * env * 2.0;
+        let lanes = fbmN(q * 2.2 + 9.0 + warp * 1.2, 6);
+        (*dust) = smoothstep(0.54, 0.58, lanes) * env * 6.0;
+        (*em).x += exp(-pow(abs((lanes - 0.54) / 0.02), 2.0)) * env * 2.5;
+    } else if (type_ == 1) {
+        let axis = normalize(vec3<f32>(0.35 + 0.3 * hash13(sd), 1.0, 0.25));
+        let ct = dot(p / max(r, 1e-3), axis);
+        let R = 4.2 * (1.0 + 0.9 * pow(abs(abs(ct)), 4.0)) * (0.9 + 0.2 * hash13(sd + 2.0));
+        let fil = 0.45 + 0.9 * fbm(p * 0.65 + sd + vec3<f32>(k * 0.3, 0.0, 0.0));
+        let shell = exp(-pow(abs((r - R) / 0.85), 2.0));
+        (*em).x = shell * fil * 1.4 + exp(-r / 5.5) * 0.04 * smoothstep(12.0, 8.0, r);
+        (*em).y = exp(-pow(abs(r / (R * 0.8)), 2.0)) * 0.55 * (0.6 + 0.6 * fil);
+        (*em).z = exp(-pow(abs((r - R * 1.08) / 0.5), 2.0)) * fil * 0.7;
+        (*dust) = smoothstep(0.72, 0.86, fbm(p * 1.4 + sd + 4.0)) * shell * 3.0;
+    } else if (type_ == 2) {
+        let shellR = 7.0 + (fbm(p * 0.18 + sd) - 0.5) * 3.5;
+        let shell = exp(-pow(abs((r - shellR) / 0.7), 2.0));
+        let ridge = 1.0 - abs(2.0 * fbm(p * 0.38 + sd + vec3<f32>(0.0, k * 0.25, 0.0)) - 1.0);
+        let ridge2 = 1.0 - abs(2.0 * fbm(p * 0.55 + sd + 3.0) - 1.0);
+        (*em).x = shell * pow(abs(ridge), 4.0) * 2.2;
+        (*em).y = shell * pow(max(ridge2, 0.0), 5.0) * 1.8;
+        (*em).z = shell * pow(abs(ridge), 6.0) * 0.8;
+    }
+}
+
+// nebula.metal:118
+fn nebulaLayers(camPos: vec3<f32>, d: vec3<f32>, type_: i32, seed: f32, k: f32) -> vec4<f32> {
+    let sd = vec3<f32>(seed * 17.3, seed * 5.1, seed * 11.7);
+    let tw = (8.0 - camPos.z) / d.z;
+    let w = (camPos + d * tw).xy;
+    let qw = vec3<f32>(w.x * 0.22, w.y * select(0.12, 0.05, type_ == 4), seed) + sd + vec3<f32>(0.0, k * 0.15, 0.0);
+    let clouds = fbmN(qw, 7);
+    let wisps = pow(abs(1.0 - abs(2.0 * fbmN(qw * 1.8 + 3.0, 7) - 1.0)), 6.0);
+    let topLight = smoothstep(-16.0, 10.0, w.y);
+    var wall: vec3<f32>;
+    wall.x = (0.05 + 1.3 * pow(abs(smoothstep(0.42, 0.82, clouds)), 2.0) + 0.12 * wisps) * (0.12 + 1.1 * topLight * topLight);
+    wall.y = pow(max(smoothstep(0.45, 0.8, fbmN(qw * 1.3 + 6.0, 6)), 0.0), 1.4) * pow(abs(topLight), 2.0) * select(0.6, 2.0, type_ == 3);
+    wall.z = wisps * 0.12 + pow(abs(smoothstep(0.55, 0.85, clouds)), 2.0) * 0.35;
+    let wallT = 1.0 - saturate(dot(wall, vec3<f32>(0.5)));
+    let t0 = -camPos.z / d.z;
+    let xy = (camPos + d * t0).xy;
+    let edgeNoise = (fbmN(vec3<f32>(xy * 0.9, seed) + sd, 7) - 0.5) * 1.0 + (fbmN(vec3<f32>(xy * 4.0, seed + 3.0), 5) - 0.5) * 0.3;
+    let sdf = dustShape(xy, type_, seed) + edgeNoise;
+    let alpha = smoothstep(0.06, -0.06, sdf);
+    let up = dustShape(xy + vec2<f32>(0.0, 0.4), type_, seed) + edgeNoise;
+    let lit = saturate((up - sdf) * 2.5 + 0.15);
+    let rim = exp(-pow(abs(sdf / 0.1), 2.0)) * lit;
+    let haze = exp(-max(sdf, 0.0) / 0.5) * step(0.0, sdf) * 0.12;
+    let seep = exp(min(sdf, 0.0) / 0.5) * step(sdf, 0.0) * lit * 0.12 * (0.6 + 0.8 * fbmN(vec3<f32>(xy * 1.5, seed + 9.0), 5));
+    var em = wall * (1.0 - alpha) * 0.4;
+    em += vec3<f32>(1.6, select(0.35, 1.2, type_ == 3), 0.3) * rim + vec3<f32>(1.0, 0.4, 0.2) * haze + vec3<f32>(1.0, 0.3, 0.2) * seep;
+    return vec4<f32>(em, wallT * (1.0 - alpha));
+}
+
+// nebula.metal:153
+@compute @workgroup_size(8, 8)
+fn bakeNebula(@builtin(global_invocation_id) gid3: vec3<u32>) {
+    let gid = gid3.xy;
+    if (gid.x >= u32(P.width) || gid.y >= u32(P.height)) { return; }
+    if ((gid.x >= u32(P.width)) || (gid.y >= u32(P.height))) {
+        return;
+    }
+    var camPos: vec3<f32>;
+    let d = cameraRay(gid, &camPos);
+    let type_ = i32(P.nebulaType);
+    let seed = P.nebulaSeed;
+    let tc = -dot(camPos, d);
+    let dmin = length(camPos + d * tc);
+    let Rv = select(13.0, 1e4, type_ >= 3);
+    var outs = array<vec4<f32>, 2>(vec4<f32>(0.0, 0.0, 0.0, 1.0), vec4<f32>(0.0, 0.0, 0.0, 1.0));
+    if (dmin < Rv) {
+        let half_ = sqrt(Rv * Rv - dmin * dmin);
+        let N = 88;
+        let dt = 2.0 * half_ / f32(N);
+        for (var k = 0; k < 2; k++) {
+            if (type_ >= 3) {
+                outs[k] = nebulaLayers(camPos, d, type_, seed, f32(k));
+                continue;
+            }
+            var col = vec3<f32>(0.0);
+            var T = 1.0;
+            let jitter = hash13(vec3<f32>(vec2<f32>(gid), 3.0));
+            for (var i = 0; i < N; i++) {
+                let x = camPos + d * (tc - half_ + (f32(i) + jitter) * dt);
+                var em: vec3<f32>;
+                var dust: f32;
+                nebulaSample(x, type_, seed, f32(k), &em, &dust);
+                col += T * em * dt * 0.08;
+                T *= exp(-dust * dt * 0.35);
+                if (T < 0.01) {
+                    break;
+                }
+            }
+            outs[k] = vec4<f32>(col, T);
+        }
+    }
+    textureStore(hitA, vec2<i32>(gid), outs[0]);
+    textureStore(hitB, vec2<i32>(gid), outs[1]);
+    textureStore(dirTex, vec2<i32>(gid), vec4<f32>(octEncode(d), 0.0, 0.0));
 }
 

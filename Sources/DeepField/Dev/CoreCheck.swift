@@ -47,6 +47,10 @@ enum CoreCheck {
         failures += events()
         failures += liveEarthFeeds()
         failures += catalog()
+        // a scene without its render recipe would stop the renderer
+        if Set(RenderRecipe.all.keys) != Set(SceneKind.allCases) {
+            failures.append("render recipes: \(RenderRecipe.all.keys.map(\.rawValue).sorted())")
+        }
         failures += customizeSections()
         failures += savedSettings()
 
