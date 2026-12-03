@@ -1,4 +1,3 @@
-import CDeepFieldCore
 import Foundation
 
 /// A named color look for one scene, from the Rust core (`core/src/color_presets.rs`), which the
@@ -13,18 +12,14 @@ package struct ColorPreset: Decodable {
 
     /// The scene's presets, its default look first; empty for scenes without their own colors.
     package static func all(for scene: SceneKind, in config: WallpaperConfig = WallpaperConfig()) -> [ColorPreset] {
-        let list = CoreConfig.with(config) { c in scene.rawValue.withCString { df_color_presets($0, c) } }
-        return CoreCall.decode([ColorPreset].self, list, "\(scene.rawValue) color presets") ?? []
+        CustomizationCore.colorPresets(scene, config)
     }
 
     /// Applies the scene's preset called `name`; false when there's none.
     @discardableResult
     package static func apply(_ name: String, for scene: SceneKind, to config: inout WallpaperConfig) -> Bool {
-        let out = CoreConfig.with(config) { c in
-            scene.rawValue.withCString { s in name.withCString { df_color_preset_apply(s, $0, c) } }
-        }
         // as is: `decode` is for saved configs, and its migrations rewrite old values
-        guard let applied = CoreCall.decode(WallpaperConfig.self, out, "config with \(name)", nullIsAnswer: true) else { return false }
+        guard let applied = CustomizationCore.applyingColorPreset(name, scene, config) else { return false }
         config = applied
         return true
     }

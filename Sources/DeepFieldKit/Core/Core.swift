@@ -20,32 +20,82 @@ package enum Core {
         }
     }
 
-    /// The config as the core reads it: its saved JSON, loaded and written back out by Rust.
+    /// The config as the core reads it: its saved JSON, loaded and written back out by Rust; nil
+    /// for bytes that aren't a config, which saved data can be.
     package static func normalized(_ configJSON: Data) -> Data? {
-        CoreCall.take(String(decoding: configJSON, as: UTF8.self).withCString { df_config_normalize($0) })
+        CoreCall.answerData(String(decoding: configJSON, as: UTF8.self).withCString { df_config_normalize($0) })
     }
 
     /// The same for a config held in memory with some values changed: no old-color migration.
     static func normalizedLive(_ configJSON: Data) -> Data? {
-        CoreCall.take(String(decoding: configJSON, as: UTF8.self).withCString { df_config_normalize_live($0) })
+        CoreCall.answerData(String(decoding: configJSON, as: UTF8.self).withCString { df_config_normalize_live($0) })
     }
 
-    /// The default config, as saved JSON.
-    static func defaultConfig() -> Data { CoreCall.take(df_config_default()) ?? Data() }
+    /// The default config, as saved JSON: every `WallpaperConfig()` starts from it.
+    static func defaultConfig() -> Data { CoreCall.requiredData(df_config_default(), "default config") }
 
-    /// The palette presets as the core lists them, JSON.
-    package static func paletteJSON() -> Data { CoreCall.take(df_palette_presets()) ?? Data() }
+    /// The palette presets as the core lists them, JSON (for `--check-core`).
+    package static func paletteJSON() -> Data? { CoreCall.optionalData(df_palette_presets(), "palette presets") }
 
-    /// The shared palette presets as picks, the default first.
+    /// The shared palette presets as picks, the default first; none if the core couldn't list them.
     static let palettePresets: [(String, PaletteConfig)] = {
         struct Named: Decodable { let name: String; let palette: PaletteConfig }
-        let list = (try? JSONDecoder().decode([Named].self, from: paletteJSON())) ?? []
+        let list = CoreCall.optional([Named].self, df_palette_presets(), "palette presets", fallback: [])
         return list.map { ($0.name, $0.palette) }
     }()
 
-    /// Each star type's swatch color, by StarType raw value.
+    /// Each star type's swatch color, by StarType raw value; none (gray swatches) if the core
+    /// couldn't give them.
     package static let starColors: [String: RGB] =
-        CoreCall.decode([String: RGB].self, df_star_colors(), "star colors") ?? [:]
+        CoreCall.optional([String: RGB].self, df_star_colors(), "star colors", fallback: [:])
+
+    /// Panics inside the core, for `--check-core` to prove a panic comes back as the call's
+    /// failure value: true when it did (NULL).
+    package static func panicContained() -> Bool { CoreCall.answerText(df_panic_for_test()) == nil }
+
+    /// Whether `name` is one of the `deepfield` commands.
+    package static func isCommand(_ name: String) -> Bool { df_cli_is_command(name) }
+
+    /// The sun's height in degrees at a place and moment, and the Moon's lit fraction.
+    package static func sky(latitude: Double, longitude: Double, at date: Date) -> (sunUp: Double, moonLit: Double) {
+        var sunUp = 0.0, moonLit = 0.0
+        df_sky_at(latitude, longitude, date.timeIntervalSince1970, &sunUp, &moonLit)
+        return (sunUp, moonLit)
+    }
+
+    /// Whether an image of this size may be decoded.
+    static func imageSizeOK(width: UInt32, height: UInt32) -> Bool { df_image_size_ok(width, height) }
+
+    /// The star map's width (a constant); it is half as tall.
+    static let starMapWidth = Int(df_star_map_width())
+
+    /// Runs `body` with the star catalog's bytes made into the RGBA star map (empty when they
+    /// don't read), freed after it.
+    static func withStarMap<R>(_ catalog: Data, _ body: (UnsafeRawBufferPointer) -> R) -> R {
+        let b = catalog.withUnsafeBytes { df_star_map($0.bindMemory(to: UInt8.self).baseAddress, catalog.count) }
+        defer { df_buffer_free(b) }
+        return body(UnsafeRawBufferPointer(start: b.data, count: b.data == nil ? 0 : b.size))
+    }
+
+    // MARK: the log (Support/Log.swift)
+
+    static func logSetVerbose(_ on: Bool) { df_log_set_verbose(on) }
+    static func logEnabled(_ level: Int32) -> Bool { df_log_enabled(level) }
+    static func log(_ level: Int32, site: String, _ text: String) { df_log(level, site, text) }
+
+    /// The log folder, made if missing; nil when it can't be (the log then goes to stderr).
+    static func logFolder() -> String? { CoreCall.answerText(df_log_dir()) }
+
+    /// Starts the log file for `process`: its path, or nil when there's no log folder (messages
+    /// then go to stderr, as before it started).
+    package static func logStart(_ process: String, verbose: Bool) -> String? {
+        CoreCall.answerText(df_log_start(process, verbose))
+    }
+
+    /// Copy Diagnostics' text from its info JSON; nil, logged, if the core couldn't make it.
+    package static func logDiagnostics(_ infoJSON: String) -> String? {
+        CoreCall.optionalText(df_log_diagnostics(infoJSON), "diagnostics")
+    }
 }
 
 extension SceneKind {
@@ -130,6 +180,17 @@ package final class CoreConfig {
     /// Whether a bake for this config traces the orbit shells (lensed scenes with planets).
     package var needsShells: Bool { df_config_needs_shells(handle) }
 
+    /// The camera's elevation for `c`'s scene; `fallback`, logged, if the core couldn't read `c`.
+    static func cameraTilt(_ c: WallpaperConfig, fallback: Double) -> Double {
+        with(c) { h in h.map { CoreCall.optionalNumber(df_config_camera_tilt($0), "camera tilt", fallback: fallback) } } ?? fallback
+    }
+
+    /// The moment Live Earth shows at `elapsed` on the scene's clock (the frames' formula);
+    /// `now` if the core couldn't read `c`.
+    static func liveEarthDate(_ c: WallpaperConfig, elapsed: Double, now: Double, timeLapse: Double) -> Double {
+        with(c) { df_live_earth_date($0, elapsed, now, timeLapse) }
+    }
+
     private static var recent: [CoreConfig] = []
     private static let lock = NSLock()
 
@@ -178,6 +239,31 @@ package final class CoreEvents {
     }
 
     deinit { df_events_free(handle) }
+
+    /// Every event kind by name, as the core lists them (`EventSchedule.Kind.named`).
+    struct Named: Decodable { let name: String; let id: UInt64; let scene: String? }
+
+    /// None, logged, if the core couldn't list them.
+    static func kinds() -> [Named] { CoreCall.optional([Named].self, df_event_kinds(), "event kinds", fallback: []) }
+
+    /// Why event `id` started at `t` couldn't be seen on a screen of any of `aspects`; nil if it
+    /// could, or (logged) if the core couldn't tell.
+    static func hiddenReason(_ id: UInt64, config c: WallpaperConfig, aspects: [Double], at t: Double) -> String? {
+        var answered = false
+        // NULL is an answer here (it could be seen) unless `answered` says the call failed
+        let reason = CoreCall.answerText(CoreConfig.with(c) { df_event_hidden_reason(id, $0, aspects, aspects.count, t, &answered) })
+        guard answered else {
+            Log.error("the core couldn't tell whether event \(id) would be seen")
+            return nil
+        }
+        return reason
+    }
+
+    /// When each event kind starts in the first `minutes`, as JSON [[id, name, [seconds]]]; nil,
+    /// logged, if the core couldn't list them.
+    static func list(seed: UInt64, minutes: Double, config c: WallpaperConfig) -> Data? {
+        CoreCall.optionalData(CoreConfig.with(c) { df_events_list(seed, minutes, $0) }, "event list")
+    }
 }
 
 /// A shader clock base shared by the views of one desktop (the core's DesktopClock), so screens

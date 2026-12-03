@@ -9,7 +9,7 @@ enum PresetCore {
     static func applied(_ p: UserPreset, over current: WallpaperConfig) -> WallpaperConfig? {
         guard let preset = CoreCall.json(p) else { return nil }
         let out = CoreConfig.with(current) { c in preset.withCString { df_preset_apply($0, c) } }
-        return CoreCall.decode(WallpaperConfig.self, out, "config with preset \(p.name)")
+        return CoreCall.optional(WallpaperConfig.self, out, "config with preset \(p.name)")
     }
 
     /// False, logged, if the core couldn't tell.
@@ -22,15 +22,13 @@ enum PresetCore {
     /// change encodes each preset once.
     static func matches(json preset: String, name: String, _ current: WallpaperConfig) -> Bool {
         let r = CoreConfig.with(current) { c in preset.withCString { df_preset_matches($0, c) } }
-        if r < 0 { Log.error("the core couldn't compare preset \(name)") }
-        return r == 1
+        return CoreCall.optionalFlag(r, "whether preset \(name) matches", fallback: false)
     }
 
+    /// nil, logged, if the core couldn't write it.
     static func fileData(_ p: UserPreset, includePlace: Bool) -> Data? {
         guard let preset = CoreCall.json(p) else { return nil }
-        let out = CoreCall.take(preset.withCString { df_preset_file($0, includePlace) })
-        if out == nil { Log.error("the core couldn't write preset \(p.name)") }
-        return out
+        return CoreCall.optionalData(preset.withCString { df_preset_file($0, includePlace) }, "file for preset \(p.name)")
     }
 
     /// A preset from a `.deepfield` file's JSON object, read leniently; nil, logged, if the core
@@ -43,6 +41,6 @@ enum PresetCore {
             Log.warning("the core didn't read a preset from that JSON: it isn't one, or the core failed")
             return nil
         }
-        return CoreCall.decode(UserPreset.self, out, "preset")
+        return CoreCall.answer(UserPreset.self, out, "preset")
     }
 }

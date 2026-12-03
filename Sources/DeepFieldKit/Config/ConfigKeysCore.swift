@@ -14,27 +14,28 @@ package enum ConfigKeys {
     /// The keys `deepfield keys` lists: every one with `all`, else `c`'s scene's own and the image settings.
     static func names(_ c: WallpaperConfig, all: Bool) -> [String] {
         // the config is Codable with no failing values, so the core always reads it (--check-core)
-        guard let list = call(c, { df_keys_names($0, all) }).flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String] }) else {
-            Log.error("the core couldn't list the keys")
+        guard let data = call(c, "keys", { df_keys_names($0, all) }) else { return [] }
+        guard let list = (try? JSONSerialization.jsonObject(with: data)) as? [String] else {
+            Log.error("the core's keys didn't decode")
             return []
         }
         return list
     }
 
     static func json(_ v: Any, pretty: Bool) -> String {
-        text(v) { df_keys_json($0, pretty) } ?? "\(v)"
+        text(v, "value as JSON") { df_keys_json($0, pretty) } ?? "\(v)"
     }
 
     /// A number for people: whole numbers without a decimal point.
     package static func number(_ x: Double) -> String {
-        CoreCall.text(df_keys_number(x)) ?? "\(x)"
+        CoreCall.optionalText(df_keys_number(x), "text for \(x)", fallback: "\(x)")
     }
 
     /// `config` with `KEY=VALUE` arguments applied, and notes on values that were clamped. `scene`
     /// goes through the scene switch, so the new scene brings its own tilt and image settings.
     package static func apply(_ args: [String], to c: WallpaperConfig,
                       listedScenesOnly: Bool = true) throws -> (config: WallpaperConfig, warnings: [String]) {
-        try changed(call(c, args) { df_keys_apply($0, $1, listedScenesOnly) })
+        try changed(call(c, args, "settings with the arguments applied") { df_keys_apply($0, $1, listedScenesOnly) })
     }
 
     // MARK: crossing to the core
@@ -43,20 +44,23 @@ package enum ConfigKeys {
         (try? JSONSerialization.data(withJSONObject: v, options: [.fragmentsAllowed])).map { String(decoding: $0, as: UTF8.self) }
     }
 
-    private static func text(_ v: Any, _ f: (UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?) -> String? {
+    // Each returns nil, logged as `what`, if the core couldn't answer.
+
+    private static func text(_ v: Any, _ what: String, _ f: (UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?) -> String? {
         guard let j = jsonText(v) else { return nil }
-        return CoreCall.text(j.withCString(f))
+        return CoreCall.optionalText(j.withCString(f), what)
     }
 
-    private static func call(_ c: WallpaperConfig, _ f: (UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?) -> Data? {
+    private static func call(_ c: WallpaperConfig, _ what: String,
+                             _ f: (UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?) -> Data? {
         guard let json = CoreCall.json(c) else { return nil }
-        return CoreCall.take(json.withCString(f))
+        return CoreCall.optionalData(json.withCString(f), what)
     }
 
-    private static func call(_ c: WallpaperConfig, _ list: [String],
+    private static func call(_ c: WallpaperConfig, _ list: [String], _ what: String,
                              _ f: (UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?) -> Data? {
         guard let l = jsonText(list) else { return nil }
-        return call(c) { cfg in l.withCString { f(cfg, $0) } }
+        return call(c, what) { cfg in l.withCString { f(cfg, $0) } }
     }
 
     /// The core's answer as a dictionary, or its error thrown.

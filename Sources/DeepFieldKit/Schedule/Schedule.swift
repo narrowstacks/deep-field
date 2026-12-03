@@ -1,4 +1,3 @@
-import CDeepFieldCore
 import Foundation
 
 /// What a schedule entry switches to: a saved preset (its whole look), or a scene (keeping the
@@ -19,14 +18,7 @@ package enum TransitionStyle: String, Codable, CaseIterable, Identifiable, Catal
     package var help: String { transition.help }
 
     /// Random becomes one of the others, picked by the core when a transition starts.
-    var resolved: TransitionStyle {
-        guard let raw = CoreCall.text(rawValue.withCString { df_transition_resolved($0) }),
-              let style = TransitionStyle(rawValue: raw), style != .random else {
-            Log.error("the core couldn't resolve the transition \(rawValue)")
-            return self == .random ? .crossfade : self
-        }
-        return style
-    }
+    var resolved: TransitionStyle { coreResolved }
 
     /// Which effect `transitionFragment` draws: the place among the styles Random picks from.
     var shaderIndex: Float { transition.shaderIndex }

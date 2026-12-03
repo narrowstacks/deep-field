@@ -29,7 +29,7 @@ enum CLIService {
         let context = ServiceContext(running: inApp, config: ConfigStore.shared.config, presets: PresetStore.shared.presets,
                                      cwd: cwd, home: NSHomeDirectory())
         guard let list = CLICore.list(Array(argv.dropFirst())), let ctx = CoreCall.json(context),
-              let r = CLICore.object(CLIApp(inApp: inApp).with { app in CoreCall.text(df_cli_service(name, list, ctx, app)) }) else {
+              let r = CLICore.object(CLIApp(inApp: inApp).with { app in CLICore.service(name, list, context: ctx, app: app) }) else {
             let o = CLIOutput()
             o.fail("the command line couldn't be read")
             return o

@@ -1,4 +1,3 @@
-import CDeepFieldCore
 import DeepFieldKit
 import SwiftUI
 import simd
@@ -96,8 +95,7 @@ struct LiveEarthSections: View {
     /// Day or night at the place, and the Moon's phase, for the moment shown.
     static func skyNote(_ c: WallpaperConfig) -> String {
         let date = LiveEarthClock.date(c)
-        var sunUp = 0.0, moonLit = 0.0
-        df_sky_at(c.homeLatitude, c.homeLongitude, date.timeIntervalSince1970, &sunUp, &moonLit)
+        let (sunUp, moonLit) = Core.sky(latitude: c.homeLatitude, longitude: c.homeLongitude, at: date)
         let place = sunUp > 0 ? "The sun is \(Int(sunUp.rounded()))° up at the place"
             : sunUp > -18 ? "Twilight at the place" : "Night at the place"
         let moon = Int((moonLit * 100).rounded())

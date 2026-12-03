@@ -1,4 +1,3 @@
-import CDeepFieldCore
 import Foundation
 import ImageIO
 import Metal
@@ -78,7 +77,7 @@ enum EarthMaps {
     private static var sky: SkyTextures?
     private static var triedSky = false
     /// The core makes the star map, so its size comes from there too.
-    static let starMapWidth = Int(df_star_map_width())
+    static let starMapWidth = Core.starMapWidth
 
     static func skyTextures(_ device: MTLDevice, _ queue: MTLCommandQueue) -> SkyTextures? {
         lock.lock()
@@ -101,14 +100,15 @@ enum EarthMaps {
     private static func starMap(_ url: URL, _ device: MTLDevice, _ queue: MTLCommandQueue) -> MTLTexture? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         let w = starMapWidth, h = w / 2
-        let b = data.withUnsafeBytes { df_star_map($0.bindMemory(to: UInt8.self).baseAddress, data.count) }
-        defer { df_buffer_free(b) }
-        guard let pixels = b.data, b.size == w * h * 4 else { return nil }
+        let up = Core.withStarMap(data) { pixels -> MTLBuffer? in
+            guard let base = pixels.baseAddress, pixels.count == w * h * 4 else { return nil }
+            return device.makeBuffer(bytes: base, length: pixels.count, options: .storageModeShared)
+        }
+        guard let up else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
         d.usage = .shaderRead
         d.storageMode = .private
         guard let tex = device.makeTexture(descriptor: d),
-              let up = device.makeBuffer(bytes: pixels, length: b.size, options: .storageModeShared),
               let cb = queue.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() else { return nil }
         blit.copy(from: up, sourceOffset: 0, sourceBytesPerRow: w * 4, sourceBytesPerImage: w * h * 4,
                   sourceSize: MTLSize(width: w, height: h, depth: 1), to: tex, destinationSlice: 0,
@@ -125,7 +125,7 @@ enum EarthMaps {
         guard let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
               let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
               w > 0, h > 0, w <= Int(UInt32.max), h <= Int(UInt32.max) else { return false }
-        return df_image_size_ok(UInt32(w), UInt32(h))
+        return Core.imageSizeOK(width: UInt32(w), height: UInt32(h))
     }
 
     /// An 8-bit image file into a texture with a full mip chain: grayscale into r8, or color into

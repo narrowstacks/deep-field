@@ -29,7 +29,7 @@ package enum SavedCore {
     /// What's stored under `kind`; nil, logged, if the core couldn't answer.
     static func read<Value: Decodable>(_ kind: Kind, _ stored: Data?, as: Value.Type) -> Found<Value>? {
         let out = withBytes(stored) { df_saved_read(kind.rawValue, $0, $1) }
-        return CoreCall.decode(Found<Value>.self, out, "saved \(kind.rawValue)")
+        return CoreCall.optional(Found<Value>.self, out, "saved \(kind.rawValue)")
     }
 
     /// What to store to save `value` (JSON) over `stored`. `rejected` is why the app couldn't use
@@ -42,7 +42,7 @@ package enum SavedCore {
                 return df_saved_write(kind.rawValue, bytes, count, v, nil)
             }
         }
-        guard let a = CoreCall.decode(Answer.self, out, "save decision for \(kind.rawValue)") else {
+        guard let a = CoreCall.optional(Answer.self, out, "save decision for \(kind.rawValue)") else {
             return .refused("the core couldn't decide how to save it")
         }
         guard let text = a.write else { return .refused(a.error ?? "the core gave nothing to save") }

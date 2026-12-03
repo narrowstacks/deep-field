@@ -1,4 +1,3 @@
-import CDeepFieldCore
 import Foundation
 
 /// The settings windows' words and named choices: option titles, scene blurbs and notes, the black
@@ -90,7 +89,7 @@ package struct UICatalog: Decodable {
     }
 
     /// Every settings window reads it, so without it the app can't run.
-    package static let shared = CoreCall.required(UICatalog.self, df_ui_catalog(), "UI catalog")
+    package static let shared = CatalogCore.catalog()
 
     package func scene(_ kind: SceneKind) -> Scene {
         guard let s = scenes[kind.rawValue] else { fatalError("the core's catalog has no scene \(kind.rawValue)") }
@@ -114,11 +113,7 @@ package struct UICatalog: Decodable {
 
     /// How slider `id`'s value reads beside it; the bare number if the core has no such slider.
     package static func sliderText(_ id: String, _ value: Double) -> String {
-        guard let text = CoreCall.text(id.withCString { df_slider_text($0, value) }) else {
-            Log.error("the core has no slider \(id)")
-            return "\(value)"
-        }
-        return text
+        CatalogCore.sliderText(id, value)
     }
 
     /// The ids of the sliders the config hides.
@@ -126,8 +121,7 @@ package struct UICatalog: Decodable {
 
     /// `c` with the detection or air preset `name` applied; unchanged for a name not in the list.
     package static func applyingNamedChoice(_ list: String, _ name: String, to c: WallpaperConfig) -> WallpaperConfig {
-        let out = CoreConfig.with(c) { h in list.withCString { l in name.withCString { df_named_choice_apply(l, $0, h) } } }
-        return CoreCall.decode(WallpaperConfig.self, out, "config with \(name)", nullIsAnswer: true) ?? c
+        CatalogCore.applyingNamedChoice(list, name, to: c)
     }
 }
 
@@ -151,20 +145,10 @@ final class ConfigAnswers {
         return made
     }
 
-    private struct Note: Decodable { let note: String? }
-    private struct Name: Decodable { let name: String? }
-
-    private(set) lazy var note: String? =
-        CoreCall.decode(Note.self, CoreConfig.with(config) { df_scene_note($0) }, "scene note")?.note
-    private(set) lazy var detection: String? = choice("detection")
-    private(set) lazy var air: String? = choice("air")
-    private(set) lazy var hiddenSliders: Set<String> =
-        CoreCall.decode(Set<String>.self, CoreConfig.with(config) { df_sliders_hidden($0) }, "hidden sliders") ?? []
-
-    private func choice(_ list: String) -> String? {
-        let out = CoreConfig.with(config) { h in list.withCString { df_named_choice($0, h) } }
-        return CoreCall.decode(Name.self, out, "\(list) choice")?.name
-    }
+    private(set) lazy var note: String? = CatalogCore.sceneNote(config)
+    private(set) lazy var detection: String? = CatalogCore.namedChoice("detection", in: config)
+    private(set) lazy var air: String? = CatalogCore.namedChoice("air", in: config)
+    private(set) lazy var hiddenSliders: Set<String> = CatalogCore.hiddenSliders(config)
 }
 
 /// An option enum whose titles come from the catalog.

@@ -81,8 +81,8 @@ package final class CloudStore {
     /// Fetches every frame and flow a span needs (`--prefetch-history`); nil when its start is too
     /// recent for past clouds.
     package func prefetch(from start: Date, seconds: Double, home: SIMD3<Double>, distance: Double, now: Date = Date()) -> Prefetched? {
-        CoreCall.decode(Prefetched.self, df_cloud_store_prefetch(handle, start.timeIntervalSince1970, seconds, home.x, home.y,
+        CoreCall.answer(Prefetched.self, df_cloud_store_prefetch(handle, start.timeIntervalSince1970, seconds, home.x, home.y,
                                                                  home.z, distance, now.timeIntervalSince1970),
-                        "past clouds' prefetch", nullIsAnswer: true)
+                        "past clouds' prefetch")
     }
 }

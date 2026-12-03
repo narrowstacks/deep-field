@@ -1,4 +1,3 @@
-import CDeepFieldCore
 import Foundation
 
 /// The moment Live Earth shows, for the parts of the app outside its frames: the cloud history,
@@ -13,6 +12,6 @@ package enum LiveEarthClock {
     /// it gave the core, so both see the same moment.
     package static func date(_ c: WallpaperConfig, elapsed t: Double = 0, now: Double = Date().timeIntervalSince1970,
                              timeLapse: Double = LiveEarthClock.timeLapse) -> Date {
-        Date(timeIntervalSince1970: CoreConfig.with(c) { df_live_earth_date($0, t, now, timeLapse) })
+        Date(timeIntervalSince1970: CoreConfig.liveEarthDate(c, elapsed: t, now: now, timeLapse: timeLapse))
     }
 }

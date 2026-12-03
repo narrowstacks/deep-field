@@ -1,5 +1,4 @@
 import AppKit
-import CDeepFieldCore
 import DeepFieldKit
 
 /// The `deepfield` command. It's the app's own executable: `deepfield install` links it onto
@@ -19,7 +18,7 @@ enum CLI {
         let invokedAs = URL(fileURLWithPath: argv.first ?? "").lastPathComponent
         let args = Array(argv.dropFirst())
         let named = invokedAs == "deepfield"
-        guard named || args.first.map({ df_cli_is_command($0) }) == true else { return }
+        guard named || args.first.map(Core.isCommand) == true else { return }
         // Started through the `deepfield` link, Foundation takes the link's folder for the bundle,
         // so settings would go to the wrong defaults domain. Run the real path instead, keeping
         // the name.
@@ -35,7 +34,7 @@ enum CLI {
     /// Help, the version, completion scripts and unknown commands are the core's (shared with
     /// Windows); the rest run here or, for the service commands, in the app.
     static func run(_ args: [String]) -> Int32 {
-        guard let r = CLICore.object(CLICore.list(args).flatMap { CoreCall.text(df_cli_route($0, version)) }) else {
+        guard let r = CLICore.object(CLICore.list(args).flatMap { CLICore.route($0, version: version) }) else {
             stderr("deepfield: the command line couldn't be read")
             return 1
         }
@@ -79,7 +78,7 @@ enum CLI {
     private static func logs(_ args: [String]) -> Int32 {
         let config = CoreCall.json(ConfigStore.shared.config)
         guard let list = CLICore.list(args) else { return 1 }
-        return df_cli_logs(list, config)
+        return CLICore.logs(list, config: config)
     }
 
     // MARK: launch
@@ -169,7 +168,7 @@ struct ParsedArgs {
     init(_ args: [String], values: Set<String> = [], flags allowed: Set<String> = []) throws {
         let lists = (CLICore.list(args), CLICore.list(values.sorted()), CLICore.list(allowed.sorted()))
         guard let a = lists.0, let v = lists.1, let f = lists.2 else { throw CLIError("the command line couldn't be read") }
-        let r = try CLICore.result(CoreCall.text(df_cli_parse(a, v, f)))
+        let r = try CLICore.result(CLICore.parse(a, values: v, flags: f))
         positional = r["positional"] as? [String] ?? []
         options = r["options"] as? [String: String] ?? [:]
         allOptions = r["all"] as? [String: [String]] ?? [:]
@@ -198,34 +197,8 @@ struct ParsedArgs {
     /// The option's text, once the core has found it to be a number.
     private func checked(_ option: String, whole: Bool) throws -> String? {
         guard let s = options[option] else { return nil }
-        _ = try CLICore.result(CoreCall.text(df_cli_number(option, s, whole)))
+        _ = try CLICore.result(CLICore.number(option, s, whole: whole))
         return s
-    }
-}
-
-/// The core's command line crosses as JSON; these read and write it (`CoreCall` frees the strings).
-enum CLICore {
-    static func list(_ items: [String]) -> String? {
-        (try? JSONSerialization.data(withJSONObject: items)).map { String(decoding: $0, as: UTF8.self) }
-    }
-
-    static func object(_ text: String?) -> [String: Any]? {
-        text.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
-    }
-
-    /// The core's answer, or its error thrown.
-    static func result(_ text: String?) throws -> [String: Any] {
-        guard let r = object(text) else { throw CLIError("the command line couldn't be read") }
-        if let e = r["error"] as? String { throw CLIError(e) }
-        return r
-    }
-
-    static func output(_ r: [String: Any]) -> CLIOutput {
-        let o = CLIOutput()
-        o.out = r["out"] as? String ?? ""
-        o.err = r["err"] as? String ?? ""
-        o.code = Int32(r["code"] as? Int ?? 1)
-        return o
     }
 }
 

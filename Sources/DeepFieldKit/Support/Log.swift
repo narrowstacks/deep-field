@@ -1,4 +1,3 @@
-import CDeepFieldCore
 import Foundation
 
 /// The log for bug reports, written by the core (core/src/log.rs) to
@@ -18,13 +17,13 @@ package enum Log {
         get { UserDefaults.standard.bool(forKey: verboseKey) }
         set {
             UserDefaults.standard.set(newValue, forKey: verboseKey)
-            df_log_set_verbose(newValue)
+            Core.logSetVerbose(newValue)
             event("verbose logging \(newValue ? "on" : "off")")
         }
     }
 
     /// Whether a message at `level` would be kept, for code that would do work to make one.
-    package static func isOn(_ level: Level) -> Bool { df_log_enabled(level.rawValue) }
+    package static func isOn(_ level: Level) -> Bool { Core.logEnabled(level.rawValue) }
 
     package static func error(_ message: @autoclosure () -> String, file: String = #fileID, line: Int = #line) {
         write(.error, message, file, line)
@@ -48,10 +47,10 @@ package enum Log {
         guard isOn(level) else { return }
         let text = message()
         if level != .detail { NSLog("DeepField: %@", text) }
-        df_log(level.rawValue, "\(file):\(line)", text)
+        Core.log(level.rawValue, site: "\(file):\(line)", text)
     }
 
     // MARK: Troubleshooting
 
-    package static var folder: URL? { CoreCall.text(df_log_dir()).map { URL(fileURLWithPath: $0, isDirectory: true) } }
+    package static var folder: URL? { Core.logFolder().map { URL(fileURLWithPath: $0, isDirectory: true) } }
 }

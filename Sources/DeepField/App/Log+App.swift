@@ -1,5 +1,4 @@
 import AppKit
-import CDeepFieldCore
 import DeepFieldKit
 import Metal
 
@@ -9,7 +8,7 @@ extension Log {
     /// Starts the file. Only the app itself calls this, so the command line and the dev flags
     /// don't add to someone's log.
     static func start() {
-        _ = CoreCall.text(df_log_start("app", verbose))
+        _ = Core.logStart("app", verbose: verbose)
         event("Deep Field \(CLI.version) started on \(system)")
     }
 
@@ -46,11 +45,12 @@ extension Log {
         if let data = try? JSONEncoder().encode(config), let object = try? JSONSerialization.jsonObject(with: data) {
             info["config"] = object
         }
-        guard let json = try? JSONSerialization.data(withJSONObject: info),
-              let text = CoreCall.text(df_log_diagnostics(String(decoding: json, as: UTF8.self))) else {
+        guard let json = try? JSONSerialization.data(withJSONObject: info) else {
             warning("couldn't make the diagnostics")
             return
         }
+        // nil is logged by the call
+        guard let text = Core.logDiagnostics(String(decoding: json, as: UTF8.self)) else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }

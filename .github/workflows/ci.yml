@@ -191,6 +191,10 @@ jobs:
       - name: Every dev flag is one the launch check knows
         run: python3 scripts/check-dev-flags.py
 
+      - name: Only the core's wrappers call it
+        # each call takes CoreCall's failure rule (Sources/DeepFieldKit/Core/CoreCall.swift)
+        run: python3 scripts/check-core-calls.py
+
       - name: DeepFieldKit imports nothing Mac-only
         # the library future iOS and tvOS apps share; the Mac's frameworks stay in the app target
         run: |

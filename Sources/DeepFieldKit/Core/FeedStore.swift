@@ -51,6 +51,6 @@ package final class FeedStore {
 
     /// Fetches the feed now and waits (`--fetch-live-earth`): the file it was saved to, or nil.
     package func fetch(_ feed: LiveEarthFeeds.Feed) -> String? {
-        CoreCall.text(df_feed_store_fetch(handle, feed.rawValue))
+        CoreCall.answerText(df_feed_store_fetch(handle, feed.rawValue))
     }
 }
