@@ -210,6 +210,8 @@ fn run_tray(c: &WallpaperConfig, updates: bool, loop_thread: u32, wake: &Wake, c
             return;
         }
     };
+    // after the icon, whose hidden window owns the menu and has to be let into dark mode
+    let _theme = crate::tray_theme::Follower::start();
     let _ = made.send(Ok(unsafe { GetCurrentThreadId() }));
     loop {
         // the icon's and the menu's messages, TaskbarCreated (Explorer back) among them; a
