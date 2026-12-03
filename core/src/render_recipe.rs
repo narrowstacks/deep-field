@@ -102,7 +102,7 @@ impl SceneKind {
     /// crossings (`needs_shells`). Ray hits keep float32, since radii and angles feed fine noise;
     /// directions and shell crossing angles are 16-bit fixed point (well under a pixel), the sky
     /// scalars half floats. The nebula keeps two slices of its glow in the hit slots, and the
-    /// star meets black hole its stream and star in the shell positions and info.
+    /// tidal disruption keeps its stream and star in the shell position and info slots.
     pub fn render_recipe(self, shells: bool) -> RenderRecipe {
         use BakeFormat::*;
         let lens = self.lensing();
