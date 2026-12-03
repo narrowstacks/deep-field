@@ -32,7 +32,7 @@ pub enum TrayAction {
     ShowLogs,
     /// Troubleshooting's Verbose Logging
     ToggleVerbose,
-    /// Troubleshooting's Ignore Covering Windows
+    /// Troubleshooting's Draw Under Covering Windows
     ToggleIgnoreOcclusion,
     /// Troubleshooting: version, system, GPU, settings and the recent log on the clipboard
     CopyDiagnostics,

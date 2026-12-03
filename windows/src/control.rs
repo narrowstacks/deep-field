@@ -166,20 +166,22 @@ unsafe fn user_sid(process: HANDLE) -> Option<String> {
 
 /// Whether the process at the other end of a client's `pipe` runs as this user. The pipe's name
 /// can be guessed, so another account's process that made it first would otherwise be sent the
-/// commands and settings changes meant for this user's wallpaper.
-fn server_is_ours(pipe: HANDLE) -> bool {
+/// commands and settings changes meant for this user's wallpaper. An error says why it couldn't
+/// be told (another user's process usually can't be looked into, so that is the likely cause).
+fn server_is_ours(pipe: HANDLE) -> Result<bool, String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     unsafe {
         let mut pid = 0u32;
-        if GetNamedPipeServerProcessId(pipe, &mut pid).is_err() {
-            return false;
-        }
-        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        GetNamedPipeServerProcessId(pipe, &mut pid).map_err(|e| format!("no server process: {e}"))?;
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+            .map_err(|e| format!("process {pid} can't be opened: {e}"))?;
         let theirs = user_sid(process);
         let _ = CloseHandle(process);
-        theirs.is_some() && theirs == user_sid(GetCurrentProcess())
+        let theirs = theirs.ok_or(format!("process {pid}'s user can't be read"))?;
+        let ours = user_sid(GetCurrentProcess()).ok_or("this process's user can't be read")?;
+        Ok(theirs == ours)
     }
 }
 
@@ -426,11 +428,14 @@ impl Transport for Pipe {
         let deadline = Instant::now() + IO_LIMIT;
         loop {
             match std::fs::OpenOptions::new().read(true).write(true).open(&self.0) {
-                Ok(f) if server_is_ours(HANDLE(f.as_raw_handle())) => return Ok(Some(f)),
-                Ok(_) => {
-                    log_error!("the command line pipe belongs to another user's process; nothing was sent");
-                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied,
-                                                   "Deep Field's pipe belongs to another user's process"));
+                Ok(f) => {
+                    let why = match server_is_ours(HANDLE(f.as_raw_handle())) {
+                        Ok(true) => return Ok(Some(f)),
+                        Ok(false) => "Deep Field's pipe belongs to another user's process".to_string(),
+                        Err(e) => format!("couldn't check who owns Deep Field's pipe ({e})"),
+                    };
+                    log_error!("{why}; nothing was sent");
+                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, why));
                 }
                 // every instance is taken for a moment (the next one is on its way)
                 Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && Instant::now() < deadline => {
@@ -512,7 +517,7 @@ mod tests {
     fn a_pipe_made_by_this_user_passes_the_owner_check() {
         let (_, pipe) = serve("owner");
         let f = pipe.connect().unwrap().unwrap();
-        assert!(server_is_ours(HANDLE(f.as_raw_handle())));
+        assert_eq!(server_is_ours(HANDLE(f.as_raw_handle())), Ok(true));
     }
 
     #[test]

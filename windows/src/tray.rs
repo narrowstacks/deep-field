@@ -327,29 +327,36 @@ pub fn close_customize() {
     }
 }
 
-/// Runs `f` on a thread of its own, with COM set up as the shell's functions want it
-/// (single-threaded), and waits for it. The caller's thread may already be in the multithreaded
-/// apartment (the WinRT and imaging calls), which a shell call there can't change.
-pub(crate) fn on_shell_thread<T: Send>(f: impl FnOnce() -> T + Send) -> Option<T> {
+/// Runs `f` with COM set up on this thread as the shell's functions want it (single-threaded).
+fn with_com<T>(f: impl FnOnce() -> T) -> T {
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
-    std::thread::scope(|s| {
-        s.spawn(|| unsafe {
-            let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-            let result = f();
-            if com.is_ok() {
-                CoUninitialize();
-            }
-            result
-        })
-        .join()
-        .ok()
-    })
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let result = f();
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        result
+    }
 }
 
-/// Opens a file with its default app (the settings JSON in a text editor), or a folder in
-/// Explorer. ShellExecuteW rather than `cmd /C start`: no console window flashes up, and cmd
-/// doesn't split a path holding `&`. A file type with no app asks which one to use.
-pub fn open(path: &std::ffi::OsStr) {
+/// Runs `f` on a thread of its own with COM set up for the shell, and waits for it. The caller's
+/// thread may already be in the multithreaded apartment (the WinRT and imaging calls), which a
+/// shell call there can't change. COM objects and errors must not leave `f`.
+pub(crate) fn on_shell_thread<T: Send>(f: impl FnOnce() -> T + Send) -> Option<T> {
+    std::thread::scope(|s| s.spawn(|| with_com(f)).join().ok())
+}
+
+/// `f` on a shell thread of its own, not waited for: what the tray menu opens mustn't hold up the
+/// wallpaper's loop while Explorer or an editor starts.
+fn in_background(f: impl FnOnce() + Send + 'static) {
+    if let Err(e) = std::thread::Builder::new().name("deepfield-shell".into()).spawn(move || with_com(f)) {
+        log_warn!("couldn't start the shell call: {e}");
+    }
+}
+
+/// `open`, on this thread, which has COM set up.
+fn open_here(path: &std::ffi::OsStr) {
     use windows::core::{w, HSTRING, PCWSTR};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Shell::ShellExecuteW;
@@ -357,46 +364,55 @@ pub fn open(path: &std::ffi::OsStr) {
     // what ShellExecuteW returns (an error when 32 or under) for a file type with no app
     const SE_ERR_NOASSOC: isize = 31;
     let file = HSTRING::from(path);
-    let code = on_shell_thread(|| unsafe {
-        let run = |verb: PCWSTR| {
-            ShellExecuteW(HWND::default(), verb, &file, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL).0 as isize
-        };
-        match run(PCWSTR::null()) {
-            SE_ERR_NOASSOC => run(w!("openas")),
-            code => code,
-        }
-    });
-    let shown = std::path::Path::new(path).display();
-    match code {
-        Some(code) if code > 32 => {}
-        Some(code) => log_warn!("couldn't open {shown}: ShellExecute error {code}"),
-        None => log_warn!("couldn't open {shown}"),
+    let run = |verb: PCWSTR| unsafe {
+        ShellExecuteW(HWND::default(), verb, &file, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL).0 as isize
+    };
+    let code = match run(PCWSTR::null()) {
+        SE_ERR_NOASSOC => run(w!("openas")),
+        code => code,
+    };
+    if code <= 32 {
+        log_warn!("couldn't open {}: ShellExecute error {code}", std::path::Path::new(path).display());
     }
 }
 
-/// Opens `file`'s folder in Explorer with the file selected, or just the folder if that fails.
-pub fn show_in_folder(file: &std::path::Path) {
+/// Opens a file with its default app (a rendered image from the command line), or a folder in
+/// Explorer, and waits until it has started. ShellExecuteW rather than `cmd /C start`: no console
+/// window flashes up, and cmd doesn't split a path holding `&`. A file type with no app asks which
+/// one to use.
+pub fn open(path: &std::ffi::OsStr) {
+    if on_shell_thread(|| open_here(path)).is_none() {
+        log_warn!("couldn't open {}", std::path::Path::new(path).display());
+    }
+}
+
+/// `open` without waiting, for the tray menu (Edit Settings File).
+pub fn open_in_background(path: std::ffi::OsString) {
+    in_background(move || open_here(&path));
+}
+
+/// Opens `file`'s folder in Explorer with the file selected, or just the folder if that fails,
+/// without waiting (the tray's Show Logs).
+pub fn show_in_folder(file: std::path::PathBuf) {
     use windows::core::HSTRING;
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{SHOpenFolderAndSelectItems, SHParseDisplayName};
-    let name = HSTRING::from(file.as_os_str());
-    let shown = on_shell_thread(|| unsafe {
-        let mut item: *mut ITEMIDLIST = std::ptr::null_mut();
-        SHParseDisplayName(&name, None, &mut item, 0, None)?;
-        // the file's whole ID list and no others: its folder opens with it selected
-        let r = SHOpenFolderAndSelectItems(item, None, 0);
-        CoTaskMemFree(Some(item as *const _));
-        r
-    });
-    match &shown {
-        Some(Ok(())) => {}
-        Some(Err(e)) => log_warn!("couldn't show {} in Explorer: {e}", file.display()),
-        None => log_warn!("couldn't show {} in Explorer", file.display()),
-    }
-    if !matches!(shown, Some(Ok(()))) {
-        if let Some(dir) = file.parent() {
-            open(dir.as_os_str());
+    in_background(move || {
+        let shown = unsafe {
+            let mut item: *mut ITEMIDLIST = std::ptr::null_mut();
+            SHParseDisplayName(&HSTRING::from(file.as_os_str()), None, &mut item, 0, None).and_then(|()| {
+                // the file's whole ID list and no others: its folder opens with it selected
+                let r = SHOpenFolderAndSelectItems(item, None, 0);
+                CoTaskMemFree(Some(item as *const _));
+                r
+            })
+        };
+        if let Err(e) = shown {
+            log_warn!("couldn't show {} in Explorer: {e}", file.display());
+            if let Some(dir) = file.parent() {
+                open_here(dir.as_os_str());
+            }
         }
-    }
+    });
 }

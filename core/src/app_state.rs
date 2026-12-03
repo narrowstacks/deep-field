@@ -18,7 +18,7 @@ pub struct AppState {
     pub welcome_shown: bool,
     /// Troubleshooting's Verbose Logging: the log keeps detail too (`crate::log`).
     pub verbose_logging: bool,
-    /// Troubleshooting's Ignore Covering Windows (Windows): every screen keeps drawing under
+    /// Troubleshooting's Draw Under Covering Windows (Windows): every screen keeps drawing under
     /// other windows, for a see-through overlay that would otherwise count as covering it.
     pub ignore_occlusion: bool,
 }

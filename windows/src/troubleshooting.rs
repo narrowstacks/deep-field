@@ -17,9 +17,9 @@ pub fn show_logs() {
             let _ = std::fs::create_dir_all(&dir);
             let file = dir.join(log::FILE);
             if file.exists() {
-                crate::tray::show_in_folder(&file);
+                crate::tray::show_in_folder(file);
             } else {
-                crate::tray::open(dir.as_os_str());
+                crate::tray::open_in_background(dir.into_os_string());
             }
         }
         Err(e) => crate::error_box(&format!("There's no log folder: {e}")),

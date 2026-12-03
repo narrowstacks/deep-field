@@ -163,12 +163,35 @@ static REBUILD_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// exit doesn't do either again.
 static SESSION_ENDED: AtomicBool = AtomicBool::new(false);
 
-/// What quitting does, done inside `WM_ENDSESSION` while the process still has the time.
+/// What quitting does, done inside `WM_ENDSESSION` while the process still has the time. The
+/// wallpaper windows are hidden first, as the loop's exit drops them before restoring, so the
+/// repainted desktop isn't left under our last frame.
 fn end_session() {
     if !SESSION_ENDED.swap(true, Ordering::SeqCst) {
         log_info!("the session is ending");
+        hide_screens();
         restore_desktop();
         log_info!("quit");
+    }
+}
+
+unsafe extern "system" fn hide_screen(hwnd: HWND, _: LPARAM) -> BOOL {
+    let mut class = [0u16; 64];
+    let n = GetClassNameW(hwnd, &mut class) as usize;
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    let child = GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CHILD.0 != 0;
+    if child && pid == std::process::id() && String::from_utf16_lossy(&class[..n]) == "DeepFieldWallpaper" {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+    }
+    TRUE
+}
+
+/// Hides this process's wallpaper windows, which live inside Explorer's desktop windows. Hidden
+/// rather than destroyed: their GPU surfaces still point at them until the loop drops the screens.
+fn hide_screens() {
+    unsafe {
+        let _ = EnumChildWindows(GetDesktopWindow(), Some(hide_screen), LPARAM(0));
     }
 }
 
@@ -191,9 +214,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             PostQuitMessage(0);
             LRESULT(0)
         }
-        // sign-out, shutdown, or Restart Manager: the process may be ended as soon as this
-        // returns, so the desktop goes back and the last log line is written now, not when the
-        // loop gets the quit message
+        // Restart Manager (an install or update): Explorer stays and the process is asked to
+        // go, so the loop's own exit tears down and restores as for any quit
+        WM_ENDSESSION if wp.0 != 0 && lp.0 as u32 & ENDSESSION_CLOSEAPP != 0 => {
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        // sign-out or shutdown: the process may be ended as soon as this returns, so the desktop
+        // goes back and the last log line is written now, not when the loop gets the quit message
         WM_ENDSESSION if wp.0 != 0 => {
             end_session();
             PostQuitMessage(0);
@@ -647,7 +675,7 @@ pub fn run() -> Result<(), String> {
                     }
                 }
                 TrayAction::TogglePause => paused = !paused,
-                TrayAction::EditSettings => crate::tray::open(store.path().as_os_str()),
+                TrayAction::EditSettings => crate::tray::open_in_background(store.path().clone().into_os_string()),
                 TrayAction::ShowLogs => crate::troubleshooting::show_logs(),
                 TrayAction::ToggleVerbose => {
                     crate::troubleshooting::set_verbose(!crate::log::verbose());
@@ -1075,7 +1103,7 @@ fn first_renderer(tray: &Tray, store: &mut ConfigStore, presets: &PresetStore, u
                         u.check_now();
                     }
                 }
-                TrayAction::EditSettings => crate::tray::open(store.path().as_os_str()),
+                TrayAction::EditSettings => crate::tray::open_in_background(store.path().clone().into_os_string()),
                 TrayAction::ShowLogs => crate::troubleshooting::show_logs(),
                 TrayAction::ToggleVerbose => crate::troubleshooting::set_verbose(!crate::log::verbose()),
                 TrayAction::ToggleIgnoreOcclusion => {
