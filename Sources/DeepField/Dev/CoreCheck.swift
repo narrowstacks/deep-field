@@ -1,6 +1,7 @@
 import CDeepFieldCore
 import DeepFieldKit
 import Foundation
+import ImageIO
 
 /// `--check-core`: hands configs to the Rust core and back, so the two config models can't drift
 /// apart. Every key the Mac saves must survive the core unchanged, and the core must add none.
@@ -117,18 +118,28 @@ enum CoreCheck {
         return failures
     }
 
-    /// Live Earth's feeds through the core: an aurora forecast with one bright point, and the cloud
-    /// history's choice of source.
+    /// Live Earth's feeds through the core: an aurora forecast with one bright point, fetched
+    /// through the feed store's fetch and read back with ImageIO, and the cloud history's choice of
+    /// source.
     private static func liveEarthFeeds() -> [String] {
         var failures: [String] = []
         var coords: [[Double]] = []
         for lon in 0..<360 { for lat in -90...90 { coords.append([Double(lon), Double(lat), lon == 10 && lat == 65 ? 50 : 0]) } }
         let json = try! JSONSerialization.data(withJSONObject: ["coordinates": coords])
-        if let g = LiveEarthFeeds.auroraGrid(json) {
-            // 50 * 2.55 + 0.5 is a hair under 128 in floating point, and truncates
-            if g[(90 - 65) * 360 + 10] != 127 || g.filter({ $0 > 0 }).count != 1 { failures.append("aurora grid: wrong values") }
+        let feedDir = FileManager.default.temporaryDirectory.appendingPathComponent("deepfield-check-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: feedDir) }
+        if let feeds = FeedStore(directory: feedDir, bundled: nil, fetch: { _, _, _ in .body(json) }) {
+            feeds.setOptions(network: false, cache: true)
+            if feeds.fetch(.aurora) == nil { failures.append("aurora: not fetched") }
+            if let g = feeds.update(.aurora).flatMap(grayPixels), g.count == 360 * 181 {
+                // 50 * 2.55 + 0.5 is a hair under 128 in floating point, and truncates
+                if g[(90 - 65) * 360 + 10] != 127 || g.filter({ $0 > 0 }).count != 1 { failures.append("aurora grid: wrong values") }
+            } else {
+                failures.append("aurora grid: not read")
+            }
+            if feeds.fetch(.clouds) != nil { failures.append("clouds: JSON saved as the cloud map") }
         } else {
-            failures.append("aurora grid: not read")
+            failures.append("feed store: not opened")
         }
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let california = HistoricalClouds.point(latitude: 37, longitude: -120)
@@ -153,6 +164,21 @@ enum CoreCheck {
             if !ok { failures.append("cloud history \(age) s ago: fetched \(asked), not \(want ?? "nothing")") }
         }
         return failures
+    }
+
+    /// An image file's pixels as 8-bit gray, as the app reads a feed's map.
+    private static func grayPixels(_ data: Data) -> [UInt8]? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        var px = [UInt8](repeating: 0, count: image.width * image.height)
+        let drawn = px.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                                      bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return true
+        }
+        return drawn ? px : nil
     }
 
     /// Every scene's color presets: a fresh config wears the first, and each one applied reads

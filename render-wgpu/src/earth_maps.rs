@@ -93,13 +93,6 @@ pub fn read(path: &Path, color: bool) -> Option<Image> {
     decode(&std::fs::read(path).ok()?, color)
 }
 
-/// 8-bit gray pixels as a PNG file, saved with store::write_atomic_bytes: a reader never sees half
-/// a file, and the wallpaper and the settings preview writing the same map at once don't share a
-/// temporary file.
-pub fn write_gray_png(path: &Path, w: u32, h: u32, px: &[u8]) -> bool {
-    deepfield_core::png_codec::encode_gray(w, h, px).is_some_and(|png| deepfield_core::store::write_atomic_bytes(path, &png).is_ok())
-}
-
 /// The widest or tallest texture the device makes, so an image it can't hold is refused rather
 /// than panicking in `create_texture`.
 pub fn fits_device(device: &wgpu::Device, img: &Image) -> bool {

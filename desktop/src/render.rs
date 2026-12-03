@@ -77,7 +77,7 @@ pub fn run(argv: &[String], host: &impl Host) -> Result<(), String> {
     let px = p.config.pixel_size.max(1) as u32;
     r.check_size(size.0.div_ceil(px), size.1.div_ceil(px))?;
     // never fetched, so renders come out the same; a past moment waits for that day's clouds
-    r.earth.feeds.allow_network.set(false);
+    r.earth.feeds.set_network(false);
     r.earth.history.set_blocking(true);
 
     if let Some(m) = &p.motion {

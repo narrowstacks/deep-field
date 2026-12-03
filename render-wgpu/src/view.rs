@@ -467,8 +467,8 @@ mod tests {
             return;
         }
         let r = Renderer::new(Purpose::Command).expect("a GPU");
-        r.earth.feeds.allow_network.set(false);
-        r.earth.feeds.use_cache.set(false);
+        r.earth.feeds.set_network(false);
+        r.earth.feeds.set_cache(false);
         let events = EventSchedule::new(1);
         let demo = DemoMap::new();
         let mut c = WallpaperConfig::default();

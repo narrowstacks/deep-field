@@ -1,14 +1,16 @@
-//! Live Earth's data for the Mac: the live feeds (deepfield_core::live_earth_feeds), the star map,
-//! and the cloud history store (deepfield_core::cloud_history::store), which fetches, caches and
-//! retries the past clouds through the Mac's HTTP client and hands back the bytes to upload.
+//! Live Earth's data for the Mac: the star map, the app's HTTP client as the core's `Fetch` (the
+//! live feeds' store in feeds.rs takes it too), and the cloud history store
+//! (deepfield_core::cloud_history::store), which fetches, caches and retries the past clouds
+//! through it and hands back the bytes to upload.
 
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_void, CString};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use deepfield_core::cloud_history::store::{self, Change, Fetch, FetchError, Layer, SystemClock};
+use deepfield_core::cloud_history::store::{self, Change, Layer};
 use deepfield_core::cloud_history::{self as ch, Source};
+use deepfield_core::fetch::{Fetch, FetchError, SystemClock};
 use glam::DVec3;
 use serde_json::json;
 
@@ -22,7 +24,7 @@ pub struct DFBuffer {
     pub size: usize,
 }
 
-fn buffer(v: Option<Vec<u8>>) -> DFBuffer {
+pub(crate) fn buffer(v: Option<Vec<u8>>) -> DFBuffer {
     match v {
         Some(v) if !v.is_empty() => {
             let b = v.into_boxed_slice();
@@ -44,19 +46,6 @@ pub unsafe extern "C" fn df_buffer_free(b: DFBuffer) {
     })
 }
 
-/// The live feed at `feed` (0 clouds, 1 aurora) as JSON {"url", "file_name", "fallback_name",
-/// "refresh_seconds", "max_bytes"}; NULL for another index.
-#[no_mangle]
-pub extern "C" fn df_live_earth_feed(feed: i32) -> *mut c_char {
-    guard("df_live_earth_feed", || {
-        out(deepfield_core::live_earth_feeds::Feed::from_index(feed).map(|f| {
-            json!({ "url": f.url(), "file_name": f.file_name(), "fallback_name": f.fallback_name(),
-                    "refresh_seconds": f.refresh_seconds(), "max_bytes": f.max_bytes() })
-            .to_string()
-        }))
-    })
-}
-
 /// The star map's width; it's half as tall.
 #[no_mangle]
 pub extern "C" fn df_star_map_width() -> usize {
@@ -75,20 +64,6 @@ pub unsafe extern "C" fn df_star_map(data: *const u8, size: usize) -> DFBuffer {
             return buffer(None);
         }
         buffer(deepfield_core::star_map::star_pixels(std::slice::from_raw_parts(data, size)))
-    })
-}
-
-/// NOAA's OVATION aurora JSON as the 360x181 gray grid the shader reads; empty if it isn't one.
-///
-/// # Safety
-/// `data` holds `size` bytes.
-#[no_mangle]
-pub unsafe extern "C" fn df_aurora_grid(data: *const u8, size: usize) -> DFBuffer {
-    guard("df_aurora_grid", || {
-        if data.is_null() {
-            return buffer(None);
-        }
-        buffer(deepfield_core::live_earth_feeds::aurora_grid(std::slice::from_raw_parts(data, size)))
     })
 }
 
@@ -127,7 +102,7 @@ unsafe fn write_size(width: *mut usize, height: *mut usize, w: usize, h: usize) 
     }
 }
 
-/// The app's HTTP client for the store (see the header).
+/// The app's HTTP client for the stores (see the header).
 #[repr(C)]
 pub struct DFFetch {
     pub ctx: *mut c_void,
@@ -136,9 +111,9 @@ pub struct DFFetch {
     pub release: extern "C" fn(ctx: *mut c_void),
 }
 
-/// `DFFetch` as the store's Fetch. It lives as long as the store's workers, which may outlast the
+/// `DFFetch` as a store's Fetch. It lives as long as the store's workers, which may outlast the
 /// handle, so `ctx` is released only when the last of them is done.
-struct CFetch(DFFetch);
+pub(crate) struct CFetch(pub(crate) DFFetch);
 
 // the header asks for callbacks that work from any thread
 unsafe impl Send for CFetch {}
@@ -347,32 +322,10 @@ pub unsafe extern "C" fn df_cloud_store_free(s: *mut CloudStore) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
-
-    #[test]
-    fn feeds_as_json() {
-        let read = |i: i32| unsafe {
-            let p = df_live_earth_feed(i);
-            assert!(!p.is_null());
-            let v: serde_json::Value = serde_json::from_str(std::ffi::CStr::from_ptr(p).to_str().unwrap()).unwrap();
-            crate::df_string_free(p);
-            v
-        };
-        let clouds = read(0);
-        assert_eq!(clouds["url"], "https://clouds.matteason.co.uk/images/2048x1024/clouds.jpg");
-        assert_eq!(clouds["file_name"], "clouds.jpg");
-        assert_eq!(clouds["fallback_name"], "clouds-fallback.jpg");
-        assert_eq!(clouds["refresh_seconds"], 10800);
-        assert_eq!(clouds["max_bytes"], 8 << 20);
-        let aurora = read(1);
-        assert_eq!(aurora["file_name"], "aurora.png");
-        assert_eq!(aurora["refresh_seconds"], 1200);
-        assert!(df_live_earth_feed(2).is_null());
-        assert!(df_live_earth_feed(-1).is_null());
-    }
 
     #[test]
     fn map_and_flow_sizes_come_from_the_core() {
@@ -397,8 +350,6 @@ mod tests {
         unsafe {
             assert!(is_empty(df_star_map(byte.as_ptr(), 0)));
             assert!(is_empty(df_star_map(std::ptr::null(), 16)));
-            assert!(is_empty(df_aurora_grid(byte.as_ptr(), 0)));
-            assert!(is_empty(df_aurora_grid(std::ptr::null(), 16)));
         }
     }
 
@@ -415,12 +366,12 @@ mod tests {
 
     /// What a test's fetch saw: the addresses asked for, and whether it was released.
     #[derive(Default)]
-    struct Seen {
-        urls: Mutex<Vec<String>>,
-        released: AtomicUsize,
+    pub(crate) struct Seen {
+        pub(crate) urls: Mutex<Vec<String>>,
+        pub(crate) released: AtomicUsize,
         /// The status every fetch answers with, and the body it puts.
-        status: i32,
-        body: Vec<u8>,
+        pub(crate) status: i32,
+        pub(crate) body: Vec<u8>,
     }
 
     extern "C" fn test_get(ctx: *mut c_void, url: *const c_char, _max: usize, _timeout: f64, body: *mut c_void,
@@ -438,7 +389,7 @@ mod tests {
         unsafe { &*ctx.cast::<Seen>() }.released.fetch_add(1, Ordering::SeqCst);
     }
 
-    fn fetch(seen: &Seen) -> DFFetch {
+    pub(crate) fn fetch(seen: &Seen) -> DFFetch {
         DFFetch { ctx: (seen as *const Seen).cast_mut().cast(), get: test_get, release: test_release }
     }
 

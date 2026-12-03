@@ -10,7 +10,7 @@ import simd
 /// the motion between them, so they drift the way they really moved.
 ///
 /// The core's store (`CloudStore`) picks the source, fetches, caches, retries and trims; this
-/// gives it URLSession for the network and turns the maps and flows it hands back into textures.
+/// gives it URLSession for the network (`CoreFetch.download`) and turns the maps and flows it hands back into textures.
 package final class HistoricalClouds {
     /// The unit vector at a latitude and longitude, degrees (Earth-fixed: x through 0° E on the
     /// equator, z through the north pole), for comparing places and satellites' views.
@@ -33,7 +33,7 @@ package final class HistoricalClouds {
         didSet { store?.wait = blocking }
     }
 
-    private let store = CloudStore(directory: HistoricalClouds.directory, fetch: HistoricalClouds.download)
+    private let store = CloudStore(directory: HistoricalClouds.directory, fetch: CoreFetch.download)
     /// Held across a request and applying its changes: several displays' renderers share this,
     /// and the store hands each change out once, so another renderer asking in between would be
     /// told of frames this one hadn't uploaded yet.
@@ -83,29 +83,5 @@ package final class HistoricalClouds {
         guard let tex = device.makeTexture(descriptor: d) else { return nil }
         tex.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: base, bytesPerRow: w * 8)
         return tex
-    }
-
-    /// The store's GET, through URLSession as Live Earth's feeds fetch: the app's User-Agent and
-    /// no local cache, stopped once past `maxBytes`. It blocks its thread (a store worker, or a
-    /// command-line render's) until the answer; the session answers on its own queue, so blocking
-    /// the main thread can't deadlock it.
-    private static func download(_ url: String, maxBytes: Int, timeout: TimeInterval) -> CloudStore.Answer {
-        guard let u = URL(string: url) else { return .failed("not a URL: \(url)") }
-        var request = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
-        request.setValue("DeepField", forHTTPHeaderField: "User-Agent")
-        var answer = CloudStore.Answer.failed("no answer")
-        let done = DispatchSemaphore(value: 0)
-        BoundedDownload.fetch(request, maxBytes: maxBytes) { data, response, error in
-            if let data {
-                answer = .body(data)
-            } else if error is BoundedDownload.TooLarge {
-                answer = .tooLarge
-            } else {
-                answer = .failed(error?.localizedDescription ?? response.map { "HTTP \($0.statusCode)" } ?? "no answer")
-            }
-            done.signal()
-        }
-        done.wait()
-        return answer
     }
 }

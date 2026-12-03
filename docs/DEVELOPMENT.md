@@ -119,10 +119,12 @@ path.
 
 Live Earth works out the sun and Moon on the CPU each frame (`core/src/astronomy.rs`: the
 almanac's sun and the main terms of Meeus' lunar theory, close enough that eclipses fall where
-they really do). Its live clouds and aurora forecast come from `Rendering/LiveEarthFeeds.swift`,
-which fetches them while the scene shows and keeps the last good copy in
+they really do). Its live clouds and aurora forecast come from the core's feed store
+(`FeedStore` in `core/src/live_earth_feeds.rs`), which fetches them through the app's HTTP client
+while the scene shows and keeps the last good copy in
 `~/Library/Application Support/DeepField/LiveEarth`; until the first download, the copies bundled
-in `Resources/Earth` stand in. Command-line renders never fetch and read the bundled copies, so
+in `Resources/Earth` stand in. It hands back the image files, which `Rendering/LiveEarthFeeds.swift`
+decodes with ImageIO and uploads. Command-line renders never fetch and read the bundled copies, so
 they come out the same every time (`--live-earth-cache` reads the downloaded ones instead).
 
 A frozen moment in the past (and a time-lapse from one) shows that day's real clouds: NASA GIBS's 10-minute GOES and Himawari infrared when the
@@ -132,9 +134,9 @@ a cloud cover map, the motion between consecutive frames is found by block match
 shader carries both frames along that motion so clouds drift between frames instead of fading.
 The core's cloud history store (`core/src/cloud_history/store.rs`) decides the source,
 downloads through the app's HTTP client, caches and retries, and hands back maps and flows to
-upload (as the live feeds' sources, files and aurora JSON come from `core/src/live_earth_feeds.rs`,
-and the star catalog's map from `core/src/star_map.rs`); `Rendering/HistoricalClouds.swift`
-gives it URLSession and uploads what it hands back. Everything is cached under `.../LiveEarth/history`, checked when read (a damaged file is removed and fetched again) and kept under `CACHE_MAX_BYTES` (512 MB, about 300 frames: two days of GIBS at 10 minutes, or a month of GridSat at 3 hours), the frames used longest ago going first. `--prefetch-history` keeps its whole span even past the cap, but later use of other moments trims it like anything else. A GIBS map made while a satellite didn't answer has a `.partial` note beside it and is fetched again hourly, up to six tries, until it is complete. Command-line renders wait for the downloads;
+upload (as the star catalog's map comes from `core/src/star_map.rs`);
+`Rendering/HistoricalClouds.swift` gives it URLSession (`Core/CoreFetch.swift`, which both stores
+share) and uploads what it hands back. Everything is cached under `.../LiveEarth/history`, checked when read (a damaged file is removed and fetched again) and kept under `CACHE_MAX_BYTES` (512 MB, about 300 frames: two days of GIBS at 10 minutes, or a month of GridSat at 3 hours), the frames used longest ago going first. `--prefetch-history` keeps its whole span even past the cap, but later use of other moments trims it like anything else. A GIBS map made while a satellite didn't answer has a `.partial` note beside it and is fetched again hourly, up to six tries, until it is complete. Command-line renders wait for the downloads;
 `--prefetch-history SECONDS --config ...` fetches a whole span first, so parallel renders of a
 time-lapse find it cached.
 
