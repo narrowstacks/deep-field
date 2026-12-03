@@ -51,6 +51,10 @@ enum CoreCheck {
         if Set(RenderRecipe.all.keys) != Set(SceneKind.allCases) {
             failures.append("render recipes: \(RenderRecipe.all.keys.map(\.rawValue).sorted())")
         }
+        // and one without its traits would stop the app as it lists the scenes
+        if Set(SceneTraits.all.keys) != Set(SceneKind.allCases) {
+            failures.append("scene traits: \(SceneTraits.all.keys.map(\.rawValue).sorted())")
+        }
         failures += customizeSections()
         failures += savedSettings()
 

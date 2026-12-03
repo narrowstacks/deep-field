@@ -172,7 +172,7 @@ pub fn cache_dir() -> PathBuf {
 /// config.json, through the saved-config loader, the one the Mac loads its saves with too: keys
 /// missing from older saves take their defaults, and one bad value falls back alone instead of
 /// resetting everything. A saved scene the app doesn't list (the parked Nebula) becomes Black
-/// Hole, as the Mac does on load.
+/// Hole (`show_listed_scene`); the Mac loads through here too (df_saved_read).
 pub struct ConfigJson;
 
 impl Format for ConfigJson {
@@ -183,9 +183,7 @@ impl Format for ConfigJson {
             .ok()
             .and_then(WallpaperConfig::decode)
             .ok_or_else(|| "it isn't valid settings JSON".to_string())?;
-        if !c.scene.is_listed() {
-            c.scene = crate::config::SceneKind::BlackHole;
-        }
+        c.show_listed_scene();
         Ok(c)
     }
 
@@ -469,10 +467,14 @@ mod tests {
         let dir = temp_dir("config-unlisted");
         let path = dir.join("config.json");
         let mut c = WallpaperConfig::default();
-        c.scene = SceneKind::Nebula;
+        c.tilt = 30.0;
+        c.set_scene(SceneKind::Nebula);
+        c.tilt = 12.0;
         std::fs::write(&path, serde_json::to_string_pretty(&c).unwrap()).unwrap();
         let mut store = ConfigStore::at(path.clone());
         assert_eq!(store.config.scene, SceneKind::BlackHole);
+        // switched to as picking it does: each keeps its own tilt
+        assert_eq!((store.config.tilt, store.config.scene_tilt.get("nebula")), (30.0, Some(&12.0)));
         // a reload reads it the same way
         c.fps += 1;
         std::fs::write(&path, serde_json::to_string_pretty(&c).unwrap()).unwrap();

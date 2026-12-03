@@ -50,13 +50,35 @@ package enum Core {
 
 extension SceneKind {
     /// How the scene bends light: 0 not at all, 1 black hole (with a shadow), 2 wormhole.
-    package var lensing: Float { rawValue.withCString { df_scene_lensing($0) } }
+    package var lensing: Float { traits.lensing }
+
+    var traits: SceneTraits {
+        guard let t = SceneTraits.all[self] else { fatalError("the core has no traits for \(rawValue)") }
+        return t
+    }
 
     /// How the scene is drawn (core/src/render_recipe.rs), as the Windows port draws it too.
     package var recipe: RenderRecipe {
         guard let r = RenderRecipe.all[self] else { fatalError("the core has no render recipe for \(rawValue)") }
         return r
     }
+}
+
+/// What the app asks of a scene outside its frames (`SceneKind`'s traits), from the core's table.
+package struct SceneTraits: Decodable {
+    let listed: Bool
+    let extraBloom: Double
+    let drawsRealSky: Bool
+    let hasTilt: Bool
+    let hasPlanets: Bool
+    let lensing: Float
+
+    /// Every scene's, by SceneKind raw value; a stop if the core's table doesn't read, since the
+    /// scene lists and the renderer need it.
+    package static let all: [SceneKind: SceneTraits] = {
+        let byName = CoreCall.required([String: SceneTraits].self, df_scene_traits(), "scene traits")
+        return Dictionary(uniqueKeysWithValues: byName.compactMap { k, v in SceneKind(rawValue: k).map { ($0, v) } })
+    }()
 }
 
 /// A scene's fragment function, bake kernel and bake textures, from the core.

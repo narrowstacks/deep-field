@@ -143,7 +143,9 @@ against Horizons) and turns them into the scene's frame as `SkyPlanetGPU` for fr
 `Renderer.encodeLabels`, a pass over the finished frame, so the text isn't dithered.
 
 An older nebula scene (pillars, dark clouds) is in the code but hidden from the scene list; see
-`SceneKind.isListed`.
+`SceneKind::is_listed` in `core/src/config.rs`. The scene traits there (listed, extra bloom, real
+sky, tilt, planets, lensing) reach the Mac as one table, `SceneTraits` in `Core/Core.swift`, and
+its scene switch (each scene's own tilt and image settings) is the core's `set_scene` too.
 
 ## How it renders
 
