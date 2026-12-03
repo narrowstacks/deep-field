@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentThreadId, SetEvent, INFINITE};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -168,16 +168,12 @@ impl Drop for Tray {
     /// open would hold the thread in its modal loop, so it's closed first.
     fn drop(&mut self) {
         self.commands = None;
-        unsafe {
-            let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
-            if GetGUIThreadInfo(self.thread_id, &mut info).is_ok() && info.flags.0 & GUI_INMENUMODE.0 != 0 {
-                let _ = PostMessageW(info.hwndMenuOwner, WM_CANCELMODE, WPARAM(0), LPARAM(0));
-            }
-        }
         self.wake.set();
         let Some(thread) = self.thread.take() else { return };
         let start = Instant::now();
+        // looked at again while waiting, for a menu opened just as the quit came
         while !thread.is_finished() && start.elapsed() < QUIT_WAIT {
+            close_menu(self.thread_id);
             std::thread::sleep(Duration::from_millis(10));
         }
         if thread.is_finished() {
@@ -188,12 +184,25 @@ impl Drop for Tray {
     }
 }
 
+/// Closes the menu open on `thread`, if one is.
+fn close_menu(thread: u32) {
+    unsafe {
+        let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        if GetGUIThreadInfo(thread, &mut info).is_ok() && info.flags.0 & GUI_INMENUMODE.0 != 0 {
+            let _ = PostMessageW(info.hwndMenuOwner, WM_CANCELMODE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
 /// The tray's thread: makes the icon and menu, says how that went through `made`, then runs
 /// their messages, turns clicks into actions for the loop and applies the loop's commands, until
 /// the handle is dropped. Commands that come while the menu is open wait until it closes, so an
 /// open menu doesn't change under the pointer.
 fn run_tray(c: &WallpaperConfig, updates: bool, loop_thread: u32, wake: &Wake, commands: Receiver<TrayCommand>,
             actions: Sender<TrayAction>, made: SyncSender<Result<u32, String>>) {
+    // the icon's own clicks and mouse moves aren't used; without a handler each would wait in
+    // tray-icon's channel for good (a handler is set once per process)
+    TrayIconEvent::set_event_handler(Some(|_| {}));
     let mut ui = match TrayUi::new(c, updates) {
         Ok(ui) => ui,
         Err(e) => {
