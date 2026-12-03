@@ -662,7 +662,7 @@ pub fn run() -> Result<(), String> {
                     let first = r.is_none();
                     let r = r.insert(fresh);
                     tray.set_problem(Problem::Gpu, software_note(r));
-                    screens.renderer_made(r, on_desktop);
+                    screens.renderer_made(r, on_desktop, first);
                     if first {
                         crate::demo::record_wallpaper_clock(r.elapsed());
                         // the guide again, until it is finished or the desktop turned on another

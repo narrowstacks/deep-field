@@ -283,7 +283,7 @@ impl Screens {
     /// Drops the screens and, if a frame was drawn since it was last done, sets the desktop picture
     /// again, which Explorer otherwise keeps covered by that frame. Also when the screens are
     /// already gone: a display change drops them without restoring, expecting new ones.
-    pub fn take_down(&mut self) {
+    fn take_down(&mut self) {
         self.list.clear();
         if self.recovery.take_restore() {
             crate::wallpaper::restore_desktop();
@@ -340,8 +340,13 @@ impl Screens {
     }
 
     /// A renderer was made after `Tick::make_renderer`: the screens on it, if they're wanted.
-    pub fn renderer_made(&mut self, r: &Renderer, on_desktop: bool) {
-        self.recovery.remade(on_desktop);
+    /// `first`: the first renderer of the run (`Recovery::first_made`).
+    pub fn renderer_made(&mut self, r: &Renderer, on_desktop: bool, first: bool) {
+        if first {
+            self.recovery.first_made(on_desktop);
+        } else {
+            self.recovery.remade(on_desktop);
+        }
         if on_desktop {
             self.build(r);
         }
@@ -449,20 +454,14 @@ impl Screens {
         }
     }
 
-    /// One pass of frames over the screens (`frame_loop::draw_pass`). A frame may be presented
-    /// from here on, so the restore it will need is owed, and `record` says so, first: a crash or
-    /// a kill partway through errs toward one restore too many, never a frame left behind the
-    /// icons. `record` is None once the session has ended, which did its restore and removed the
-    /// record. Frames that keep panicking on a bug take the screens down.
+    /// One pass of frames over the screens (`frame_loop::draw_pass`, which marks the restore owed
+    /// and writes `record` before drawing; None once the session has ended). Frames that keep
+    /// panicking on a bug take the screens down.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_pass(&mut self, r: &Renderer, store: &ConfigStore, events: &EventSchedule, elapsed: f64, demo: &DemoMap,
                      paused: bool, record: Option<&mut Running>) -> Pass {
-        if let Some(running) = record {
-            self.recovery.drawing();
-            running.showing(self.recovery.restore_owed().get());
-        }
         let pass = draw_pass(&mut self.list, paused, &mut self.recovery, &mut self.frame_panics, Instant::now(),
-                             &store.config, |s| s.pane.draw_guarded(r, store, events, elapsed, demo));
+                             &store.config, record, |s| s.pane.draw_guarded(r, store, events, elapsed, demo));
         if pass.stop {
             self.take_down();
         }

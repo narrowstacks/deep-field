@@ -19,6 +19,7 @@ use deepfield_render::view::{self, View};
 
 use crate::recovery::Recovery;
 use crate::supervise::panic_text;
+use crate::unclean_exit::Running;
 
 /// What a failed frame needs made again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,11 +206,18 @@ pub struct Pass {
 /// (`draw`, a host's `Pane::draw_guarded`), and what came of it told to `recovery` and `panics`.
 /// A screen whose window or surface is gone is dropped, to be made again at the next step through
 /// the screens' backoff, and the others keep drawing; a failure only a new renderer fixes ends
-/// the pass. The host calls `Recovery::drawing` first, so a restore is owed before anything is
-/// presented.
+/// the pass. A frame may be presented from the first draw on, so the restore it will need is owed,
+/// and `record` says so, before any is drawn: a crash or a kill partway through errs toward one
+/// restore too many, never a frame left behind the icons. `record` is None once the session has
+/// ended, which did its restore and removed the record; nothing is marked ahead then.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_pass<S: PassScreen>(screens: &mut Vec<S>, paused: bool, recovery: &mut Recovery, panics: &mut FramePanics,
-                                now: Instant, look: &WallpaperConfig, mut draw: impl FnMut(&mut S) -> Result<bool, Rebuild>)
-                                -> Pass {
+                                now: Instant, look: &WallpaperConfig, record: Option<&mut Running>,
+                                mut draw: impl FnMut(&mut S) -> Result<bool, Rebuild>) -> Pass {
+    if let Some(running) = record {
+        recovery.drawing();
+        running.showing(recovery.restore_owed().get());
+    }
     let mut pass = Pass::default();
     let mut rebuild = None;
     // a frame panicked on a bug, not the GPU: skipped, and counted
@@ -716,13 +724,47 @@ mod tests {
         }
     }
 
-    /// One pass as a host runs it, the restore marked owed first.
+    /// A run's record in its own temporary folder, removed when the test ends.
+    fn record(name: &str) -> (Running, std::path::PathBuf) {
+        let path = std::env::temp_dir().join(format!("deepfield-draw-pass-{name}-{}", std::process::id())).join("unclean-exit");
+        (Running::begin(path.clone(), "test").0, path)
+    }
+
+    /// One pass as a host runs it before the session ends, with a record.
     fn pass(screens: &mut Vec<Fake>, paused: bool, rc: &mut Recovery, panics: &mut FramePanics, now: Instant) -> Pass {
-        rc.drawing();
-        draw_pass(screens, paused, rc, panics, now, &WallpaperConfig::default(), |s| {
+        let (mut running, _) = record("pass");
+        draw_pass(screens, paused, rc, panics, now, &WallpaperConfig::default(), Some(&mut running), |s| {
             s.drawn += 1;
             s.frame
         })
+    }
+
+    #[test]
+    fn the_restore_is_owed_and_recorded_before_the_first_frame_is_drawn() {
+        let (mut rc, t) = just_built();
+        let owed = rc.restore_owed();
+        let (mut running, path) = record("owed");
+        let mut screens = vec![Fake::new(1, Ok(true))];
+        let mut seen = None;
+        draw_pass(&mut screens, false, &mut rc, &mut FramePanics::default(), t, &WallpaperConfig::default(),
+                  Some(&mut running), |s| {
+                      seen = Some((owed.get(), std::fs::read_to_string(&path).unwrap_or_default()));
+                      s.frame
+                  });
+        let (owed_then, record_then) = seen.unwrap();
+        assert!(owed_then);
+        assert!(record_then.contains(crate::unclean_exit::SHOWING), "{record_then}");
+        drop(running);
+        // once the session has ended nothing is marked ahead; a frame presented still owes one
+        let (mut rc, t) = just_built();
+        let owed = rc.restore_owed();
+        let mut ahead = None;
+        draw_pass(&mut screens, false, &mut rc, &mut FramePanics::default(), t, &WallpaperConfig::default(), None, |s| {
+            ahead = Some(owed.get());
+            s.frame
+        });
+        assert_eq!(ahead, Some(false));
+        assert!(owed.get());
     }
 
     fn step(rc: &mut Recovery, now: Instant, lost: bool, want: bool, screens_ok: bool) -> Step {

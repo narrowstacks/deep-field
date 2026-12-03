@@ -342,6 +342,14 @@ impl Recovery {
         }
     }
 
+    /// The run's first renderer was made. The attempts it took to start (a GPU not ready at
+    /// sign-in) are behind it, so a renderer that then fails before its first frame gets the full
+    /// count, as a new one after a failure would have had a frame shown in between.
+    pub fn first_made(&mut self, want_screens: bool) {
+        self.renderer.reset();
+        self.remade(want_screens);
+    }
+
     /// One pass of the frame loop over every screen: whether any screen presented, and whether
     /// any frame failed in a way only a new renderer fixes. A failure wins: one display presenting
     /// before another fails would otherwise reset the backoff every pass, and a renderer that
@@ -942,6 +950,27 @@ mod tests {
         f.reset();
         assert!(!f.take_gave_up());
         assert_eq!(f.found(now + Duration::from_secs(600), off()), Some(off()));
+    }
+
+    #[test]
+    fn a_first_renderer_that_took_attempts_to_start_gets_the_full_count() {
+        let mut now = Instant::now();
+        let mut rc = Recovery::starting();
+        // the GPU starts on the last attempt
+        for _ in 0..RENDERER_ATTEMPTS {
+            loop {
+                match step(&mut rc, now, false, true, false) {
+                    Step::RemakeRenderer => break,
+                    Step::Wait => now += Duration::from_secs(1),
+                    s => panic!("unexpected {s:?}"),
+                }
+            }
+        }
+        rc.first_made(true);
+        assert_eq!(step(&mut rc, now, false, true, false), Step::BuildScreens);
+        // its frames fail before one shows: every attempt again before giving up
+        rc.gpu_failed();
+        assert_eq!(fail_remakes(&mut rc, &mut now), RENDERER_ATTEMPTS);
     }
 
     #[test]
