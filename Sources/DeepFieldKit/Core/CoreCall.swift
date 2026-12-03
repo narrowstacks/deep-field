@@ -8,8 +8,9 @@ import Foundation
 /// doesn't decode) is a bug, since everything sent is Codable with no failing values
 /// (`--check-core`). `required` stops the app, only for fixed data built into the core that the
 /// app can't run without (catalogs, recipes, traits). Everything else is `optional`: logged here
-/// (callers don't log it again), and the caller gets the fallback it names, or nil where it refuses instead (keeps what it
-/// has, throws, saves nothing). `answer` is for a call where NULL is one of the answers.
+/// (callers don't log it again), and the caller gets the fallback it names, or nil where it
+/// refuses instead (keeps what it has, throws, saves nothing). `answer` is for a call where NULL
+/// is one of the answers.
 ///
 /// Only the wrappers in `Core/` and the `*Core.swift` files call `df_*` functions
 /// (scripts/check-core-calls.py, in CI), so every call takes one of these.
