@@ -16,7 +16,7 @@ extension WallpaperSchedule {
     }
 
     /// What the schedule does at `now` from `state`: whether to switch, when to look again, and the
-    /// state after. nil if the core couldn't answer.
+    /// state after. nil, unlogged (the caller retries and logs once), if the core couldn't answer.
     package func evaluate(at now: Date, config: WallpaperConfig, presets: [UserPreset], state: ScheduleState,
                           fade: Bool, calendar: Calendar = .current) -> ScheduleEvaluation? {
         guard let s = CoreCall.json(self), let c = CoreCall.json(config), let p = CoreCall.json(presets),
@@ -27,7 +27,7 @@ extension WallpaperSchedule {
             } } } }
         }
         struct Found: Decodable { let `switch`: ScheduleEvaluation.Switch?; let next: Double?; let state: ScheduleState }
-        guard let found = CoreCall.decode(Found.self, out, "schedule evaluation") else { return nil }
+        guard let data = CoreCall.take(out), let found = try? JSONDecoder().decode(Found.self, from: data) else { return nil }
         return ScheduleEvaluation(switch: found.switch, next: found.next.map(Date.init(timeIntervalSinceReferenceDate:)),
                                   state: found.state)
     }

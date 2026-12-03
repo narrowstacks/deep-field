@@ -182,6 +182,12 @@ jobs:
         if: needs.changes.outputs.parity == 'true'
         run: build/DeepField.app/Contents/MacOS/DeepField --check-core
 
+      - name: The schedule runs through the core
+        # the calendar adapter, running the schedule and its saved state, on a throwaway defaults
+        # suite (Dev/ScheduleCheck.swift)
+        if: needs.changes.outputs.parity == 'true'
+        run: build/DeepField.app/Contents/MacOS/DeepField --check-schedule
+
       - name: Every dev flag is one the launch check knows
         run: python3 scripts/check-dev-flags.py
 

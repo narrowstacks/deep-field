@@ -10,6 +10,8 @@ package final class Scheduler: ObservableObject {
 
     private var timer: Timer?
     private var started = false
+    /// Evaluations in a row the core couldn't answer.
+    private var failures = 0
     private let memory = ScheduleMemory(defaults: .standard)
 
     private var store: ScheduleStore { .shared }
@@ -63,19 +65,29 @@ package final class Scheduler: ObservableObject {
         let config = ConfigStore.shared
         let before = memory.state
         guard let e = store.schedule.evaluate(at: Date(), config: config.config, presets: PresetStore.shared.presets,
-                                              state: before, fade: fade) else { return }
-        if let next = e.next {
-            let t = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in self?.evaluate() }
-            t.tolerance = 1
-            RunLoop.main.add(t, forMode: .common)
-            timer = t
+                                              state: before, fade: fade) else {
+            // try again soon rather than waiting for a wake or a new day, backing off so a core
+            // that keeps failing isn't asked every minute; logged once per run of failures
+            if failures == 0 { Log.error("the core couldn't run the schedule; trying again in a minute") }
+            failures += 1
+            wake(at: Date().addingTimeInterval(min(60 * Double(failures), 300)), fade: fade)
+            return
         }
+        failures = 0
+        if let next = e.next { wake(at: next, fade: true) }
         // while a Focus filter shows its look nothing switches, and nothing is recorded, so the
         // slot due when it ends still switches (an entry removed meanwhile isn't switched to)
         guard !focusActive else { return }
         if let s = e.switch { config.transition(to: s.config, seconds: s.seconds, style: s.style) }
         // only a recorded switch is written, so a look saved by another version stays as it was
         if e.state.lastSlot != before.lastSlot { memory.state = e.state }
+    }
+
+    private func wake(at date: Date, fade: Bool) {
+        let t = Timer(fire: date, interval: 0, repeats: false) { [weak self] _ in self?.evaluate(fade: fade) }
+        t.tolerance = 1
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 }
 

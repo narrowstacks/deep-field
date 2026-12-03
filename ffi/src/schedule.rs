@@ -1,8 +1,8 @@
 //! The schedule's logic for the Mac (deepfield_core::schedule): which entry is due and when the
-//! next switch is, whether to switch to it now, and how an edit carries a running rotation on. The Mac keeps the schedule as
-//! its own Codable type and passes it as JSON, and supplies its local calendar (time zone and
-//! daylight saving, how a time reads) through callbacks. The Schedule section's status line comes
-//! from here too.
+//! next switch is, whether to switch to it now, and how an edit carries a running rotation on.
+//! The Mac keeps the schedule as its own Codable type and passes it as JSON, and supplies its
+//! local calendar (time zone and daylight saving, how a time reads) through callbacks. The
+//! Schedule section's status line comes from here too.
 
 use std::ffi::{c_char, c_void};
 
