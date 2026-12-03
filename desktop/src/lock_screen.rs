@@ -5,6 +5,7 @@
 
 pub use deepfield_render::lock_screen::*;
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -181,12 +182,16 @@ const READ_BACK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 1 } else 
 /// The lock screen worker, as the log and the tray name it when it stops after a bug.
 pub const FEATURE: &str = "the lock screen still";
 
+/// The status the Customize window shows once the worker has stopped after a bug.
+const STOPPED: &str = "Stopped after a bug (Troubleshooting: Show Logs). Restart Deep Field to try again.";
+
 fn worker(image: impl LockScreenImage, jobs: Receiver<Job>) {
     image.init();
     let mut w = Worker { image, doc: Saved::open(SavedFile::new(state_path())), folder: folder(), logged: None };
     let mut retry: Option<Instant> = None;
-    // A job that panics is a bug in it, and the next job is taken after the restart's wait; the
-    // record is read again at each job, so nothing the panic left half done carries over.
+    // A job that panics is a bug in it, and the next job is taken after the restart's wait. Each
+    // job reads lock-screen.json again, so it starts from what the file says rather than what the
+    // panic left in memory (a file the panic left half written or moved stays as it is).
     let mut guard = Supervisor::new(FEATURE);
     loop {
         let job = match retry {
@@ -207,7 +212,11 @@ fn worker(image: impl LockScreenImage, jobs: Receiver<Job>) {
             Ok(Done::Yes) => None,
             // a restore puts the user's own picture back, so one that panicked is tried again too
             Err(Panicked::Again) => restore.then(|| Instant::now() + RESTORE_RETRY),
-            Err(Panicked::Stop) => return,
+            Err(Panicked::Stop) => {
+                // so the Customize window doesn't show it busy forever
+                let _ = catch_unwind(AssertUnwindSafe(|| w.run(Job::Failed(STOPPED))));
+                return;
+            }
         };
     }
 }

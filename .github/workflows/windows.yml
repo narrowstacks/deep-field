@@ -113,6 +113,46 @@ jobs:
           if ($log -notmatch 'FXC \(DXC failed to load\)') { $log; throw 'no FXC fallback in the trace' }
           if ((Get-Item "$env:RUNNER_TEMP\fxc.png").Length -eq 0) { throw 'empty FXC frame' }
 
+      - name: Crash the wallpaper on purpose
+        # DEEPFIELD_TEST_CRASH makes the wallpaper crash just after it starts; its crash filter
+        # (windows/src/crash.rs) must add the exception to the unclean-exit record, and the helper
+        # copy it starts must note there that it ran, then end. Settings and logs go to a scratch
+        # folder; Windows Error Reporting is told not to show a dialog, which nobody would close.
+        timeout-minutes: 5
+        run: |
+          $env:APPDATA = "$env:RUNNER_TEMP\crash-appdata"
+          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\crash-localappdata"
+          New-Item -ItemType Directory -Force $env:APPDATA, $env:LOCALAPPDATA | Out-Null
+          $wer = 'HKCU:\Software\Microsoft\Windows\Windows Error Reporting'
+          New-Item -Force $wer | Out-Null
+          Set-ItemProperty $wer DontShowUI 1
+          $record = "$env:APPDATA\DeepField\unclean-exit"
+          $codes = @{ av = '0xC0000005'; overflow = '0xC00000FD' }
+          foreach ($how in 'av', 'overflow') {
+            $env:DEEPFIELD_TEST_CRASH = $how
+            $p = Start-Process .\target\ci\deepfield-wallpaper.exe -PassThru
+            if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; throw "${how}: the wallpaper didn't crash within a minute" }
+            # the helper writes its note once the crashed process has ended
+            $deadline = (Get-Date).AddSeconds(60)
+            $text = ''
+            while ((Get-Date) -lt $deadline) {
+              $text = if (Test-Path $record) { Get-Content -Raw $record } else { '' }
+              if ($text -match 'crash helper') { break }
+              Start-Sleep -Milliseconds 500
+            }
+            Write-Host "${how}: $text"
+            if ($text -notmatch "crashed with exception $($codes[$how])") { throw "${how}: no crash line in the record" }
+            if ($text -notmatch 'crash helper') { throw "${how}: the helper didn't run" }
+            # and it ends: nothing of ours is left running
+            $deadline = (Get-Date).AddSeconds(20)
+            while ((Get-Date) -lt $deadline -and (Get-Process deepfield-wallpaper -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 500 }
+            if (Get-Process deepfield-wallpaper -ErrorAction SilentlyContinue) {
+              Get-Process deepfield-wallpaper | Stop-Process -Force
+              throw "${how}: a wallpaper process (the helper?) was still running"
+            }
+            Remove-Item $record
+          }
+
   customize:
     runs-on: windows-latest
     defaults:

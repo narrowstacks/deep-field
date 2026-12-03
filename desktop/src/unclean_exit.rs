@@ -13,31 +13,80 @@ pub fn path() -> PathBuf {
     deepfield_core::config_store::dir().join(FILE)
 }
 
+/// The record's line while the wallpaper shows on the desktop (Show on Desktop on), so whoever
+/// finds the record knows whether a last frame may be left behind the icons.
+const SHOWING: &str = "showing on the desktop";
+
+/// What the last run's record says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastRun {
+    /// Its lines, joined with "; ", for the log.
+    pub text: String,
+    /// The wallpaper was showing on the desktop when it ended, so its last frame may still be.
+    pub showing: bool,
+}
+
+/// The record at `path`, if there is one.
+pub fn read(path: &Path) -> Option<LastRun> {
+    let bytes = std::fs::read(path).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let showing = lines.contains(&SHOWING);
+    let text = if lines.is_empty() { "no details".to_string() } else { lines.join("; ") };
+    Some(LastRun { text, showing })
+}
+
+/// Adds `line` to the record at `path` if there is one (the crash helper's note). Never makes
+/// one, which a run that has quit since would then report as a crash.
+pub fn append(path: &Path, line: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(path) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
 /// This run's record, removed when dropped: on a quit, an error that ends the run, and a panic
 /// that unwinds out of it (the crash message has told the user then). Not by a hard crash.
-pub struct Running(PathBuf);
+pub struct Running {
+    path: PathBuf,
+    about: String,
+    showing: bool,
+}
 
 impl Running {
     /// Writes this run's record (`about` says which run it is) at `path`, and returns what the
     /// last run's said if it didn't quit cleanly.
-    pub fn begin(path: PathBuf, about: &str) -> (Running, Option<String>) {
-        let last = std::fs::read(&path).ok().map(|b| {
-            let text = String::from_utf8_lossy(&b).trim().replace('\n', "; ");
-            if text.is_empty() { "no details".to_string() } else { text }
-        });
+    pub fn begin(path: PathBuf, about: &str) -> (Running, Option<LastRun>) {
+        let last = read(&path);
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if let Err(e) = std::fs::write(&path, format!("{about}\n")) {
+        let running = Running { path, about: about.to_string(), showing: false };
+        if let Err(e) = running.write() {
             log_warn!("couldn't record that Deep Field is running ({e}); a crash won't be noticed at the next launch");
         }
-        (Running(path), last)
+        (running, last)
+    }
+
+    /// Whether the wallpaper shows on the desktop now; the record follows it.
+    pub fn showing(&mut self, on: bool) {
+        if on != self.showing {
+            self.showing = on;
+            if let Err(e) = self.write() {
+                log_warn!("couldn't update the running record: {e}");
+            }
+        }
+    }
+
+    fn write(&self) -> std::io::Result<()> {
+        let showing = if self.showing { format!("{SHOWING}\n") } else { String::new() };
+        std::fs::write(&self.path, format!("{}\n{showing}", self.about))
     }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        end(&self.0);
+        end(&self.path);
     }
 }
 
@@ -126,25 +175,39 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("deepfield-unclean-{}", std::process::id()));
         let path = dir.join(FILE);
         let _ = std::fs::remove_dir_all(&dir);
-        // a first run, and a clean quit
+        // a first run, and a clean quit; the helper's note makes no record after it
         let (running, last) = Running::begin(path.clone(), "run 1");
         assert_eq!(last, None);
         assert!(path.exists());
         drop(running);
         assert!(!path.exists());
-        // a run that crashed (the record isn't removed), with the handler's line added
-        let (running, _) = Running::begin(path.clone(), "run 2");
+        append(&path, "a late note");
+        assert!(!path.exists());
+        // a run that crashed while showing (the record isn't removed), with the handler's line added
+        let (mut running, _) = Running::begin(path.clone(), "run 2");
+        running.showing(true);
         std::mem::forget(running);
         let mut out = [0u8; 64];
         let n = crash_line(0xC000_0005, &[], 0x10, 0, &mut out);
         let mut text = std::fs::read(&path).unwrap();
         text.extend_from_slice(&out[..n]);
         std::fs::write(&path, text).unwrap();
-        let (running, last) = Running::begin(path.clone(), "run 3");
-        assert_eq!(last.as_deref(), Some("run 2; crashed with exception 0xC0000005 at 0x10"));
+        append(&path, "helper ran");
+        let (mut running, last) = Running::begin(path.clone(), "run 3");
+        assert_eq!(last, Some(LastRun {
+            text: "run 2; showing on the desktop; crashed with exception 0xC0000005 at 0x10; helper ran".into(),
+            showing: true,
+        }));
+        // one turned off before it ended
+        running.showing(true);
+        running.showing(false);
+        std::mem::forget(running);
+        let (running, last) = Running::begin(path.clone(), "run 4");
+        assert_eq!(last, Some(LastRun { text: "run 3".into(), showing: false }));
         drop(running);
-        let (_running, last) = Running::begin(path.clone(), "run 4");
+        let (running, last) = Running::begin(path.clone(), "run 5");
         assert_eq!(last, None);
+        drop(running);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

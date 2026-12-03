@@ -501,16 +501,18 @@ pub fn run() -> Result<(), String> {
     // means it crashed (or was killed), which the log and the tray say.
     let record = unclean_exit::path();
     let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let (_running, last_run) = unclean_exit::Running::begin(
+    let (mut running, last_run) = unclean_exit::Running::begin(
         record.clone(),
         &format!("Deep Field {} started at {started} (Unix time), process {}", env!("DEEPFIELD_VERSION"), std::process::id()),
     );
     crate::crash::install(&record);
     let crashed_last_time = last_run.is_some();
     if let Some(last) = &last_run {
-        log_warn!("the last run ended without quitting: {last}");
-        // its last frame may still be behind the icons, if the crash filter didn't run
-        restore_desktop();
+        log_warn!("the last run ended without quitting: {}", last.text);
+        // its last frame may still be behind the icons, if the crash filter's helper didn't run
+        if last.showing {
+            restore_desktop();
+        }
     }
     // The command line's pipe goes up first, so a command sent while the renderer starts waits
     // for its answer instead of finding the wallpaper missing. Requests queue until the loop runs.
@@ -524,6 +526,11 @@ pub fn run() -> Result<(), String> {
         }
     }
     let mut on_desktop = crate::app_state::AppState::load().wallpaper_enabled;
+    running.showing(on_desktop);
+    // DEEPFIELD_TEST_CRASH=av|overflow crashes here, to try the crash filter (`crate::crash`)
+    if let Ok(how) = std::env::var("DEEPFIELD_TEST_CRASH") {
+        crate::crash::crash_now(&how);
+    }
     let mut app_state = crate::app_state::Watcher::new();
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -838,6 +845,8 @@ pub fn run() -> Result<(), String> {
         // others are kept), with the backoff. Not while the displays settle: the screens are all
         // made again then. Nor while a bug in the look's frames has stopped it (`FramePanics`).
         let bug_stopped = frame_panics.stopped(&store.config);
+        // the record says whether a crash may leave a frame behind the icons
+        running.showing(on_desktop);
         let want_screens = on_desktop && !bug_stopped;
         let step = if settle.pending() {
             Step::Idle

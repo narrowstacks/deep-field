@@ -135,7 +135,7 @@ pub fn bug_note(scene_stopped: bool, stopped: &[&str], last_run_crashed: bool) -
         parts.push(format!("A bug stopped {}", stopped.join(" and ")));
     }
     if last_run_crashed {
-        parts.push("Deep Field quit unexpectedly last time".to_string());
+        parts.push("Deep Field didn't quit normally last time".to_string());
     }
     (!parts.is_empty()).then(|| format!("{} (Troubleshooting: Show Logs)", parts.join("; ")))
 }
@@ -184,7 +184,7 @@ mod tests {
     fn the_bug_note_puts_the_scene_first_and_fits() {
         assert_eq!(bug_note(false, &[], false), None);
         assert_eq!(bug_note(false, &[], true).as_deref(),
-                   Some("Deep Field quit unexpectedly last time (Troubleshooting: Show Logs)"));
+                   Some("Deep Field didn't quit normally last time (Troubleshooting: Show Logs)"));
         let all = bug_note(true, &[LOCK_SCREEN, PIPE], true).unwrap();
         assert!(all.starts_with("A bug stopped this scene; pick another; A bug stopped the lock screen still and"), "{all}");
         // each alone leaves room in the tooltip after "Deep Field: "
