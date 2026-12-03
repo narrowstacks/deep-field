@@ -87,13 +87,6 @@ extension WallpaperConfig {
         }
     }
 
-    /// Called as `scene` changes: the core puts the old scene's image settings and tilt back where
-    /// they belong and brings in the new scene's (`WallpaperConfig::set_scene`, which Windows
-    /// switches with too). Replacing the whole config doesn't run `scene`'s didSet again. If the
-    /// core can't answer (logged), the scene changes alone.
-    mutating func switchScene(leaving old: SceneKind) {
-        if let switched = CustomizationCore.switchingScene(self, leaving: old) { self = switched }
-    }
 }
 
 // MARK: per-scene reset
@@ -129,21 +122,24 @@ extension WallpaperConfig {
         let time: Double?
     }
 
-    /// `StillSettings` for each of `kinds`, empty if the config can't be encoded. They share one
-    /// encoding, which is the slow part. The pixel size is left out, since these stills fix it.
+    /// `StillSettings` for each of `kinds`, empty if the config can't be encoded or the core can't
+    /// switch it (logged). They share one encoding, which is the slow part, and one core call for
+    /// each scene's switched tilt and image settings. The pixel size is left out, since these
+    /// stills fix it.
     package func stillSettings(_ kinds: [SceneKind], at now: Date) -> [SceneKind: StillSettings] {
         guard let data = try? JSONEncoder().encode(self),
               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let palette = dict["palette"] as? [String: Any] else { return [:] }
-        return Dictionary(uniqueKeysWithValues: kinds.map { kind in
+              let palette = dict["palette"] as? [String: Any],
+              let looks = CustomizationCore.switchedLooks(self, kinds) else { return [:] }
+        return Dictionary(uniqueKeysWithValues: kinds.compactMap { kind in
+            guard let look = looks[kind.rawValue] else { return nil }
             let unused = Self.unusedInStills[kind]!
             var saved = dict.filter { !unused.keys.contains($0.key) }
             saved["palette"] = palette.filter { !unused.palette.contains($0.key) }
-            var c = self
-            c.scene = kind
-            c.pixelSize = 1
-            if kind.hasTilt { saved["tilt"] = c.tilt }
-            return (kind, StillSettings(saved: saved as NSDictionary, image: c.image,
+            var image = look.image
+            image.pixelSize = 1
+            if kind.hasTilt { saved["tilt"] = look.tilt }
+            return (kind, StillSettings(saved: saved as NSDictionary, image: image,
                                         time: kind.drawsRealSky ? now.timeIntervalSince1970 : nil))
         })
     }

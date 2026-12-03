@@ -363,6 +363,10 @@ char *df_scene_keys(const char *scene);
 char *df_visible_settings(const DFConfig *config);
 /// What a still of the scene can't show, as JSON {"keys", "palette"}.
 char *df_unused_in_stills(const char *scene);
+/// For each scene in `scenes` (a JSON array of raw names), the tilt and image settings the config
+/// has once switched to it, as JSON {scene: {"tilt", "image"}}: every gallery still's in one call.
+/// NULL for a NULL config, a list that doesn't parse or an unknown scene.
+char *df_scene_switches(const DFConfig *config, const char *scenes);
 
 // The settings windows' words and named choices (ffi/src/catalog.rs). Configs come in as handles
 // and go out as JSON.

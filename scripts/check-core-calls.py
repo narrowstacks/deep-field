@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Fails when Swift outside the core's wrappers calls a df_* function of deepfield_core.h.
 
-The wrappers are Sources/DeepFieldKit/Core/ and the *Core.swift files. Each call there takes
-CoreCall's failure rule (required, optional with a fallback, or a NULL that is an answer), so the
-rest of the app never decides for itself what a NULL from the core means."""
+The wrappers are Sources/DeepFieldKit/Core/ and the *Core.swift files. Each string the core
+returns is read there through CoreCall's failure rule (required, optional with a fallback, or a
+NULL that is an answer), so the rest of the app never decides for itself what a NULL from the core
+means. Plain values are checked there too where they have a failure value (-1, NaN); see CoreCall."""
 import pathlib
 import re
 import sys

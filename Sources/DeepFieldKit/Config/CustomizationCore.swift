@@ -50,7 +50,18 @@ enum CustomizationCore {
         let out = json.withCString { j in
             old.rawValue.withCString { o in c.scene.rawValue.withCString { df_config_set_scene(j, o, $0) } }
         }
-        return CoreCall.optional(WallpaperConfig.self, out, "config switched to \(c.scene.rawValue)")
+        return CoreCall.optional(WallpaperConfig.self, out, "config switched to \(c.scene.rawValue) (the scene stays \(old.rawValue))")
+    }
+
+    /// The tilt and image settings a config has once switched to a scene.
+    struct SwitchedLook: Decodable { let tilt: Double; let image: ImageSettings }
+
+    /// `c`'s look switched to each of `kinds`, by raw value, in one call rather than a whole
+    /// config's round trip per scene; nil, logged, if the core couldn't answer.
+    static func switchedLooks(_ c: WallpaperConfig, _ kinds: [SceneKind]) -> [String: SwitchedLook]? {
+        guard let scenes = CoreCall.json(kinds.map(\.rawValue)) else { return nil }
+        let out = CoreConfig.with(c) { h in scenes.withCString { df_scene_switches(h, $0) } }
+        return CoreCall.optional([String: SwitchedLook].self, out, "scene switches for the stills")
     }
 
     /// The scene's color presets for `config`, its default look first; none, logged, if the core

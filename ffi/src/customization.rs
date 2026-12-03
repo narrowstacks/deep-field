@@ -77,3 +77,72 @@ pub unsafe extern "C" fn df_unused_in_stills(scene: *const c_char) -> *mut c_cha
         }))
     })
 }
+
+/// For each scene in `scenes` (a JSON array of raw names), the tilt and image settings `config`
+/// has once switched to it (`set_scene`), as JSON {scene: {"tilt", "image"}}. The gallery's
+/// stills ask for every scene at once, rather than sending the whole config over once per scene.
+/// NULL for a NULL handle, a list that doesn't parse or an unknown scene.
+///
+/// # Safety
+/// `config` is NULL or a live `df_config_new` handle; `scenes` is NULL or a NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn df_scene_switches(config: *const WallpaperConfig, scenes: *const c_char) -> *mut c_char {
+    guard("df_scene_switches", || {
+        let names = arg(scenes).and_then(|s| serde_json::from_str::<Vec<String>>(s).ok());
+        let (Some(c), Some(names)) = (crate::config(config), names) else { return std::ptr::null_mut() };
+        let mut looks = serde_json::Map::new();
+        for name in names {
+            let Some(k) = SceneKind::from_raw(&name) else { return std::ptr::null_mut() };
+            let mut switched = c.clone();
+            switched.set_scene(k);
+            looks.insert(name, json!({ "tilt": switched.tilt, "image": switched.image() }));
+        }
+        out(serde_json::to_string(&looks).ok())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::{CStr, CString};
+
+    use super::*;
+    use crate::tests::Handle;
+
+    fn take(s: *mut c_char) -> Option<serde_json::Value> {
+        (!s.is_null()).then(|| {
+            let text = unsafe { CStr::from_ptr(s) }.to_str().unwrap().to_owned();
+            unsafe { crate::df_string_free(s) };
+            serde_json::from_str(&text).unwrap()
+        })
+    }
+
+    #[test]
+    fn scene_switches_match_set_scene() {
+        // a comet with its own image settings, and a tilt parked for the black hole
+        let mut c = WallpaperConfig::default();
+        c.set_scene(SceneKind::BlackHole);
+        c.tilt = 33.0;
+        c.set_scene(SceneKind::Comet);
+        c.set_has_own_image(true);
+        c.bloom = 2.0;
+        let h = Handle::new(&c);
+        let scenes = CString::new(r#"["comet", "blackHole", "galaxy"]"#).unwrap();
+        let got = take(unsafe { df_scene_switches(h.ptr(), scenes.as_ptr()) }).unwrap();
+        assert_eq!(got.as_object().unwrap().len(), 3);
+        for k in [SceneKind::Comet, SceneKind::BlackHole, SceneKind::Galaxy] {
+            let mut want = c.clone();
+            want.set_scene(k);
+            assert_eq!(got[k.raw()], json!({ "tilt": want.tilt, "image": want.image() }), "{}", k.raw());
+        }
+        assert_eq!(got["blackHole"]["tilt"], 33.0);
+        assert_eq!(got["comet"]["image"]["bloom"], 2.0);
+        assert_ne!(got["galaxy"]["image"]["bloom"], 2.0);
+
+        let unknown = CString::new(r#"["comet", "noSuchScene"]"#).unwrap();
+        let bad = CString::new("not json").unwrap();
+        assert!(take(unsafe { df_scene_switches(h.ptr(), unknown.as_ptr()) }).is_none());
+        assert!(take(unsafe { df_scene_switches(h.ptr(), bad.as_ptr()) }).is_none());
+        assert!(take(unsafe { df_scene_switches(h.ptr(), std::ptr::null()) }).is_none());
+        assert!(take(unsafe { df_scene_switches(std::ptr::null(), scenes.as_ptr()) }).is_none());
+    }
+}
