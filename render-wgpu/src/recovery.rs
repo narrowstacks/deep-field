@@ -173,6 +173,9 @@ pub struct Recovery {
     /// Every screen showing presented a frame since the screens were last made
     /// (`screens_shown`).
     shown: bool,
+    /// Whether a restore was owed before the pass under way (`drawing`) marked it, so a pass
+    /// that ends with nothing presented and nothing failed can hand back what it marked.
+    owed_before_pass: Option<bool>,
 }
 
 impl Default for Recovery {
@@ -184,6 +187,7 @@ impl Default for Recovery {
             gave_up_reported: false,
             drawn: RestoreOwed::default(),
             shown: false,
+            owed_before_pass: None,
         }
     }
 }
@@ -412,6 +416,12 @@ impl Recovery {
     /// keeps failing would be made again every second forever. The frame shown still has to be
     /// replaced by the desktop picture.
     pub fn frame_pass(&mut self, presented: bool, renderer_failed: bool) {
+        // Nothing reached the screen and nothing failed (a surface that gave no frame, say): the
+        // pass's mark is handed back, so a renderer that never draws doesn't owe a restore. A
+        // failed pass keeps it, as the frame may have been presented before the error came.
+        if self.owed_before_pass.take() == Some(false) && !presented && !renderer_failed {
+            self.drawn.take();
+        }
         if renderer_failed {
             if presented {
                 self.drawn.mark();
@@ -420,6 +430,13 @@ impl Recovery {
         } else if presented {
             self.presented();
         }
+    }
+
+    /// Frames are about to be drawn, and any of them may be presented: a restore is owed from now
+    /// on, before one is, so nothing that reads the flag meanwhile (a crash's record) misses it.
+    pub fn drawing(&mut self) {
+        self.owed_before_pass = Some(self.drawn.get());
+        self.drawn.mark();
     }
 
     /// A frame was presented: the renderer works, and its later failures start counting from
@@ -793,6 +810,28 @@ mod tests {
         assert!(!rc.take_restore());
         assert_eq!(rc.step(t, false, true, false), Step::Wait);
         assert!(!rc.take_restore());
+    }
+
+    #[test]
+    fn a_restore_is_owed_before_the_first_frame_is_presented() {
+        let mut rc = Recovery::default();
+        let owed = rc.restore_owed();
+        rc.drawing();
+        // a crash now, before the pass reports what it presented, still finds it owed
+        assert!(owed.get());
+        // and a pass that presented nothing (a frame failing) still restores, once
+        rc.frame_pass(false, true);
+        assert!(rc.take_restore());
+        assert!(!rc.take_restore());
+        // a pass that drew nothing and failed nothing owes nothing it didn't before
+        rc.drawing();
+        rc.frame_pass(false, false);
+        assert!(!owed.get());
+        // nor takes back a restore owed by an earlier frame
+        rc.presented();
+        rc.drawing();
+        rc.frame_pass(false, false);
+        assert!(owed.get());
     }
 
     #[test]

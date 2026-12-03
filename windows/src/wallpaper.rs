@@ -978,6 +978,14 @@ pub fn run() -> Result<(), String> {
                 let mut bug = false;
                 // the screens to make again: their window or their surface is gone
                 let mut lost = Vec::new();
+                // A frame may be presented from here on, so the restore it will need is owed, and
+                // the record says so, first: a crash or a kill partway through errs toward one
+                // restore too many, never a frame left behind the icons. Not once the session has
+                // ended, which did its restore and removed the record.
+                if !SESSION_ENDED.load(Ordering::SeqCst) {
+                    recovery.drawing();
+                    running.showing(restore_owed());
+                }
                 for (i, s) in screens.iter_mut().enumerate().filter(|(_, s)| s.pane.uncovered) {
                     // its window went with Explorer: the screens are made again at the next pass
                     if !s.alive() {
