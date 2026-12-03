@@ -7,6 +7,8 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::path::{Path, PathBuf};
+
+use deepfield_core::png_codec::luma;
 use std::sync::mpsc;
 
 /// An 8-bit image: one channel (gray) or four (RGBA), rows top to bottom.
@@ -46,13 +48,14 @@ pub fn bundled(name: &str) -> Option<PathBuf> {
 
 /// Decodes a PNG or JPEG into gray (`color` false, the luma of a color image) or RGBA.
 pub fn decode(bytes: &[u8], color: bool) -> Option<Image> {
-    let (w, h, ch, data) = if bytes.starts_with(b"\x89PNG") {
-        decode_png(bytes)?
-    } else if bytes.starts_with(&[0xFF, 0xD8]) {
-        decode_jpeg(bytes)?
-    } else {
+    if bytes.starts_with(b"\x89PNG") {
+        let (width, height, data) = deepfield_core::png_codec::decode(bytes, color)?;
+        return Some(Image { width, height, channels: if color { 4 } else { 1 }, data });
+    }
+    if !bytes.starts_with(&[0xFF, 0xD8]) {
         return None;
-    };
+    }
+    let (w, h, ch, data) = decode_jpeg(bytes)?;
     let n = w as usize * h as usize;
     let data = match (ch, color) {
         (1, false) | (4, true) => data,
@@ -61,46 +64,6 @@ pub fn decode(bytes: &[u8], color: bool) -> Option<Image> {
         _ => return None,
     };
     Some(Image { width: w, height: h, channels: if color { 4 } else { 1 }, data })
-}
-
-/// Gray from RGB, with the Rec. 601 weights a gray color space conversion uses.
-fn luma(r: u8, g: u8, b: u8) -> u8 {
-    (0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32 + 0.5).min(255.0) as u8
-}
-
-/// PNG to 8-bit gray or RGBA (width, height, channels, pixels).
-fn decode_png(bytes: &[u8]) -> Option<(u32, u32, u32, Vec<u8>)> {
-    let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
-    dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    let mut reader = dec.read_info().ok()?;
-    // the header comes first: refuse before the pixel buffer is sized from it
-    let header = reader.info();
-    if !deepfield_core::download_limits::image_size_ok(header.width, header.height) {
-        return None;
-    }
-    let mut buf = vec![0; reader.output_buffer_size()];
-    let info = reader.next_frame(&mut buf).ok()?;
-    buf.truncate(info.buffer_size());
-    let (w, h) = (info.width, info.height);
-    let n = w as usize * h as usize;
-    let rows = |bpp: usize| -> Vec<u8> {
-        // rows may carry padding past width * bpp
-        let line = info.line_size;
-        (0..h as usize).flat_map(|y| buf[y * line..y * line + w as usize * bpp].to_vec()).collect()
-    };
-    Some(match info.color_type {
-        png::ColorType::Grayscale => (w, h, 1, rows(1)),
-        png::ColorType::GrayscaleAlpha => {
-            let px = rows(2);
-            (w, h, 4, (0..n).flat_map(|i| [px[2 * i], px[2 * i], px[2 * i], px[2 * i + 1]]).collect())
-        }
-        png::ColorType::Rgb => {
-            let px = rows(3);
-            (w, h, 4, (0..n).flat_map(|i| [px[3 * i], px[3 * i + 1], px[3 * i + 2], 255]).collect())
-        }
-        png::ColorType::Rgba => (w, h, 4, rows(4)),
-        png::ColorType::Indexed => return None, // EXPAND turns palettes into RGB(A)
-    })
 }
 
 fn decode_jpeg(bytes: &[u8]) -> Option<(u32, u32, u32, Vec<u8>)> {
@@ -134,17 +97,7 @@ pub fn read(path: &Path, color: bool) -> Option<Image> {
 /// a file, and the wallpaper and the settings preview writing the same map at once don't share a
 /// temporary file.
 pub fn write_gray_png(path: &Path, w: u32, h: u32, px: &[u8]) -> bool {
-    let mut out = Vec::new();
-    let encoded = (|| -> Option<()> {
-        let mut enc = png::Encoder::new(&mut out, w, h);
-        enc.set_color(png::ColorType::Grayscale);
-        enc.set_depth(png::BitDepth::Eight);
-        let mut writer = enc.write_header().ok()?;
-        writer.write_image_data(px).ok()?;
-        writer.finish().ok()
-    })()
-    .is_some();
-    encoded && deepfield_core::store::write_atomic_bytes(path, &out).is_ok()
+    deepfield_core::png_codec::encode_gray(w, h, px).is_some_and(|png| deepfield_core::store::write_atomic_bytes(path, &png).is_ok())
 }
 
 /// The widest or tallest texture the device makes, so an image it can't hold is refused rather

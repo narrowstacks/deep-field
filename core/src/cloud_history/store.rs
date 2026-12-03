@@ -36,7 +36,7 @@ use glam::DVec3;
 
 use super::*;
 use crate::download_limits as limits;
-use crate::store;
+use crate::{png_codec, store};
 
 // MARK: the seam
 
@@ -177,9 +177,13 @@ impl CloudStore {
     }
 
     /// The frames for `date` (Unix seconds) seen from above `home` at `distance` Earth radii at
-    /// wall-clock `now`: Some once all three have been handed out through `changes`, None when
-    /// the moment is too recent for either source or its frames are still coming. Call `changes`
-    /// after each call and apply them before drawing.
+    /// wall-clock `now`, or None when the moment is too recent for either source or its frames
+    /// are still coming.
+    ///
+    /// The guarantee an adapter relies on: apply everything `changes` gives after this call, in
+    /// order, and the three frames a Some names are then all in its textures. They were uploaded
+    /// by this batch or an earlier one, and no change in this batch drops them (when a retry
+    /// replaces one mid-call, this returns None and the next call loads it again).
     pub fn request(&self, date: f64, home: DVec3, distance: f64, now: f64) -> Option<Moment> {
         let source = source(date, home, distance, now)?;
         let step = source.step();
@@ -190,10 +194,11 @@ impl CloudStore {
         let a = self.frame(&mut front, Layer::Map, source, t0)?;
         let b = self.frame(&mut front, Layer::Map, source, t1)?;
         let flow = self.frame(&mut front, Layer::Flow, source, t0)?;
-        Some(Moment { a, b, flow, fraction })
+        // a retry that finished while b or the flow loaded may have dropped one again
+        [a, b, flow].iter().all(|k| front.resident.contains(k)).then_some(Moment { a, b, flow, fraction })
     }
 
-    /// The uploads and drops since the last call, in order.
+    /// The uploads and drops since the last call, in order (see `request`).
     pub fn changes(&self) -> Vec<Change> {
         std::mem::take(&mut self.front.lock().unwrap().changes)
     }
@@ -250,10 +255,11 @@ impl CloudStore {
                 });
             }
         }
-        if front.resident.contains(&key) {
+        if front.touch(key) {
             return Some(key);
         }
-        if inner.shared.lock().unwrap().failed.get(&key).is_some_and(|when| now - when < FAILED_WAIT) {
+        // a failure stamped after `now` (the clock was set back) counts as long ago
+        if inner.shared.lock().unwrap().failed.get(&key).is_some_and(|when| (0.0..FAILED_WAIT).contains(&(now - when))) {
             return None;
         }
         match inner.read_cached(key) {
@@ -319,7 +325,7 @@ impl CloudStore {
 /// What the store knows of the caller's textures, kept on the caller's thread.
 #[derive(Default)]
 struct Front {
-    /// The frames handed out and not dropped since, oldest first.
+    /// The frames handed out and not dropped since, least recently used first.
     resident: Vec<Frame>,
     /// Loaded GIBS maps made from only some satellites, and when (Unix seconds) to fetch each
     /// again.
@@ -341,22 +347,37 @@ impl Front {
     }
 
     /// Whether a loaded partial map is due to be fetched again (once: it's tracked again when it
-    /// reloads after the retry).
+    /// reloads after the retry). A due time more than a retry's wait away can only come from the
+    /// clock being set back, so it is brought in to that wait rather than blocking retries for
+    /// the size of the jump.
     fn retry_due(&mut self, key: Frame, now: f64) -> bool {
-        if self.partial.get(&key).is_some_and(|due| *due <= now) {
+        let Some(due) = self.partial.get_mut(&key) else { return false };
+        if *due <= now {
             self.partial.remove(&key);
             return true;
         }
+        *due = due.min(now + PARTIAL_RETRY_SECONDS);
         false
+    }
+
+    /// Moves a handed-out frame to the back of the queue, so the frames in use are the last to
+    /// go; whether it was handed out.
+    fn touch(&mut self, key: Frame) -> bool {
+        let Some(i) = self.resident.iter().position(|k| *k == key) else { return false };
+        self.resident.remove(i);
+        self.resident.push(key);
+        true
     }
 
     /// Notes when to fetch a just-loaded GIBS map again, if it was made from only some satellites.
     fn track_partial(&mut self, inner: &Inner, key: Frame, t: f64) {
         let Some((note, age)) = inner.read_note(t) else { return };
         if let Some(wait) = note.retry_in(age) {
-            let mut due = inner.clock.now() + wait;
+            let now = inner.clock.now();
+            let mut due = now + wait;
             if let Some(&next) = inner.shared.lock().unwrap().next_retry.get(&key) {
-                due = due.max(next);
+                // capped, so a retry stamped before the clock was set back can't hold this one off
+                due = due.max(next).min(now + PARTIAL_RETRY_SECONDS);
             }
             self.partial.insert(key, due);
         }
@@ -443,7 +464,7 @@ impl Inner {
             Err(_) => return Cached::Unusable,
         };
         let read = match key.layer {
-            Layer::Map if map_file_ok(&data) => decode_png(&data, false)
+            Layer::Map if map_file_ok(&data) => png_codec::decode(&data, false)
                 .filter(|(w, h, _)| *w as usize == MAP_WIDTH && *h as usize == MAP_HEIGHT)
                 .map(|(_, _, px)| px),
             Layer::Flow if flow_file_ok(&data) => Some(data),
@@ -531,8 +552,13 @@ impl Inner {
             let _ = std::fs::remove_file(&path);
             return None;
         };
+        // a note from more than a minute in the future was written before the clock was set
+        // back: taken as old, so its retry isn't held off for the size of the jump
         let age = std::fs::metadata(&path).and_then(|m| m.modified()).ok()
-            .map_or(0.0, |m| (self.clock.now() - unix(m)).max(0.0));
+            .map_or(0.0, |m| match self.clock.now() - unix(m) {
+                age if age < -60.0 => f64::INFINITY,
+                age => age.max(0.0),
+            });
         Some((note, age))
     }
 
@@ -652,7 +678,7 @@ fn join(dir: &Path, name: &str) -> PathBuf {
 }
 
 fn write_map(path: &Path, cover: Vec<f32>) -> bool {
-    encode_gray_png(MAP_WIDTH as u32, MAP_HEIGHT as u32, &finish_map(cover))
+    png_codec::encode_gray(MAP_WIDTH as u32, MAP_HEIGHT as u32, &finish_map(cover))
         .is_some_and(|png| store::write_atomic_bytes(path, &png).is_ok())
 }
 
@@ -682,59 +708,10 @@ fn parallel(items: &[f64], workers: usize, f: impl Fn(f64) + Sync) {
 
 // MARK: PNG
 
-/// A PNG as (width, height, pixels): 8-bit gray (`color` false, the luma of a color image) or
-/// RGBA. Refuses an image larger than download_limits allows before sizing its pixel buffer.
-fn decode_png(bytes: &[u8], color: bool) -> Option<(u32, u32, Vec<u8>)> {
-    let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
-    dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    let mut reader = dec.read_info().ok()?;
-    let header = reader.info();
-    if !limits::image_size_ok(header.width, header.height) {
-        return None;
-    }
-    let mut buf = vec![0; reader.output_buffer_size()];
-    let info = reader.next_frame(&mut buf).ok()?;
-    let (w, h) = (info.width as usize, info.height as usize);
-    let bpp = match info.color_type {
-        png::ColorType::Grayscale => 1,
-        png::ColorType::GrayscaleAlpha => 2,
-        png::ColorType::Rgb => 3,
-        png::ColorType::Rgba => 4,
-        png::ColorType::Indexed => return None, // EXPAND turns palettes into RGB(A)
-    };
-    // rows may carry padding past width * bpp
-    let px = |x: usize, y: usize| &buf[y * info.line_size + x * bpp..][..bpp];
-    let mut out = Vec::with_capacity(w * h * if color { 4 } else { 1 });
-    for y in 0..h {
-        for x in 0..w {
-            let p = px(x, y);
-            let (r, g, b, a) = match bpp {
-                1 => (p[0], p[0], p[0], 255),
-                2 => (p[0], p[0], p[0], p[1]),
-                3 => (p[0], p[1], p[2], 255),
-                _ => (p[0], p[1], p[2], p[3]),
-            };
-            if color {
-                out.extend_from_slice(&[r, g, b, a]);
-            } else if bpp <= 2 {
-                out.push(r);
-            } else {
-                out.push(luma(r, g, b));
-            }
-        }
-    }
-    Some((w as u32, h as u32, out))
-}
-
-/// Gray from RGB, with the Rec. 601 weights a gray color space conversion uses.
-fn luma(r: u8, g: u8, b: u8) -> u8 {
-    (0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32 + 0.5).min(255.0) as u8
-}
-
 /// A downloaded PNG as RGBA at exactly w x h (nearest-neighbor if it came back another size,
 /// since exact colors are looked up in the colormap).
 fn decode_rgba(data: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
-    let (iw, ih, px) = decode_png(data, true)?;
+    let (iw, ih, px) = png_codec::decode(data, true)?;
     let (iw, ih) = (iw as usize, ih as usize);
     if iw == w && ih == h {
         return Some(px);
@@ -747,18 +724,6 @@ fn decode_rgba(data: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
             out[(y * w + x) * 4..(y * w + x) * 4 + 4].copy_from_slice(&px[(sy * iw + sx) * 4..(sy * iw + sx) * 4 + 4]);
         }
     }
-    Some(out)
-}
-
-/// 8-bit gray pixels as a PNG file's bytes.
-fn encode_gray_png(w: u32, h: u32, px: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut enc = png::Encoder::new(&mut out, w, h);
-    enc.set_color(png::ColorType::Grayscale);
-    enc.set_depth(png::BitDepth::Eight);
-    let mut writer = enc.write_header().ok()?;
-    writer.write_image_data(px).ok()?;
-    writer.finish().ok()?;
     Some(out)
 }
 
@@ -836,7 +801,7 @@ mod tests {
 
     fn whole_map(store: &CloudStore, key: Frame) -> Vec<u8> {
         let px: Vec<u8> = (0..MAP_WIDTH * MAP_HEIGHT).map(|i| (i % 251) as u8).collect();
-        let png = encode_gray_png(MAP_WIDTH as u32, MAP_HEIGHT as u32, &px).unwrap();
+        let png = png_codec::encode_gray(MAP_WIDTH as u32, MAP_HEIGHT as u32, &px).unwrap();
         store::write_atomic_bytes(&store.inner.path(key), &png).unwrap();
         px
     }
@@ -1125,12 +1090,127 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The caller's textures, as an adapter keeps them: `changes` applied in order.
+    fn apply(store: &CloudStore, textures: &mut HashSet<Frame>) {
+        for change in store.changes() {
+            match change {
+                Change::Upload(k, _) => {
+                    textures.insert(k);
+                }
+                Change::Drop(k) => {
+                    textures.remove(&k);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_frames_a_moment_names_are_uploaded_and_not_dropped_by_its_changes() {
+        let dir = temp_dir("resident");
+        let store = store_in(&dir, Arc::new(NoFetch), Arc::default());
+        let step = Source::Gibs.step();
+        for k in 0..12 {
+            whole_map(&store, map_key(T + k as f64 * step));
+            whole_flow(&store, flow_key(T + k as f64 * step));
+        }
+        let now = T + 10.0 * 86400.0;
+        let mut textures = HashSet::new();
+        // a time-lapse jumping about while the first moment is shown again now and then: the
+        // frames in use stay, the ones used longest ago go, and never one a moment names
+        let mut seed = 7u32;
+        for i in 0..80 {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            let k = if i % 3 == 0 { 0 } else { (seed >> 16) % 11 };
+            let m = store.request(T + k as f64 * step + 60.0, pacific(), 3.0, now).expect("cached");
+            apply(&store, &mut textures);
+            assert!([m.a, m.b, m.flow].iter().all(|f| textures.contains(f)), "request {i} named a frame its changes dropped");
+            assert!(textures.len() <= RESIDENT);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn frames_made_in_the_background_arrive_on_a_later_call() {
+        let dir = temp_dir("background");
+        let table = Arc::new(Table::default());
+        let store = store_in(&dir, table.clone(), Arc::default());
+        let step = Source::Gibs.step();
+        gibs_answers(&table, T, 0b111);
+        let later: Vec<(String, Vec<u8>)> = gibs_urls(T + step).into_iter().map(|(url, _)| (url, frame_png([0, 0, 90, 255]))).collect();
+        table.answers.lock().unwrap().extend(later);
+        let now = T + 10.0 * 86400.0;
+        assert!(store.request(T, pacific(), 3.0, now).is_none());
+        assert!(store.changes().is_empty(), "nothing is ready on the first call");
+        let mut textures = HashSet::new();
+        let mut moment = None;
+        for _ in 0..3000 {
+            moment = store.request(T, pacific(), 3.0, now);
+            apply(&store, &mut textures);
+            if moment.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let m = moment.expect("made by the workers");
+        assert!([m.a, m.b, m.flow].iter().all(|f| textures.contains(f)));
+        // each address once: the colormap and the three satellites' frames at both times
+        let asked = table.asked.lock().unwrap().clone();
+        let unique: HashSet<&String> = asked.iter().collect();
+        assert_eq!((asked.len(), unique.len()), (7, 7));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_clock_set_back_doesnt_hold_off_a_failed_frame() {
+        let dir = temp_dir("clock-back-failed");
+        let clock = Arc::new(FakeClock::default());
+        let table = Arc::new(Table::default());
+        let store = store_in(&dir, table.clone(), clock.clone());
+        store.set_wait(true);
+        let (date, now) = (T, T + 40.0 * 86400.0);
+        let home = crate::astronomy::point(45.0, 10.0); // over Europe: GridSat
+        assert!(store.request(date, home, 3.0, now).is_none());
+        assert_eq!(table.asked.lock().unwrap().len(), 3);
+        // set back a day: the failure is now stamped in the future, and counts as long ago
+        clock.advance(-86400.0);
+        assert!(store.request(date, home, 3.0, now).is_none());
+        assert_eq!(table.asked.lock().unwrap().len(), 6);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_clock_set_back_delays_a_partial_maps_retry_by_an_hour_at_most() {
+        let dir = temp_dir("clock-back-retry");
+        let clock = Arc::new(FakeClock::default());
+        let table = Arc::new(Table::default());
+        let store = store_in(&dir, table.clone(), clock.clone());
+        store.set_wait(true);
+        let step = Source::Gibs.step();
+        gibs_answers(&table, T, 0b011);
+        assert!(store.inner.produce(Layer::Map, Source::Gibs, T));
+        whole_map(&store, map_key(T + step));
+        whole_flow(&store, flow_key(T));
+        let now = T + 10.0 * 86400.0;
+        assert!(store.request(T, pacific(), 3.0, now).is_some());
+        table.asked.lock().unwrap().clear();
+        // set back a day: the retry, due an hour after loading, is brought in to an hour from now
+        clock.advance(-86400.0);
+        assert!(store.request(T, pacific(), 3.0, now).is_some());
+        assert!(table.asked.lock().unwrap().is_empty());
+        clock.advance(HOUR + 1.0);
+        gibs_answers(&table, T, 0b111);
+        store.request(T, pacific(), 3.0, now);
+        assert!(!table.asked.lock().unwrap().is_empty(), "retried an hour after the jump");
+        assert!(store.inner.read_note(T).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn decoded_pngs_match_what_was_encoded() {
         let px: Vec<u8> = (0..64u32 * 32).map(|i| (i * 7 % 256) as u8).collect();
-        let png = encode_gray_png(64, 32, &px).unwrap();
-        assert_eq!(decode_png(&png, false), Some((64, 32, px.clone())));
-        let rgba = decode_png(&png, true).unwrap().2;
+        let png = png_codec::encode_gray(64, 32, &px).unwrap();
+        assert_eq!(png_codec::decode(&png, false), Some((64, 32, px.clone())));
+        let rgba = png_codec::decode(&png, true).unwrap().2;
         assert_eq!(&rgba[4..8], &[px[1], px[1], px[1], 255]);
         let scaled = decode_rgba(&frame_png([1, 2, 3, 4]), 8, 4).unwrap();
         assert_eq!(scaled, [1, 2, 3, 4].repeat(32));
