@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 
 use crate::config::WallpaperConfig;
 use crate::config_store::dir;
-use crate::saved::{Format, OnInvalid, Reload, SaveError, Saved, SavedFile, State, Storage};
+use crate::saved::{Format, OnInvalid, Reload, SaveError, Saved, SavedFile, State, Storage, Unreadable};
 
 pub const FILE_EXTENSION: &str = "deepfield";
 
@@ -301,7 +301,13 @@ impl<S: Storage> PresetStore<S> {
     /// at all; None when all is well.
     pub fn problem(&self) -> Option<String> {
         if let Some(u) = self.doc.unreadable() {
-            return Some(format!("{} doesn't read ({}); presets aren't saved until it does", self.name(), u.reason()));
+            // a list kept aside by the next save is no reason to stop saving
+            return Some(match (u, self.doc.on_invalid()) {
+                (Unreadable::Invalid { reason, .. }, OnInvalid::KeepCopy) => {
+                    format!("{} doesn't read ({reason}); the next preset change keeps a copy of it and replaces it", self.name())
+                }
+                _ => format!("{} doesn't read ({}); presets aren't saved until it does", self.name(), u.reason()),
+            });
         }
         match self.doc.value().unread.len() {
             0 => None,
@@ -790,6 +796,8 @@ mod tests {
         // a list that isn't one: kept, then replaced
         let m = Memory::holding("{\"not\": \"a list\"}");
         let mut s = PresetStore::keeping_copies(m.clone());
+        assert!(s.problem().unwrap().contains("keeps a copy"), "the note says what the next save does");
+        assert!(PresetStore::open(m.clone()).problem().unwrap().contains("aren't saved until"));
         assert_eq!(s.replace(vec![p.clone()]), Ok(()));
         assert_eq!(m.0.borrow().copy.as_deref(), Some(&b"{\"not\": \"a list\"}"[..]));
         assert_eq!(PresetStore::open(m.clone()).presets(), std::slice::from_ref(&p));

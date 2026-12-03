@@ -181,6 +181,11 @@ impl<F: Format, S: Storage> Saved<F, S> {
         }
     }
 
+    /// What a save does to an invalid version, as chosen when this was opened.
+    pub fn on_invalid(&self) -> OnInvalid {
+        self.on_invalid
+    }
+
     pub fn storage(&self) -> &S {
         &self.storage
     }
