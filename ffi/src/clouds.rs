@@ -1,12 +1,14 @@
-//! Live Earth's data for the Mac: the live feeds (deepfield_core::live_earth_feeds), the cloud
-//! history (deepfield_core::cloud_history: which source a moment uses, where its frames are, and
-//! turning downloaded bytes into the cached maps and flows) and the star map. The Mac downloads,
-//! caches and uploads them itself, as the Windows renderer does.
+//! Live Earth's data for the Mac: the live feeds (deepfield_core::live_earth_feeds), the star map,
+//! and the cloud history store (deepfield_core::cloud_history::store), which fetches, caches and
+//! retries the past clouds through the Mac's HTTP client and hands back the bytes to upload.
 
-use std::collections::HashMap;
-use std::ffi::c_char;
+use std::collections::VecDeque;
+use std::ffi::{c_char, c_void, CString};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
-use deepfield_core::cloud_history as ch;
+use deepfield_core::cloud_history::store::{self, Change, Fetch, FetchError, Layer, SystemClock};
+use deepfield_core::cloud_history::{self as ch, Source};
 use glam::DVec3;
 use serde_json::json;
 
@@ -90,216 +92,13 @@ pub unsafe extern "C" fn df_aurora_grid(data: *const u8, size: usize) -> DFBuffe
     })
 }
 
-/// The source for a moment (Unix seconds) seen from above the unit vector `home` at `distance`
-/// Earth radii: 0 GIBS, 1 GridSat, -1 none (too recent; the live map stands in).
-#[no_mangle]
-pub extern "C" fn df_clouds_source(date: f64, home_x: f64, home_y: f64, home_z: f64, distance: f64, now: f64) -> i32 {
-    guard("df_clouds_source", || {
-        match ch::source(date, DVec3::new(home_x, home_y, home_z), distance, now) {
-            Some(ch::Source::Gibs) => 0,
-            Some(ch::Source::Gridsat) => 1,
-            None => -1,
-        }
-    })
-}
-
-#[no_mangle]
-pub extern "C" fn df_clouds_gridsat_url(t: f64) -> *mut c_char {
-    guard("df_clouds_gridsat_url", || out(Some(ch::gridsat_url(t))))
-}
-
-/// Where the frame at `t` from `source` (0 GIBS, 1 GridSat) is cached, relative to the history
-/// folder: its map (`map` true) or its flow to the next frame. NULL for another source.
-#[no_mangle]
-pub extern "C" fn df_clouds_file_name(source: i32, t: f64, map: bool) -> *mut c_char {
-    guard("df_clouds_file_name", || {
-        let source = match source {
-            0 => ch::Source::Gibs,
-            1 => ch::Source::Gridsat,
-            _ => return std::ptr::null_mut(),
-        };
-        out(Some(ch::file_name(source, t, map)))
-    })
-}
-
-/// GridSat's frame at `t`, downloaded from df_clouds_gridsat_url, as the stored gray map.
-///
-/// # Safety
-/// `data` holds `size` bytes.
-#[no_mangle]
-pub unsafe extern "C" fn df_clouds_gridsat_map(data: *const u8, size: usize, t: f64) -> DFBuffer {
-    guard("df_clouds_gridsat_map", || {
-        if data.is_null() {
-            return buffer(None);
-        }
-        let bytes = std::slice::from_raw_parts(data, size);
-        buffer(ch::gridsat_cover(bytes, t).map(ch::finish_map))
-    })
-}
-
-/// The GIBS frames at `t`, as JSON [[url, subsatellite longitude]].
-#[no_mangle]
-pub extern "C" fn df_clouds_gibs_urls(t: f64) -> *mut c_char {
-    guard("df_clouds_gibs_urls", || {
-        let list: Vec<_> = ch::gibs_urls(t).into_iter().map(|(u, lon)| json!([u, lon])).collect();
-        out(serde_json::to_string(&list).ok())
-    })
-}
-
-#[no_mangle]
-pub extern "C" fn df_clouds_colormap_url() -> *const c_char {
-    guard("df_clouds_colormap_url", || {
-        static URL: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
-        URL.get_or_init(|| std::ffi::CString::new(ch::GIBS_COLORMAP_URL).unwrap()).as_ptr()
-    })
-}
-
-/// The most bytes a download may send: 0 a GridSat frame, 1 a GIBS frame, 2 the GIBS colormap.
-/// 0 for another kind.
-#[no_mangle]
-pub extern "C" fn df_clouds_download_limit(kind: i32) -> usize {
-    guard_or("df_clouds_download_limit", 0, || {
-        use deepfield_core::download_limits as l;
-        match kind {
-            0 => l::GRIDSAT_MAX_BYTES,
-            1 => l::GIBS_FRAME_MAX_BYTES,
-            2 => l::COLORMAP_MAX_BYTES,
-            _ => 0,
-        }
-    })
-}
-
 /// Whether an image of this size may be decoded (see download_limits::image_size_ok).
 #[no_mangle]
 pub extern "C" fn df_image_size_ok(width: u32, height: u32) -> bool {
     guard_or("df_image_size_ok", false, || deepfield_core::download_limits::image_size_ok(width, height))
 }
 
-/// Whether a cached history file's bytes (`size` of them) are whole: a map (`map` true, see
-/// cloud_history::map_file_ok) or a flow (cloud_history::flow_file_ok). False for a NULL pointer,
-/// which with any `size` is never read; a file that isn't whole is removed and made again.
-///
-/// # Safety
-/// `data` is NULL or holds `size` bytes.
-#[no_mangle]
-pub unsafe extern "C" fn df_clouds_cache_file_ok(data: *const u8, size: usize, map: bool) -> bool {
-    guard_or("df_clouds_cache_file_ok", false, || {
-        if data.is_null() {
-            return false;
-        }
-        let bytes = std::slice::from_raw_parts(data, size);
-        if map { ch::map_file_ok(bytes) } else { ch::flow_file_ok(bytes) }
-    })
-}
-
-/// Keeps the history folder `dir` under cloud_history::CACHE_MAX_BYTES (see cloud_history::trim),
-/// keeping frames from `keep_from` to `keep_to` (Unix seconds; NaN for none) whatever their age.
-/// Returns how many files went; 0 for a NULL or non-UTF-8 `dir`.
-///
-/// # Safety
-/// `dir` is NULL or a NUL-terminated path.
-#[no_mangle]
-pub unsafe extern "C" fn df_clouds_trim_cache(dir: *const c_char, keep_from: f64, keep_to: f64) -> usize {
-    guard_or("df_clouds_trim_cache", 0, || match arg(dir) {
-        Some(d) => {
-            let keep = (keep_from.is_finite() && keep_to.is_finite()).then_some((keep_from, keep_to));
-            ch::trim(std::path::Path::new(d), keep)
-        }
-        None => 0,
-    })
-}
-
-/// Where a GIBS map's partial note lives, relative to the history folder (see
-/// cloud_history::Partial).
-#[no_mangle]
-pub extern "C" fn df_clouds_partial_file_name(t: f64) -> *mut c_char {
-    guard("df_clouds_partial_file_name", || out(Some(ch::partial_file_name(ch::Source::Gibs, t))))
-}
-
-/// The note for a GIBS map missing the satellites in `missing` (bit i for the i-th of
-/// df_clouds_gibs_urls), fetched `tries` times. NULL when `missing` is 0: a complete map has no
-/// note.
-#[no_mangle]
-pub extern "C" fn df_clouds_partial_note(missing: u32, tries: u32) -> *mut c_char {
-    guard("df_clouds_partial_note", || out((missing != 0).then(|| ch::Partial { missing, tries }.to_text())))
-}
-
-/// Reads a saved note into `missing` and `tries`. False, leaving both untouched, for a NULL or
-/// unreadable note or a NULL out pointer.
-///
-/// # Safety
-/// `note` is NULL or a NUL-terminated string; `missing` and `tries` are NULL or writable.
-#[no_mangle]
-pub unsafe extern "C" fn df_clouds_partial_read(note: *const c_char, missing: *mut u32, tries: *mut u32) -> bool {
-    guard_or("df_clouds_partial_read", false, || {
-        if missing.is_null() || tries.is_null() {
-            return false;
-        }
-        match arg(note).and_then(ch::Partial::parse) {
-            Some(p) => {
-                *missing = p.missing;
-                *tries = p.tries;
-                true
-            }
-            None => false,
-        }
-    })
-}
-
-/// Seconds until a partial map is fetched again, given its note's age; negative when it has been
-/// tried enough (and -1 on failure, so a failure never starts a fetch).
-#[no_mangle]
-pub extern "C" fn df_clouds_partial_retry_in(missing: u32, tries: u32, age_seconds: f64) -> f64 {
-    guard_or("df_clouds_partial_retry_in", -1.0, || ch::Partial { missing, tries }.retry_in(age_seconds).unwrap_or(-1.0))
-}
-
-/// After fetching a partial map again with `missing_now` satellites not answering (`none_answered`
-/// when none did): whether to replace the saved map, and the note to keep in `next_missing` and
-/// `next_tries` (`next_missing` 0: the map is complete, remove the note). False, leaving both
-/// untouched, for a NULL out pointer.
-///
-/// # Safety
-/// `next_missing` and `next_tries` are NULL or writable.
-#[no_mangle]
-pub unsafe extern "C" fn df_clouds_partial_retried(missing: u32, tries: u32, missing_now: u32, none_answered: bool,
-                                                   next_missing: *mut u32, next_tries: *mut u32) -> bool {
-    guard_or("df_clouds_partial_retried", false, || {
-        if next_missing.is_null() || next_tries.is_null() {
-            return false;
-        }
-        let (replace, note) = ch::Partial { missing, tries }.retried((!none_answered).then_some(missing_now));
-        *next_missing = note.map_or(0, |n| n.missing);
-        *next_tries = note.map_or(0, |n| n.tries);
-        replace
-    })
-}
-
-pub struct Colormap(HashMap<u32, f32>);
-
-/// GIBS's colormap XML, read; NULL if it doesn't look like one (100 entries or fewer).
-///
-/// # Safety
-/// `xml` is a NUL-terminated string.
-#[no_mangle]
-pub unsafe extern "C" fn df_clouds_colormap_new(xml: *const c_char) -> *mut Colormap {
-    guard("df_clouds_colormap_new", || {
-        match arg(xml).and_then(|x| ch::colormap(x.as_bytes())) {
-            Some(m) => Box::into_raw(Box::new(Colormap(m))),
-            None => std::ptr::null_mut(),
-        }
-    })
-}
-
-/// # Safety
-/// `c` is NULL or came from df_clouds_colormap_new, freed once.
-#[no_mangle]
-pub unsafe extern "C" fn df_clouds_colormap_free(c: *mut Colormap) {
-    guard("df_clouds_colormap_free", || {
-        if !c.is_null() {
-            drop(Box::from_raw(c));
-        }
-    })
-}
+// MARK: the cloud history store
 
 /// The map's size in pixels, so callers needn't keep a copy of it. Each out pointer may be NULL.
 ///
@@ -328,50 +127,229 @@ unsafe fn write_size(width: *mut usize, height: *mut usize, w: usize, h: usize) 
     }
 }
 
-/// The satellites' frames at `t` that downloaded (each RGBA, map size, with its subsatellite
-/// longitude) as the stored gray map. Empty for none, for a NULL handle or pointer, or if
-/// `frame_len` isn't a map's RGBA byte count (width * height * 4, `df_clouds_map_size`).
+/// The app's HTTP client for the store (see the header).
+#[repr(C)]
+pub struct DFFetch {
+    pub ctx: *mut c_void,
+    pub get: extern "C" fn(ctx: *mut c_void, url: *const c_char, max_bytes: usize, timeout: f64, body: *mut c_void,
+                           put: extern "C" fn(body: *mut c_void, data: *const u8, size: usize)) -> i32,
+    pub release: extern "C" fn(ctx: *mut c_void),
+}
+
+/// `DFFetch` as the store's Fetch. It lives as long as the store's workers, which may outlast the
+/// handle, so `ctx` is released only when the last of them is done.
+struct CFetch(DFFetch);
+
+// the header asks for callbacks that work from any thread
+unsafe impl Send for CFetch {}
+unsafe impl Sync for CFetch {}
+
+impl Fetch for CFetch {
+    fn get(&self, url: &str, max_bytes: usize, timeout: f64) -> Result<Vec<u8>, FetchError> {
+        let Ok(c_url) = CString::new(url) else { return Err(FetchError::Failed("an address with a NUL in it".into())) };
+        let mut body: Vec<u8> = Vec::new();
+        let status = (self.0.get)(self.0.ctx, c_url.as_ptr(), max_bytes, timeout, (&mut body as *mut Vec<u8>).cast(), put_body);
+        match status {
+            0 if body.len() > max_bytes => Err(FetchError::TooLarge(max_bytes)),
+            0 => Ok(body),
+            1 => Err(FetchError::TooLarge(max_bytes)),
+            _ if body.is_empty() => Err(FetchError::Failed("the request failed".into())),
+            _ => Err(FetchError::Failed(String::from_utf8_lossy(&body).into_owned())),
+        }
+    }
+}
+
+impl Drop for CFetch {
+    fn drop(&mut self) {
+        (self.0.release)(self.0.ctx);
+    }
+}
+
+/// The `put` a fetch hands its answer to: appends the bytes to the body being read.
+extern "C" fn put_body(body: *mut c_void, data: *const u8, size: usize) {
+    if body.is_null() || data.is_null() {
+        return;
+    }
+    unsafe { (*body.cast::<Vec<u8>>()).extend_from_slice(std::slice::from_raw_parts(data, size)) }
+}
+
+/// A store and the changes it gave that the caller hasn't taken yet.
+pub struct CloudStore {
+    store: store::CloudStore,
+    changes: Mutex<VecDeque<Change>>,
+}
+
+/// Names a texture the store hands out (see `store::Frame`).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DFCloudFrame {
+    pub layer: i32,
+    pub source: i32,
+    pub t: i64,
+}
+
+impl From<store::Frame> for DFCloudFrame {
+    fn from(f: store::Frame) -> Self {
+        DFCloudFrame {
+            layer: if f.layer == Layer::Map { 0 } else { 1 },
+            source: if f.source == Source::Gibs { 0 } else { 1 },
+            t: f.t,
+        }
+    }
+}
+
+/// What to draw for a moment (see `store::Moment`).
+#[repr(C)]
+#[derive(Default)]
+pub struct DFCloudMoment {
+    pub a: DFCloudFrame,
+    pub b: DFCloudFrame,
+    pub flow: DFCloudFrame,
+    pub fraction: f32,
+}
+
+/// A store over the history folder `dir`, fetching through `fetch`. NULL for a NULL or non-UTF-8
+/// `dir`; `fetch.release` is called either way, once nothing will call `fetch.get` again.
 ///
 /// # Safety
-/// `cmap` is NULL or live; `lons` and `frames` hold `count` items, each frame `frame_len` bytes.
+/// `dir` is NULL or a NUL-terminated path; `fetch`'s callbacks work from any thread until
+/// `release`.
 #[no_mangle]
-pub unsafe extern "C" fn df_clouds_gibs_map(cmap: *const Colormap, t: f64, count: usize, lons: *const f64,
-                                            frames: *const *const u8, frame_len: usize) -> DFBuffer {
-    guard("df_clouds_gibs_map", || {
-        let size = ch::MAP_WIDTH * ch::MAP_HEIGHT * 4;
-        if cmap.is_null() || count == 0 || lons.is_null() || frames.is_null() || frame_len != size {
-            return buffer(None);
+pub unsafe extern "C" fn df_cloud_store_open(dir: *const c_char, fetch: DFFetch) -> *mut CloudStore {
+    guard("df_cloud_store_open", || {
+        let fetch = Arc::new(CFetch(fetch));
+        match arg(dir) {
+            Some(d) => Box::into_raw(Box::new(CloudStore {
+                store: store::CloudStore::open(PathBuf::from(d), fetch, Arc::new(SystemClock)),
+                changes: Mutex::default(),
+            })),
+            None => std::ptr::null_mut(),
         }
-        let lons = std::slice::from_raw_parts(lons, count);
-        let ptrs = std::slice::from_raw_parts(frames, count);
-        if ptrs.iter().any(|p| p.is_null()) {
-            return buffer(None);
-        }
-        let list: Vec<(f64, &[u8])> = lons.iter().zip(ptrs).map(|(&l, &p)| (l, std::slice::from_raw_parts(p, size))).collect();
-        buffer(ch::gibs_cover(&list, &(*cmap).0, t).map(ch::finish_map))
     })
 }
 
-/// The motion from gray map `a` to `b` (both map size, `a_len` and `b_len` bytes), as the stored
-/// flow: float32 pairs, little-endian, flow size. Empty for a NULL pointer or a length that isn't
-/// the map's pixel count.
+/// Whether `df_cloud_store_request` waits for downloads (command-line renders) or makes them in
+/// the background (the app). Off at first.
 ///
 /// # Safety
-/// `a` and `b` are NULL or hold `a_len` and `b_len` bytes.
+/// `s` is NULL or a live store.
 #[no_mangle]
-pub unsafe extern "C" fn df_clouds_flow(a: *const u8, a_len: usize, b: *const u8, b_len: usize) -> DFBuffer {
-    guard("df_clouds_flow", || {
-        let n = ch::MAP_WIDTH * ch::MAP_HEIGHT;
-        if a.is_null() || b.is_null() || a_len != n || b_len != n {
-            return buffer(None);
+pub unsafe extern "C" fn df_cloud_store_set_wait(s: *const CloudStore, wait: bool) {
+    guard("df_cloud_store_set_wait", || {
+        if let Some(s) = s.as_ref() {
+            s.store.set_wait(wait);
         }
-        let flow = ch::optical_flow(std::slice::from_raw_parts(a, n), std::slice::from_raw_parts(b, n));
-        buffer(Some(flow.iter().flat_map(|v| v.to_le_bytes()).collect()))
+    })
+}
+
+/// The frames for `date` (Unix seconds) seen from above the unit vector `home` at `distance` Earth
+/// radii at wall-clock `now`, into `out`; false when the moment is too recent for past clouds or
+/// its frames are still coming (and for a NULL store or `out`). Apply every change
+/// `df_cloud_store_change` gives after this call, in order, and the three frames named are loaded.
+///
+/// # Safety
+/// `s` is NULL or a live store; `out` is NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn df_cloud_store_request(s: *const CloudStore, date: f64, home_x: f64, home_y: f64, home_z: f64,
+                                                distance: f64, now: f64, out: *mut DFCloudMoment) -> bool {
+    guard("df_cloud_store_request", || {
+        let Some(s) = s.as_ref() else { return false };
+        if out.is_null() {
+            return false;
+        }
+        let Some(m) = s.store.request(date, DVec3::new(home_x, home_y, home_z), distance, now) else { return false };
+        *out = DFCloudMoment { a: m.a.into(), b: m.b.into(), flow: m.flow.into(), fraction: m.fraction };
+        true
+    })
+}
+
+/// The next change to make to the caller's textures, in order: an upload (`bytes` set, freed with
+/// df_buffer_free) or a drop (`bytes` empty) of `frame`. False when there are none left (and for
+/// a NULL argument).
+///
+/// # Safety
+/// `s` is NULL or a live store; `frame` and `bytes` are NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn df_cloud_store_change(s: *const CloudStore, frame: *mut DFCloudFrame, bytes: *mut DFBuffer) -> bool {
+    guard("df_cloud_store_change", || {
+        let Some(s) = s.as_ref() else { return false };
+        if frame.is_null() || bytes.is_null() {
+            return false;
+        }
+        let mut queue = s.changes.lock().unwrap();
+        if queue.is_empty() {
+            queue.extend(s.store.changes());
+        }
+        match queue.pop_front() {
+            Some(Change::Upload(f, data)) => {
+                *frame = f.into();
+                *bytes = buffer(Some(data));
+            }
+            Some(Change::Drop(f)) => {
+                *frame = f.into();
+                *bytes = buffer(None);
+            }
+            None => return false,
+        }
+        true
+    })
+}
+
+/// For an upload the caller couldn't make a texture from: `frame` no longer counts as loaded and
+/// is handed out again after the usual wait for a failure. Nothing for a NULL store or a frame
+/// with another layer or source.
+///
+/// # Safety
+/// `s` is NULL or a live store.
+#[no_mangle]
+pub unsafe extern "C" fn df_cloud_store_forget(s: *const CloudStore, frame: DFCloudFrame) {
+    guard("df_cloud_store_forget", || {
+        let Some(s) = s.as_ref() else { return };
+        let layer = match frame.layer {
+            0 => Layer::Map,
+            1 => Layer::Flow,
+            _ => return,
+        };
+        let source = match frame.source {
+            0 => Source::Gibs,
+            1 => Source::Gridsat,
+            _ => return,
+        };
+        s.store.forget(store::Frame { layer, source, t: frame.t });
+    })
+}
+
+/// Fetches every frame and flow a span of `seconds` from `start` needs (`--prefetch-history`), as
+/// JSON {"source", "ready", "pairs"}: the frame pairs ready of those the span has. NULL when the
+/// span's start is too recent for past clouds (and for a NULL store).
+///
+/// # Safety
+/// `s` is NULL or a live store.
+#[no_mangle]
+pub unsafe extern "C" fn df_cloud_store_prefetch(s: *const CloudStore, start: f64, seconds: f64, home_x: f64, home_y: f64,
+                                                 home_z: f64, distance: f64, now: f64) -> *mut c_char {
+    guard("df_cloud_store_prefetch", || {
+        let Some(s) = s.as_ref() else { return std::ptr::null_mut() };
+        let done = s.store.prefetch(start, seconds, DVec3::new(home_x, home_y, home_z), distance, now);
+        out(done.map(|p| json!({ "source": p.source.raw(), "ready": p.ready, "pairs": p.pairs }).to_string()))
+    })
+}
+
+/// # Safety
+/// `s` is NULL or came from df_cloud_store_open, freed once.
+#[no_mangle]
+pub unsafe extern "C" fn df_cloud_store_free(s: *mut CloudStore) {
+    guard("df_cloud_store_free", || {
+        if !s.is_null() {
+            drop(Box::from_raw(s));
+        }
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
 
     #[test]
@@ -414,42 +392,6 @@ mod tests {
     }
 
     #[test]
-    fn flow_rejects_null_and_mismatched_lengths() {
-        let n = ch::MAP_WIDTH * ch::MAP_HEIGHT;
-        let map = vec![0u8; n];
-        unsafe {
-            assert!(is_empty(df_clouds_flow(std::ptr::null(), n, map.as_ptr(), n)));
-            assert!(is_empty(df_clouds_flow(map.as_ptr(), n, std::ptr::null(), n)));
-            assert!(is_empty(df_clouds_flow(map.as_ptr(), 0, map.as_ptr(), 0)));
-            assert!(is_empty(df_clouds_flow(map.as_ptr(), n - 1, map.as_ptr(), n)));
-            assert!(is_empty(df_clouds_flow(map.as_ptr(), n, map.as_ptr(), n + 1)));
-            let ok = df_clouds_flow(map.as_ptr(), n, map.as_ptr(), n);
-            assert_eq!(ok.size, ch::FLOW_WIDTH * ch::FLOW_HEIGHT * 8);
-            df_buffer_free(ok);
-        }
-    }
-
-    #[test]
-    fn gibs_map_rejects_null_and_mismatched_lengths() {
-        let size = ch::MAP_WIDTH * ch::MAP_HEIGHT * 4;
-        let lons = [0.0f64];
-        let frame = vec![0u8; size];
-        let frames = [frame.as_ptr()];
-        let null_frames = [std::ptr::null::<u8>()];
-        unsafe {
-            // every rejection below happens before the colormap is read, so a dangling handle is never used
-            let c = std::ptr::NonNull::<Colormap>::dangling().as_ptr().cast_const();
-            assert!(is_empty(df_clouds_gibs_map(std::ptr::null(), 0.0, 1, lons.as_ptr(), frames.as_ptr(), size)));
-            assert!(is_empty(df_clouds_gibs_map(c, 0.0, 0, lons.as_ptr(), frames.as_ptr(), size)));
-            assert!(is_empty(df_clouds_gibs_map(c, 0.0, 1, std::ptr::null(), frames.as_ptr(), size)));
-            assert!(is_empty(df_clouds_gibs_map(c, 0.0, 1, lons.as_ptr(), std::ptr::null(), size)));
-            assert!(is_empty(df_clouds_gibs_map(c, 0.0, 1, lons.as_ptr(), null_frames.as_ptr(), size)));
-            assert!(is_empty(df_clouds_gibs_map(c, 0.0, 1, lons.as_ptr(), frames.as_ptr(), 0)));
-            assert!(is_empty(df_clouds_gibs_map(c, 0.0, 1, lons.as_ptr(), frames.as_ptr(), size - 4)));
-        }
-    }
-
-    #[test]
     fn zero_length_and_null_inputs_are_empty() {
         let byte = [0u8; 1];
         unsafe {
@@ -457,48 +399,7 @@ mod tests {
             assert!(is_empty(df_star_map(std::ptr::null(), 16)));
             assert!(is_empty(df_aurora_grid(byte.as_ptr(), 0)));
             assert!(is_empty(df_aurora_grid(std::ptr::null(), 16)));
-            assert!(is_empty(df_clouds_gridsat_map(byte.as_ptr(), 0, 0.0)));
-            assert!(is_empty(df_clouds_gridsat_map(std::ptr::null(), 16, 0.0)));
         }
-    }
-
-    #[test]
-    fn partial_notes_round_trip_and_decide_the_retry() {
-        let p = df_clouds_partial_note(0b010, 3);
-        let (mut missing, mut tries) = (0, 0);
-        assert!(unsafe { df_clouds_partial_read(p, &mut missing, &mut tries) });
-        assert_eq!((missing, tries), (0b010, 3));
-        unsafe { crate::df_string_free(p) };
-        assert_eq!(df_clouds_partial_retry_in(0b010, 3, 600.0), 3000.0);
-        assert!(df_clouds_partial_retry_in(0b010, ch::PARTIAL_MAX_TRIES, 1e9) < 0.0);
-        let (mut nm, mut nt) = (9, 9);
-        assert!(unsafe { df_clouds_partial_retried(0b010, 3, 0, false, &mut nm, &mut nt) });
-        assert_eq!((nm, nt), (0, 0));
-        assert!(!unsafe { df_clouds_partial_retried(0b010, 3, 0, true, &mut nm, &mut nt) });
-        assert_eq!((nm, nt), (0b010, 4));
-    }
-
-    #[test]
-    fn cache_and_partial_calls_refuse_null_and_bad_input() {
-        let (mut missing, mut tries) = (7u32, 7u32);
-        let junk = std::ffi::CString::new("<html>").unwrap();
-        let note = df_clouds_partial_note(0b001, 1);
-        unsafe {
-            assert!(!df_clouds_cache_file_ok(std::ptr::null(), 16, true));
-            assert!(!df_clouds_cache_file_ok([0u8; 4].as_ptr(), 0, false));
-            assert!(!df_clouds_cache_file_ok([0u8; 4].as_ptr(), 4, true));
-            assert_eq!(df_clouds_trim_cache(std::ptr::null(), f64::NAN, f64::NAN), 0);
-            assert!(!df_clouds_partial_read(std::ptr::null(), &mut missing, &mut tries));
-            assert!(!df_clouds_partial_read(junk.as_ptr(), &mut missing, &mut tries));
-            assert!(!df_clouds_partial_read(note, std::ptr::null_mut(), &mut tries));
-            assert!(!df_clouds_partial_read(note, &mut missing, std::ptr::null_mut()));
-            assert_eq!((missing, tries), (7, 7));
-            assert!(!df_clouds_partial_retried(1, 1, 0, false, std::ptr::null_mut(), &mut tries));
-            assert!(!df_clouds_partial_retried(1, 1, 0, false, &mut missing, std::ptr::null_mut()));
-            assert_eq!((missing, tries), (7, 7));
-            crate::df_string_free(note);
-        }
-        assert!(df_clouds_partial_note(0, 1).is_null());
     }
 
     #[test]
@@ -510,5 +411,163 @@ mod tests {
         unsafe { df_buffer_free(b) };
         let none = unsafe { df_star_map(rec.as_ptr(), 15) };
         assert!(none.data.is_null() && none.size == 0);
+    }
+
+    /// What a test's fetch saw: the addresses asked for, and whether it was released.
+    #[derive(Default)]
+    struct Seen {
+        urls: Mutex<Vec<String>>,
+        released: AtomicUsize,
+        /// The status every fetch answers with, and the body it puts.
+        status: i32,
+        body: Vec<u8>,
+    }
+
+    extern "C" fn test_get(ctx: *mut c_void, url: *const c_char, _max: usize, _timeout: f64, body: *mut c_void,
+                           put: extern "C" fn(body: *mut c_void, data: *const u8, size: usize)) -> i32 {
+        let seen = unsafe { &*ctx.cast::<Seen>() };
+        seen.urls.lock().unwrap().push(unsafe { std::ffi::CStr::from_ptr(url) }.to_string_lossy().into_owned());
+        // in two parts, as a download arrives
+        let (head, tail) = seen.body.split_at(seen.body.len() / 2);
+        put(body, head.as_ptr(), head.len());
+        put(body, tail.as_ptr(), tail.len());
+        seen.status
+    }
+
+    extern "C" fn test_release(ctx: *mut c_void) {
+        unsafe { &*ctx.cast::<Seen>() }.released.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn fetch(seen: &Seen) -> DFFetch {
+        DFFetch { ctx: (seen as *const Seen).cast_mut().cast(), get: test_get, release: test_release }
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("deepfield-ffi-clouds-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn open(dir: &std::path::Path, seen: &Seen) -> *mut CloudStore {
+        let path = CString::new(dir.to_str().unwrap()).unwrap();
+        let s = unsafe { df_cloud_store_open(path.as_ptr(), fetch(seen)) };
+        assert!(!s.is_null());
+        s
+    }
+
+    /// Takes every change the store has, as (frame, bytes length; 0 for a drop).
+    fn changes(s: *const CloudStore) -> Vec<(i32, i32, i64, usize)> {
+        let mut list = vec![];
+        let mut frame = DFCloudFrame::default();
+        let mut bytes = buffer(None);
+        while unsafe { df_cloud_store_change(s, &mut frame, &mut bytes) } {
+            list.push((frame.layer, frame.source, frame.t, bytes.size));
+            unsafe { df_buffer_free(std::mem::replace(&mut bytes, buffer(None))) };
+        }
+        list
+    }
+
+    // the moments below are seen from above California (37 N, 120 W), which GIBS covers
+    const NOW: f64 = 1_800_000_000.0;
+    const HOME: (f64, f64, f64) = (-0.399_317, -0.691_637, 0.601_815);
+
+    fn request(s: *const CloudStore, date: f64) -> Option<DFCloudMoment> {
+        let mut m = DFCloudMoment::default();
+        unsafe { df_cloud_store_request(s, date, HOME.0, HOME.1, HOME.2, 4.2, NOW, &mut m) }.then_some(m)
+    }
+
+    #[test]
+    fn a_cached_moment_comes_through_the_c_interface() {
+        let dir = temp_dir("cached");
+        let step = Source::Gibs.step();
+        let t0 = ((NOW - 5.0 * 86400.0) / step).floor() * step;
+        let gray = vec![128u8; ch::MAP_WIDTH * ch::MAP_HEIGHT];
+        let png = deepfield_core::png_codec::encode_gray(ch::MAP_WIDTH as u32, ch::MAP_HEIGHT as u32, &gray).unwrap();
+        for t in [t0, t0 + step] {
+            let path = dir.join(ch::file_name(Source::Gibs, t, true));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, &png).unwrap();
+        }
+        let flow = vec![0u8; ch::FLOW_WIDTH * ch::FLOW_HEIGHT * 8];
+        std::fs::write(dir.join(ch::file_name(Source::Gibs, t0, false)), &flow).unwrap();
+
+        let seen = Seen::default();
+        let s = open(&dir, &seen);
+        let m = request(s, t0 + step / 4.0).expect("the cached moment");
+        assert_eq!((m.a.layer, m.a.source, m.a.t), (0, 0, t0 as i64));
+        assert_eq!((m.b.layer, m.b.source, m.b.t), (0, 0, (t0 + step) as i64));
+        assert_eq!((m.flow.layer, m.flow.source, m.flow.t), (1, 0, t0 as i64));
+        assert_eq!(m.fraction, 0.25);
+        let n = ch::MAP_WIDTH * ch::MAP_HEIGHT;
+        assert_eq!(changes(s), [(0, 0, t0 as i64, n), (0, 0, (t0 + step) as i64, n), (1, 0, t0 as i64, flow.len())]);
+        assert!(changes(s).is_empty(), "each change is given once");
+        assert!(request(s, t0 + step / 4.0).is_some(), "still loaded");
+        // a texture the caller couldn't make: no longer loaded, and left for a while
+        unsafe { df_cloud_store_forget(s, m.b) };
+        assert!(request(s, t0 + step / 4.0).is_none());
+        assert!(changes(s).is_empty());
+        unsafe { df_cloud_store_forget(s, DFCloudFrame { layer: 7, source: 0, t: 0 }) };
+        assert!(seen.urls.lock().unwrap().is_empty(), "nothing fetched");
+        unsafe { df_cloud_store_free(s) };
+        assert_eq!(seen.released.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_waiting_store_fetches_through_the_callback() {
+        let dir = temp_dir("fetch");
+        // the colormap is the first thing a GIBS map needs; an answer too large isn't asked again
+        let seen = Seen { status: 1, body: b"too much".to_vec(), ..Seen::default() };
+        let s = open(&dir, &seen);
+        unsafe { df_cloud_store_set_wait(s, true) };
+        assert!(request(s, NOW - 3600.0).is_none());
+        assert!(seen.urls.lock().unwrap().is_empty(), "too recent: no source, nothing fetched");
+        assert!(request(s, NOW - 5.0 * 86400.0).is_none());
+        assert_eq!(*seen.urls.lock().unwrap(), [ch::GIBS_COLORMAP_URL]);
+        assert!(changes(s).is_empty());
+        unsafe { df_cloud_store_free(s) };
+        assert_eq!(seen.released.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_fetch_answer_becomes_the_body_or_the_reason() {
+        let ok = Seen { status: 0, body: b"hello there".to_vec(), ..Seen::default() };
+        let f = CFetch(fetch(&ok));
+        assert_eq!(f.get("https://example.com/a", 64, 90.0).unwrap(), b"hello there");
+        assert!(matches!(f.get("https://example.com/a", 4, 90.0), Err(FetchError::TooLarge(4))), "longer than allowed");
+        assert!(matches!(f.get("https://exa\0mple.com", 64, 90.0), Err(FetchError::Failed(_))));
+        drop(f);
+        assert_eq!(ok.released.load(Ordering::SeqCst), 1);
+        let failed = Seen { status: 2, body: b"503 Service Unavailable".to_vec(), ..Seen::default() };
+        let f = CFetch(fetch(&failed));
+        assert!(matches!(f.get("https://example.com/a", 64, 90.0), Err(FetchError::Failed(why)) if why == "503 Service Unavailable"));
+    }
+
+    #[test]
+    fn store_calls_refuse_null() {
+        let seen = Seen::default();
+        let s = unsafe { df_cloud_store_open(std::ptr::null(), fetch(&seen)) };
+        assert!(s.is_null());
+        assert_eq!(seen.released.load(Ordering::SeqCst), 1, "released though no store was made");
+        let mut frame = DFCloudFrame::default();
+        let mut bytes = buffer(None);
+        unsafe {
+            df_cloud_store_set_wait(std::ptr::null(), true);
+            df_cloud_store_forget(std::ptr::null(), frame);
+            assert!(request(std::ptr::null(), NOW).is_none());
+            assert!(!df_cloud_store_change(std::ptr::null(), &mut frame, &mut bytes));
+            assert!(df_cloud_store_prefetch(std::ptr::null(), NOW, 600.0, HOME.0, HOME.1, HOME.2, 4.2, NOW).is_null());
+            df_cloud_store_free(std::ptr::null_mut());
+        }
+        let dir = temp_dir("null");
+        let s = open(&dir, &seen);
+        unsafe {
+            assert!(!df_cloud_store_request(s, NOW, HOME.0, HOME.1, HOME.2, 4.2, NOW, std::ptr::null_mut()));
+            assert!(!df_cloud_store_change(s, std::ptr::null_mut(), &mut bytes));
+            assert!(!df_cloud_store_change(s, &mut frame, std::ptr::null_mut()));
+            df_cloud_store_free(s);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

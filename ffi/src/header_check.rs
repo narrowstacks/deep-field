@@ -87,8 +87,8 @@ fn rust_base(name: &str) -> String {
         "Bake" => "DFBake",
         "Frame" => "DFFrame",
         "DesktopClock" => "DFClock",
-        "Colormap" => "DFColormap",
-        "DFBytes" | "DFBuffer" | "DFCalendar" | "DFCliApp" | "DFFrameInput" => name,
+        "CloudStore" => "DFCloudStore",
+        "DFBytes" | "DFBuffer" | "DFCalendar" | "DFCliApp" | "DFFrameInput" | "DFFetch" | "DFCloudFrame" | "DFCloudMoment" => name,
         other => panic!("header_check doesn't know the Rust type {other}; add it to rust_base"),
     }
     .to_string()
@@ -477,7 +477,7 @@ fn header_structs_match_the_repr_c_structs_field_for_field() {
 fn every_handle_the_rust_names_is_declared_opaque() {
     let header = parse_header(HEADER);
     let mut handles: Vec<String> =
-        ["WallpaperConfig", "EventSchedule", "Bake", "Frame", "DesktopClock", "Colormap"].iter().map(|n| rust_base(n)).collect();
+        ["WallpaperConfig", "EventSchedule", "Bake", "Frame", "DesktopClock", "CloudStore"].iter().map(|n| rust_base(n)).collect();
     handles.sort();
     let mut declared = header.opaque.clone();
     declared.sort();
@@ -500,7 +500,7 @@ fn the_frame_buffer_selector_keeps_its_order() {
 fn repr_c_layouts_are_pinned() {
     use std::mem::{align_of, offset_of, size_of};
 
-    use crate::clouds::DFBuffer;
+    use crate::clouds::{DFBuffer, DFCloudFrame, DFCloudMoment, DFFetch};
     use crate::frame::{DFBytes, DFFrameInput};
     use crate::schedule::DFCalendar;
 
@@ -519,6 +519,17 @@ fn repr_c_layouts_are_pinned() {
 
     assert_eq!((size_of::<DFBuffer>(), align_of::<DFBuffer>()), (16, 8));
     assert_eq!((offset_of!(DFBuffer, data), offset_of!(DFBuffer, size)), (0, 8));
+
+    assert_eq!((size_of::<DFFetch>(), align_of::<DFFetch>()), (24, 8));
+    assert_eq!([offset_of!(DFFetch, ctx), offset_of!(DFFetch, get), offset_of!(DFFetch, release)], [0, 8, 16]);
+
+    assert_eq!((size_of::<DFCloudFrame>(), align_of::<DFCloudFrame>()), (16, 8));
+    assert_eq!([offset_of!(DFCloudFrame, layer), offset_of!(DFCloudFrame, source), offset_of!(DFCloudFrame, t)], [0, 4, 8]);
+    assert_eq!((size_of::<DFCloudMoment>(), align_of::<DFCloudMoment>()), (56, 8));
+    assert_eq!(
+        [offset_of!(DFCloudMoment, a), offset_of!(DFCloudMoment, b), offset_of!(DFCloudMoment, flow), offset_of!(DFCloudMoment, fraction)],
+        [0, 16, 32, 48]
+    );
 
     assert_eq!((size_of::<DFCalendar>(), align_of::<DFCalendar>()), (32, 8));
     assert_eq!(

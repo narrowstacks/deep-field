@@ -115,9 +115,9 @@ char *df_event_hidden_reason(uint64_t id, const DFConfig *config, const double *
 /// When each event kind starts in the first `minutes`, as JSON [[id, name, [seconds]]] (`--list-events`).
 char *df_events_list(uint64_t seed, double minutes, const DFConfig *config);
 
-// Live Earth's cloud history (ffi/src/clouds.rs): the Mac downloads and caches; the core decides
-// where from and turns the bytes into the stored maps (gray, 2048x1024) and flows (float32
-// pairs, 512x256).
+// Live Earth's data (ffi/src/clouds.rs): the live feeds and star map, whose bytes the Mac fetches
+// and uploads, and the cloud history store, which fetches past clouds through the Mac's HTTP
+// client and hands back maps (gray, 2048x1024) and flows (float32 pairs, 512x256) to upload.
 
 typedef struct {
     uint8_t *data;
@@ -142,58 +142,73 @@ size_t df_star_map_width(void);
 /// NOAA's OVATION aurora JSON as a 360x181 gray grid (longitude east by latitude 90 down to -90).
 DFBuffer df_aurora_grid(const uint8_t *data, size_t size);
 
-/// 0 GIBS, 1 GridSat, -1 none (too recent), for a moment seen from above `home` (a unit vector).
-int32_t df_clouds_source(double date, double home_x, double home_y, double home_z, double distance, double now);
-/// Where a frame from source 0 (GIBS) or 1 (GridSat) is cached, under the history folder: its
-/// map (`map` true) or its flow.
-char *df_clouds_file_name(int32_t source, double t, bool map);
-char *df_clouds_gridsat_url(double t);
-DFBuffer df_clouds_gridsat_map(const uint8_t *data, size_t size, double t);
-/// JSON [[url, subsatellite longitude]] for the GIBS frames at `t`.
-char *df_clouds_gibs_urls(double t);
-const char *df_clouds_colormap_url(void);   // static; don't free
-/// The most bytes a download may send: 0 a GridSat frame, 1 a GIBS frame, 2 the colormap.
-size_t df_clouds_download_limit(int32_t kind);
 /// Whether an image of this size may be decoded.
 bool df_image_size_ok(uint32_t width, uint32_t height);
 
-/// Whether a cached history file's `size` bytes are whole: a map (`map` true) or a flow. Remove
-/// and remake one that isn't. False for a NULL `data`, which is then never read.
-bool df_clouds_cache_file_ok(const uint8_t *data, size_t size, bool map);
-/// Keeps the history folder at `dir` under its size cap, oldest used frames first, keeping frames
-/// from `keep_from` to `keep_to` (NaN for none); files removed, 0 for a NULL `dir`.
-size_t df_clouds_trim_cache(const char *dir, double keep_from, double keep_to);
-/// A GIBS map made while some satellites didn't answer has a note beside it (its name, under the
-/// history folder): the missing ones (bit i for the i-th of df_clouds_gibs_urls) and the tries.
-char *df_clouds_partial_file_name(double t);
-/// The note's text; NULL when `missing` is 0 (a complete map has no note).
-char *df_clouds_partial_note(uint32_t missing, uint32_t tries);
-/// Reads a note into `missing` and `tries`; false, leaving them untouched, for a NULL or
-/// unreadable note or a NULL out pointer.
-bool df_clouds_partial_read(const char *note, uint32_t *missing, uint32_t *tries);
-/// Seconds until it's fetched again given the note's age; negative: tried enough, keep it (-1 on
-/// failure too, so a failure never starts a fetch).
-double df_clouds_partial_retry_in(uint32_t missing, uint32_t tries, double age_seconds);
-/// After fetching it again: whether to replace the saved map; the note to keep (missing 0: none).
-/// False, leaving the outs untouched, for a NULL out pointer.
-bool df_clouds_partial_retried(uint32_t missing, uint32_t tries, uint32_t missing_now, bool none_answered,
-                               uint32_t *next_missing, uint32_t *next_tries);
-
-typedef struct DFColormap DFColormap;
-DFColormap *df_clouds_colormap_new(const char *xml);
-void df_clouds_colormap_free(DFColormap *c);
 /// The map's size in pixels, and the flow's in vectors (two float32 each); either out pointer may
-/// be NULL. Callers size their buffers from these rather than keeping their own copy.
+/// be NULL. Callers size their textures from these rather than keeping their own copy.
 void df_clouds_map_size(size_t *width, size_t *height);
 void df_clouds_flow_size(size_t *width, size_t *height);
-/// The frames that downloaded (map-size RGBA each, `frame_len` = width * height * 4 bytes, with
-/// their longitudes) as one gray map. Empty (NULL, 0) for a NULL handle or pointer, a zero
-/// `count`, or a `frame_len` that isn't a map's.
-DFBuffer df_clouds_gibs_map(const DFColormap *cmap, double t, size_t count, const double *lons,
-                            const uint8_t *const *frames, size_t frame_len);
-/// The flow from gray map `a` to `b` (width * height bytes each). Empty (NULL, 0) for a NULL
-/// pointer or a length that isn't the map's pixel count.
-DFBuffer df_clouds_flow(const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len);
+
+/// The store's network. `get` is one GET of `url`, giving up after `timeout` seconds; it runs on
+/// the store's worker threads (or the caller's, while waiting), so it blocks until it has the
+/// answer. On a 2xx answer of at most `max_bytes` it hands the body to `put(body, data, size)`,
+/// in one or more pieces (each copied at once), and returns 0. It returns 1 when the answer is
+/// longer than `max_bytes` (final: it isn't asked again), and 2 for any other failure, after
+/// optionally putting a short reason as UTF-8 for the log. `release` is called once, when nothing
+/// will call `get` again (which may be after df_cloud_store_free, while a download finishes).
+typedef struct {
+    void *ctx;
+    int32_t (*get)(void *ctx, const char *url, size_t max_bytes, double timeout, void *body,
+                   void (*put)(void *body, const uint8_t *data, size_t size));
+    void (*release)(void *ctx);
+} DFFetch;
+
+/// The past clouds' cache, fetching and retries (deepfield_core::cloud_history::store).
+typedef struct DFCloudStore DFCloudStore;
+
+/// A texture the store hands out: layer 0 a map (width * height gray bytes, rows top down) or
+/// 1 a flow (float32 pairs, little-endian), of source 0 GIBS or 1 GridSat, the frame at Unix
+/// second `t`.
+typedef struct {
+    int32_t layer;
+    int32_t source;
+    int64_t t;
+} DFCloudFrame;
+
+/// What to draw: the maps either side, the motion between them, and how far from `a` to `b`
+/// (0 to 1) the moment is.
+typedef struct {
+    DFCloudFrame a;
+    DFCloudFrame b;
+    DFCloudFrame flow;
+    float fraction;
+} DFCloudMoment;
+
+/// A store over the history folder `dir`; NULL for a NULL or non-UTF-8 `dir` (`fetch.release` is
+/// still called).
+DFCloudStore *df_cloud_store_open(const char *dir, DFFetch fetch);
+/// Whether requests wait for downloads (command-line renders) or make them in the background (the
+/// app, the default).
+void df_cloud_store_set_wait(const DFCloudStore *s, bool wait);
+/// The frames for `date` (Unix seconds) seen from above the unit vector `home` at `distance` Earth
+/// radii at wall-clock `now`, into `out`; false when the moment is too recent for past clouds or
+/// its frames are still coming. After it, apply every df_cloud_store_change in order: the frames
+/// `out` names are then all loaded. Threads sharing a store hold one lock across the request and
+/// applying its changes, or one could draw a frame another hasn't uploaded yet.
+bool df_cloud_store_request(const DFCloudStore *s, double date, double home_x, double home_y, double home_z,
+                            double distance, double now, DFCloudMoment *out);
+/// The next change to make, in order: upload `frame` from `bytes` (free them with df_buffer_free)
+/// or, with `bytes` empty, drop it. False when there are none left (or for a NULL argument).
+bool df_cloud_store_change(const DFCloudStore *s, DFCloudFrame *frame, DFBuffer *bytes);
+/// After an upload the caller couldn't make a texture from: `frame` no longer counts as loaded,
+/// and is handed out again after the usual wait for a failure (10 minutes).
+void df_cloud_store_forget(const DFCloudStore *s, DFCloudFrame frame);
+/// Fetches every frame and flow a span of `seconds` from `start` needs, as JSON {"source",
+/// "ready", "pairs"}; NULL when the span's start is too recent for past clouds.
+char *df_cloud_store_prefetch(const DFCloudStore *s, double start, double seconds, double home_x, double home_y,
+                              double home_z, double distance, double now);
+void df_cloud_store_free(DFCloudStore *s);
 
 // User presets (ffi/src/presets.rs), as JSON {"id", "name", "config", "includesPlace"}; the
 // current settings as a handle.

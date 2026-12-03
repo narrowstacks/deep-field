@@ -11,21 +11,8 @@
 //! textures `request` named. The cache files are the ones each app has always written (gray PNG
 //! maps, raw little-endian float32 flows, `.partial` notes), so the Mac and Windows can share them.
 //!
-//! The C interface for the Mac (not added yet) fits on top as about four calls:
-//!
-//! ```c
-//! // fetch: a GET with a timeout, the body in *out (freed by the core with df_buffer_free)
-//! typedef bool (*DFFetch)(void *ctx, const char *url, size_t max_bytes, double timeout,
-//!                         DFBuffer *out, bool *too_large);
-//! DFCloudStore *df_cloud_store_open(const char *dir, DFFetch fetch, void *ctx);
-//! // the frames to draw (keys of frames uploaded through df_cloud_store_change) and how far
-//! // between the two maps the moment is; false while they're still coming
-//! bool df_cloud_store_request(DFCloudStore *, double date, double hx, double hy, double hz,
-//!                             double distance, double now, bool wait, DFCloudMoment *out);
-//! // the next upload (bytes set) or drop (bytes empty) to apply, in order; false when none left
-//! bool df_cloud_store_change(DFCloudStore *, DFCloudFrame *key, DFBuffer *bytes);
-//! void df_cloud_store_free(DFCloudStore *);
-//! ```
+//! The Mac reaches it through the C interface in ffi/src/clouds.rs (df_cloud_store_*), which
+//! takes its fetch as a callback.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -201,6 +188,16 @@ impl CloudStore {
     /// The uploads and drops since the last call, in order (see `request`).
     pub fn changes(&self) -> Vec<Change> {
         std::mem::take(&mut self.front.lock().unwrap().changes)
+    }
+
+    /// For an adapter that couldn't make a texture from an upload: the frame no longer counts as
+    /// loaded, and is loaded again after the usual wait for a failure (`FAILED_WAIT`), so a frozen
+    /// moment gets its past clouds back without a restart.
+    pub fn forget(&self, frame: Frame) {
+        let mut front = self.front.lock().unwrap();
+        front.resident.retain(|k| *k != frame);
+        front.partial.remove(&frame);
+        self.inner.shared.lock().unwrap().failed.insert(frame, self.inner.clock.now());
     }
 
     /// Fetches every frame and flow a span of `seconds` from `start` needs, a few at a time, so
@@ -853,6 +850,31 @@ mod tests {
         assert!(store.changes().is_empty());
         // too recent for either source: the live map stands in
         assert_eq!(store.request(now - 60.0, pacific(), 3.0, now), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_frame_the_adapter_couldnt_upload_is_handed_out_again_after_the_failure_wait() {
+        let dir = temp_dir("forget");
+        let clock = Arc::new(FakeClock::default());
+        let store = store_in(&dir, Arc::new(NoFetch), clock.clone());
+        let step = Source::Gibs.step();
+        whole_map(&store, map_key(T));
+        whole_map(&store, map_key(T + step));
+        whole_flow(&store, flow_key(T));
+        let (date, now) = (T + step / 2.0, T + 10.0 * 86400.0);
+        assert!(store.request(date, pacific(), 3.0, now).is_some());
+        assert_eq!(store.changes().len(), 3);
+        // the texture for b couldn't be made
+        store.forget(map_key(T + step));
+        assert_eq!(store.request(date, pacific(), 3.0, now), None, "b no longer counts as loaded");
+        assert!(store.changes().is_empty(), "and isn't read again at once");
+        clock.advance(FAILED_WAIT - 60.0);
+        assert_eq!(store.request(date, pacific(), 3.0, now), None);
+        clock.advance(120.0);
+        assert!(store.request(date, pacific(), 3.0, now).is_some());
+        let changes = store.changes();
+        assert!(matches!(&changes[..], [Change::Upload(k, _)] if *k == map_key(T + step)), "only b uploaded again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

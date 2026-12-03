@@ -76,8 +76,10 @@ impl HistoricalClouds {
                     Some(tex) => {
                         textures.insert(frame, Rc::new(tex));
                     }
+                    // tried again later, as a failed download is
                     None => {
                         textures.remove(&frame);
+                        self.store.forget(frame);
                     }
                 },
                 Change::Drop(frame) => {

@@ -147,12 +147,21 @@ enum EarthMaps {
             return true
         }
         guard drawn else { return nil }
+        return pixels.withUnsafeBytes { upload($0, width: w, height: h, color: color, device, queue) }
+    }
+
+    /// 8-bit pixels (gray, or sRGB RGBA with `color`; rows top down, no padding) into a texture
+    /// with a full mip chain, as `load` makes.
+    static func upload(_ pixels: UnsafeRawBufferPointer, width w: Int, height h: Int, color: Bool,
+                       _ device: MTLDevice, _ queue: MTLCommandQueue) -> MTLTexture? {
+        let bpp = color ? 4 : 1
+        guard let base = pixels.baseAddress, pixels.count == w * h * bpp else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: color ? .rgba8Unorm_srgb : .r8Unorm,
                                                          width: w, height: h, mipmapped: true)
         d.usage = .shaderRead
         d.storageMode = .private
         guard let tex = device.makeTexture(descriptor: d),
-              let up = device.makeBuffer(bytes: pixels, length: pixels.count, options: .storageModeShared),
+              let up = device.makeBuffer(bytes: base, length: pixels.count, options: .storageModeShared),
               let cb = queue.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() else { return nil }
         blit.copy(from: up, sourceOffset: 0, sourceBytesPerRow: w * bpp, sourceBytesPerImage: w * h * bpp,
                   sourceSize: MTLSize(width: w, height: h, depth: 1), to: tex, destinationSlice: 0,
