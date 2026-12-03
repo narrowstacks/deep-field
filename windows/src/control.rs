@@ -20,6 +20,7 @@ use windows::Win32::Foundation::HANDLE;
 
 pub use deepfield_desktop::control::{ok, Reply, Request};
 use deepfield_desktop::control::{self as wire, Inbox, Outbox, Transport};
+use deepfield_desktop::supervise::{Panicked, Supervisor};
 use crate::config::WallpaperConfig;
 
 /// The wallpaper's thread message that wakes its loop when a request comes in.
@@ -232,15 +233,44 @@ fn create(name: &HSTRING, sd: usize, first: bool) -> windows::core::Result<HANDL
     Ok(pipe)
 }
 
+/// The pipe's worker, as the log and the tray name it when it stops after a bug.
+const FEATURE: &str = "the connection to commands and Customize";
+
+/// Takes clients on `pipe` (`take_clients`), carrying on after a panic with the instance it was
+/// waiting on, and closing it after `supervise::PANICS` close together: then commands find the
+/// wallpaper missing, and the tray says a bug stopped this.
+fn accept(name: HSTRING, sd: usize, mut pipe: HANDLE, outbox: Outbox, thread: u32) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Pipes::DisconnectNamedPipe;
+    let clients = Arc::new(AtomicUsize::new(0));
+    let mut guard = Supervisor::new(FEATURE);
+    loop {
+        match guard.run(|| take_clients(&name, sd, &mut pipe, &outbox, thread, &clients)) {
+            Ok(never) => match never {},
+            // whatever the panic left it in, the instance waits for a new client
+            Err(Panicked::Again) => unsafe {
+                let _ = DisconnectNamedPipe(pipe);
+            },
+            Err(Panicked::Stop) => {
+                unsafe {
+                    let _ = CloseHandle(pipe);
+                }
+                return;
+            }
+        }
+    }
+}
+
 /// Waits for each client on `pipe`, then makes the next instance before handing this one to a
 /// thread of its own. An instance is always there to connect to, so a command never finds the
-/// pipe missing between two others, and a client that stalls holds up only itself.
-fn accept(name: HSTRING, sd: usize, mut pipe: HANDLE, outbox: Outbox, thread: u32) {
+/// pipe missing between two others, and a client that stalls holds up only itself. `pipe` is
+/// always the instance not yet handed on, so `accept` can wait on it again after a panic.
+fn take_clients(name: &HSTRING, sd: usize, pipe: &mut HANDLE, outbox: &Outbox, thread: u32,
+                clients: &Arc<AtomicUsize>) -> std::convert::Infallible {
     use windows::Win32::Foundation::{ERROR_NO_DATA, ERROR_PIPE_CONNECTED};
     use windows::Win32::System::Pipes::{ConnectNamedPipe, DisconnectNamedPipe};
-    let clients = Arc::new(AtomicUsize::new(0));
     loop {
-        if let Err(e) = unsafe { ConnectNamedPipe(pipe, None) } {
+        if let Err(e) = unsafe { ConnectNamedPipe(*pipe, None) } {
             if e.code() != ERROR_PIPE_CONNECTED.to_hresult() {
                 // The instance is used again, not closed, so there's no moment without one.
                 // ERROR_NO_DATA is a client that came and went first; anything else is logged
@@ -252,14 +282,14 @@ fn accept(name: HSTRING, sd: usize, mut pipe: HANDLE, outbox: Outbox, thread: u3
                     Duration::from_secs(1)
                 };
                 unsafe {
-                    let _ = DisconnectNamedPipe(pipe);
+                    let _ = DisconnectNamedPipe(*pipe);
                 }
                 std::thread::sleep(pause);
                 continue;
             }
         }
         let next = loop {
-            match create(&name, sd, false) {
+            match create(name, sd, false) {
                 Ok(p) => break p,
                 Err(e) => {
                     log_error!("the command line pipe couldn't take another client: {e}");
@@ -267,8 +297,9 @@ fn accept(name: HSTRING, sd: usize, mut pipe: HANDLE, outbox: Outbox, thread: u3
                 }
             }
         };
+        let connected = std::mem::replace(pipe, next);
         // the File owns the handle from here and closes it when dropped
-        let file = unsafe { File::from_raw_handle(pipe.0) };
+        let file = unsafe { File::from_raw_handle(connected.0) };
         let crowded = clients.fetch_add(1, Ordering::SeqCst) >= MAX_CLIENTS;
         // gives the count back however the client's thread ends, or if it never starts
         let slot = Slot(clients.clone());
@@ -280,7 +311,6 @@ fn accept(name: HSTRING, sd: usize, mut pipe: HANDLE, outbox: Outbox, thread: u3
         if let Err(e) = spawned {
             log_error!("the command line pipe couldn't answer a client: {e}");
         }
-        pipe = next;
     }
 }
 

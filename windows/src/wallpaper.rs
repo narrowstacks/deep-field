@@ -37,9 +37,11 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use deepfield_desktop::frame_loop::{
     desktop_clock, frame_interval, gpu_name, idle_wait, loop_sleep, next_frame, remake_renderer, schedule_changed,
-    software_note, start_transition, FrameGaps, Pane, PausedLook, Rebuild, COVER_CHECK, IDLE_TICK,
+    software_note, start_transition, FrameGaps, FramePanics, Pane, PausedLook, Rebuild, COVER_CHECK, IDLE_TICK,
 };
+use deepfield_desktop::supervise::bug_note;
 use deepfield_desktop::tray_menu::{no_gpu_note, wallpaper_note};
+use deepfield_desktop::unclean_exit;
 pub use deepfield_desktop::frame_loop::frame_rate_choices;
 
 use crate::config::WallpaperConfig;
@@ -171,6 +173,8 @@ fn end_session() {
         log_info!("the session is ending");
         hide_screens();
         restore_desktop();
+        // the process may be ended before the loop's exit removes it
+        unclean_exit::end(&unclean_exit::path());
         log_info!("quit");
     }
 }
@@ -493,6 +497,21 @@ pub fn run() -> Result<(), String> {
         crate::tray::open_customize();
         return Ok(());
     }
+    // This run's record, removed however the run ends but a hard crash; one the last run left
+    // means it crashed (or was killed), which the log and the tray say.
+    let record = unclean_exit::path();
+    let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let (_running, last_run) = unclean_exit::Running::begin(
+        record.clone(),
+        &format!("Deep Field {} started at {started} (Unix time), process {}", env!("DEEPFIELD_VERSION"), std::process::id()),
+    );
+    crate::crash::install(&record);
+    let crashed_last_time = last_run.is_some();
+    if let Some(last) = &last_run {
+        log_warn!("the last run ended without quitting: {last}");
+        // its last frame may still be behind the icons, if the crash filter didn't run
+        restore_desktop();
+    }
     // The command line's pipe goes up first, so a command sent while the renderer starts waits
     // for its answer instead of finding the wallpaper missing. Requests queue until the loop runs.
     let main_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
@@ -526,6 +545,7 @@ pub fn run() -> Result<(), String> {
     let updater = crate::updater::Updater::start(main_thread);
     // the tray first, so a GPU that isn't ready yet shows there
     let tray = make_tray(&store.config, updater.is_some(), main_thread)?;
+    tray.set_problem(Problem::Bug, bug_note(false, &[], crashed_last_time).as_deref());
     if let Some(e) = &store.unreadable {
         tray.set_problem(Problem::Config, Some(&store.unreadable_note(e)));
     }
@@ -546,6 +566,8 @@ pub fn run() -> Result<(), String> {
     let events = EventSchedule::new(seed);
     // making the renderer or the screens again after Explorer restarts or the GPU fails
     let mut recovery = Recovery::default();
+    // frames that panic on a bug, which stop the wallpaper until the look changes
+    let mut frame_panics = FramePanics::default();
     let mut screens = Vec::new();
     // the monitors the last `build_screens` found; None since the displays changed
     let mut built: Option<Vec<RectKey>> = None;
@@ -635,6 +657,7 @@ pub fn run() -> Result<(), String> {
                     log_info!("Show on Desktop {}", if on_desktop { "on" } else { "off" });
                     crate::app_state::AppState::update(|s| s.set_on_desktop(on_desktop));
                     set_on_desktop(on_desktop, &mut screens, &mut recovery);
+                    frame_panics.reset();
                     tray.update_desktop(on_desktop);
                 }
                 TrayAction::Customize => crate::tray::open_customize(),
@@ -797,6 +820,7 @@ pub fn run() -> Result<(), String> {
                 if s.wallpaper_enabled != on_desktop {
                     on_desktop = s.wallpaper_enabled;
                     set_on_desktop(on_desktop, &mut screens, &mut recovery);
+                    frame_panics.reset();
                     tray.update_desktop(on_desktop);
                 }
             }
@@ -812,11 +836,13 @@ pub fn run() -> Result<(), String> {
         // failed past fixing. While the GPU is down the desktop picture shows.
         // A monitor without its screen counts as not ok, so it is tried again (only it: the
         // others are kept), with the backoff. Not while the displays settle: the screens are all
-        // made again then.
+        // made again then. Nor while a bug in the look's frames has stopped it (`FramePanics`).
+        let bug_stopped = frame_panics.stopped(&store.config);
+        let want_screens = on_desktop && !bug_stopped;
         let step = if settle.pending() {
             Step::Idle
         } else {
-            recovery.step(Instant::now(), r.is_lost(), on_desktop, screens_ok(&screens, built.as_ref().map(Vec::len)))
+            recovery.step(Instant::now(), r.is_lost(), want_screens, screens_ok(&screens, built.as_ref().map(Vec::len)))
         };
         match step {
             Step::Idle => {}
@@ -844,8 +870,10 @@ pub fn run() -> Result<(), String> {
         }
         // the desktop window or a display that stays missing, or the GPU given up on, shows on
         // the tray until the wallpaper is back (or Show on Desktop is turned off)
-        let trouble = recovery.trouble(on_desktop, screens_ok(&screens, built.as_ref().map(Vec::len)));
+        let trouble = recovery.trouble(want_screens, screens_ok(&screens, built.as_ref().map(Vec::len)));
         tray.set_problem(Problem::Wallpaper, trouble.map(|t| wallpaper_note(t, !screens.is_empty())).as_deref());
+        let stopped = deepfield_desktop::supervise::stopped();
+        tray.set_problem(Problem::Bug, bug_note(bug_stopped, &stopped, crashed_last_time).as_deref());
 
         // Out of frames to draw, the loop slept until a message or the idle tick. A message may
         // have changed what shows (a request, a click, power or display news), so look at once.
@@ -914,6 +942,8 @@ pub fn run() -> Result<(), String> {
                 let elapsed = r.elapsed();
                 let mut rebuild = None;
                 let mut presented = false;
+                // a frame panicked on a bug, not the GPU: skipped, and counted
+                let mut bug = false;
                 // the screens to make again: their window or their surface is gone
                 let mut lost = Vec::new();
                 for (i, s) in screens.iter_mut().enumerate().filter(|(_, s)| s.pane.uncovered) {
@@ -942,6 +972,7 @@ pub fn run() -> Result<(), String> {
                                 rebuild = Some(Rebuild::Screens);
                                 lost.push(i);
                             }
+                            Err(Rebuild::Bug) => bug = true,
                         }
                     }
                 }
@@ -962,6 +993,11 @@ pub fn run() -> Result<(), String> {
                         i += 1;
                         !lost.contains(&(i - 1))
                     });
+                }
+                if bug && frame_panics.panicked(Instant::now(), &store.config) {
+                    log_error!("frames of {} keep failing on a bug; showing the desktop picture until the look changes",
+                               store.config.scene.raw());
+                    take_down(&mut screens, &mut recovery);
                 }
             }
         }

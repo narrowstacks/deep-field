@@ -171,6 +171,8 @@ pub fn write_customize_request(request: &str) {
 pub enum Problem {
     /// The wallpaper isn't showing though Show on Desktop is on (`wallpaper_note`).
     Wallpaper,
+    /// A bug stopped the scene or a worker, or the last run crashed (`supervise::bug_note`).
+    Bug,
     /// Drawing in software, with no GPU the renderer can use.
     Gpu,
     /// config.json not reading or saving.
@@ -181,7 +183,7 @@ pub enum Problem {
     Pipe,
 }
 
-pub const PROBLEMS: usize = 5;
+pub const PROBLEMS: usize = 6;
 
 /// The tooltip's note while the command line's pipe can't be made, its name most likely taken by
 /// another process: commands and the Customize window can't reach this copy.

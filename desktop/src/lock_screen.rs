@@ -15,6 +15,8 @@ use deepfield_core::store::write_atomic_bytes;
 use deepfield_render::recovery::{StillRetries, StillRetry, STILL_RETRY};
 use deepfield_render::renderer::Renderer;
 
+use crate::supervise::{Panicked, Supervisor};
+
 /// The system's lock screen picture. Its calls are made in order on the still's own thread, and
 /// may block.
 pub trait LockScreenImage: Send + 'static {
@@ -176,10 +178,16 @@ const RESTORE_RETRY: Duration = Duration::from_secs(30);
 const READ_BACK_TRIES: usize = 3;
 const READ_BACK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 300 });
 
+/// The lock screen worker, as the log and the tray name it when it stops after a bug.
+pub const FEATURE: &str = "the lock screen still";
+
 fn worker(image: impl LockScreenImage, jobs: Receiver<Job>) {
     image.init();
     let mut w = Worker { image, doc: Saved::open(SavedFile::new(state_path())), folder: folder(), logged: None };
     let mut retry: Option<Instant> = None;
+    // A job that panics is a bug in it, and the next job is taken after the restart's wait; the
+    // record is read again at each job, so nothing the panic left half done carries over.
+    let mut guard = Supervisor::new(FEATURE);
     loop {
         let job = match retry {
             Some(at) => match jobs.recv_timeout(at.saturating_duration_since(Instant::now())) {
@@ -193,9 +201,13 @@ fn worker(image: impl LockScreenImage, jobs: Receiver<Job>) {
             },
         };
         // a restore that wasn't done is tried again; any other job means the setting is on again
-        retry = match w.run(job) {
-            Done::Later => Some(Instant::now() + RESTORE_RETRY),
-            Done::Yes => None,
+        let restore = matches!(job, Job::Restore);
+        retry = match guard.run(|| w.run(job)) {
+            Ok(Done::Later) => Some(Instant::now() + RESTORE_RETRY),
+            Ok(Done::Yes) => None,
+            // a restore puts the user's own picture back, so one that panicked is tried again too
+            Err(Panicked::Again) => restore.then(|| Instant::now() + RESTORE_RETRY),
+            Err(Panicked::Stop) => return,
         };
     }
 }
