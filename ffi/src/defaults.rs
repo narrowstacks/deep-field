@@ -1,10 +1,11 @@
 //! The defaults and fixed colors the Mac reads from the core rather than keeping its own copies:
-//! the default config, the shared palette presets and the star type swatches. The tuned colors
+//! the default config, the shared palette presets, the star type swatches and each scene's render
+//! recipe. The tuned colors
 //! behind them are worked out from shader light in `palette.rs`.
 
 use std::ffi::c_char;
 
-use deepfield_core::config::{StarType, WallpaperConfig};
+use deepfield_core::config::{SceneKind, StarType, WallpaperConfig};
 use deepfield_core::palette::PaletteConfig;
 use serde_json::{json, Map, Value};
 
@@ -35,6 +36,24 @@ pub extern "C" fn df_star_colors() -> *mut c_char {
     guard("df_star_colors", || {
         let map: Map<String, Value> =
             StarType::ALL.iter().map(|t| (t.raw().to_owned(), json!(t.color()))).collect();
+        out(serde_json::to_string(&map).ok())
+    })
+}
+
+/// Each scene's render recipe (core/src/render_recipe.rs), as a JSON object by SceneKind raw value:
+/// {"fragment", "bake", "slots", "shellSlots"}, the slots' formats when the bake doesn't trace
+/// the orbit shells and when it does.
+#[no_mangle]
+pub extern "C" fn df_render_recipes() -> *mut c_char {
+    guard("df_render_recipes", || {
+        let map: Map<String, Value> = SceneKind::ALL
+            .iter()
+            .map(|s| {
+                let (plain, shells) = (s.render_recipe(false), s.render_recipe(true));
+                let v = json!({ "fragment": plain.fragment, "bake": plain.bake, "slots": plain.slots, "shellSlots": shells.slots });
+                (s.raw().to_owned(), v)
+            })
+            .collect();
         out(serde_json::to_string(&map).ok())
     })
 }
@@ -78,6 +97,17 @@ mod tests {
         assert_eq!(list[0]["name"], "Gargantua");
         let first: PaletteConfig = serde_json::from_value(list[0]["palette"].clone()).unwrap();
         assert_eq!(first, WallpaperConfig::default().palette);
+    }
+
+    #[test]
+    fn a_recipe_for_every_scene() {
+        let v = take(df_render_recipes());
+        assert_eq!(v.as_object().unwrap().len(), SceneKind::ALL.len());
+        assert_eq!(v["nebula"]["bake"], "bakeNebula");
+        assert_eq!(v["wormhole"]["fragment"], "lensedFragment");
+        assert_eq!(v["blackHole"]["slots"][3], Value::Null);
+        assert_eq!(v["blackHole"]["shellSlots"][3], "rgba16Unorm");
+        assert_eq!(v["galaxy"]["slots"].as_array().unwrap().len(), 10);
     }
 
     #[test]

@@ -51,6 +51,34 @@ package enum Core {
 extension SceneKind {
     /// How the scene bends light: 0 not at all, 1 black hole (with a shadow), 2 wormhole.
     package var lensing: Float { rawValue.withCString { df_scene_lensing($0) } }
+
+    /// How the scene is drawn (core/src/render_recipe.rs), as the Windows port draws it too.
+    package var recipe: RenderRecipe {
+        guard let r = RenderRecipe.all[self] else { fatalError("the core has no render recipe for \(rawValue)") }
+        return r
+    }
+}
+
+/// A scene's fragment function, bake kernel and bake textures, from the core.
+package struct RenderRecipe: Decodable {
+    package let fragment: String
+    package let bake: String
+    /// Each bake slot's format (`Renderer.Slot` order, a Metal pixel format name), nil where the
+    /// scene binds a placeholder; `shellSlots` for a bake that traces the orbit shells.
+    package let slots: [String?]
+    package let shellSlots: [String?]
+
+    /// Every scene's, by SceneKind raw value; a stop if the core's list doesn't read, since
+    /// nothing can be drawn without it.
+    package static let all: [SceneKind: RenderRecipe] = {
+        let byName = CoreCall.required([String: RenderRecipe].self, df_render_recipes(), "render recipes")
+        let all = Dictionary(uniqueKeysWithValues: byName.compactMap { k, v in SceneKind(rawValue: k).map { ($0, v) } })
+        let slots = Renderer.Slot.allCases.count
+        if let bad = all.first(where: { $0.value.slots.count != slots || $0.value.shellSlots.count != slots }) {
+            fatalError("the core's render recipe for \(bad.key.rawValue) doesn't have \(slots) bake slots")
+        }
+        return all
+    }()
 }
 
 /// A config handed to the core, for bakes, frames and the settings' questions about it. The

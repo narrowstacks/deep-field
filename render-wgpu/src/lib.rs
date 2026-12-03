@@ -6,7 +6,7 @@
 // the scene logic's modules at this crate's root, so `crate::config` reads the same here
 pub use deepfield_core::{
     app_state, astronomy, camera, color_presets, config, config_store, customization, demo, events, frame, gpu_types,
-    math, palette, planets, presets, scene_params, scenes, schedule, sky_cover, sky_planets, star_system, transition,
+    math, palette, planets, presets, render_recipe, scene_params, scenes, schedule, sky_cover, sky_planets, star_system, transition,
     tweaks,
 };
 

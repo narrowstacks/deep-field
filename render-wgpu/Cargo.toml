@@ -29,3 +29,7 @@ dev-shaders = ["dep:msl2wgsl"]
 
 [build-dependencies]
 msl2wgsl = { path = "../shaders/msl2wgsl" }
+
+# the tests check the translator's entry list against the scenes' render recipes
+[dev-dependencies]
+msl2wgsl = { path = "../shaders/msl2wgsl" }

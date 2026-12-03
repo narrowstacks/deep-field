@@ -16,7 +16,9 @@ This folder holds only what wgpu does differently: where each resource lives.
 ## Modules
 
 `MODULES` in `shaders/msl2wgsl/src/lib.rs` lists each module's entry points; a module gets the Metal
-functions its entry points reach, and nothing else.
+functions its entry points reach, and nothing else. The bake kernels and fragment functions there
+are the ones the scenes' render recipes name (`core/src/render_recipe.rs`); a test in
+`render-wgpu/src/renderer.rs` fails when the two lists differ.
 
 - **bake**: the ray bake kernels and the sky pass.
 - **frame**: every scene's fragment shader.

@@ -15,32 +15,39 @@ use crate::config::{BakeKey, SceneKind, WallpaperConfig};
 use crate::events::EventSchedule;
 use crate::gpu_types::*;
 use crate::recovery::GpuHealth;
+use crate::render_recipe::recipe_for;
 use crate::scene_params::needs_shells;
 use crate::shader;
 
-/// Bake texture slots, matching the shaders' binding numbers.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Slot {
-    HitA = 0, HitB, Sky, Shell0P, Shell0D, Shell1P, Shell1D, Dir, Info, StarId,
+/// Bake texture slots, matching the shaders' binding numbers. Which ones a scene uses is its
+/// render recipe's (core/src/render_recipe.rs).
+pub use crate::render_recipe::BakeSlot as Slot;
+
+pub const SLOTS: [Slot; 10] = Slot::ALL;
+
+/// Each slot's texture format. The recipe's formats are the Mac's, which pack some lookups into
+/// 16-bit normalized formats; WebGPU can't write those from a compute shader, so every scene's
+/// slot keeps one wide format here.
+fn slot_format(s: Slot) -> wgpu::TextureFormat {
+    use wgpu::TextureFormat as T;
+    match s {
+        Slot::Sky => T::Rgba16Float,
+        Slot::Dir => T::Rg32Float,
+        Slot::StarId => T::R32Uint,
+        _ => T::Rgba32Float,
+    }
 }
 
-pub const SLOTS: [Slot; 10] = [
-    Slot::HitA, Slot::HitB, Slot::Sky, Slot::Shell0P, Slot::Shell0D,
-    Slot::Shell1P, Slot::Shell1D, Slot::Dir, Slot::Info, Slot::StarId,
-];
-
-impl Slot {
-    /// Each slot's texture format. Metal packs some lookups into 16-bit normalized formats;
-    /// WebGPU can't write those from a compute shader, so they keep full floats here.
-    fn format(self) -> wgpu::TextureFormat {
-        use wgpu::TextureFormat as T;
-        match self {
-            Slot::Sky => T::Rgba16Float,
-            Slot::Dir => T::Rg32Float,
-            Slot::StarId => T::R32Uint,
-            _ => T::Rgba32Float,
-        }
-    }
+fn compute_pipeline(device: &wgpu::Device, module: &wgpu::ShaderModule, layout: &wgpu::BindGroupLayout, entry: &str) -> wgpu::ComputePipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(layout)], immediate_size: 0 });
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(entry),
+        layout: Some(&layout),
+        module,
+        entry_point: Some(entry),
+        compilation_options: Default::default(),
+        cache: None,
+    })
 }
 
 /// The frame textures (scene output before the upscale) are always this format.
@@ -190,7 +197,9 @@ pub struct Renderer {
     image_layout: wgpu::BindGroupLayout,
     present_layout: wgpu::BindGroupLayout,
 
-    bake_pipelines: HashMap<&'static str, wgpu::ComputePipeline>,
+    /// By kernel name: the listed scenes' made at the start, the others on first use.
+    bake_pipelines: RefCell<HashMap<&'static str, wgpu::ComputePipeline>>,
+    bake_module: wgpu::ShaderModule,
     sky_pipeline: wgpu::ComputePipeline,
     bloom_bright: wgpu::ComputePipeline,
     bloom_down: wgpu::ComputePipeline,
@@ -570,7 +579,7 @@ impl Renderer {
 
         let mut bake_entries: Vec<_> = [Slot::HitA, Slot::HitB, Slot::Shell0P, Slot::Shell0D, Slot::Shell1P, Slot::Shell1D, Slot::Dir, Slot::Info]
             .iter()
-            .map(|s| storage_tex_entry(*s as u32, s.format()))
+            .map(|s| storage_tex_entry(*s as u32, slot_format(*s)))
             .collect();
         bake_entries.push(buffer_entry(10, cs, false));
         bake_entries.push(buffer_entry(11, cs, false));
@@ -579,8 +588,8 @@ impl Renderer {
             buffer_entry(10, cs, false),
             tex_entry(20, cs, UNFILTERABLE),
             tex_entry(21, cs, UNFILTERABLE),
-            storage_tex_entry(22, Slot::Sky.format()),
-            storage_tex_entry(23, Slot::StarId.format()),
+            storage_tex_entry(22, slot_format(Slot::Sky)),
+            storage_tex_entry(23, slot_format(Slot::StarId)),
         ]);
         let mut frame_entries: Vec<_> = SLOTS
             .iter()
@@ -617,19 +626,12 @@ impl Renderer {
         let pipeline_layout = |l: &wgpu::BindGroupLayout| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(l)], immediate_size: 0 })
         };
-        let compute = |m: &wgpu::ShaderModule, l: &wgpu::BindGroupLayout, entry: &str| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry),
-                layout: Some(&pipeline_layout(l)),
-                module: m,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        };
+        let compute = |m: &wgpu::ShaderModule, l: &wgpu::BindGroupLayout, entry: &str| compute_pipeline(&device, m, l, entry);
+        // the parked scenes' kernels are made on first use, so they don't slow every start
         let mut bake_pipelines = HashMap::new();
-        for entry in ["bakeBlackHole", "bakeWormhole", "bakeFlat"] {
-            bake_pipelines.insert(entry, compute(&bake_module, &bake_layout, entry));
+        for s in SceneKind::listed() {
+            let entry = s.bake_entry();
+            bake_pipelines.entry(entry).or_insert_with(|| compute(&bake_module, &bake_layout, entry));
         }
         trace("bake pipelines");
         let sky_pipeline = compute(&bake_module, &sky_layout, "skyPass");
@@ -702,7 +704,7 @@ impl Renderer {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: s.format(),
+                    format: slot_format(*s),
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
                     view_formats: &[],
                 })
@@ -771,7 +773,8 @@ impl Renderer {
             blur_layout,
             image_layout,
             present_layout,
-            bake_pipelines,
+            bake_pipelines: RefCell::new(bake_pipelines),
+            bake_module,
             sky_pipeline,
             bloom_bright,
             bloom_down,
@@ -856,36 +859,10 @@ impl Renderer {
         })
     }
 
-    /// Each scene's fragment function.
-    fn fragment_name(scene: SceneKind) -> &'static str {
-        match scene {
-            SceneKind::BlackHole | SceneKind::Wormhole => "lensedFragment",
-            SceneKind::TidalDisruption => "tdeFragment",
-            SceneKind::Binary | SceneKind::Trinary => "systemFragment",
-            SceneKind::StellarSurface => "stellarFragment",
-            SceneKind::GasGiant => "gasGiantFragment",
-            SceneKind::Galaxy => "galaxyFragment",
-            SceneKind::Pulsar => "pulsarFragment",
-            SceneKind::Nebula => "nebulaFragment",
-            SceneKind::Comet => "cometFragment",
-            SceneKind::PlanetaryNebula => "planetaryFragment",
-            SceneKind::RingedPlanet => "ringedFragment",
-            SceneKind::AuroraOrbit => "auroraFragment",
-            SceneKind::LiveEarth => "liveEarthFragment",
-            SceneKind::ProtoplanetaryDisk => "protoDiskFragment",
-            SceneKind::NeutronMerger => "neutronMergerFragment",
-            SceneKind::BlackHoleMerger => "blackHoleMergerFragment",
-            SceneKind::DysonSwarm => "dysonFragment",
-            SceneKind::RoguePlanet => "rogueFragment",
-            SceneKind::Eclipse => "eclipseFragment",
-            SceneKind::Quasar => "quasarFragment",
-        }
-    }
-
     /// The scene's pipeline, or None when making it failed or panicked (here or on a warm-up
     /// thread). That is recorded as a GPU error, so `check` fails a one-off render.
     fn frame_pipeline(&self, scene: SceneKind, format: wgpu::TextureFormat) -> Option<Arc<wgpu::RenderPipeline>> {
-        self.frames.get((Self::fragment_name(scene), format)).map_err(|e| self.health.error(e)).ok()
+        self.frames.get((scene.fragment_entry(), format)).map_err(|e| self.health.error(e)).ok()
     }
 
     /// Makes `c`'s scene pipeline now, if it isn't made yet, and fails if it can't be. The live
@@ -893,7 +870,7 @@ impl Renderer {
     /// (with an empty pipeline cache) rather than present a black one; a one-off render draws
     /// black and fails its `check` instead.
     pub fn scene_pipeline(&self, c: &WallpaperConfig) -> Result<(), String> {
-        self.frames.get((Self::fragment_name(c.scene), Self::scene_format(c))).map(|_| ())
+        self.frames.get((c.scene.fragment_entry(), Self::scene_format(c))).map(|_| ())
     }
 
     /// The format a config's scene pass draws to: linear float light when bloom follows.
@@ -920,7 +897,7 @@ impl Renderer {
         let mut keys: Vec<(&'static str, wgpu::TextureFormat)> = Vec::new();
         for f in formats {
             for s in &scenes {
-                let k = (Self::fragment_name(*s), *f);
+                let k = (s.fragment_entry(), *f);
                 if !keys.contains(&k) {
                     keys.push(k);
                 }
@@ -952,36 +929,14 @@ impl Renderer {
         });
     }
 
-    /// Which slots a config's bake allocates (the rest get the placeholder).
-    fn allocated(c: &WallpaperConfig) -> [bool; 10] {
-        let lens = c.scene.lensing();
-        let shells = needs_shells(c);
-        let tde = c.scene == SceneKind::TidalDisruption;
-        SLOTS.map(|s| match s {
-            Slot::HitA | Slot::HitB => lens == 1.0,
-            Slot::Sky | Slot::Dir | Slot::StarId => true,
-            Slot::Shell0P | Slot::Shell1P => shells || tde,
-            Slot::Shell0D | Slot::Shell1D => shells,
-            Slot::Info => lens > 0.0,
-        })
-    }
-
-    fn bake_entry(c: &WallpaperConfig) -> &'static str {
-        match c.scene.lensing() as i32 {
-            1 => "bakeBlackHole",
-            2 => "bakeWormhole",
-            _ => "bakeFlat",
-        }
-    }
-
     /// Trace every pixel's light ray once, then the sky pass. Reruns only when the size or a
     /// bake-affecting setting changes; textures of `old` are reused where the size matches.
     pub fn bake(&self, w: u32, h: u32, c: &WallpaperConfig, old: Option<Baked>) -> Baked {
-        let allocated = Self::allocated(c);
+        let recipe = recipe_for(c);
         let mut old_textures = old.map(|b| (b.width, b.height, b.textures));
         let mut textures: Vec<Option<wgpu::Texture>> = Vec::new();
         for (i, s) in SLOTS.iter().enumerate() {
-            if !allocated[i] {
+            if recipe.slots[i].is_none() {
                 textures.push(None);
                 continue;
             }
@@ -996,7 +951,7 @@ impl Renderer {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: s.format(),
+                    format: slot_format(*s),
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
                     view_formats: &[],
                 })
@@ -1031,10 +986,13 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 23, resource: wgpu::BindingResource::TextureView(&views[Slot::StarId as usize]) },
             ],
         });
+        let pipeline = self.bake_pipelines.borrow_mut().entry(recipe.bake)
+            .or_insert_with(|| compute_pipeline(&self.device, &self.bake_module, &self.bake_layout, recipe.bake))
+            .clone();
         let mut enc = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("bake"), timestamp_writes: None });
-            pass.set_pipeline(&self.bake_pipelines[Self::bake_entry(c)]);
+            pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &bake_group, &[]);
             pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
         }
@@ -1903,6 +1861,27 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
+
+    /// The translator's frame and bake modules hold exactly the functions the scenes' recipes
+    /// name, so a scene added to the core without its shader in the list (or a function left in
+    /// the list that no scene uses) fails here rather than on a Windows screen.
+    #[test]
+    fn the_translator_makes_what_the_recipes_name() {
+        use crate::render_recipe::{bake_entries, fragment_entries};
+        let module = |name: &str| msl2wgsl::MODULES.iter().find(|m| m.name == name).unwrap();
+        let sorted = |mut v: Vec<&'static str>| {
+            v.sort();
+            v
+        };
+        let (frame, bake) = (module("frame"), module("bake"));
+        let fragments = frame.entries.iter().copied().filter(|e| *e != "fullscreenVertex").collect();
+        assert_eq!(sorted(fragments), sorted(fragment_entries()));
+        let kernels = bake.entries.iter().copied().filter(|e| *e != "skyPass").collect();
+        assert_eq!(sorted(kernels), sorted(bake_entries()));
+        for k in bake_entries() {
+            assert!(bake.kernels.iter().any(|(name, ..)| *name == k), "{k} has no workgroup size in the translator");
+        }
+    }
 
     #[test]
     fn live_renderers_ask_for_low_power_and_commands_for_high() {

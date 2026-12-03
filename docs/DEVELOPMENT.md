@@ -159,7 +159,11 @@ An older nebula scene (pillars, dark clouds) is in the code but hidden from the 
   pass before it draws, so the ray march reads it instead of evaluating noise at every step.
 - **Only the lookups a scene needs.** Each scene allocates just the bake textures it reads, in
   the smallest formats that hold its precision, and reuses them across re-bakes: about 8 MB per
-  screen for flat-space scenes, up to about 44 MB for the black hole with planets.
+  screen for flat-space scenes, up to about 44 MB for the black hole with planets. Which
+  textures, in which formats, with which bake kernel and fragment function, is each scene's
+  render recipe in the core (`core/src/render_recipe.rs`), which both renderers read and the
+  translator's entry list is tested against. Windows keeps one wider format per texture, since
+  WebGPU can't write the 16-bit normalized ones from a compute shader.
 - **Low resolution on purpose.** It renders at 1/3 of screen resolution by default, and the
   compositor scales it up with nearest-neighbor filtering, so the GPU shades about 1/9 of the
   pixels.
