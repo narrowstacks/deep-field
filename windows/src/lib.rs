@@ -181,11 +181,16 @@ pub fn run_dev(args: &[String]) -> i32 {
 /// The live wallpaper; errors show in a message box, since it has no console.
 #[cfg(windows)]
 pub fn run_wallpaper() -> i32 {
-    // started by the crash filter of a copy that crashed (`crash`): no log, no single instance
+    // started by a copy that crashed (`crash`) or stopped on an error (`error_box_and_go`): no
+    // log, no single instance
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if let [flag, pid] = &args[..] {
+    if let [flag, arg] = &args[..] {
         if flag == crash::RESTORE_FLAG {
-            crash::restore_after(pid.parse().unwrap_or(0));
+            crash::restore_after(arg.parse().unwrap_or(0));
+            return 0;
+        }
+        if flag == SHOW_ERROR_FLAG {
+            error_box(arg);
             return 0;
         }
     }
@@ -193,10 +198,44 @@ pub fn run_wallpaper() -> i32 {
     if let Err(e) = wallpaper::run() {
         log_error!("{e}");
         app_state::release_wallpaper();
-        error_box(&e);
+        error_box_and_go(&e);
         return 1;
     }
     0
+}
+
+/// `deepfield-wallpaper --show-error TEXT`: the message box of a copy that stopped
+/// (`error_box_and_go`).
+pub const SHOW_ERROR_FLAG: &str = "--show-error";
+
+/// The most of a message passed to the `SHOW_ERROR_FLAG` helper, in characters: a panic's text
+/// can be long, and a command line holds 32,767.
+#[cfg(any(windows, test))]
+const SHOW_ERROR_MAX: usize = 8_000;
+
+/// `msg` cut to what the helper's command line carries.
+#[cfg(any(windows, test))]
+fn show_error_text(msg: &str) -> String {
+    match msg.char_indices().nth(SHOW_ERROR_MAX) {
+        Some((at, _)) => format!("{}...", &msg[..at]),
+        None => msg.to_string(),
+    }
+}
+
+/// Shows `msg` in a message box from a short-lived process of its own, so this one can end at
+/// once rather than wait, maybe for hours, on the box. A process waiting there keeps all it
+/// holds: the command line's pipe (whose accept thread would answer every request "Deep Field is
+/// quitting", so the Customize window's edits pile up unsaved and a copy started meanwhile can't
+/// take the pipe), a thread stuck in a driver, the GPU device. Ending the process frees them all
+/// at once, which closing each one here couldn't promise. Shown here if the helper can't start.
+#[cfg(windows)]
+fn error_box_and_go(msg: &str) {
+    let helper = std::env::current_exe()
+        .and_then(|exe| std::process::Command::new(exe).arg(SHOW_ERROR_FLAG).arg(show_error_text(msg)).spawn());
+    if let Err(e) = helper {
+        log_warn!("the error message couldn't be shown from a process of its own ({e}); Deep Field waits for it");
+        error_box(msg);
+    }
 }
 
 #[cfg(not(windows))]
@@ -207,7 +246,8 @@ pub fn run_wallpaper() -> i32 {
 
 /// The wallpaper stopped on a panic nothing caught: the desktop picture comes back if a frame was
 /// left behind the icons (Explorer would otherwise keep it), and a message says where the log is.
-/// Deep Field can be started again while the message is up.
+/// The message comes from a helper process and this one ends, so Deep Field can be started again
+/// while the message is up.
 #[cfg(windows)]
 pub fn wallpaper_crashed(what: &str) {
     let restored = wallpaper::take_restore_owed();
@@ -217,7 +257,7 @@ pub fn wallpaper_crashed(what: &str) {
     app_state::release_wallpaper();
     let at = log::path().map_or_else(String::new, |p| format!("\n\nThe log, for a bug report, is {}", p.display()));
     let back = if restored { " and put your desktop picture back" } else { "" };
-    error_box(&format!("Deep Field stopped after an internal error{back}.\n\n{what}{at}"));
+    error_box_and_go(&format!("Deep Field stopped after an internal error{back}.\n\n{what}{at}"));
 }
 
 #[cfg(not(windows))]
@@ -229,5 +269,19 @@ pub fn error_box(msg: &str) {
     use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
     unsafe {
         MessageBoxW(None, &HSTRING::from(msg), &HSTRING::from("Deep Field"), MB_OK | MB_ICONERROR);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_error_helper_gets_the_message_cut_to_fit_its_command_line() {
+        assert_eq!(show_error_text("short"), "short");
+        let long = "\u{e9}".repeat(SHOW_ERROR_MAX + 10);
+        let cut = show_error_text(&long);
+        assert_eq!(cut.chars().count(), SHOW_ERROR_MAX + 3);
+        assert!(cut.ends_with("\u{e9}..."));
     }
 }

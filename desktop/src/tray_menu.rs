@@ -171,9 +171,9 @@ pub fn write_customize_request(request: &str) {
 pub enum Problem {
     /// The wallpaper isn't showing though Show on Desktop is on (`wallpaper_note`).
     Wallpaper,
-    /// A bug stopped the scene or a worker, or the last run crashed (`supervise::bug_note`).
+    /// A bug stopped the scene or a worker (`supervise::bug_note`).
     Bug,
-    /// Drawing in software, with no GPU the renderer can use.
+    /// Drawing in software, with no GPU the renderer can use (`frame_loop::SOFTWARE_NOTE`).
     Gpu,
     /// config.json not reading or saving.
     Config,
@@ -181,9 +181,12 @@ pub enum Problem {
     Schedule,
     /// The command line's pipe isn't up (`PIPE_NOTE`).
     Pipe,
+    /// The last run crashed, for a few minutes after the launch (`supervise::last_run_note`).
+    /// Last, as it's about the past: anything wrong now matters more.
+    LastRun,
 }
 
-pub const PROBLEMS: usize = 6;
+pub const PROBLEMS: usize = 7;
 
 /// The tooltip's note while the command line's pipe can't be made, its name most likely taken by
 /// another process: commands and the Customize window can't reach this copy.
@@ -326,6 +329,27 @@ impl Shown {
     pub fn marks(&self) -> impl Iterator<Item = &TrayCommand> {
         self.0.iter().flatten().filter(|c| c.marks())
     }
+
+    /// The latest command of each kind, in an order that applies cleanly (a Presets submenu
+    /// before its check): what a tray made again is sent to show what the old one did.
+    pub fn all(&self) -> impl Iterator<Item = &TrayCommand> {
+        self.0.iter().flatten()
+    }
+}
+
+/// How long the tray's thread waits after Quit for the wallpaper's loop to start quitting. A loop
+/// that hasn't by then is stuck (in a driver call, say), and the tray's thread ends the process
+/// itself, since nothing else would read the Quit (`quit_is_stuck`).
+pub const QUIT_STUCK_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long a quit the loop has started may take (its windows, the desktop picture's restore,
+/// the updater) before the tray's thread ends the process all the same.
+pub const QUIT_TEARDOWN_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether a Quit clicked `since_quit` ago should end the process from the tray's thread, given
+/// whether the loop has begun quitting. A quit underway gets longer, so the tray doesn't cut off
+/// the loop's own restore of the desktop picture.
+pub fn quit_is_stuck(since_quit: std::time::Duration, loop_quitting: bool) -> bool {
+    since_quit >= if loop_quitting { QUIT_TEARDOWN_LIMIT } else { QUIT_STUCK_AFTER }
 }
 
 /// The tooltip's problems as the loop reports them; some callers pass theirs every pass.
@@ -393,6 +417,67 @@ mod tests {
         p[Problem::Pipe as usize] = Some(PIPE_NOTE.into());
         p[Problem::Schedule as usize] = Some("schedule".into());
         assert_eq!(tooltip(&p), format!("Deep Field: schedule; {PIPE_NOTE}"));
+    }
+
+    #[test]
+    fn with_every_note_at_once_the_most_important_survive_the_cut() {
+        use crate::frame_loop::SOFTWARE_NOTE;
+        use crate::supervise::{bug_note, LAST_RUN_NOTE};
+        let every = |wallpaper: bool| {
+            let mut p = Problems::default();
+            if wallpaper {
+                p.set(Problem::Wallpaper, Some(&wallpaper_note(Trouble::NoScreens, false)));
+            }
+            p.set(Problem::Bug, bug_note(true, &[crate::lock_screen::FEATURE]).as_deref());
+            p.set(Problem::Gpu, Some(SOFTWARE_NOTE));
+            p.set(Problem::Config, Some(&"settings ".repeat(20)));
+            p.set(Problem::Schedule, Some("schedule.json doesn't read"));
+            p.set(Problem::Pipe, Some(PIPE_NOTE));
+            p.set(Problem::LastRun, Some(LAST_RUN_NOTE)).unwrap()
+        };
+        // the wallpaper missing comes first, whole
+        let t = every(true);
+        assert_eq!(t.chars().count(), TOOLTIP_MAX);
+        assert!(t.starts_with(&format!("Deep Field: {}; A bug stopped", wallpaper_note(Trouble::NoScreens, false))), "{t}");
+        assert!(!t.contains("crashed last time"), "{t}");
+        // without it, this run's bugs first; a scene's bug and drawing in software both fit whole,
+        // ahead of the old crash
+        let t = every(false);
+        let bug = bug_note(true, &[]).unwrap();
+        assert!(t.starts_with("Deep Field: A bug stopped this scene; pick another; A bug stopped the lock screen still"), "{t}");
+        let mut p = Problems::default();
+        p.set(Problem::LastRun, Some(LAST_RUN_NOTE));
+        p.set(Problem::Pipe, Some(PIPE_NOTE));
+        p.set(Problem::Bug, Some(&bug));
+        let t = p.set(Problem::Gpu, Some(SOFTWARE_NOTE)).unwrap();
+        assert!(t.starts_with(&format!("Deep Field: {bug}; {SOFTWARE_NOTE}")), "{t}");
+        assert!(!t.contains("crashed last time"), "{t}");
+        // alone, the crash note shows whole
+        let mut p = Problems::default();
+        assert_eq!(p.set(Problem::LastRun, Some(LAST_RUN_NOTE)).unwrap(), format!("Deep Field: {LAST_RUN_NOTE}"));
+    }
+
+    #[test]
+    fn a_stuck_quit_is_ended_and_one_underway_gets_longer() {
+        use std::time::Duration;
+        assert!(!quit_is_stuck(QUIT_STUCK_AFTER - Duration::from_millis(1), false));
+        assert!(quit_is_stuck(QUIT_STUCK_AFTER, false));
+        assert!(!quit_is_stuck(QUIT_STUCK_AFTER, true));
+        assert!(quit_is_stuck(QUIT_TEARDOWN_LIMIT, true));
+    }
+
+    #[test]
+    fn a_tray_made_again_is_sent_everything_with_presets_before_their_check() {
+        let mut s = Shown::default();
+        let presets = PresetsMenu { presets: vec![("a".into(), "A".into())], current: None, problem: None };
+        s.record(&TrayCommand::Tooltip("Deep Field: x".into()));
+        s.record(&TrayCommand::CurrentPreset(Some("a".into())));
+        s.record(&TrayCommand::Presets(presets.clone()));
+        s.record(&TrayCommand::CurrentPreset(Some("a".into())));
+        s.record(&TrayCommand::Desktop(false));
+        let all: Vec<_> = s.all().cloned().collect();
+        assert_eq!(all, vec![TrayCommand::Desktop(false), TrayCommand::Presets(presets),
+                             TrayCommand::CurrentPreset(Some("a".into())), TrayCommand::Tooltip("Deep Field: x".into())]);
     }
 
     #[test]

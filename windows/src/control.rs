@@ -66,8 +66,8 @@ impl Server {
     /// sent while the wallpaper is still starting waits for its answer instead of finding nothing.
     ///
     /// When the name is still taken, it tries again every few seconds in the background: a copy
-    /// that stopped on an error keeps its pipe until its message is closed, though it lets this
-    /// copy start while the message is up.
+    /// that stopped may still be ending (its message box comes from a helper, so it doesn't wait
+    /// on that), or another process may hold the name.
     pub fn start(thread: u32) -> Server {
         let (outbox, inbox) = wire::queue();
         let name = pipe_name();

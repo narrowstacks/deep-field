@@ -19,7 +19,7 @@
 //! are `deepfield_desktop::frame_loop`'s; this is the windows, the messages and the loop.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -40,7 +40,7 @@ use deepfield_desktop::frame_loop::{
     desktop_clock, frame_interval, gpu_name, idle_wait, loop_sleep, next_frame, remake_renderer, schedule_changed,
     software_note, start_transition, FrameGaps, FramePanics, Pane, PausedLook, Rebuild, COVER_CHECK, IDLE_TICK,
 };
-use deepfield_desktop::supervise::bug_note;
+use deepfield_desktop::supervise::{bug_note, last_run_note};
 use deepfield_desktop::tray_menu::{no_gpu_note, wallpaper_note};
 use deepfield_desktop::unclean_exit;
 pub use deepfield_desktop::frame_loop::frame_rate_choices;
@@ -180,6 +180,83 @@ pub fn restore_owed() -> bool {
 /// Whether a restore is owed, settling it, so no other path does it again.
 pub fn take_restore_owed() -> bool {
     RESTORE_OWED.get().is_some_and(RestoreOwed::take)
+}
+
+/// Set once the loop has stopped taking requests and begun quitting, so the tray's thread, after
+/// Quit, gives it longer before deciding it's stuck (`tray_menu::quit_is_stuck`).
+static LOOP_QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// Whether the loop has begun quitting.
+pub fn loop_quitting() -> bool {
+    LOOP_QUITTING.load(Ordering::SeqCst)
+}
+
+fn begin_quit() {
+    LOOP_QUITTING.store(true, Ordering::SeqCst);
+}
+
+/// Set while the loop's own quit is setting the desktop picture again, after it took the owed
+/// flag. A restore cut off by `quit_stuck_loop` (Explorer stalling it past the limit) is still
+/// owed, so the helper does it.
+static RESTORING: AtomicBool = AtomicBool::new(false);
+
+/// Who finishes the quit: the loop, once its teardown is done (`loop_finished_quit`), or the
+/// tray's thread (`quit_stuck_loop`). Only the first touches the record, so the loop can't remove
+/// the record the tray just wrote, nor the tray end one the loop has settled.
+static QUIT_OWNER: AtomicU8 = AtomicU8::new(QUIT_OWNER_NONE);
+const QUIT_OWNER_NONE: u8 = 0;
+const QUIT_OWNER_LOOP: u8 = 1;
+const QUIT_OWNER_TRAY: u8 = 2;
+
+/// The loop's quit ends with `running`: its record is removed as it drops, unless the tray's
+/// thread has already claimed the quit and written the record for its helper, which is then kept.
+/// False then: the tray's thread is ending the process and has logged the quit.
+fn loop_finished_quit(running: unclean_exit::Running) -> bool {
+    let ours = QUIT_OWNER.compare_exchange(QUIT_OWNER_NONE, QUIT_OWNER_LOOP, Ordering::SeqCst, Ordering::SeqCst).is_ok();
+    if ours {
+        drop(running);
+    } else {
+        std::mem::forget(running);
+    }
+    ours
+}
+
+/// Quit from the tray when the loop didn't act on it within `waited` (stuck in a driver call, say):
+/// called on the tray's thread once its icon is gone, it ends the process. The desktop picture is
+/// owed back only if a frame is behind the icons (or the loop's own restore was under way), and is
+/// set by the crash filter's helper once this process has ended: our windows belong to the loop's
+/// thread and can't be hidden from here, and setting it while they cover the desktop would leave
+/// the last frame behind them. The record says what happened, for the next launch's log (not the
+/// tray: it isn't a crash). TerminateProcess rather than an exit that runs DLL teardown, which a
+/// thread stuck in a driver may hold a lock for.
+pub fn quit_stuck_loop(waited: Duration) -> ! {
+    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    let ours = QUIT_OWNER.compare_exchange(QUIT_OWNER_NONE, QUIT_OWNER_TRAY, Ordering::SeqCst, Ordering::SeqCst).is_ok();
+    // the loop finished its quit just now: its record and restore are settled, and the process is ending
+    if ours {
+        let record = unclean_exit::path();
+        let secs = waited.as_secs();
+        if take_restore_owed() || RESTORING.load(Ordering::SeqCst) {
+            log_error!("Quit: the wallpaper's loop didn't quit within {secs} s; ending the process, then setting the \
+                        desktop picture again");
+            unclean_exit::append(&record, unclean_exit::HUNG_QUIT);
+            // the state line last, which the helper reads
+            unclean_exit::append(&record, unclean_exit::SHOWING);
+            if !crate::crash::start_restore_helper() {
+                // the last frame may stay behind the icons until the desktop repaints, but the next
+                // launch sets the picture again, since the record says so
+                log_error!("the desktop picture helper couldn't start; the next launch puts the desktop picture back");
+            }
+        } else {
+            log_error!("Quit: the wallpaper's loop didn't quit within {secs} s; ending the process");
+            unclean_exit::end(&record);
+        }
+        log_info!("quit");
+    }
+    unsafe {
+        let _ = TerminateProcess(GetCurrentProcess(), 0);
+    }
+    std::process::exit(0)
 }
 
 /// What quitting does, done inside `WM_ENDSESSION` while the process still has the time. The
@@ -518,7 +595,9 @@ pub fn run() -> Result<(), String> {
         return Ok(());
     }
     // This run's record, removed however the run ends but a hard crash; one the last run left
-    // means it crashed (or was killed), which the log and the tray say.
+    // means it crashed or was killed (or lost power), which the log says, and the tray too for a
+    // crash, for a few minutes.
+    let launched = Instant::now();
     let record = unclean_exit::path();
     let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let (mut running, last_run) = unclean_exit::Running::begin(
@@ -526,7 +605,7 @@ pub fn run() -> Result<(), String> {
         &format!("Deep Field {} started at {started} (Unix time), process {}", env!("DEEPFIELD_VERSION"), std::process::id()),
     );
     crate::crash::install(&record);
-    let crashed_last_time = last_run.is_some();
+    let crashed_last_time = last_run.as_ref().is_some_and(|l| l.crashed);
     if let Some(last) = &last_run {
         log_warn!("the last run ended without quitting: {}", last.text);
         // its last frame may still be behind the icons, unless the crash filter's helper saw to it
@@ -569,16 +648,25 @@ pub fn run() -> Result<(), String> {
     let mut store = ConfigStore::load();
     // WinSparkle, in an installed copy; it can ask this loop to quit so its installer can run
     let updater = crate::updater::Updater::start(main_thread);
-    // the tray first, so a GPU that isn't ready yet shows there
-    let tray = make_tray(&store.config, updater.is_some(), main_thread)?;
-    tray.set_problem(Problem::Bug, bug_note(false, &[], crashed_last_time).as_deref());
+    // the tray first, so a GPU that isn't ready yet shows there; None: quit while waiting for it
+    let Some(tray) = make_tray(&store.config, updater.is_some(), main_thread, &control)? else {
+        drop(updater);
+        if !SESSION_ENDED.load(Ordering::SeqCst) {
+            log_info!("quit");
+        }
+        return Ok(());
+    };
+    tray.set_problem(Problem::LastRun, last_run_note(crashed_last_time, launched.elapsed()));
     if let Some(e) = &store.unreadable {
         tray.set_problem(Problem::Config, Some(&store.unreadable_note(e)));
     }
     let mut presets = crate::presets::PresetStore::load();
-    let Some(mut r) = first_renderer(&tray, &mut store, &presets, updater.as_ref(), &control, &mut on_desktop) else {
+    let last_run = || last_run_note(crashed_last_time, launched.elapsed());
+    let Some(mut r) = first_renderer(&tray, &mut store, &presets, updater.as_ref(), &control, &mut on_desktop, &last_run)
+    else {
+        begin_quit();
         drop(updater);
-        if !SESSION_ENDED.load(Ordering::SeqCst) {
+        if loop_finished_quit(running) && !SESSION_ENDED.load(Ordering::SeqCst) {
             log_info!("quit");
         }
         return Ok(());
@@ -677,6 +765,8 @@ pub fn run() -> Result<(), String> {
             fastest_display = display_rates().into_iter().max().unwrap_or(60);
             woke = true;
         }
+        // a tray thread that ended on a bug: the icon is made again, with backoff
+        tray.supervise();
         while let Some(action) = tray.poll() {
             match action {
                 TrayAction::ToggleWallpaper => {
@@ -905,7 +995,8 @@ pub fn run() -> Result<(), String> {
         let trouble = recovery.trouble(want_screens, screens_ok(&screens, built.as_ref().map(Vec::len)));
         tray.set_problem(Problem::Wallpaper, trouble.map(|t| wallpaper_note(t, !screens.is_empty())).as_deref());
         let stopped = deepfield_desktop::supervise::stopped();
-        tray.set_problem(Problem::Bug, bug_note(bug_stopped, &stopped, crashed_last_time).as_deref());
+        tray.set_problem(Problem::Bug, bug_note(bug_stopped, &stopped).as_deref());
+        tray.set_problem(Problem::LastRun, last_run_note(crashed_last_time, launched.elapsed()));
 
         // Out of frames to draw, the loop slept until a message or the idle tick. A message may
         // have changed what shows (a request, a click, power or display news), so look at once.
@@ -963,8 +1054,9 @@ pub fn run() -> Result<(), String> {
                 fine_pacing = false;
                 next = now + idle_wait(hidden, paused, screens.len());
             } else {
-                // a CPU adapter draws on this thread, which also runs the message loop and acts on
-                // the tray's clicks, so it gets the power-saving rate to leave them responsive
+                // a CPU adapter draws on this thread, which also answers the system's messages, the
+                // command line and what's clicked in the tray menu (the menu itself runs on the
+                // tray's thread), so it gets the power-saving rate to leave time for them
                 let slow = power_saving() || r.software();
                 fine_pacing = !slow;
                 next = next_frame(next, now, frame_interval(store.config.fps, fastest_display, slow));
@@ -1075,12 +1167,15 @@ pub fn run() -> Result<(), String> {
             (wakeups, frames, wakeup_log) = (0, 0, Instant::now());
         }
     }
+    begin_quit();
     drop(screens);
     if take_restore_owed() {
+        RESTORING.store(true, Ordering::SeqCst);
         restore_desktop();
+        RESTORING.store(false, Ordering::SeqCst);
     }
     drop(updater);
-    if !SESSION_ENDED.load(Ordering::SeqCst) {
+    if loop_finished_quit(running) && !SESSION_ENDED.load(Ordering::SeqCst) {
         log_info!("quit");
     }
     Ok(())
@@ -1092,20 +1187,63 @@ const TRAY_ATTEMPTS: u32 = 12;
 
 /// The tray icon (on its own thread, `crate::tray`), backing off between attempts: at sign-in
 /// Explorer's notification area may not be ready yet, and a slow shell start (after an update)
-/// can take a minute. Each attempt starts the tray's thread again.
-fn make_tray(c: &WallpaperConfig, updates: bool, loop_thread: u32) -> Result<Tray, String> {
+/// can take a minute. Each attempt starts the tray's thread again. None: asked to quit meanwhile.
+fn make_tray(c: &WallpaperConfig, updates: bool, loop_thread: u32, control: &crate::control::Server)
+             -> Result<Option<Tray>, String> {
     let mut backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(10), TRAY_ATTEMPTS);
     loop {
         match Tray::new(c, updates, loop_thread) {
-            Ok(t) => return Ok(t),
+            Ok(t) => return Ok(Some(t)),
             Err(e) => {
                 backoff.failed(Instant::now());
                 if backoff.gave_up() {
                     return Err(format!("The tray icon couldn't be made: {e}"));
                 }
                 log_warn!("no tray icon yet ({e}); trying again in {:?}", backoff.delay());
-                std::thread::sleep(backoff.delay());
+                if !wait_for_tray(backoff.delay(), control) {
+                    return Ok(None);
+                }
             }
+        }
+    }
+}
+
+/// Waits `wait` between attempts at the tray icon, answering what can't wait that long: the
+/// window messages (WM_CLOSE, the session ending, broadcasts, which left unanswered would show
+/// Deep Field as preventing shutdown), a quit from the command line and the updater's. Other
+/// requests hear "busy", which the Customize window sends again. False: quit.
+fn wait_for_tray(wait: Duration, control: &crate::control::Server) -> bool {
+    use crate::control::Request;
+    let until = Instant::now() + wait;
+    loop {
+        unsafe {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT {
+                    return false;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        while let Some((request, reply)) = control.try_next() {
+            if matches!(request, Request::Quit) {
+                reply.send(crate::control::ok());
+                // a moment for the reply to reach the command before the process ends
+                std::thread::sleep(Duration::from_millis(150));
+                return false;
+            }
+            reply.send(deepfield_desktop::control::busy());
+        }
+        if crate::updater::Updater::quit_requested() {
+            return false;
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        unsafe {
+            let _ = MsgWaitForMultipleObjects(None, false, (left.as_millis() as u32).max(1), QS_ALLINPUT);
         }
     }
 }
@@ -1117,7 +1255,8 @@ fn make_tray(c: &WallpaperConfig, updates: bool, loop_thread: u32) -> Result<Tra
 /// schedule (which wait for the renderer), and so do the command line's status, settings,
 /// changes and quit. None: quit while waiting.
 fn first_renderer(tray: &Tray, store: &mut ConfigStore, presets: &PresetStore, updater: Option<&crate::updater::Updater>,
-                  control: &crate::control::Server, on_desktop: &mut bool) -> Option<Renderer> {
+                  control: &crate::control::Server, on_desktop: &mut bool,
+                  last_run: &dyn Fn() -> Option<&'static str>) -> Option<Renderer> {
     use crate::control::Request;
     let mut backoff = renderer_backoff();
     loop {
@@ -1156,6 +1295,9 @@ fn first_renderer(tray: &Tray, store: &mut ConfigStore, presets: &PresetStore, u
         if REBUILD_REQUESTED.swap(false, Ordering::Relaxed) {
             backoff.reset();
         }
+        // the last run's crash, cleared after a few minutes as in the main loop
+        tray.set_problem(Problem::LastRun, last_run());
+        tray.supervise();
         while let Some(action) = tray.poll() {
             match action {
                 TrayAction::Quit => return None,

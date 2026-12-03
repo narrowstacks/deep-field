@@ -8,8 +8,13 @@
 //! menu and tooltip should show goes to the tray's thread as `TrayCommand`s, and clicks come back
 //! as `TrayAction`s, each with a thread message that wakes the loop. Neither side ever waits on
 //! the other, but for the icon being made and, at quit, a moment for it to be removed.
+//!
+//! The loop makes the tray again, on a fresh thread, if its thread ends on a bug
+//! (`Tray::supervise`). And since Quit is only a message to the loop, a loop stuck in a driver
+//! call would never act on it: then the tray's thread ends the process itself.
 
 use std::cell::RefCell;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -23,6 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TranslateMessage, GUITHREADINFO, GUI_INMENUMODE, MSG, PM_REMOVE, QS_ALLINPUT, WM_CANCELMODE, WM_QUIT,
 };
 
+use deepfield_desktop::supervise::{panic_text, AfterPanic, Respawn};
 use deepfield_desktop::tray_menu::{self as model, Item, PresetsMenu, Problems, Shown, TrayCommand};
 pub use deepfield_desktop::tray_menu::{customize_request_path, Problem, TrayAction};
 
@@ -30,6 +36,9 @@ use crate::config::{SceneKind, WallpaperConfig};
 
 /// How long quitting waits for the tray's thread to remove the icon.
 const QUIT_WAIT: Duration = Duration::from_secs(2);
+
+/// How often the tray's thread looks, after Quit, at whether the loop has taken it.
+const QUIT_CHECK_MS: u32 = 250;
 
 /// An auto-reset event that wakes the tray's thread for new commands.
 struct Wake(HANDLE);
@@ -59,32 +68,57 @@ impl Drop for Wake {
 }
 
 /// The wallpaper loop's handle on the tray, which runs on its own thread. Its methods only queue
-/// a command (when it changes something) and never wait.
+/// a command (when it changes something) and never wait, but for `supervise` making the tray
+/// again.
 pub struct Tray {
+    thread: RefCell<TrayThread>,
+    /// what the tray was last told, so the same again isn't sent, and a tray made again is told
+    /// it all
+    sent: RefCell<Shown>,
+    problems: RefCell<Problems>,
+    /// what making it again takes (`supervise`)
+    config: WallpaperConfig,
+    updates: bool,
+    loop_thread: u32,
+    respawn: RefCell<Respawn>,
+}
+
+/// One tray thread, and the loop's ends of its channels.
+struct TrayThread {
     /// None once quitting, which tells the tray's thread to end
     commands: Option<Sender<TrayCommand>>,
     actions: Receiver<TrayAction>,
     wake: Arc<Wake>,
     thread: Option<std::thread::JoinHandle<()>>,
     thread_id: u32,
-    /// what the tray was last told, so the same again isn't sent
-    sent: RefCell<Shown>,
-    problems: RefCell<Problems>,
 }
 
-impl Tray {
-    /// Starts the tray's thread and makes the icon there. `updates` adds Check for Updates, for
-    /// a copy that can update itself; `loop_thread` is the thread woken for each click. Fails
-    /// when the notification area isn't there to add the icon to (Explorer still starting).
-    pub fn new(c: &WallpaperConfig, updates: bool, loop_thread: u32) -> Result<Tray, String> {
+impl TrayThread {
+    /// Starts a tray thread and makes the icon there, which then shows `replay`. Fails when the
+    /// notification area isn't there to add the icon to (Explorer still starting).
+    fn start(c: &WallpaperConfig, updates: bool, loop_thread: u32, replay: Vec<TrayCommand>) -> Result<TrayThread, String> {
         let wake = Arc::new(Wake::new()?);
         let (commands, commands_rx) = mpsc::channel();
+        // applied as soon as the icon is made, before the thread first waits
+        for c in replay {
+            let _ = commands.send(c);
+        }
         let (actions_tx, actions) = mpsc::channel();
         let (made_tx, made) = mpsc::sync_channel(1);
         let (c, thread_wake) = (c.clone(), wake.clone());
         let thread = std::thread::Builder::new()
             .name("deepfield-tray".into())
-            .spawn(move || run_tray(&c, updates, loop_thread, &thread_wake, commands_rx, actions_tx, made_tx))
+            .spawn(move || {
+                // A bug here ends only this thread, the icon going with `TrayUi` as it unwinds;
+                // the loop finds the thread gone and makes the tray again (`Tray::supervise`).
+                // The panic hook has logged where it happened.
+                let ran = catch_unwind(AssertUnwindSafe(|| {
+                    run_tray(&c, updates, loop_thread, &thread_wake, commands_rx, actions_tx, made_tx)
+                }));
+                if let Err(payload) = ran {
+                    log_error!("the tray icon stopped after a bug ({})", panic_text(payload.as_ref()));
+                }
+            })
             .map_err(|e| e.to_string())?;
         // making the icon is quick unless Explorer hangs, which the old same-thread tray waited on too
         let thread_id = match made.recv() {
@@ -93,27 +127,79 @@ impl Tray {
                 let _ = thread.join();
                 return Err(e);
             }
-            Err(_) => return Err("the tray's thread ended".into()),
+            Err(_) => {
+                let _ = thread.join();
+                return Err("the tray's thread ended".into());
+            }
         };
+        Ok(TrayThread { commands: Some(commands), actions, wake, thread: Some(thread), thread_id })
+    }
+
+    fn ended(&self) -> bool {
+        self.thread.as_ref().is_none_or(|t| t.is_finished())
+    }
+}
+
+impl Tray {
+    /// Starts the tray's thread and makes the icon there. `updates` adds Check for Updates, for
+    /// a copy that can update itself; `loop_thread` is the thread woken for each click. Fails
+    /// when the notification area isn't there to add the icon to (Explorer still starting).
+    pub fn new(c: &WallpaperConfig, updates: bool, loop_thread: u32) -> Result<Tray, String> {
+        let thread = TrayThread::start(c, updates, loop_thread, Vec::new())?;
         Ok(Tray {
-            commands: Some(commands), actions, wake, thread: Some(thread), thread_id, sent: Default::default(),
-            problems: Default::default(),
+            thread: RefCell::new(thread), sent: Default::default(), problems: Default::default(), config: c.clone(),
+            updates, loop_thread, respawn: Default::default(),
         })
     }
 
     /// The next menu click, if any.
     pub fn poll(&self) -> Option<TrayAction> {
-        self.actions.try_recv().ok()
+        self.thread.borrow().actions.try_recv().ok()
     }
 
     fn send(&self, c: TrayCommand) {
         if !self.sent.borrow_mut().record(&c) {
             return;
         }
-        if let Some(tx) = &self.commands {
-            // the thread gone (it panicked) leaves the icon with it; the wallpaper goes on
+        let thread = self.thread.borrow();
+        if let Some(tx) = &thread.commands {
+            // a thread that has ended doesn't get it; the tray made again is sent all of `sent`
             let _ = tx.send(c);
-            self.wake.set();
+            thread.wake.set();
+        }
+    }
+
+    /// Makes the tray again once its thread has ended (a bug, or a stray WM_QUIT), on a fresh
+    /// thread after `supervise`'s backoff, showing everything the old one did. Called each pass
+    /// of the loop; only a look at the thread while it runs.
+    pub fn supervise(&self) {
+        let now = Instant::now();
+        let mut respawn = self.respawn.borrow_mut();
+        if !respawn.pending() {
+            if !self.thread.borrow().ended() {
+                return;
+            }
+            Tray::failed(&mut respawn, now, "the tray icon's thread ended");
+        }
+        if !respawn.due(now) {
+            return;
+        }
+        let replay: Vec<TrayCommand> = self.sent.borrow().all().cloned().collect();
+        match TrayThread::start(&self.config, self.updates, self.loop_thread, replay) {
+            Ok(t) => {
+                // the old one has ended, so its drop doesn't wait
+                *self.thread.borrow_mut() = t;
+                log_info!("the tray icon is back");
+            }
+            Err(e) => Tray::failed(&mut respawn, now, &format!("the tray icon couldn't be made again ({e})")),
+        }
+    }
+
+    fn failed(respawn: &mut Respawn, now: Instant, what: &str) {
+        match respawn.failed(now) {
+            AfterPanic::Restart(wait) => log_error!("{what}; making it again in {wait:?}"),
+            AfterPanic::GiveUp => log_error!("{what}, too often to try again; the wallpaper goes on without it until \
+                                             Deep Field starts again (`deepfield quit` quits it)"),
         }
     }
 
@@ -163,7 +249,7 @@ impl Tray {
     }
 }
 
-impl Drop for Tray {
+impl Drop for TrayThread {
     /// Ends the tray's thread, which removes the icon, and waits a moment for that. A menu left
     /// open would hold the thread in its modal loop, so it's closed first.
     fn drop(&mut self) {
@@ -213,6 +299,10 @@ fn run_tray(c: &WallpaperConfig, updates: bool, loop_thread: u32, wake: &Wake, c
     // after the icon, whose hidden window owns the menu and has to be let into dark mode
     let _theme = crate::tray_theme::Follower::start();
     let _ = made.send(Ok(unsafe { GetCurrentThreadId() }));
+    // When Quit was clicked. The loop normally ends this thread soon after (`Tray`'s drop); one
+    // stuck in a driver call never reads the Quit, and then this thread ends the process
+    // (`tray_menu::quit_is_stuck`, `wallpaper::quit_stuck_loop`).
+    let mut quit_at: Option<Instant> = None;
     loop {
         // the icon's and the menu's messages, TaskbarCreated (Explorer back) among them; a
         // click's WM_COMMAND becomes a MenuEvent
@@ -230,6 +320,9 @@ fn run_tray(c: &WallpaperConfig, updates: bool, loop_thread: u32, wake: &Wake, c
         while let Ok(event) = MenuEvent::receiver().try_recv() {
             clicked = true;
             if let Some(action) = ui.action(&event.id) {
+                if matches!(action, TrayAction::Quit) {
+                    quit_at.get_or_insert_with(Instant::now);
+                }
                 if actions.send(action).is_err() {
                     return;
                 }
@@ -256,8 +349,18 @@ fn run_tray(c: &WallpaperConfig, updates: bool, loop_thread: u32, wake: &Wake, c
         if clicked {
             ui.restore_marks();
         }
+        // Reached only while the loop hasn't dropped its handle (that ends this thread above).
+        // The icon goes first, so it doesn't linger in the notification area after the process.
+        if let Some(waited) = quit_at.map(|t| t.elapsed()) {
+            if model::quit_is_stuck(waited, crate::wallpaper::loop_quitting()) {
+                drop(ui);
+                crate::wallpaper::quit_stuck_loop(waited);
+            }
+        }
+        // after a Quit, a look now and then at whether the loop took it
+        let wait = if quit_at.is_some() { QUIT_CHECK_MS } else { INFINITE };
         unsafe {
-            let _ = MsgWaitForMultipleObjects(Some(&[wake.0]), false, INFINITE, QS_ALLINPUT);
+            let _ = MsgWaitForMultipleObjects(Some(&[wake.0]), false, wait, QS_ALLINPUT);
         }
     }
 }

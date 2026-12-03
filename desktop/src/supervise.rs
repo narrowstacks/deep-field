@@ -123,10 +123,50 @@ impl Supervisor {
     }
 }
 
-/// The tray's note about bugs, or None without any: the scene stopped after its frames panicked
-/// (`frame_loop::FramePanics`), workers stopped (`stopped`), and the last run ending without
-/// quitting (a hard crash, `unclean_exit`). The most pressing first, as the tooltip is short.
-pub fn bug_note(scene_stopped: bool, stopped: &[&str], last_run_crashed: bool) -> Option<String> {
+/// Starting a worker the loop owns (the tray's thread) again after it was found gone, on the
+/// loop's own clock: `Restarts`' waits, without sleeping the loop the way `Supervisor` sleeps
+/// its thread.
+#[derive(Debug, Default)]
+pub struct Respawn {
+    restarts: Restarts,
+    at: Option<Instant>,
+    gave_up: bool,
+}
+
+impl Respawn {
+    /// The worker was found gone, or starting it again failed, at `now`. `GiveUp` once that has
+    /// happened `PANICS` times close together; then `due` never is again.
+    pub fn failed(&mut self, now: Instant) -> AfterPanic {
+        let after = if self.gave_up { AfterPanic::GiveUp } else { self.restarts.panicked(now) };
+        match after {
+            AfterPanic::Restart(wait) => self.at = Some(now + wait),
+            AfterPanic::GiveUp => {
+                self.at = None;
+                self.gave_up = true;
+            }
+        }
+        after
+    }
+
+    /// A restart is waiting, or was given up on: the worker being gone is already known.
+    pub fn pending(&self) -> bool {
+        self.at.is_some() || self.gave_up
+    }
+
+    /// Whether it's time to start the worker again; true once for each `failed`.
+    pub fn due(&mut self, now: Instant) -> bool {
+        let due = self.at.is_some_and(|t| now >= t);
+        if due {
+            self.at = None;
+        }
+        due
+    }
+}
+
+/// The tray's note about bugs in this run, or None without any: the scene stopped after its
+/// frames panicked (`frame_loop::FramePanics`) and workers stopped (`stopped`). The most pressing
+/// first, as the tooltip is short.
+pub fn bug_note(scene_stopped: bool, stopped: &[&str]) -> Option<String> {
     let mut parts = Vec::new();
     if scene_stopped {
         parts.push("A bug stopped this scene; pick another".to_string());
@@ -134,10 +174,22 @@ pub fn bug_note(scene_stopped: bool, stopped: &[&str], last_run_crashed: bool) -
     if !stopped.is_empty() {
         parts.push(format!("A bug stopped {}", stopped.join(" and ")));
     }
-    if last_run_crashed {
-        parts.push("Deep Field didn't quit normally last time".to_string());
-    }
     (!parts.is_empty()).then(|| format!("{} (Troubleshooting: Show Logs)", parts.join("; ")))
+}
+
+/// The tray's note when the last run crashed (`unclean_exit::LastRun::crashed`), shown for
+/// `LAST_RUN_NOTE_FOR` after the launch and after every other note: it's news about the past,
+/// and the log has the details.
+pub const LAST_RUN_NOTE: &str = "Deep Field crashed last time (Troubleshooting: Show Logs)";
+
+/// How long `LAST_RUN_NOTE` stays on the tray: long enough to be seen after a restart, not so
+/// long it reads as a problem with this run.
+pub const LAST_RUN_NOTE_FOR: Duration = Duration::from_secs(5 * 60);
+
+/// `LAST_RUN_NOTE` while it's due: the last run crashed, and this one started under
+/// `LAST_RUN_NOTE_FOR` ago.
+pub fn last_run_note(crashed: bool, running_for: Duration) -> Option<&'static str> {
+    (crashed && running_for < LAST_RUN_NOTE_FOR).then_some(LAST_RUN_NOTE)
 }
 
 #[cfg(test)]
@@ -182,17 +234,45 @@ mod tests {
 
     #[test]
     fn the_bug_note_puts_the_scene_first_and_fits() {
-        assert_eq!(bug_note(false, &[], false), None);
-        assert_eq!(bug_note(false, &[], true).as_deref(),
-                   Some("Deep Field didn't quit normally last time (Troubleshooting: Show Logs)"));
-        let all = bug_note(true, &[LOCK_SCREEN, PIPE], true).unwrap();
+        assert_eq!(bug_note(false, &[]), None);
+        let all = bug_note(true, &[LOCK_SCREEN, PIPE]).unwrap();
         assert!(all.starts_with("A bug stopped this scene; pick another; A bug stopped the lock screen still and"), "{all}");
         // each alone leaves room in the tooltip after "Deep Field: "
-        for note in [bug_note(true, &[], false), bug_note(false, &[LOCK_SCREEN], false), bug_note(false, &[PIPE], false),
-                     bug_note(false, &[], true)] {
+        for note in [bug_note(true, &[]), bug_note(false, &[LOCK_SCREEN]), bug_note(false, &[PIPE]),
+                     Some(LAST_RUN_NOTE.to_string())] {
             let note = note.unwrap();
             assert!(note.len() + "Deep Field: ".len() <= crate::tray_menu::TOOLTIP_MAX, "{note}");
         }
+    }
+
+    #[test]
+    fn the_last_run_note_shows_for_a_crash_and_only_for_a_while() {
+        let s = Duration::from_secs;
+        assert_eq!(last_run_note(true, s(0)), Some(LAST_RUN_NOTE));
+        assert_eq!(last_run_note(true, LAST_RUN_NOTE_FOR - s(1)), Some(LAST_RUN_NOTE));
+        assert_eq!(last_run_note(true, LAST_RUN_NOTE_FOR), None);
+        // power loss or a kill: the log says so, the tray doesn't
+        assert_eq!(last_run_note(false, s(0)), None);
+    }
+
+    #[test]
+    fn a_respawn_waits_its_turn_then_gives_up() {
+        let mut r = Respawn::default();
+        let t = Instant::now();
+        let s = Duration::from_secs;
+        assert!(!r.pending() && !r.due(t));
+        assert_eq!(r.failed(t), AfterPanic::Restart(s(1)));
+        assert!(r.pending());
+        assert!(!r.due(t + Duration::from_millis(999)));
+        assert!(r.due(t + s(1)));
+        // once per failure
+        assert!(!r.due(t + s(2)) && !r.pending());
+        for i in 1..PANICS - 1 {
+            assert!(matches!(r.failed(t + s(i as u64)), AfterPanic::Restart(_)));
+        }
+        assert_eq!(r.failed(t + s(10)), AfterPanic::GiveUp);
+        assert!(r.pending() && !r.due(t + s(1000)));
+        assert_eq!(r.failed(t + s(1000)), AfterPanic::GiveUp);
     }
 
     use crate::lock_screen::FEATURE as LOCK_SCREEN;

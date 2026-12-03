@@ -360,9 +360,13 @@ pub fn gpu_name(r: &Renderer) -> String {
     format!("{} ({})", a.name, details.join(", "))
 }
 
+/// The tray's note while the renderer draws on the CPU (`software_note`), short enough to fit
+/// whole after a bug's note in the tooltip.
+pub const SOFTWARE_NOTE: &str = "No usable graphics card; drawing in software";
+
 /// The tray's note when the renderer draws on the CPU, or None on a GPU.
 pub fn software_note(r: &Renderer) -> Option<&'static str> {
-    r.software().then_some("No supported graphics card; drawing in software")
+    r.software().then_some(SOFTWARE_NOTE)
 }
 
 /// A new renderer on the old one's clock, or why there's none yet (a driver still installing,
