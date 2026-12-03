@@ -42,7 +42,9 @@ pub fn ok() -> Value {
     serde_json::json!({ "ok": true })
 }
 
-fn busy() -> Value {
+/// The answer a client gets when the loop can't take its request now. The Customize window keeps
+/// a change answered this way pending and sends it again.
+pub fn busy() -> Value {
     serde_json::json!({ "error": "Deep Field is busy; try again" })
 }
 

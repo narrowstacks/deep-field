@@ -149,9 +149,10 @@ unsafe fn record_crash() {
     }
 }
 
-/// Starts the helper that sets the desktop picture again once this process has ended.
-unsafe fn start_helper() {
-    let Some(&line) = HELPER.get() else { return };
+/// Starts the helper that sets the desktop picture again once this process has ended. False when
+/// it couldn't be started.
+unsafe fn start_helper() -> bool {
+    let Some(&line) = HELPER.get() else { return false };
     let startup = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, ..Default::default() };
     let mut started = PROCESS_INFORMATION::default();
     let made = CreateProcessW(PCWSTR::null(), PWSTR(line as *mut u16), None, None, false, PROCESS_CREATION_FLAGS(0), None,
@@ -160,6 +161,15 @@ unsafe fn start_helper() {
         let _ = CloseHandle(started.hThread);
         let _ = CloseHandle(started.hProcess);
     }
+    made.is_ok()
+}
+
+/// Starts the crash filter's helper outside a crash: the tray's thread ending a process whose
+/// loop is stuck (`wallpaper::quit_stuck_loop`), whose windows only go once the process does.
+/// False when it couldn't be started (or the filter was never installed). Not while a crash is
+/// being handled, as both would use the helper's one command line buffer.
+pub fn start_restore_helper() -> bool {
+    !CRASHED.load(Ordering::SeqCst) && unsafe { start_helper() }
 }
 
 /// The helper: waits for the crashed process `pid` to end, so its windows are gone, then sets the

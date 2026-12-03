@@ -28,6 +28,15 @@ pub const HELPER_LEFT_ALONE: &str = "the crash helper left the desktop picture a
 pub const HELPER_COULDNT_WAIT: &str =
     "the crash helper couldn't wait for the crashed run; the desktop picture was left alone";
 
+/// How the crash handler's line starts (`crash_line`). Only a record with one is a crash worth
+/// telling the user about; power loss or `taskkill /F` leave a record without it, which the log
+/// reports and the tray doesn't.
+pub const CRASHED: &str = "crashed with exception ";
+
+/// The line the tray's thread adds when Quit found the wallpaper's loop stuck and it ended the
+/// process itself.
+pub const HUNG_QUIT: &str = "quit from the tray while the wallpaper's loop was stuck";
+
 /// What the last run's record says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LastRun {
@@ -37,6 +46,8 @@ pub struct LastRun {
     pub showing: bool,
     /// The crash helper has already seen to the desktop picture.
     pub helper_done: bool,
+    /// The crash handler recorded an exception (`CRASHED`): a crash, not power loss or a kill.
+    pub crashed: bool,
 }
 
 impl LastRun {
@@ -55,8 +66,9 @@ pub fn read(path: &Path) -> Option<LastRun> {
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let showing = lines.iter().rev().find(|l| **l == SHOWING || **l == NOT_SHOWING).is_some_and(|l| *l == SHOWING);
     let helper_done = lines.iter().any(|l| *l == HELPER_RESTORED || *l == HELPER_LEFT_ALONE);
+    let crashed = lines.iter().any(|l| l.starts_with(CRASHED));
     let text = if lines.is_empty() { "no details".to_string() } else { lines.join("; ") };
-    Some(LastRun { text, showing, helper_done })
+    Some(LastRun { text, showing, helper_done, crashed })
 }
 
 /// Adds `line` to the record at `path` if there is one (the crash helper's note). Never makes
@@ -149,7 +161,7 @@ impl Line<'_> {
 /// UTF-16) is known, else the address. Returns the bytes written.
 pub fn crash_line(code: u32, module: &[u16], address: usize, offset: usize, out: &mut [u8]) -> usize {
     let mut line = Line { out, len: 0 };
-    line.push(b"crashed with exception ");
+    line.push(CRASHED.as_bytes());
     line.hex(code as u64, 8);
     let name = module.rsplit(|&c| c == b'\\' as u16 || c == b'/' as u16).next().unwrap_or(&[]);
     if name.is_empty() {
@@ -221,6 +233,7 @@ mod tests {
             text: "run 2; showing on the desktop; crashed with exception 0xC0000005 at 0x10; helper ran".into(),
             showing: true,
             helper_done: false,
+            crashed: true,
         }));
         assert!(last.unwrap().needs_restore());
         // one turned off before it ended
@@ -228,7 +241,7 @@ mod tests {
         running.showing(false);
         std::mem::forget(running);
         let (running, last) = Running::begin(path.clone(), "run 4");
-        assert_eq!(last, Some(LastRun { text: "run 3".into(), showing: false, helper_done: false }));
+        assert_eq!(last, Some(LastRun { text: "run 3".into(), showing: false, helper_done: false, crashed: false }));
         drop(running);
         let (running, last) = Running::begin(path.clone(), "run 5");
         assert_eq!(last, None);
@@ -256,5 +269,16 @@ mod tests {
         assert!(!last_of("d", &["run", SHOWING, HELPER_LEFT_ALONE]).needs_restore());
         // a helper that couldn't wait leaves it to the launch
         assert!(last_of("e", &["run", SHOWING, HELPER_COULDNT_WAIT]).needs_restore());
+    }
+
+    #[test]
+    fn only_an_exception_line_makes_it_a_crash() {
+        // power loss, `taskkill /F`, or the tray ending a stuck run: the record without one
+        assert!(!last_of("f", &["run", SHOWING]).crashed);
+        assert!(!last_of("g", &["run", HUNG_QUIT, SHOWING]).crashed);
+        let mut out = [0u8; 64];
+        let n = crash_line(0xC000_0005, &[], 0x10, 0, &mut out);
+        let crash = String::from_utf8(out[..n].to_vec()).unwrap();
+        assert!(last_of("h", &["run", SHOWING, crash.trim(), SHOWING]).crashed);
     }
 }
