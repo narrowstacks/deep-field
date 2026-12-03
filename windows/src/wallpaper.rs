@@ -156,7 +156,7 @@ const WM_DEEPFIELD_QUIT: u32 = WM_APP + 2;
 /// hidden system window here) when it starts again. 0 until registered.
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 /// Set by `wndproc` when the displays change or Explorer restarts, and read by the loop. A flag
-/// rather than a thread message: a modal loop (the tray menu, a message box) running at the time
+/// rather than a thread message: a modal loop (a message box) running at the time
 /// would take a thread message off the queue and drop it, and the change would be missed.
 static REBUILD_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// Set once the session's end has put the desktop back and logged the quit, so the loop's own
@@ -525,7 +525,7 @@ pub fn run() -> Result<(), String> {
     // WinSparkle, in an installed copy; it can ask this loop to quit so its installer can run
     let updater = crate::updater::Updater::start(main_thread);
     // the tray first, so a GPU that isn't ready yet shows there
-    let mut tray = make_tray(&store.config, updater.is_some())?;
+    let tray = make_tray(&store.config, updater.is_some(), main_thread)?;
     if let Some(e) = &store.unreadable {
         tray.set_problem(Problem::Config, Some(&store.unreadable_note(e)));
     }
@@ -903,8 +903,8 @@ pub fn run() -> Result<(), String> {
                 fine_pacing = false;
                 next = now + idle_wait(hidden, paused, screens.len());
             } else {
-                // a CPU adapter draws on this thread, which also runs the tray and the message
-                // loop, so it gets the power-saving rate to leave them responsive
+                // a CPU adapter draws on this thread, which also runs the message loop and acts on
+                // the tray's clicks, so it gets the power-saving rate to leave them responsive
                 let slow = power_saving() || r.software();
                 fine_pacing = !slow;
                 next = next_frame(next, now, frame_interval(store.config.fps, fastest_display, slow));
@@ -1014,12 +1014,13 @@ pub fn run() -> Result<(), String> {
 /// about a minute and a half in all.
 const TRAY_ATTEMPTS: u32 = 12;
 
-/// The tray icon, backing off between attempts: at sign-in Explorer's notification area may not
-/// be ready yet, and a slow shell start (after an update) can take a minute.
-fn make_tray(c: &WallpaperConfig, updates: bool) -> Result<Tray, String> {
+/// The tray icon (on its own thread, `crate::tray`), backing off between attempts: at sign-in
+/// Explorer's notification area may not be ready yet, and a slow shell start (after an update)
+/// can take a minute. Each attempt starts the tray's thread again.
+fn make_tray(c: &WallpaperConfig, updates: bool, loop_thread: u32) -> Result<Tray, String> {
     let mut backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(10), TRAY_ATTEMPTS);
     loop {
-        match Tray::new(c, updates) {
+        match Tray::new(c, updates, loop_thread) {
             Ok(t) => return Ok(t),
             Err(e) => {
                 backoff.failed(Instant::now());

@@ -1,17 +1,268 @@
 //! The notification-area icon and its menu, the Windows stand-in for the macOS menu bar item.
 //! The menu's items, titles, check marks and actions are `deepfield_desktop::tray_menu`'s; this
 //! draws them with tray-icon.
+//!
+//! The icon, its hidden window and the menu live on a thread of their own. An open menu runs a
+//! modal loop (`TrackPopupMenu`) on the thread that owns it, and on the wallpaper's thread that
+//! stopped every frame until the menu closed. `Tray` is the wallpaper loop's handle: what the
+//! menu and tooltip should show goes to the tray's thread as `TrayCommand`s, and clicks come back
+//! as `TrayAction`s, each with a thread message that wakes the loop. Neither side ever waits on
+//! the other, but for the icon being made and, at quit, a moment for it to be removed.
+
+use std::cell::RefCell;
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::System::Threading::{CreateEventW, GetCurrentThreadId, SetEvent, INFINITE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, GetGUIThreadInfo, MsgWaitForMultipleObjects, PeekMessageW, PostMessageW, PostThreadMessageW,
+    TranslateMessage, GUITHREADINFO, GUI_INMENUMODE, MSG, PM_REMOVE, QS_ALLINPUT, WM_CANCELMODE, WM_QUIT,
+};
 
-use deepfield_desktop::tray_menu::{self as model, Item};
+use deepfield_desktop::tray_menu::{self as model, Item, PresetsMenu, Problems, Shown, TrayCommand};
 pub use deepfield_desktop::tray_menu::{customize_request_path, Problem, TrayAction};
 
 use crate::config::{SceneKind, WallpaperConfig};
 
+/// How long quitting waits for the tray's thread to remove the icon.
+const QUIT_WAIT: Duration = Duration::from_secs(2);
+
+/// An auto-reset event that wakes the tray's thread for new commands.
+struct Wake(HANDLE);
+
+// a kernel handle, usable from any thread
+unsafe impl Send for Wake {}
+unsafe impl Sync for Wake {}
+
+impl Wake {
+    fn new() -> Result<Wake, String> {
+        unsafe { CreateEventW(None, false, false, None) }.map(Wake).map_err(|e| e.to_string())
+    }
+
+    fn set(&self) {
+        unsafe {
+            let _ = SetEvent(self.0);
+        }
+    }
+}
+
+impl Drop for Wake {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+/// The wallpaper loop's handle on the tray, which runs on its own thread. Its methods only queue
+/// a command (when it changes something) and never wait.
 pub struct Tray {
-    _icon: TrayIcon,
+    /// None once quitting, which tells the tray's thread to end
+    commands: Option<Sender<TrayCommand>>,
+    actions: Receiver<TrayAction>,
+    wake: Arc<Wake>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    thread_id: u32,
+    /// what the tray was last told, so the same again isn't sent
+    sent: RefCell<Shown>,
+    problems: RefCell<Problems>,
+}
+
+impl Tray {
+    /// Starts the tray's thread and makes the icon there. `updates` adds Check for Updates, for
+    /// a copy that can update itself; `loop_thread` is the thread woken for each click. Fails
+    /// when the notification area isn't there to add the icon to (Explorer still starting).
+    pub fn new(c: &WallpaperConfig, updates: bool, loop_thread: u32) -> Result<Tray, String> {
+        let wake = Arc::new(Wake::new()?);
+        let (commands, commands_rx) = mpsc::channel();
+        let (actions_tx, actions) = mpsc::channel();
+        let (made_tx, made) = mpsc::sync_channel(1);
+        let (c, thread_wake) = (c.clone(), wake.clone());
+        let thread = std::thread::Builder::new()
+            .name("deepfield-tray".into())
+            .spawn(move || run_tray(&c, updates, loop_thread, &thread_wake, commands_rx, actions_tx, made_tx))
+            .map_err(|e| e.to_string())?;
+        // making the icon is quick unless Explorer hangs, which the old same-thread tray waited on too
+        let thread_id = match made.recv() {
+            Ok(Ok(id)) => id,
+            Ok(Err(e)) => {
+                let _ = thread.join();
+                return Err(e);
+            }
+            Err(_) => return Err("the tray's thread ended".into()),
+        };
+        Ok(Tray {
+            commands: Some(commands), actions, wake, thread: Some(thread), thread_id, sent: Default::default(),
+            problems: Default::default(),
+        })
+    }
+
+    /// The next menu click, if any.
+    pub fn poll(&self) -> Option<TrayAction> {
+        self.actions.try_recv().ok()
+    }
+
+    fn send(&self, c: TrayCommand) {
+        if !self.sent.borrow_mut().record(&c) {
+            return;
+        }
+        if let Some(tx) = &self.commands {
+            // the thread gone (it panicked) leaves the icon with it; the wallpaper goes on
+            let _ = tx.send(c);
+            self.wake.set();
+        }
+    }
+
+    /// Shows `problem` of its kind on the icon's tooltip until it clears (the tray crate has no
+    /// balloon notifications); None clears it. Some callers pass theirs every second or every
+    /// frame, so the tooltip is set only when it changes.
+    pub fn set_problem(&self, kind: Problem, problem: Option<&str>) {
+        if let Some(tooltip) = self.problems.borrow_mut().set(kind, problem) {
+            self.send(TrayCommand::Tooltip(tooltip));
+        }
+    }
+
+    /// Check marks follow the config (a click toggles a check item on its own).
+    pub fn update(&self, c: &WallpaperConfig, paused: bool) {
+        self.send(TrayCommand::checks(c, paused));
+    }
+
+    /// Verbose Logging's check.
+    pub fn update_verbose(&self, on: bool) {
+        self.send(TrayCommand::Verbose(on));
+    }
+
+    /// Draw Under Covering Windows' check: on with the setting or the environment variable.
+    pub fn update_ignore_occlusion(&self) {
+        self.send(TrayCommand::IgnoreOcclusion(crate::visibility::ignore_occlusion()));
+    }
+
+    /// Show on Desktop's check, and Pause, which has nothing to pause with the scene off the
+    /// desktop (the Mac hides it; a tray menu item can only be greyed out).
+    pub fn update_desktop(&self, on: bool) {
+        self.send(TrayCommand::Desktop(on));
+    }
+
+    /// Rebuilds the Presets submenu as the Mac's menu bar has it.
+    pub fn set_presets(&self, store: &crate::presets::PresetStore, c: &WallpaperConfig) {
+        self.send(TrayCommand::presets(store, c));
+    }
+
+    /// The schedule items as the Mac's menu has them.
+    pub fn update_schedule(&self, s: &crate::schedule::WallpaperSchedule) {
+        self.send(TrayCommand::schedule(s));
+    }
+
+    /// Moves the preset check mark to the current look.
+    pub fn update_presets(&self, store: &crate::presets::PresetStore, c: &WallpaperConfig) {
+        self.send(TrayCommand::CurrentPreset(model::current_preset(store, c)));
+    }
+}
+
+impl Drop for Tray {
+    /// Ends the tray's thread, which removes the icon, and waits a moment for that. A menu left
+    /// open would hold the thread in its modal loop, so it's closed first.
+    fn drop(&mut self) {
+        self.commands = None;
+        self.wake.set();
+        let Some(thread) = self.thread.take() else { return };
+        let start = Instant::now();
+        // looked at again while waiting, for a menu opened just as the quit came
+        while !thread.is_finished() && start.elapsed() < QUIT_WAIT {
+            close_menu(self.thread_id);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if thread.is_finished() {
+            let _ = thread.join();
+        } else {
+            log_warn!("the tray icon wasn't removed in time");
+        }
+    }
+}
+
+/// Closes the menu open on `thread`, if one is.
+fn close_menu(thread: u32) {
+    unsafe {
+        let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        if GetGUIThreadInfo(thread, &mut info).is_ok() && info.flags.0 & GUI_INMENUMODE.0 != 0 {
+            let _ = PostMessageW(info.hwndMenuOwner, WM_CANCELMODE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// The tray's thread: makes the icon and menu, says how that went through `made`, then runs
+/// their messages, turns clicks into actions for the loop and applies the loop's commands, until
+/// the handle is dropped. Commands that come while the menu is open wait until it closes, so an
+/// open menu doesn't change under the pointer.
+fn run_tray(c: &WallpaperConfig, updates: bool, loop_thread: u32, wake: &Wake, commands: Receiver<TrayCommand>,
+            actions: Sender<TrayAction>, made: SyncSender<Result<u32, String>>) {
+    // the icon's own clicks and mouse moves aren't used; without a handler each would wait in
+    // tray-icon's channel for good (a handler is set once per process)
+    TrayIconEvent::set_event_handler(Some(|_| {}));
+    let mut ui = match TrayUi::new(c, updates) {
+        Ok(ui) => ui,
+        Err(e) => {
+            let _ = made.send(Err(e));
+            return;
+        }
+    };
+    let _ = made.send(Ok(unsafe { GetCurrentThreadId() }));
+    loop {
+        // the icon's and the menu's messages, TaskbarCreated (Explorer back) among them; a
+        // click's WM_COMMAND becomes a MenuEvent
+        unsafe {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT {
+                    return;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        let mut clicked = false;
+        while let Ok(event) = MenuEvent::receiver().try_recv() {
+            clicked = true;
+            if let Some(action) = ui.action(&event.id) {
+                if actions.send(action).is_err() {
+                    return;
+                }
+                // any message wakes the loop's wait
+                unsafe {
+                    let _ = PostThreadMessageW(loop_thread, crate::control::WM_DEEPFIELD_CONTROL, WPARAM(0), LPARAM(0));
+                }
+            }
+        }
+        let mut queued = Vec::new();
+        loop {
+            match commands.try_recv() {
+                Ok(c) => queued.push(c),
+                Err(TryRecvError::Empty) => break,
+                // quitting: the icon goes as `ui` drops
+                Err(TryRecvError::Disconnected) => return,
+            }
+        }
+        for c in model::coalesce(queued) {
+            ui.apply(&c);
+        }
+        // a click toggles a check item on its own; the marks go back to what the loop said
+        // until it says otherwise
+        if clicked {
+            ui.restore_marks();
+        }
+        unsafe {
+            let _ = MsgWaitForMultipleObjects(Some(&[wake.0]), false, INFINITE, QS_ALLINPUT);
+        }
+    }
+}
+
+/// The icon and menu themselves, on the tray's thread.
+struct TrayUi {
+    icon: TrayIcon,
     scenes: Vec<(SceneKind, CheckMenuItem)>,
     sizes: Vec<(i64, CheckMenuItem)>,
     pause: MenuItem,
@@ -33,8 +284,8 @@ pub struct Tray {
     copy_diagnostics: MenuId,
     updates: Option<MenuId>,
     quit: MenuId,
-    /// what the tooltip shows, by `Problem`
-    problems: std::cell::RefCell<[Option<String>; model::PROBLEMS]>,
+    /// what it was last told to show
+    shown: Shown,
 }
 
 /// The app icon embedded as resource 1 (`assets/icon.rs`), at the system's small-icon size for
@@ -45,10 +296,8 @@ fn icon() -> Result<Icon, String> {
     Icon::from_resource(1, Some((n, n))).map_err(|e| e.to_string())
 }
 
-impl Tray {
-    /// `updates` adds Check for Updates, for a copy that can update itself. Fails when the
-    /// notification area isn't there to add the icon to (Explorer still starting).
-    pub fn new(c: &WallpaperConfig, updates: bool) -> Result<Tray, String> {
+impl TrayUi {
+    fn new(c: &WallpaperConfig, updates: bool) -> Result<TrayUi, String> {
         let menu = Menu::new();
         let scene_menu = Submenu::new("Scene", true);
         let scenes: Vec<_> = model::scenes()
@@ -98,31 +347,30 @@ impl Tray {
             .with_icon(icon()?)
             .build()
             .map_err(|e| e.to_string())?;
-        let mut tray = Tray {
-            _icon: icon, scenes, sizes, presets_menu, presets: Vec::new(), requests: Vec::new(), menu, schedule, skip,
+        let mut ui = TrayUi {
+            icon, scenes, sizes, presets_menu, presets: Vec::new(), requests: Vec::new(), menu, schedule, skip,
             skip_shown: false, wallpaper, lock_screen, guide: guide.id().clone(),
             customize: customize.id().clone(), edit: edit.id().clone(), show_logs: show_logs.id().clone(), verbose,
             ignore_occlusion, copy_diagnostics: copy_diagnostics.id().clone(),
             updates: updates.then(|| check_updates.id().clone()), quit: quit.id().clone(), pause,
-            problems: Default::default(),
+            shown: Shown::default(),
         };
-        tray.set_presets(&crate::presets::PresetStore::load(), c);
-        Ok(tray)
+        ui.apply(&TrayCommand::presets(&crate::presets::PresetStore::load(), c));
+        Ok(ui)
     }
 
-    pub fn poll(&self) -> Option<TrayAction> {
-        let ev = MenuEvent::receiver().try_recv().ok()?;
-        let id = ev.id;
-        if let Some((s, _)) = self.scenes.iter().find(|(_, i)| *i.id() == id) {
+    /// What a click on the item `id` does.
+    fn action(&self, id: &MenuId) -> Option<TrayAction> {
+        if let Some((s, _)) = self.scenes.iter().find(|(_, i)| i.id() == id) {
             return Some(TrayAction::Scene(*s));
         }
-        if let Some((p, _)) = self.presets.iter().find(|(_, i)| *i.id() == id) {
+        if let Some((p, _)) = self.presets.iter().find(|(_, i)| i.id() == id) {
             return Some(TrayAction::Preset(p.clone()));
         }
-        if let Some((r, _)) = self.requests.iter().find(|(_, i)| *i.id() == id) {
+        if let Some((r, _)) = self.requests.iter().find(|(_, i)| i.id() == id) {
             return Some(TrayAction::Request(r));
         }
-        if let Some((n, _)) = self.sizes.iter().find(|(_, i)| *i.id() == id) {
+        if let Some((n, _)) = self.sizes.iter().find(|(_, i)| i.id() == id) {
             return Some(TrayAction::PixelSize(*n));
         }
         let fixed = [
@@ -141,59 +389,74 @@ impl Tray {
             (self.updates.as_ref(), Item::CheckForUpdates),
             (Some(&self.quit), Item::Quit),
         ];
-        fixed.into_iter().find(|(i, _)| *i == Some(&id)).map(|(_, item)| item.action())
+        fixed.into_iter().find(|(i, _)| *i == Some(id)).map(|(_, item)| item.action())
     }
 
-    /// Shows `problem` of its kind on the icon's tooltip until it clears (the tray crate has no
-    /// balloon notifications); None clears it. Some callers pass theirs every second or every
-    /// frame, so the tooltip is set only when it changes.
-    pub fn set_problem(&self, kind: Problem, problem: Option<&str>) {
-        let slot = kind as usize;
-        if self.problems.borrow()[slot].as_deref() == problem {
-            return;
+    fn apply(&mut self, c: &TrayCommand) {
+        self.shown.record(c);
+        self.show(c);
+    }
+
+    /// The marks as last told, after a click changed one.
+    fn restore_marks(&mut self) {
+        let marks: Vec<TrayCommand> = self.shown.marks().cloned().collect();
+        for c in &marks {
+            self.show(c);
         }
-        self.problems.borrow_mut()[slot] = problem.map(str::to_string);
-        let _ = self._icon.set_tooltip(Some(model::tooltip(&self.problems.borrow())));
     }
 
-    /// Check marks follow the config (a click toggles a check item on its own).
-    pub fn update(&self, c: &WallpaperConfig, paused: bool) {
-        for (s, item) in &self.scenes {
-            item.set_checked(model::scene_checked(*s, c));
+    fn show(&mut self, c: &TrayCommand) {
+        match c {
+            TrayCommand::Checks { scene, pixel_size, lock_screen, paused } => {
+                for (s, item) in &self.scenes {
+                    item.set_checked(s == scene);
+                }
+                for (n, item) in &self.sizes {
+                    item.set_checked(n == pixel_size);
+                }
+                self.lock_screen.set_checked(*lock_screen);
+                self.pause.set_text(model::pause_title(*paused));
+            }
+            TrayCommand::Desktop(on) => {
+                self.wallpaper.set_checked(*on);
+                self.pause.set_enabled(*on);
+            }
+            TrayCommand::Verbose(on) => self.verbose.set_checked(*on),
+            TrayCommand::IgnoreOcclusion(on) => self.ignore_occlusion.set_checked(*on),
+            TrayCommand::Schedule { enabled, title, skip } => {
+                self.schedule.set_checked(*enabled);
+                self.schedule.set_text(*title);
+                if *skip != self.skip_shown {
+                    if *skip {
+                        // just below the toggle: Show on Desktop, Pause, Customize, separator,
+                        // Scene, Presets, the toggle
+                        let _ = self.menu.insert(&self.skip, 7);
+                    } else {
+                        let _ = self.menu.remove(&self.skip);
+                    }
+                    self.skip_shown = *skip;
+                }
+            }
+            TrayCommand::Presets(p) => self.set_presets(p),
+            TrayCommand::CurrentPreset(current) => {
+                for (id, item) in &self.presets {
+                    item.set_checked(current.as_ref() == Some(id));
+                }
+            }
+            TrayCommand::Tooltip(t) => {
+                let _ = self.icon.set_tooltip(Some(t));
+            }
         }
-        for (n, item) in &self.sizes {
-            item.set_checked(model::pixel_size_checked(*n, c));
-        }
-        self.lock_screen.set_checked(c.lock_screen_still);
-        self.pause.set_text(model::pause_title(paused));
-    }
-
-    /// Verbose Logging's check (a click toggles a check item on its own).
-    pub fn update_verbose(&self, on: bool) {
-        self.verbose.set_checked(on);
-    }
-
-    /// Draw Under Covering Windows' check: on with the setting or the environment variable.
-    pub fn update_ignore_occlusion(&self) {
-        self.ignore_occlusion.set_checked(crate::visibility::ignore_occlusion());
-    }
-
-    /// Show on Desktop's check, and Pause, which has nothing to pause with the scene off the
-    /// desktop (the Mac hides it; a tray menu item can only be greyed out).
-    pub fn update_desktop(&self, on: bool) {
-        self.wallpaper.set_checked(on);
-        self.pause.set_enabled(on);
     }
 
     /// Rebuilds the Presets submenu as the Mac's menu bar has it: each preset, checked when it's
     /// the current look, then saving, importing and exporting.
-    pub fn set_presets(&mut self, store: &crate::presets::PresetStore, c: &WallpaperConfig) {
+    fn set_presets(&mut self, p: &PresetsMenu) {
         while self.presets_menu.remove_at(0).is_some() {}
-        let current = model::current_preset(store, c);
-        self.presets = store
-            .presets()
+        self.presets = p
+            .presets
             .iter()
-            .map(|p| (p.id.clone(), CheckMenuItem::new(&p.name, true, current.as_ref() == Some(&p.id), None)))
+            .map(|(id, name)| (id.clone(), CheckMenuItem::new(name, true, p.current.as_ref() == Some(id), None)))
             .collect();
         if self.presets.is_empty() {
             let _ = self.presets_menu.append(&MenuItem::new(model::NO_PRESETS, false, None));
@@ -202,8 +465,8 @@ impl Tray {
             let _ = self.presets_menu.append(item);
         }
         // entries or a whole file this version can't read, which saving leaves alone
-        if let Some(p) = store.problem() {
-            let _ = self.presets_menu.append(&MenuItem::new(p, false, None));
+        if let Some(problem) = &p.problem {
+            let _ = self.presets_menu.append(&MenuItem::new(problem, false, None));
         }
         let _ = self.presets_menu.append(&PredefinedMenuItem::separator());
         self.requests = model::PRESET_REQUESTS
@@ -212,32 +475,6 @@ impl Tray {
             .collect();
         for (_, item) in &self.requests {
             let _ = self.presets_menu.append(item);
-        }
-    }
-
-    /// The schedule items as the Mac's menu has them: with nothing scheduled yet the toggle
-    /// opens Customize to set it up, and Next shows only while a rotation of two or more runs.
-    pub fn update_schedule(&mut self, s: &crate::schedule::WallpaperSchedule) {
-        self.schedule.set_checked(s.enabled);
-        self.schedule.set_text(model::schedule_title(s));
-        let show = model::shows_skip(s);
-        if show != self.skip_shown {
-            if show {
-                // just below the toggle: Show on Desktop, Pause, Customize, separator, Scene,
-                // Presets, the toggle
-                let _ = self.menu.insert(&self.skip, 7);
-            } else {
-                let _ = self.menu.remove(&self.skip);
-            }
-            self.skip_shown = show;
-        }
-    }
-
-    /// Moves the preset check mark to the current look.
-    pub fn update_presets(&self, store: &crate::presets::PresetStore, c: &WallpaperConfig) {
-        let current = model::current_preset(store, c);
-        for (id, item) in &self.presets {
-            item.set_checked(current.as_ref() == Some(id));
         }
     }
 }
