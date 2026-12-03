@@ -175,6 +175,9 @@ struct Inner {
     clock: Arc<dyn Clock>,
     states: Mutex<[State; 2]>,
     next_id: AtomicU64,
+    /// Held per feed while an accepted copy is renamed into the cache, so two accepts can't
+    /// finish out of order.
+    saving: [Mutex<()>; 2],
 }
 
 impl FeedStore {
@@ -182,7 +185,8 @@ impl FeedStore {
     /// copies in `bundled` (None when the app can't find them).
     pub fn open(dir: PathBuf, bundled: Option<PathBuf>, fetch: Arc<dyn Fetch>, clock: Arc<dyn Clock>) -> FeedStore {
         FeedStore {
-            inner: Arc::new(Inner { dir, bundled, fetch, clock, states: Mutex::default(), next_id: AtomicU64::new(1) }),
+            inner: Arc::new(Inner { dir, bundled, fetch, clock, states: Mutex::default(), next_id: AtomicU64::new(1),
+                                 saving: Default::default() }),
             network: AtomicBool::new(true),
             cache: AtomicBool::new(true),
         }
@@ -257,17 +261,28 @@ impl FeedStore {
         match p.origin {
             Origin::Cache => Some(path),
             Origin::Bundled => None,
-            Origin::Fetched { .. } => {
+            Origin::Fetched { before } => {
                 if !newest {
                     return None;
                 }
-                // renamed outside the lock: on Windows a rename can wait for another program to
-                // let go of the file
+                // renamed outside the states lock (on Windows a rename can wait for another
+                // program to let go of the file), under the feed's saving lock, and only if no
+                // newer copy was accepted meanwhile
                 drop(states);
+                let _saving = self.inner.saving[feed as usize].lock().unwrap();
+                if self.inner.states.lock().unwrap()[feed as usize].accepted != id {
+                    return None;
+                }
                 match p.staged?.commit() {
                     Ok(()) => Some(path),
                     Err(e) => {
                         crate::log_warn!("couldn't save the Live Earth {} map: {e}", feed.name());
+                        // the cache still holds the older data, so it is fetched again as due for that
+                        let mut states = self.inner.states.lock().unwrap();
+                        let st = &mut states[feed as usize];
+                        if st.accepted == id && !st.superseded(id) {
+                            st.fetched = before;
+                        }
                         None
                     }
                 }
@@ -378,21 +393,32 @@ impl Inner {
         }
     }
 
-    /// Removes the files of fetched copies never accepted before the app quit. Only ones an hour
-    /// old go: a younger one may be another process's, still waiting for its decode.
+    /// Removes the files of fetched copies another process never accepted before it quit. This
+    /// process's own are never touched (one may be waiting or handed out for any length of time,
+    /// and the rest are removed as they're dropped), and another's only once an hour old, since a
+    /// younger one may still be waiting for its decode.
     fn remove_leftovers(&self, feed: Feed) {
         let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
         let prefix = format!(".{}.", feed.file_name());
+        let ours = format!("{prefix}{}-", std::process::id());
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
+            if !name.starts_with(&prefix) || !name.ends_with(".tmp") || name.starts_with(&ours) {
+                continue;
+            }
             let old = entry.metadata().and_then(|m| m.modified()).ok()
                 .and_then(|m| m.elapsed().ok()).is_some_and(|age| age.as_secs() > 3600);
-            if name.starts_with(&prefix) && name.ends_with(".tmp") && old {
+            if old {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
     }
+}
+
+/// Whether a JPEG's end marker is in its last few bytes (a server may pad the file after it).
+fn jpeg_ends(data: &[u8]) -> bool {
+    data[data.len().saturating_sub(32)..].windows(2).any(|w| w == [0xFF, 0xD9])
 }
 
 /// Fetched data as the image file the cache keeps, when it looks like a usable one: the cloud
@@ -403,7 +429,7 @@ fn image_file(feed: Feed, data: &[u8]) -> Option<Vec<u8>> {
     match feed {
         Feed::Clouds => {
             let (w, h) = image_size(data)?;
-            (image_size_ok(w, h) && w >= 512 && data.ends_with(&[0xFF, 0xD9])).then(|| data.to_vec())
+            (image_size_ok(w, h) && w >= 512 && jpeg_ends(data)).then(|| data.to_vec())
         }
         Feed::Aurora => crate::png_codec::encode_gray(360, 181, &aurora_grid(data)?),
     }
@@ -778,6 +804,42 @@ mod tests {
     }
 
     #[test]
+    fn a_fetched_copy_waiting_over_an_hour_is_still_saved_when_accepted() {
+        let s = Setup::new("long-wait");
+        s.table.answer(Feed::Clouds, jpeg(2048, 1000));
+        let store = s.open();
+        let image = store.fetch(Feed::Clouds).unwrap();
+        // the layer was off for a while, and its file looks old; the next fetch leaves it alone
+        for f in files(&s.cache) {
+            crate::store::tests::set_mtime(&s.cache.join(f), std::time::SystemTime::now() - Duration::from_secs(7200));
+        }
+        let _ = store.inner.refresh(Feed::Clouds);
+        assert_eq!(store.accept(Feed::Clouds, image.id), Some(s.cache.join("clouds.jpg")));
+        assert_eq!(std::fs::read(s.cache.join("clouds.jpg")).unwrap(), jpeg(2048, 1000));
+    }
+
+    #[test]
+    fn a_copy_that_cant_be_saved_is_fetched_again_as_due_for_the_old_data() {
+        let s = Setup::new("unsaved");
+        s.table.answer(Feed::Clouds, jpeg(2048, 1000));
+        // something in the cache file's place that a file can't be renamed over
+        std::fs::create_dir_all(s.cache.join("clouds.jpg").join("in the way")).unwrap();
+        let store = s.open();
+        let image = store.fetch(Feed::Clouds).unwrap();
+        assert!(store.status(Feed::Clouds).0.is_some());
+        assert_eq!(store.accept(Feed::Clouds, image.id), None);
+        assert_eq!(store.inner.states.lock().unwrap()[0].fetched, None, "stale again");
+    }
+
+    #[test]
+    fn a_jpeg_may_be_padded_after_its_end_marker() {
+        let mut padded = jpeg(2048, 1000);
+        padded.extend([0; 16]);
+        assert!(image_file(Feed::Clouds, &padded).is_some());
+        assert!(image_file(Feed::Clouds, &jpeg(2048, 1000)[..20]).is_none());
+    }
+
+    #[test]
     fn a_cloud_map_cut_short_isnt_handed_out() {
         let s = Setup::new("truncated");
         // a whole header and then nothing: ImageIO would decode it, filling in the missing rows
@@ -836,13 +898,19 @@ mod tests {
         s.cache(Feed::Clouds, &jpeg(2048, 1024));
         let old = s.cache.join(".clouds.jpg.1-0.tmp");
         let young = s.cache.join(".clouds.jpg.1-1.tmp");
-        for f in [&old, &young] {
+        // this process's own, however old, may be an image still waiting for its answer
+        let own = s.cache.join(format!(".clouds.jpg.{}-999.tmp", std::process::id()));
+        for f in [&old, &young, &own] {
             std::fs::write(f, b"x").unwrap();
         }
-        crate::store::tests::set_mtime(&old, std::time::SystemTime::now() - Duration::from_secs(7200));
+        for f in [&old, &own] {
+            crate::store::tests::set_mtime(f, std::time::SystemTime::now() - Duration::from_secs(7200));
+        }
         let store = s.open();
         let _ = store.fetch(Feed::Clouds);
-        assert_eq!(files(&s.cache), [".clouds.jpg.1-1.tmp", "clouds.jpg"]);
+        let mut want = vec![".clouds.jpg.1-1.tmp".to_string(), own.file_name().unwrap().to_string_lossy().into_owned(), "clouds.jpg".into()];
+        want.sort();
+        assert_eq!(files(&s.cache), want);
     }
 
     #[test]
