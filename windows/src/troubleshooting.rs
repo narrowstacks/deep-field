@@ -68,20 +68,28 @@ pub fn copy_diagnostics(s: &State) {
     }
 }
 
-/// "Windows 11 Pro 24H2 (build 26100)", from the registry key Windows' own About page reads.
-fn system() -> String {
-    let read = |name: &str| -> Option<String> {
-        let key = HSTRING::from(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
-        let mut buf = [0u16; 256];
-        let mut size = (buf.len() * 2) as u32;
-        let r = unsafe {
-            RegGetValueW(HKEY_LOCAL_MACHINE, &key, &HSTRING::from(name), RRF_RT_REG_SZ, None,
-                         Some(buf.as_mut_ptr().cast()), Some(&mut size))
-        };
-        r.is_ok().then(|| String::from_utf16_lossy(&buf[..(size as usize / 2).saturating_sub(1)]))
+/// A string from the registry key Windows' own About page reads.
+fn current_version(name: &str) -> Option<String> {
+    let key = HSTRING::from(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+    let mut buf = [0u16; 256];
+    let mut size = (buf.len() * 2) as u32;
+    let r = unsafe {
+        RegGetValueW(HKEY_LOCAL_MACHINE, &key, &HSTRING::from(name), RRF_RT_REG_SZ, None,
+                     Some(buf.as_mut_ptr().cast()), Some(&mut size))
     };
+    r.is_ok().then(|| String::from_utf16_lossy(&buf[..(size as usize / 2).saturating_sub(1)]))
+}
+
+/// Windows' build number (26100 for Windows 11 24H2), or 0 when it can't be read.
+pub(crate) fn windows_build() -> u32 {
+    current_version("CurrentBuildNumber").and_then(|b| b.parse().ok()).unwrap_or(0)
+}
+
+/// "Windows 11 Pro 24H2 (build 26100)".
+fn system() -> String {
+    let read = current_version;
     let mut product = read("ProductName").unwrap_or_else(|| "Windows".into());
-    let build: u32 = read("CurrentBuildNumber").and_then(|b| b.parse().ok()).unwrap_or(0);
+    let build = windows_build();
     // Windows 11 kept Windows 10's product name in the registry
     if build >= 22000 {
         product = product.replace("Windows 10", "Windows 11");

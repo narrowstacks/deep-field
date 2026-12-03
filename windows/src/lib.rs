@@ -46,6 +46,8 @@ pub mod schedule;
 #[cfg(windows)]
 pub mod tray;
 #[cfg(windows)]
+pub mod tray_theme;
+#[cfg(windows)]
 pub mod troubleshooting;
 #[cfg(windows)]
 pub mod updater;

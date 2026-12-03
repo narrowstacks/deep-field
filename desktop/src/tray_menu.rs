@@ -342,6 +342,29 @@ impl Problems {
     }
 }
 
+/// How the tray menu is drawn, as uxtheme's PreferredAppMode values (ForceDark, ForceLight).
+/// Classic Win32 popup menus are light unless the process asks for dark through these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum MenuTheme {
+    Dark = 2,
+    Light = 3,
+}
+
+/// Windows 10 1903, the first build whose uxtheme ordinal 135 is SetPreferredAppMode; 1809's
+/// took a bool instead, so older builds keep the light menu.
+pub const DARK_MENU_BUILD: u32 = 18362;
+
+/// The tray menu's theme on Windows `build` with the Personalize key's AppsUseLightTheme, which
+/// is 0 in dark mode and missing on a system that never had the setting (light). None leaves
+/// the menu as Windows draws it.
+pub fn menu_theme(build: u32, apps_use_light_theme: Option<u32>) -> Option<MenuTheme> {
+    if build < DARK_MENU_BUILD {
+        return None;
+    }
+    Some(if apps_use_light_theme == Some(0) { MenuTheme::Dark } else { MenuTheme::Light })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,5 +485,17 @@ mod tests {
     fn only_listed_scenes_are_offered() {
         assert!(scenes().iter().all(|s| s.is_listed()));
         assert!(!scenes().is_empty());
+    }
+
+    #[test]
+    fn the_menu_follows_the_app_mode_where_windows_allows() {
+        assert_eq!(menu_theme(22631, Some(0)), Some(MenuTheme::Dark));
+        assert_eq!(menu_theme(22631, Some(1)), Some(MenuTheme::Light));
+        assert_eq!(menu_theme(DARK_MENU_BUILD, None), Some(MenuTheme::Light));
+        // 1809 and older (or an unreadable build) keep Windows' own menu
+        assert_eq!(menu_theme(17763, Some(0)), None);
+        assert_eq!(menu_theme(0, Some(0)), None);
+        assert_eq!(MenuTheme::Dark as i32, 2);
+        assert_eq!(MenuTheme::Light as i32, 3);
     }
 }
