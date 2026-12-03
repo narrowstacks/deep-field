@@ -133,7 +133,8 @@ they really do). Its live clouds and aurora forecast come from the core's feed s
 while the scene shows and keeps the last good copy in
 `~/Library/Application Support/DeepField/LiveEarth`; until the first download, the copies bundled
 in `Resources/Earth` stand in. It hands back the image files, which `Rendering/LiveEarthFeeds.swift`
-decodes with ImageIO and uploads. Command-line renders never fetch and read the bundled copies, so
+decodes with ImageIO and uploads, and answers each by its id: a fetched copy replaces the cached
+one only once the app has accepted it. Command-line renders never fetch and read the bundled copies, so
 they come out the same every time (`--live-earth-cache` reads the downloaded ones instead).
 
 A frozen moment in the past (and a time-lapse from one) shows that day's real clouds: NASA GIBS's 10-minute GOES and Himawari infrared when the

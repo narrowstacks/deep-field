@@ -215,19 +215,26 @@ DFFeedStore *df_feed_store_open(const char *dir, const char *bundled_dir, DFFetc
 /// Whether the store may fetch, and read the cache (both on at first; command-line renders turn
 /// them off, so they come out the same every time).
 void df_feed_store_set_options(const DFFeedStore *s, bool network, bool cache);
-/// The feed's new image file (a JPEG or PNG) to make its texture from, or the empty buffer when
-/// there's none: the cached copy (or the bundled one) first, then each fetched copy once. Starts a
-/// fetch in the background when the data is out of date. Call it on every frame the layer is on.
-DFBuffer df_feed_store_update(const DFFeedStore *s, int32_t feed);
-/// After an image df_feed_store_update gave that the caller couldn't make a texture from: a cached
-/// copy gives way to the bundled one (from the next update), and a fetched one counts as a failed
-/// fetch.
-void df_feed_store_reject(const DFFeedStore *s, int32_t feed);
+/// The feed's new image file (a JPEG or PNG) to make its texture from, with its id into `id` (may
+/// be NULL), or the empty buffer when there's none: the cached copy (or the bundled one) first,
+/// then each fetched copy once. Starts a fetch in the background when the data is out of date.
+/// Call it on every frame the layer is on, and answer each image by its id with
+/// df_feed_store_accept or df_feed_store_reject: a fetched copy is saved to the cache only once
+/// accepted.
+DFBuffer df_feed_store_update(const DFFeedStore *s, int32_t feed, uint64_t *id);
+/// After the caller made a texture from image `id`: a fetched copy is saved to the cache now. The
+/// cache file now holding the image (free with df_string_free), or NULL when none does (the
+/// bundled copy, an id not waiting for an answer, or a save that failed).
+char *df_feed_store_accept(const DFFeedStore *s, int32_t feed, uint64_t id);
+/// After image `id`, which the caller couldn't make a texture from: a cached copy gives way to the
+/// bundled one (from the next update), and a fetched one counts as a failed fetch and isn't saved.
+void df_feed_store_reject(const DFFeedStore *s, int32_t feed, uint64_t id);
 /// Whether the feed's data has been fetched, with when (Unix seconds) into `fetched`, and whether
 /// the last attempt to update it failed into `failed`; either out pointer may be NULL.
 bool df_feed_store_status(const DFFeedStore *s, int32_t feed, double *fetched, bool *failed);
-/// Fetches the feed now and waits (`--fetch-live-earth`): the file it was saved to, or NULL.
-char *df_feed_store_fetch(const DFFeedStore *s, int32_t feed);
+/// Fetches the feed now and waits (`--fetch-live-earth`): the image, with its id into `id`, as
+/// df_feed_store_update gives one (saved only once accepted), or the empty buffer when it failed.
+DFBuffer df_feed_store_fetch(const DFFeedStore *s, int32_t feed, uint64_t *id);
 void df_feed_store_free(DFFeedStore *s);
 
 // User presets (ffi/src/presets.rs), as JSON {"id", "name", "config", "includesPlace"}; the

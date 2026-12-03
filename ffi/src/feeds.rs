@@ -1,13 +1,14 @@
 //! Live Earth's live feeds for the Mac: the core's feed store (deepfield_core::live_earth_feeds),
 //! which picks when to fetch the cloud map and aurora forecast through the Mac's HTTP client,
-//! caches them and hands back the image files' bytes, which the Mac decodes with ImageIO.
+//! caches them and hands back the image files' bytes, which the Mac decodes with ImageIO and
+//! answers for (accept or reject), each by its id.
 
 use std::ffi::c_char;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use deepfield_core::fetch::SystemClock;
-use deepfield_core::live_earth_feeds::{Feed, FeedStore};
+use deepfield_core::live_earth_feeds::{Feed, FeedStore, Image};
 
 use crate::clouds::{buffer, CFetch, DFBuffer, DFFetch};
 use crate::guard::guard;
@@ -47,28 +48,52 @@ pub unsafe extern "C" fn df_feed_store_set_options(s: *const FeedStore, network:
     })
 }
 
-/// Feed `feed`'s (0 clouds, 1 aurora) new image file, freed with df_buffer_free, or the empty
-/// buffer when there's none (and for a NULL store or another index); see `FeedStore::update`.
+/// Feed `feed`'s (0 clouds, 1 aurora) new image file, freed with df_buffer_free, with its id into
+/// `id` (may be NULL) to answer with df_feed_store_accept or df_feed_store_reject; the empty buffer
+/// when there's none (and for a NULL store or another index). See `FeedStore::update`.
 ///
 /// # Safety
-/// `s` is NULL or a live store.
+/// `s` is NULL or a live store; `id` is NULL or writable.
 #[no_mangle]
-pub unsafe extern "C" fn df_feed_store_update(s: *const FeedStore, feed: i32) -> DFBuffer {
+pub unsafe extern "C" fn df_feed_store_update(s: *const FeedStore, feed: i32, id: *mut u64) -> DFBuffer {
     guard("df_feed_store_update", || {
         let (Some(s), Some(feed)) = (s.as_ref(), Feed::from_index(feed)) else { return buffer(None) };
-        buffer(s.update(feed))
+        hand_out(s.update(feed), id)
     })
 }
 
-/// After an image the caller couldn't make a texture from (see `FeedStore::reject`).
+/// An image as a buffer, its id into `id` (when not NULL).
+unsafe fn hand_out(image: Option<Image>, id: *mut u64) -> DFBuffer {
+    buffer(image.map(|i| {
+        if !id.is_null() {
+            *id = i.id;
+        }
+        i.bytes
+    }))
+}
+
+/// After the caller made a texture from image `id` (see `FeedStore::accept`): the cache file now
+/// holding it, or NULL.
 ///
 /// # Safety
 /// `s` is NULL or a live store.
 #[no_mangle]
-pub unsafe extern "C" fn df_feed_store_reject(s: *const FeedStore, feed: i32) {
+pub unsafe extern "C" fn df_feed_store_accept(s: *const FeedStore, feed: i32, id: u64) -> *mut c_char {
+    guard("df_feed_store_accept", || {
+        let (Some(s), Some(feed)) = (s.as_ref(), Feed::from_index(feed)) else { return std::ptr::null_mut() };
+        out(s.accept(feed, id).map(|p| p.to_string_lossy().into_owned()))
+    })
+}
+
+/// After image `id`, which the caller couldn't make a texture from (see `FeedStore::reject`).
+///
+/// # Safety
+/// `s` is NULL or a live store.
+#[no_mangle]
+pub unsafe extern "C" fn df_feed_store_reject(s: *const FeedStore, feed: i32, id: u64) {
     guard("df_feed_store_reject", || {
         if let (Some(s), Some(feed)) = (s.as_ref(), Feed::from_index(feed)) {
-            s.reject(feed);
+            s.reject(feed, id);
         }
     })
 }
@@ -99,16 +124,17 @@ pub unsafe extern "C" fn df_feed_store_status(s: *const FeedStore, feed: i32, fe
     })
 }
 
-/// `--fetch-live-earth`: fetches the feed now and waits; the path it was saved to, or NULL when it
-/// failed (and for a NULL store or another index).
+/// `--fetch-live-earth`: fetches the feed now and waits; the image as df_feed_store_update gives
+/// one (saved to the cache only once accepted), or the empty buffer when the fetch failed (and for
+/// a NULL store or another index).
 ///
 /// # Safety
-/// `s` is NULL or a live store.
+/// `s` is NULL or a live store; `id` is NULL or writable.
 #[no_mangle]
-pub unsafe extern "C" fn df_feed_store_fetch(s: *const FeedStore, feed: i32) -> *mut c_char {
+pub unsafe extern "C" fn df_feed_store_fetch(s: *const FeedStore, feed: i32, id: *mut u64) -> DFBuffer {
     guard("df_feed_store_fetch", || {
-        let (Some(s), Some(feed)) = (s.as_ref(), Feed::from_index(feed)) else { return std::ptr::null_mut() };
-        out(s.fetch(feed).ok().map(|p| p.to_string_lossy().into_owned()))
+        let (Some(s), Some(feed)) = (s.as_ref(), Feed::from_index(feed)) else { return buffer(None) };
+        hand_out(s.fetch(feed).ok(), id)
     })
 }
 
@@ -165,27 +191,37 @@ mod tests {
         let s = open(&dir, Some(&earth()), &seen);
         unsafe {
             df_feed_store_set_options(s, false, true);
-            let bundled = take(df_feed_store_update(s, 1));
+            let mut id = 0;
+            let bundled = take(df_feed_store_update(s, 1, &mut id));
             assert_eq!(bundled, std::fs::read(earth().join("aurora-fallback.png")).unwrap());
-            assert!(take(df_feed_store_update(s, 1)).is_empty(), "handed out once");
+            assert!(id > 0);
+            assert!(df_feed_store_accept(s, 1, id).is_null(), "the bundled copy isn't in the cache");
+            assert!(take(df_feed_store_update(s, 1, std::ptr::null_mut())).is_empty(), "handed out once");
             let (mut when, mut failed) = (0.0, true);
             assert!(!df_feed_store_status(s, 1, &mut when, &mut failed), "nothing fetched yet");
             assert!(!failed);
             assert!(seen.urls.lock().unwrap().is_empty(), "the network is off");
 
-            let path = df_feed_store_fetch(s, 1);
+            // fetched, then saved once accepted
+            let fetched = take(df_feed_store_fetch(s, 1, &mut id));
+            assert!(!fetched.is_empty());
+            assert_eq!(*seen.urls.lock().unwrap(), [Feed::Aurora.url()]);
+            assert!(!dir.join("aurora.png").exists());
+            let path = df_feed_store_accept(s, 1, id);
             assert!(!path.is_null());
             let saved = PathBuf::from(CStr::from_ptr(path).to_str().unwrap());
             crate::df_string_free(path);
             assert_eq!(saved, dir.join("aurora.png"));
-            assert_eq!(*seen.urls.lock().unwrap(), [Feed::Aurora.url()]);
-            assert_eq!(take(df_feed_store_update(s, 1)), std::fs::read(&saved).unwrap());
+            assert_eq!(fetched, std::fs::read(&saved).unwrap());
             assert!(df_feed_store_status(s, 1, &mut when, std::ptr::null_mut()));
             assert!(when > 1.7e9);
-            df_feed_store_reject(s, 1);
+            // one rejected is a failed fetch, and not saved
+            let again = take(df_feed_store_fetch(s, 1, &mut id));
+            df_feed_store_reject(s, 1, id);
             assert!(df_feed_store_status(s, 1, std::ptr::null_mut(), &mut failed) && failed, "a rejected fetch is a failed one");
-            // the clouds' answer isn't a JPEG: nothing saved
-            assert!(df_feed_store_fetch(s, 0).is_null());
+            assert_eq!(again, std::fs::read(&saved).unwrap(), "the same answer, so the same file");
+            // the clouds' answer isn't a JPEG: nothing handed out or saved
+            assert!(take(df_feed_store_fetch(s, 0, &mut id)).is_empty());
             assert!(!dir.join("clouds.jpg").exists());
             df_feed_store_free(s);
         }
@@ -199,26 +235,29 @@ mod tests {
         let s = unsafe { df_feed_store_open(std::ptr::null(), std::ptr::null(), fetch(&seen)) };
         assert!(s.is_null());
         assert_eq!(seen.released.load(Ordering::SeqCst), 1, "released though no store was made");
-        let (mut when, mut failed) = (0.0, false);
+        let (mut when, mut failed, mut id) = (0.0, false, 7);
         unsafe {
             df_feed_store_set_options(std::ptr::null(), false, false);
-            assert!(take(df_feed_store_update(std::ptr::null(), 0)).is_empty());
-            df_feed_store_reject(std::ptr::null(), 0);
+            assert!(take(df_feed_store_update(std::ptr::null(), 0, &mut id)).is_empty());
+            assert!(df_feed_store_accept(std::ptr::null(), 0, 1).is_null());
+            df_feed_store_reject(std::ptr::null(), 0, 1);
             assert!(!df_feed_store_status(std::ptr::null(), 0, &mut when, &mut failed));
-            assert!(df_feed_store_fetch(std::ptr::null(), 0).is_null());
+            assert!(take(df_feed_store_fetch(std::ptr::null(), 0, &mut id)).is_empty());
             df_feed_store_free(std::ptr::null_mut());
         }
+        assert_eq!(id, 7, "left alone");
         let dir = temp_dir("null");
         let s = open(&dir, None, &seen);
         unsafe {
             df_feed_store_set_options(s, false, true);
             for feed in [-1, 2] {
-                assert!(take(df_feed_store_update(s, feed)).is_empty());
-                df_feed_store_reject(s, feed);
+                assert!(take(df_feed_store_update(s, feed, &mut id)).is_empty());
+                assert!(df_feed_store_accept(s, feed, 1).is_null());
+                df_feed_store_reject(s, feed, 1);
                 assert!(!df_feed_store_status(s, feed, &mut when, &mut failed));
-                assert!(df_feed_store_fetch(s, feed).is_null());
+                assert!(take(df_feed_store_fetch(s, feed, &mut id)).is_empty());
             }
-            assert!(take(df_feed_store_update(s, 0)).is_empty(), "no cache and no bundled copies");
+            assert!(take(df_feed_store_update(s, 0, &mut id)).is_empty(), "no cache and no bundled copies");
             df_feed_store_free(s);
         }
         let _ = std::fs::remove_dir_all(&dir);

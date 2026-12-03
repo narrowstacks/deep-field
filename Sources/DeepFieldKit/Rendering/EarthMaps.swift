@@ -143,6 +143,19 @@ enum EarthMaps {
     }
 
     private static func load(_ src: CGImageSource, _ device: MTLDevice, _ queue: MTLCommandQueue, color: Bool) -> MTLTexture? {
+        guard let (pixels, w, h) = decode(src, color: color) else { return nil }
+        return pixels.withUnsafeBytes { upload($0, width: w, height: h, color: color, device, queue) }
+    }
+
+    /// Whether an image file's bytes decode as `load` decodes them, with no GPU
+    /// (`--fetch-live-earth` checks a fetched map with this before it is saved).
+    static func decodes(_ data: Data, color: Bool = false) -> Bool {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return false }
+        return decode(src, color: color) != nil
+    }
+
+    /// The image's 8-bit pixels (gray, or sRGB RGBA with `color`) and size.
+    private static func decode(_ src: CGImageSource, color: Bool) -> (pixels: [UInt8], width: Int, height: Int)? {
         guard sizeAllowed(src), let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         let w = image.width, h = image.height, bpp = color ? 4 : 1
         var pixels = [UInt8](repeating: 0, count: w * h * bpp)
@@ -155,8 +168,7 @@ enum EarthMaps {
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
             return true
         }
-        guard drawn else { return nil }
-        return pixels.withUnsafeBytes { upload($0, width: w, height: h, color: color, device, queue) }
+        return drawn ? (pixels, w, h) : nil
     }
 
     /// 8-bit pixels (gray, or sRGB RGBA with `color`; rows top down, no padding) into a texture
