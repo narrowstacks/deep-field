@@ -17,6 +17,8 @@ use deepfield_core::transition::TransitionStyle;
 use deepfield_render::renderer::{Purpose, Renderer};
 use deepfield_render::view::{self, View};
 
+use crate::supervise::panic_text;
+
 /// What a failed frame needs made again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rebuild {
@@ -24,6 +26,8 @@ pub enum Rebuild {
     Screens,
     /// the GPU device and renderer, then the screens
     Renderer,
+    /// Nothing: the frame's own code panicked, a bug a new renderer wouldn't fix (`FramePanics`).
+    Bug,
 }
 
 /// One display's drawing state: the view that draws to its surface (swap chain, bake, frame
@@ -71,12 +75,20 @@ impl Pane {
         with_gpu_errors(drawn, new_errors)
     }
 
-    /// `draw`, with a panic counted as a GPU failure: some wgpu calls panic rather than return
-    /// an error when the device is lost partway through a frame (acquiring, presenting or
-    /// configuring a surface, a readback), and the renderer is made again either way.
+    /// `draw`, with a panic caught and put down to the GPU or to a bug (`panic_cause`).
     pub fn draw_guarded(&mut self, r: &Renderer, store: &ConfigStore, events: &EventSchedule, elapsed: f64,
                         demo: &DemoMap) -> Result<bool, Rebuild> {
-        catch_unwind(AssertUnwindSafe(|| self.draw(r, store, events, elapsed, demo))).unwrap_or(Err(Rebuild::Renderer))
+        let errors = r.error_count();
+        let payload = match catch_unwind(AssertUnwindSafe(|| self.draw(r, store, events, elapsed, demo))) {
+            Ok(drawn) => return drawn,
+            Err(p) => p,
+        };
+        let why = panic_text(payload.as_ref());
+        let cause = panic_cause(r.is_lost(), r.error_count() != errors, &why);
+        if cause == Rebuild::Bug {
+            log_error!("a frame of {} failed on a bug, not the GPU: {why}", store.config.scene.raw());
+        }
+        Err(cause)
     }
 
     /// Paused partway through a transition: ends it, so the next frame drawn is the new look.
@@ -99,6 +111,66 @@ impl Pane {
 /// recovery makes a new renderer with its usual backoff.
 fn with_gpu_errors(drawn: Result<bool, Rebuild>, new_errors: bool) -> Result<bool, Rebuild> {
     if new_errors { Err(Rebuild::Renderer) } else { drawn }
+}
+
+/// Whose a panic during a frame is: the GPU's (make a new renderer) or a bug (`Rebuild::Bug`).
+/// wgpu reports errors to the device's handler (`GpuHealth`) rather than panicking, and panics
+/// itself only on a fatal one ("Error in Device::poll: ..." for a device lost under a poll; "wgpu
+/// error: ..." from its default handler), by which time the device is marked lost. So a panic with
+/// the device lost, with a new GPU error, or with wgpu's own wording is the GPU's; any other is a
+/// bug in the frame's code, which ten new renderers wouldn't fix.
+fn panic_cause(lost: bool, new_errors: bool, message: &str) -> Rebuild {
+    let wgpus = message.starts_with("Error in ") || message.starts_with("wgpu error");
+    if lost || new_errors || wgpus { Rebuild::Renderer } else { Rebuild::Bug }
+}
+
+/// Panics in frames, within a minute of each other, before drawing stops.
+pub const FRAME_PANICS: u32 = 3;
+
+/// A panic further than this from the last starts the count over, so a rare one doesn't add up to
+/// stopping the wallpaper.
+pub const PANIC_SPELL: Duration = Duration::from_secs(60);
+
+/// What frames that panic on a bug (`Rebuild::Bug`) do: the frame is skipped, so a passing bug
+/// costs a frame; after `FRAME_PANICS` close together the wallpaper stops (the host takes its
+/// windows down and the desktop picture shows) until the look changes, since a bug in a scene
+/// panics on every frame of it. Counted per pass of the loop, however many displays panicked.
+#[derive(Debug, Default)]
+pub struct FramePanics {
+    count: u32,
+    last: Option<Instant>,
+    /// The look that stopped drawing.
+    stopped_on: Option<WallpaperConfig>,
+}
+
+impl FramePanics {
+    /// A pass at `now` had a frame panic on a bug while showing `c`. True when that stops drawing.
+    pub fn panicked(&mut self, now: Instant, c: &WallpaperConfig) -> bool {
+        if self.last.is_some_and(|t| now.saturating_duration_since(t) >= PANIC_SPELL) {
+            self.count = 0;
+        }
+        self.last = Some(now);
+        self.count += 1;
+        if self.count < FRAME_PANICS {
+            return false;
+        }
+        *self = FramePanics { stopped_on: Some(c.clone()), ..FramePanics::default() };
+        true
+    }
+
+    /// Whether drawing is stopped with `c` showing. Another look (a scene picked, a setting, the
+    /// schedule) starts it again.
+    pub fn stopped(&mut self, c: &WallpaperConfig) -> bool {
+        if self.stopped_on.as_ref().is_some_and(|s| s != c) {
+            self.stopped_on = None;
+        }
+        self.stopped_on.is_some()
+    }
+
+    /// Show on Desktop turned off and on: a fresh start.
+    pub fn reset(&mut self) {
+        *self = FramePanics::default();
+    }
 }
 
 thread_local! {
@@ -457,6 +529,55 @@ mod tests {
             assert_eq!(with_gpu_errors(drawn, true), Err(Rebuild::Renderer), "{drawn:?}");
             assert_eq!(with_gpu_errors(drawn, false), drawn);
         }
+    }
+
+    #[test]
+    fn a_panic_is_the_gpus_only_with_a_sign_of_it() {
+        assert_eq!(panic_cause(false, false, "index out of bounds: the len is 3 but the index is 7"), Rebuild::Bug);
+        assert_eq!(panic_cause(false, false, "called `Option::unwrap()` on a `None` value"), Rebuild::Bug);
+        // the device lost, or an error reported during the frame
+        assert_eq!(panic_cause(true, false, "anything"), Rebuild::Renderer);
+        assert_eq!(panic_cause(false, true, "anything"), Rebuild::Renderer);
+        // wgpu's fatal errors, as its handle_error_fatal and default handler word them
+        assert_eq!(panic_cause(false, false, "Error in Device::poll: Parent device is lost"), Rebuild::Renderer);
+        assert_eq!(panic_cause(false, false, "wgpu error: Validation Error"), Rebuild::Renderer);
+    }
+
+    #[test]
+    fn frame_panics_stop_drawing_until_the_look_changes() {
+        let t = Instant::now();
+        let c = WallpaperConfig::default();
+        let mut p = FramePanics::default();
+        assert!(!p.stopped(&c));
+        for i in 0..FRAME_PANICS - 1 {
+            assert!(!p.panicked(t + Duration::from_millis(16 * i as u64), &c));
+            assert!(!p.stopped(&c));
+        }
+        assert!(p.panicked(t + Duration::from_millis(100), &c));
+        assert!(p.stopped(&c));
+        // still stopped on the same look, and a new look draws again
+        assert!(p.stopped(&c.clone()));
+        let mut other = c.clone();
+        other.bloom = 0.7;
+        assert!(!p.stopped(&other));
+        assert!(!p.stopped(&c));
+        // and its count starts from zero
+        assert!(!p.panicked(t + Duration::from_secs(1), &other));
+    }
+
+    #[test]
+    fn rare_frame_panics_do_not_add_up() {
+        let t = Instant::now();
+        let c = WallpaperConfig::default();
+        let mut p = FramePanics::default();
+        for i in 0..10u64 {
+            assert!(!p.panicked(t + PANIC_SPELL * i as u32, &c), "panic {i}");
+        }
+        assert!(!p.stopped(&c));
+        // a reset forgets the ones close together
+        assert!(!p.panicked(t + PANIC_SPELL * 10 + Duration::from_secs(1), &c));
+        p.reset();
+        assert!(!p.panicked(t + PANIC_SPELL * 10 + Duration::from_secs(2), &c));
     }
 
     #[test]

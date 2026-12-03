@@ -35,6 +35,8 @@ pub mod control;
 /// The requests and their framing, under the name the Customize window knows them by.
 pub use deepfield_desktop::control as control_wire;
 #[cfg(windows)]
+pub mod crash;
+#[cfg(windows)]
 pub mod desktop_picture;
 #[cfg(windows)]
 pub mod location;
@@ -179,6 +181,14 @@ pub fn run_dev(args: &[String]) -> i32 {
 /// The live wallpaper; errors show in a message box, since it has no console.
 #[cfg(windows)]
 pub fn run_wallpaper() -> i32 {
+    // started by the crash filter of a copy that crashed (`crash`): no log, no single instance
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, pid] = &args[..] {
+        if flag == crash::RESTORE_FLAG {
+            crash::restore_after(pid.parse().unwrap_or(0));
+            return 0;
+        }
+    }
     start_log("wallpaper");
     if let Err(e) = wallpaper::run() {
         log_error!("{e}");
