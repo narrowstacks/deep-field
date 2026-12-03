@@ -9,7 +9,7 @@ use std::ffi::c_char;
 use deepfield_core::config::WallpaperConfig;
 use deepfield_core::config_store::ConfigJson;
 use deepfield_core::presets::PresetStore;
-use deepfield_core::saved::{Handed, Saved, State};
+use deepfield_core::saved::{Handed, OnInvalid, Saved, State};
 use deepfield_core::schedule::{ScheduleStore, WallpaperSchedule};
 use serde_json::{json, Value};
 
@@ -17,7 +17,8 @@ use crate::guard::guard;
 use crate::presets::preset_value;
 use crate::{arg, out};
 
-/// How the core's notes name the presets.
+/// How the core's notes name the settings, presets and schedule.
+const SETTINGS: &str = "the saved settings";
 const PRESETS: &str = "the saved preset list";
 const SCHEDULE: &str = "the saved schedule";
 
@@ -40,7 +41,7 @@ fn state(s: &State) -> (&'static str, Option<&str>) {
 fn read(kind: &str, bytes: Option<Vec<u8>>) -> Option<Value> {
     match kind {
         "config" => {
-            let doc: Saved<ConfigJson, Handed> = Saved::open(Handed::new(bytes, "the saved settings"));
+            let doc: Saved<ConfigJson, Handed> = Saved::open(Handed::new(bytes, SETTINGS), OnInvalid::KeepCopy);
             let (name, reason) = state(doc.state());
             // the defaults are the app's to fill in for a config that's missing or doesn't read
             let value = match doc.state() {
@@ -50,7 +51,7 @@ fn read(kind: &str, bytes: Option<Vec<u8>>) -> Option<Value> {
             Some(json!({ "state": name, "reason": reason, "value": value }))
         }
         "presets" => {
-            let store = PresetStore::open(Handed::new(bytes, PRESETS));
+            let store = PresetStore::keeping_copies(Handed::new(bytes, PRESETS));
             let (name, reason) = state(store.state());
             let value: Vec<String> = store.presets().iter().map(serde_json::to_string).collect::<Result<_, _>>().ok()?;
             Some(json!({ "state": name, "reason": reason, "value": value, "note": store.problem() }))
@@ -79,15 +80,15 @@ fn write(kind: &str, bytes: Option<Vec<u8>>, value: &str, rejected: Option<&str>
                 Ok(c) => c,
                 Err(e) => return Some(json!({ "error": format!("the settings to save don't parse ({e})") })),
             };
-            let mut doc: Saved<ConfigJson, Handed> = Saved::open(Handed::new(bytes, "the saved settings"));
+            // one that doesn't read is kept aside first, then saved over, as Windows does: the
+            // user's changes have nowhere else to go
+            let mut doc: Saved<ConfigJson, Handed> = Saved::open(Handed::new(bytes, SETTINGS), OnInvalid::KeepCopy);
             if let Some(why) = rejected {
                 doc.reject(why.to_string());
             }
-            // one that doesn't read is kept aside first, then saved over, as Windows does: the
-            // user's changes have nowhere else to go
-            match doc.overwrite(new) {
+            match doc.save(new) {
                 Ok(_) => Ok(doc.into_storage()),
-                Err(e) => Err(format!("the saved settings weren't saved over: {e}")),
+                Err(e) => Err(e.describe(SETTINGS)),
             }
         }
         "presets" => {
@@ -105,8 +106,8 @@ fn write(kind: &str, bytes: Option<Vec<u8>>, value: &str, rejected: Option<&str>
             // entries the core can't read stay in the stored list, at their places; a list that
             // isn't one is kept aside and replaced, since a Mac user can't fix UserDefaults by
             // hand (Windows' presets.json is a file they can, so it blocks saves instead)
-            let mut store = PresetStore::open(Handed::new(bytes, PRESETS));
-            store.replace_keeping_copy(presets).map(|_| store.into_storage())
+            let mut store = PresetStore::keeping_copies(Handed::new(bytes, PRESETS));
+            store.replace(presets).map(|_| store.into_storage())
         }
         "schedule" => {
             // the schedule the app holds, read as is, so nothing in it is quietly dropped
@@ -120,7 +121,7 @@ fn write(kind: &str, bytes: Option<Vec<u8>>, value: &str, rejected: Option<&str>
             if let Some(why) = rejected {
                 store.reject(why.to_string());
             }
-            store.replace_keeping_copy(new).map(|_| store.into_storage())
+            store.replace(new).map(|_| store.into_storage())
         }
         _ => return None,
     };

@@ -19,7 +19,7 @@ use crate::config::{SceneKind, WallpaperConfig};
 use crate::config_store::dir;
 use crate::customization::visible_settings;
 use crate::presets::{new_id, usable_id, UserPreset};
-use crate::saved::{Format, Reload, SaveError, Saved, SavedFile, State, Storage, Unreadable};
+use crate::saved::{Format, OnInvalid, Reload, SaveError, Saved, SavedFile, State, Storage, Unreadable};
 use crate::store::write_atomic;
 use crate::transition::TransitionStyle;
 
@@ -677,9 +677,10 @@ pub struct ScheduleStore<S: Storage = SavedFile> {
     pub save_error: Option<String>,
     /// A save replaced a file that wasn't a schedule, keeping it under this name.
     kept_copy: Option<String>,
-    /// The schedule before an outside change that `set` read first, for `reload_if_changed` to
-    /// report, so the wallpaper still hears of it.
-    pending: Option<WallpaperSchedule>,
+    /// `save_error` says another program's change came first. `set` leaves that change for
+    /// `reload_if_changed` to report, and the report leaves the error showing, so the user still
+    /// learns why their edit is gone.
+    refused_as_changed: bool,
 }
 
 impl ScheduleStore {
@@ -694,11 +695,11 @@ impl ScheduleStore {
 
 impl<S: Storage> ScheduleStore<S> {
     pub fn open(storage: S) -> ScheduleStore<S> {
-        let doc: Saved<ScheduleJson, S> = Saved::open(storage);
+        let doc: Saved<ScheduleJson, S> = Saved::open(storage, OnInvalid::KeepCopy);
         if let Some(u) = doc.unreadable() {
             crate::log_warn!("{} doesn't read: {}", doc.storage().name(), u.reason());
         }
-        ScheduleStore { doc, save_error: None, kept_copy: None, pending: None }
+        ScheduleStore { doc, save_error: None, kept_copy: None, refused_as_changed: false }
     }
 
     /// The schedule as last read or saved; the default while the file is missing or hasn't read.
@@ -710,16 +711,13 @@ impl<S: Storage> ScheduleStore<S> {
     /// which leaves the default). A file that doesn't read keeps the schedule as it was, is read
     /// again next time, and shows in `problem`.
     pub fn reload_if_changed(&mut self) -> Option<WallpaperSchedule> {
-        // a change `set` found first
-        if let Some(before) = self.pending.take() {
-            if before != *self.schedule() {
-                return Some(before);
-            }
-        }
         match self.doc.reload() {
             Reload::Changed(before) | Reload::Gone(before) => {
-                // what the file holds now is what runs, so a failed edit's error is stale
-                self.save_error = None;
+                // what the file holds now is what runs, so a failed edit's error is stale, except
+                // the one saying this change came first, which `set` found and this reports
+                if !std::mem::take(&mut self.refused_as_changed) {
+                    self.save_error = None;
+                }
                 (before.schedule != *self.schedule()).then_some(before.schedule)
             }
             Reload::Unchanged => None,
@@ -734,44 +732,31 @@ impl<S: Storage> ScheduleStore<S> {
     /// place). The schedule before, if the edit was saved; None when nothing changed or the save
     /// failed (`save_error` says why, and the schedule is as it was).
     pub fn set(&mut self, new: WallpaperSchedule) -> Option<WallpaperSchedule> {
-        // the file as it is now: an outside edit since the last look that reads was made on a
-        // schedule this edit didn't see, so it isn't saved over (the next reload reports it); one
-        // that doesn't read is kept aside by the overwrite below
-        let before = self.doc.value().clone();
-        if let Reload::Changed(_) | Reload::Gone(_) = self.doc.reload() {
-            if *self.doc.value() != before {
-                self.pending = self.pending.take().or(Some(before.schedule));
-                let why = "schedule.json was changed elsewhere meanwhile, so this change isn't saved; try again".to_string();
-                crate::log_warn!("couldn't save {}: {why}", self.doc.storage().name());
-                self.save_error = Some(why);
-                return None;
+        // `new` was made from the schedule this store shows, so an outside edit since that reads
+        // isn't saved over (`Saved::edit_seen`; the next reload reports it); one that doesn't read
+        // is kept aside first
+        let saved = self.doc.edit_seen(|file| {
+            let new = new.continued(&file.schedule, now());
+            if new == file.schedule {
+                return (None, None);
             }
-        }
-        let old = self.schedule().clone();
-        let new = new.continued(&old, now());
-        if new == old {
-            return None;
-        }
-        let file = ScheduleFile { schedule: new, unread: self.doc.value().unread.clone() };
-        match self.doc.overwrite(file) {
-            Ok(kept) => {
+            (Some(ScheduleFile { schedule: new, unread: file.unread.clone() }), Some(file.schedule.clone()))
+        });
+        match saved {
+            Ok((old, kept)) => {
                 if let Some(path) = kept {
                     let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned());
                     self.kept_copy = name.or(Some(path));
                 }
-                self.save_error = None;
-                Some(old)
+                if old.is_some() {
+                    self.save_error = None;
+                    self.refused_as_changed = false;
+                }
+                old
             }
             Err(e) => {
-                let why = match e {
-                    SaveError::Unreadable(e) => {
-                        format!("schedule.json can't be read ({e}), so it isn't saved over; fix or move it and try again")
-                    }
-                    // the reason first: a tray tooltip has room for little else
-                    SaveError::Copy(e) => format!("{e} (keeping a copy of schedule.json)"),
-                    SaveError::Write(e) => e.to_string(),
-                    SaveError::Changed => "schedule.json changed while saving, so it isn't saved over; try again".into(),
-                };
+                self.refused_as_changed = matches!(e, SaveError::Changed);
+                let why = e.describe("schedule.json");
                 crate::log_warn!("couldn't save {}: {why}", self.doc.storage().name());
                 self.save_error = Some(why);
                 None
@@ -781,11 +766,10 @@ impl<S: Storage> ScheduleStore<S> {
 
     /// The Mac's save (ffi/src/saved.rs): `new` as it is, since the app has already continued it,
     /// with the entries this build can't read written back where they were. A stored schedule
-    /// that isn't one is kept aside first, as `set` does. Whether a copy was kept.
-    pub fn replace_keeping_copy(&mut self, new: WallpaperSchedule) -> Result<bool, String> {
+    /// that isn't one is kept aside first, as `set` does.
+    pub fn replace(&mut self, new: WallpaperSchedule) -> Result<(), String> {
         let file = ScheduleFile { schedule: new, unread: self.doc.value().unread.clone() };
-        let name = self.doc.storage().name();
-        self.doc.overwrite(file).map(|kept| kept.is_some()).map_err(|e| format!("{name} wasn't saved over: {e}"))
+        self.doc.save(file).map(|_| ()).map_err(|e| e.describe(&self.doc.storage().name()))
     }
 
     /// The app couldn't use the schedule that read (its own decoder turned down what the core

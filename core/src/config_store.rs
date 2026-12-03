@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::config::WallpaperConfig;
 use crate::keys::Patch;
-use crate::saved::{Format, Reload, SaveError, Saved, SavedFile, Unreadable};
+use crate::saved::{Format, OnInvalid, Reload, SaveError, Saved, SavedFile, Unreadable};
 
 /// Why `ConfigStore::patch` saved nothing, each with the reason to put after "couldn't save the
 /// settings".
@@ -40,9 +40,9 @@ pub struct ConfigStore {
     /// Where a save put the unreadable file it replaced, if one did, so the user can be told.
     pub kept_copy: Option<PathBuf>,
     /// An invalid file is kept as config.invalid.json (or a timestamped name beside it, when that
-    /// holds an earlier copy) by the next save (`Saved::overwrite`), so a
-    /// bad hand edit costs one change rather than every one after; a file that can't be read at
-    /// all is never saved over.
+    /// holds an earlier copy) by the next save (`OnInvalid::KeepCopy`), so a bad hand edit costs
+    /// one change rather than every one after; a file that can't be read at all is never saved
+    /// over.
     doc: Saved<ConfigJson>,
 }
 
@@ -210,13 +210,14 @@ impl ConfigStore {
     pub fn at(path: PathBuf) -> ConfigStore {
         // another program may be partway through writing it, or hold it open for a moment (a new
         // document each time, since one reports a bad version only once)
-        let mut doc: Saved<ConfigJson> = Saved::open(SavedFile::new(path.clone()));
+        let open = || Saved::open(SavedFile::new(path.clone()), OnInvalid::KeepCopy);
+        let mut doc: Saved<ConfigJson> = open();
         for _ in 0..3 {
             if doc.unreadable().is_none() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(100));
-            doc = Saved::open(SavedFile::new(path.clone()));
+            doc = open();
         }
         let mut store = ConfigStore {
             config: doc.value().clone(),
@@ -242,7 +243,7 @@ impl ConfigStore {
                 return WallpaperConfig::default();
             }
         };
-        let doc: Saved<ConfigJson> = Saved::open(SavedFile::new(path.clone()));
+        let doc: Saved<ConfigJson> = Saved::open(SavedFile::new(path.clone()), OnInvalid::KeepCopy);
         if let Some(e) = doc.unreadable() {
             crate::log_warn!("{} doesn't read ({}); using the defaults", path.display(), e.reason());
         }
@@ -278,21 +279,20 @@ impl ConfigStore {
     /// Saves `config`. An invalid file is kept aside first (`kept_copy`); one that can't be
     /// read at all isn't saved over.
     pub fn save(&mut self) -> io::Result<()> {
-        match self.doc.overwrite(self.config.clone()) {
+        match self.doc.save(self.config.clone()) {
             Ok(kept) => {
                 if let Some(path) = kept {
                     self.kept_copy = Some(PathBuf::from(path));
                 }
                 Ok(())
             }
-            Err(SaveError::Unreadable(e)) => {
-                Err(io::Error::other(format!("{e}; the settings file couldn't be read, so it isn't saved over")))
+            Err(e) => {
+                let kind = match &e {
+                    SaveError::Copy(e) | SaveError::Write(e) => e.kind(),
+                    _ => io::ErrorKind::Other,
+                };
+                Err(io::Error::new(kind, e.describe("config.json")))
             }
-            // the reason first: a tray tooltip has room for little else
-            Err(SaveError::Copy(e)) => Err(io::Error::new(e.kind(), format!("{e} (keeping a copy of config.json)"))),
-            Err(SaveError::Write(e)) => Err(e),
-            // fixed by another program since it was read: the next reload shows that file
-            Err(SaveError::Changed) => Err(io::Error::other("config.json changed while saving, so it isn't saved over; try again")),
         }
     }
 

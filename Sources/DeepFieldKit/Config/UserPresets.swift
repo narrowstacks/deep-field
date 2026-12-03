@@ -93,7 +93,7 @@ package final class PresetStore: ObservableObject {
             return
         }
         if found.state == .unreadable {
-            // the core's note is Windows' (a file the user can fix); here the next save keeps a copy
+            // in the app's own words: the core's note gives the reason, which the log keeps
             Log.error("the saved presets don't load (\(found.reason ?? "")); the next preset change keeps them in \(keptFile.path)")
             coreNote = "Your saved presets didn't load; your next preset change keeps a copy of them"
         } else if let n = found.note {

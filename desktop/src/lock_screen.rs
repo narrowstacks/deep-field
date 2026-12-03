@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use deepfield_core::config::WallpaperConfig;
-use deepfield_core::saved::{Saved, SavedFile, Storage};
+use deepfield_core::saved::{OnInvalid, Saved, SavedFile, Storage};
 use deepfield_core::store::write_atomic_bytes;
 use deepfield_render::recovery::{StillRetries, StillRetry, STILL_RETRY};
 use deepfield_render::renderer::Renderer;
@@ -185,9 +185,16 @@ pub const FEATURE: &str = "the lock screen still";
 /// The status the Customize window shows once the worker has stopped after a bug.
 const STOPPED: &str = "Stopped after a bug (Troubleshooting: Show Logs). Restart Deep Field to try again.";
 
+/// lock-screen.json, which says whether a picture of the user's is kept: one that read but isn't
+/// valid is left for them to fix or delete rather than replaced, as replacing it would forget
+/// where their picture is.
+fn record(path: PathBuf) -> Saved<LockStateJson> {
+    Saved::open(SavedFile::new(path), OnInvalid::Refuse)
+}
+
 fn worker(image: impl LockScreenImage, jobs: Receiver<Job>) {
     image.init();
-    let mut w = Worker { image, doc: Saved::open(SavedFile::new(state_path())), folder: folder(), logged: None };
+    let mut w = Worker { image, doc: record(state_path()), folder: folder(), logged: None };
     let mut retry: Option<Instant> = None;
     // A job that panics is a bug in it, and the next job is taken after the restart's wait. Each
     // job reads lock-screen.json again, so it starts from what the file says rather than what the
@@ -243,17 +250,18 @@ impl<I: LockScreenImage, S: Storage> Worker<I, S> {
         // the record as the file has it now; one that doesn't read can't say whether a picture of
         // the user's is kept, so nothing is done to the lock screen until it does
         // (the Customize window says so too: `LockState::load`)
-        let _ = self.doc.reload();
-        if let Some(u) = self.doc.unreadable() {
-            if self.logged.as_deref() != Some(u.reason()) {
-                log_warn!("{} doesn't read ({}); the lock screen is left alone until it does", self.doc.storage().name(),
-                          u.reason());
-                self.logged = Some(u.reason().to_string());
+        let mut state = match self.doc.editable() {
+            Ok(s) => s.clone(),
+            Err(u) => {
+                if self.logged.as_deref() != Some(u.reason()) {
+                    log_warn!("{} doesn't read ({}); the lock screen is left alone until it does", self.doc.storage().name(),
+                              u.reason());
+                    self.logged = Some(u.reason().to_string());
+                }
+                return if matches!(job, Job::Restore) { Done::Later } else { Done::Yes };
             }
-            return if matches!(job, Job::Restore) { Done::Later } else { Done::Yes };
-        }
+        };
         self.logged = None;
-        let mut state = self.doc.value().clone();
         // ours couldn't be read back after it was set: the first read that works fills it in,
         // so "taken as ours" lasts one job, not until the next still
         if state.ours_unread {
@@ -274,7 +282,7 @@ impl<I: LockScreenImage, S: Storage> Worker<I, S> {
                     if s == doc.value() {
                         return Ok(());
                     }
-                    doc.save(s.clone()).map_err(|e| e.to_string())
+                    doc.save(s.clone()).map(|_| ()).map_err(|e| e.describe("it"))
                 };
                 set_still(&self.image, &mut state, &self.folder, &rgba, width, height, force, &mut save);
                 Done::Yes
@@ -288,7 +296,7 @@ impl<I: LockScreenImage, S: Storage> Worker<I, S> {
         };
         if state != *self.doc.value() {
             if let Err(e) = self.doc.save(state) {
-                log_warn!("couldn't save {}: {e}", self.doc.storage().name());
+                log_warn!("couldn't save {}: {}", self.doc.storage().name(), e.describe("it"));
             }
         }
         done
@@ -490,18 +498,19 @@ const SPOTLIGHT_OFF: &str =
 /// mustn't be running, since its worker is the one that writes lock-screen.json while it runs.
 pub fn restore_now(image: impl LockScreenImage) -> Result<String, String> {
     image.init();
-    let mut w = Worker { image, doc: Saved::open(SavedFile::new(state_path())), folder: folder(), logged: None };
+    let mut w = Worker { image, doc: record(state_path()), folder: folder(), logged: None };
     w.restore_once()
 }
 
 impl<I: LockScreenImage, S: Storage> Worker<I, S> {
     fn restore_once(&mut self) -> Result<String, String> {
-        let _ = self.doc.reload();
-        if let Some(u) = self.doc.unreadable() {
-            return Err(format!("{} doesn't read ({}), so the lock screen is left alone. Fix or delete it; a picture \
-                                kept from before is in {}.", self.doc.storage().name(), u.reason(), self.folder.display()));
-        }
-        let before = self.doc.value();
+        let before = match self.doc.editable() {
+            Ok(s) => s,
+            Err(u) => {
+                return Err(format!("{} doesn't read ({}), so the lock screen is left alone. Fix or delete it; a picture \
+                                    kept from before is in {}.", self.doc.storage().name(), u.reason(), self.folder.display()))
+            }
+        };
         if before.original.is_none() && before.current.is_none() {
             return Ok("Deep Field hasn't set the lock screen picture; nothing to put back.".into());
         }
@@ -674,7 +683,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let image = Fake::default();
         *image.shown.borrow_mut() = USERS.to_vec();
-        Worker { image, doc: Saved::open(SavedFile::new(dir.join("lock-screen.json"))), folder: dir.join("Lock Screen"),
+        Worker { image, doc: record(dir.join("lock-screen.json")), folder: dir.join("Lock Screen"),
                  logged: None }
     }
 

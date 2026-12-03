@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 
 use crate::config::WallpaperConfig;
 use crate::config_store::dir;
-use crate::saved::{Format, Reload, SaveError, Saved, SavedFile, State, Storage, Unreadable};
+use crate::saved::{Format, OnInvalid, Reload, SaveError, Saved, SavedFile, State, Storage, Unreadable};
 
 pub const FILE_EXTENSION: &str = "deepfield";
 
@@ -178,7 +178,8 @@ pub fn named<'a>(list: &'a [UserPreset], name: &str) -> Option<&'a UserPreset> {
 
 /// The user's presets, read from and written to presets.json on every change, so the wallpaper's
 /// tray menu and the Customize window see each other's edits. A file that doesn't read is never
-/// saved over, and an edit changes the list only once it is written (`saved::Saved`).
+/// saved over (on the Mac one that read but isn't a list is kept aside first: `keeping_copies`),
+/// and an edit changes the list only once it is written (`saved::Saved`).
 pub struct PresetStore<S: Storage = SavedFile> {
     doc: Saved<PresetsJson, S>,
 }
@@ -252,8 +253,17 @@ impl PresetStore {
 }
 
 impl<S: Storage> PresetStore<S> {
+    /// presets.json as Windows keeps it: a file that read but isn't a list blocks saves until the
+    /// user fixes or moves it, since they can, and would rather not lose what is in it.
     pub fn open(storage: S) -> PresetStore<S> {
-        PresetStore { doc: Saved::open(storage) }
+        PresetStore { doc: Saved::open(storage, OnInvalid::Refuse) }
+    }
+
+    /// For a store whose user can't fix the stored list by hand (the Mac's UserDefaults, read just
+    /// before through `saved::Handed`): a list that read but isn't one is kept aside by the next
+    /// save and replaced, rather than blocking every save.
+    pub fn keeping_copies(storage: S) -> PresetStore<S> {
+        PresetStore { doc: Saved::open(storage, OnInvalid::KeepCopy) }
     }
 
     /// The presets as last read or saved.
@@ -291,7 +301,13 @@ impl<S: Storage> PresetStore<S> {
     /// at all; None when all is well.
     pub fn problem(&self) -> Option<String> {
         if let Some(u) = self.doc.unreadable() {
-            return Some(format!("{} doesn't read ({}); presets aren't saved until it does", self.name(), u.reason()));
+            // a list kept aside by the next save is no reason to stop saving
+            return Some(match (u, self.doc.on_invalid()) {
+                (Unreadable::Invalid { reason, .. }, OnInvalid::KeepCopy) => {
+                    format!("{} doesn't read ({reason}); the next preset change keeps a copy of it and replaces it", self.name())
+                }
+                _ => format!("{} doesn't read ({}); presets aren't saved until it does", self.name(), u.reason()),
+            });
         }
         match self.doc.value().unread.len() {
             0 => None,
@@ -300,119 +316,91 @@ impl<S: Storage> PresetStore<S> {
         }
     }
 
-    /// Whether an entry this build can't read is called `name` (it may still have a readable
-    /// name), so a new or renamed preset doesn't take it.
-    fn unread_named(&self, name: &str) -> bool {
-        self.doc.value().unread.iter().any(|(_, v)| v.get("name").and_then(Value::as_str).is_some_and(|n| same_name(n, name)))
+    /// Why a save wrote nothing, as the menus and the command line show it.
+    fn failed(&self, e: SaveError) -> String {
+        format!("couldn't save {}: {}", self.name(), e.describe("it"))
     }
 
-    /// The list to edit, as the file has it now. Another program's change since the last look is
-    /// read first, so an edit lands on the list as the file has it now rather than on an older
-    /// copy (the Customize window and the tray each hold one), and a file that didn't read is
-    /// read again, since a transient failure (a lock, a half-finished write) may be over.
-    fn editable(&mut self) -> Result<PresetList, String> {
-        let _ = self.doc.reload();
-        match self.doc.unreadable() {
-            None => Ok(self.doc.value().clone()),
-            Some(u) => Err(format!("{} doesn't read ({}), so presets aren't saved over it; fix or move it and try again",
-                                   self.name(), u.reason())),
+    /// An edit of the list as the file has it now (`Saved::edit`), so it lands on another
+    /// program's change rather than on an older copy (the Customize window and the tray each hold
+    /// one). `change` edits the list it is given; the list is written only if it changed, and
+    /// becomes the list in memory only once it is, so a failed save leaves the menus showing what
+    /// the file holds.
+    fn edit<T>(&mut self, change: impl FnOnce(&mut PresetList) -> Result<T, String>) -> Result<T, String> {
+        let edited = self.doc.edit(|now| {
+            let mut list = now.clone();
+            let out = change(&mut list);
+            let new = (out.is_ok() && list != *now).then_some(list);
+            (new, out)
+        });
+        match edited {
+            Ok((out, _)) => out,
+            Err(e) => Err(self.failed(e)),
         }
-    }
-
-    /// Writes `list`, and only then makes it the list in memory, so a failed save leaves the
-    /// menus showing what the file holds.
-    fn save(&mut self, list: PresetList) -> Result<(), String> {
-        self.doc.save(list).map_err(|e| match e {
-            SaveError::Unreadable(e) => {
-                format!("{} doesn't read ({e}), so presets aren't saved over it; fix or move it and try again", self.name())
-            }
-            e => format!("couldn't save {}: {e}", self.name()),
-        })
     }
 
     /// Saves `config` under `name`, replacing a preset of the same name (which keeps its place
     /// option unless `include_place` is given).
     pub fn save_current(&mut self, name: &str, config: &WallpaperConfig, include_place: Option<bool>) -> Result<UserPreset, String> {
-        let mut list = self.editable()?;
-        let trimmed = name.trim();
-        let mut p = UserPreset::new(if trimmed.is_empty() { "Untitled" } else { trimmed }, config.clone());
-        if self.unread_named(&p.name) {
-            return Err(format!("a preset called \u{201C}{}\u{201D} is saved but this version can't read it, so it isn't replaced", p.name));
-        }
-        p.includes_place = include_place.unwrap_or(false);
-        if let Some(i) = list.presets.iter().position(|q| same_name(&q.name, &p.name)) {
-            p.id = list.presets[i].id.clone();
-            p.includes_place = include_place.unwrap_or(list.presets[i].includes_place);
-            list.presets[i] = p.clone();
-        } else {
-            list.presets.push(p.clone());
-        }
-        self.save(list)?;
-        Ok(p)
+        self.edit(|list| {
+            let trimmed = name.trim();
+            let mut p = UserPreset::new(if trimmed.is_empty() { "Untitled" } else { trimmed }, config.clone());
+            if list.unread_named(&p.name) {
+                return Err(format!("a preset called \u{201C}{}\u{201D} is saved but this version can't read it, so it isn't replaced", p.name));
+            }
+            p.includes_place = include_place.unwrap_or(false);
+            if let Some(i) = list.presets.iter().position(|q| same_name(&q.name, &p.name)) {
+                p.id = list.presets[i].id.clone();
+                p.includes_place = include_place.unwrap_or(list.presets[i].includes_place);
+                list.presets[i] = p.clone();
+            } else {
+                list.presets.push(p.clone());
+            }
+            Ok(p)
+        })
     }
 
-    /// Every preset at once, for the command line (deepfield_core::cli::service works out the list).
-    ///
-    /// Refused while the file hasn't read since this store was made or last reloaded, without
-    /// reading it again: `list` was worked out from `presets`, which is empty then, and would
-    /// replace everything the file really holds. Refused too when another program changed the
-    /// file since, as `list` would undo that change.
+    /// Every preset at once (the command line works out the list in
+    /// deepfield_core::cli::service; the Mac hands over the one it holds). `list` was worked out
+    /// from `presets`, so it is refused when the file holds something else now (`Saved::edit_seen`):
+    /// another program's change since, or the real list of a file that didn't read when this
+    /// store was made, which `list` would replace whole. Entries this build can't read are written
+    /// back as ever.
     pub fn replace(&mut self, list: Vec<UserPreset>) -> Result<(), String> {
-        if let Some(u) = self.doc.unreadable() {
-            return Err(format!("{} didn't read ({}), so the preset list isn't saved over it; try again", self.name(), u.reason()));
-        }
-        let before = self.doc.value().clone();
-        let mut now = self.editable()?;
-        if now != before {
-            return Err(format!("{} changed while this ran, so it isn't saved over; try again", self.name()));
-        }
-        now.presets = list;
-        self.save(now)
-    }
-
-    /// `replace` for a store whose user can't fix the stored list by hand (the Mac's UserDefaults,
-    /// read just before through `saved::Handed`): a list that read but isn't one is kept aside
-    /// (`Saved::overwrite`) and replaced, rather than blocking every save. True when a copy was
-    /// kept. Entries this build can't read in a list that did read are written back as ever.
-    pub fn replace_keeping_copy(&mut self, list: Vec<UserPreset>) -> Result<bool, String> {
-        let unread = match self.doc.unreadable() {
-            Some(Unreadable::Invalid { .. }) => Vec::new(),
-            _ => self.doc.value().unread.clone(),
-        };
-        let name = self.name();
         self.doc
-            .overwrite(PresetList { presets: list, unread })
-            .map(|kept| kept.is_some())
-            .map_err(|e| format!("{name} wasn't saved over: {e}"))
+            .edit_seen(|now| (Some(PresetList { presets: list, unread: now.unread.clone() }), ()))
+            .map(|_| ())
+            .map_err(|e| self.failed(e))
     }
 
     /// The preset keeps the place it was saved with either way, so this can be switched back.
     pub fn set_includes_place(&mut self, id: &str, on: bool) -> Result<(), String> {
-        let mut list = self.editable()?;
-        if let Some(p) = list.presets.iter_mut().find(|p| p.id == id) {
-            p.includes_place = on;
-            self.save(list)?;
-        }
-        Ok(())
+        self.edit(|list| {
+            if let Some(p) = list.presets.iter_mut().find(|p| p.id == id) {
+                p.includes_place = on;
+            }
+            Ok(())
+        })
     }
 
     pub fn delete(&mut self, id: &str) -> Result<(), String> {
-        let mut list = self.editable()?;
-        list.presets.retain(|p| p.id != id);
-        self.save(list)
+        self.edit(|list| {
+            list.presets.retain(|p| p.id != id);
+            Ok(())
+        })
     }
 
     /// Ok(false), changing nothing, when the name is empty or another preset has it.
     pub fn rename(&mut self, id: &str, name: &str) -> Result<bool, String> {
-        let mut list = self.editable()?;
-        let trimmed = name.trim();
-        if trimmed.is_empty() || self.named(trimmed).is_some_and(|o| o.id != id) || self.unread_named(trimmed) {
-            return Ok(false);
-        }
-        let Some(p) = list.presets.iter_mut().find(|p| p.id == id) else { return Ok(false) };
-        p.name = trimmed.to_string();
-        self.save(list)?;
-        Ok(true)
+        self.edit(|list| {
+            let trimmed = name.trim();
+            if trimmed.is_empty() || named(&list.presets, trimmed).is_some_and(|o| o.id != id) || list.unread_named(trimmed) {
+                return Ok(false);
+            }
+            let Some(p) = list.presets.iter_mut().find(|p| p.id == id) else { return Ok(false) };
+            p.name = trimmed.to_string();
+            Ok(true)
+        })
     }
 
     /// The preset called `name`, ignoring case and surrounding space.
@@ -426,13 +414,7 @@ impl<S: Storage> PresetStore<S> {
 
     /// `base`, with a number if a preset already has it.
     pub fn unused_name(&self, base: &str) -> String {
-        let mut name = base.to_string();
-        let mut n = 2;
-        while self.named(&name).is_some() || self.unread_named(&name) {
-            name = format!("{base} {n}");
-            n += 1;
-        }
-        name
+        self.doc.value().unused_name(base)
     }
 
     /// The preset `config` matches, if any.
@@ -442,13 +424,32 @@ impl<S: Storage> PresetStore<S> {
 
     /// Reads a `.deepfield` file and adds it (a name already in use gets a number).
     pub fn import_file(&mut self, path: &Path) -> Result<UserPreset, String> {
-        let mut list = self.editable()?;
-        let mut p = read_file(path)?;
-        p.id = new_id();
-        p.name = self.unused_name(&p.name);
-        list.presets.push(p.clone());
-        self.save(list)?;
-        Ok(p)
+        self.edit(|list| {
+            let mut p = read_file(path)?;
+            p.id = new_id();
+            p.name = list.unused_name(&p.name);
+            list.presets.push(p.clone());
+            Ok(p)
+        })
+    }
+}
+
+impl PresetList {
+    /// Whether an entry this build can't read is called `name` (it may still have a readable
+    /// name), so a new or renamed preset doesn't take it.
+    fn unread_named(&self, name: &str) -> bool {
+        self.unread.iter().any(|(_, v)| v.get("name").and_then(Value::as_str).is_some_and(|n| same_name(n, name)))
+    }
+
+    /// `base`, with a number if a preset already has it.
+    fn unused_name(&self, base: &str) -> String {
+        let mut name = base.to_string();
+        let mut n = 2;
+        while named(&self.presets, &name).is_some() || self.unread_named(&name) {
+            name = format!("{base} {n}");
+            n += 1;
+        }
+        name
     }
 }
 
@@ -608,7 +609,7 @@ mod tests {
         let mut list = cli.presets().to_vec();
         list.retain(|p| p.name != "Day");
         window.delete(&night).unwrap();
-        assert!(cli.replace(list).unwrap_err().contains("changed while this ran"));
+        assert!(cli.replace(list).unwrap_err().contains("changed elsewhere meanwhile"));
         assert_eq!(names(&path), ["Day"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -794,20 +795,22 @@ mod tests {
         let p = UserPreset::new("Night", WallpaperConfig::default());
         // a list that isn't one: kept, then replaced
         let m = Memory::holding("{\"not\": \"a list\"}");
-        let mut s = PresetStore::open(m.clone());
-        assert_eq!(s.replace_keeping_copy(vec![p.clone()]), Ok(true));
+        let mut s = PresetStore::keeping_copies(m.clone());
+        assert!(s.problem().unwrap().contains("keeps a copy"), "the note says what the next save does");
+        assert!(PresetStore::open(m.clone()).problem().unwrap().contains("aren't saved until"));
+        assert_eq!(s.replace(vec![p.clone()]), Ok(()));
         assert_eq!(m.0.borrow().copy.as_deref(), Some(&b"{\"not\": \"a list\"}"[..]));
         assert_eq!(PresetStore::open(m.clone()).presets(), std::slice::from_ref(&p));
         // a list that reads keeps the entries it can't read, and nothing is copied
         let m = Memory::holding(r#"[{"id": "B", "name": "Newer", "config": 7}]"#);
-        let mut s = PresetStore::open(m.clone());
-        assert_eq!(s.replace_keeping_copy(vec![p.clone()]), Ok(false));
+        let mut s = PresetStore::keeping_copies(m.clone());
+        assert_eq!(s.replace(vec![p.clone()]), Ok(()));
         assert!(m.text().unwrap().contains("Newer") && m.0.borrow().copy.is_none());
         // one that can't be read at all is still never saved over
         let m = Memory::holding("[]");
         m.0.borrow_mut().fail_reads = Some("locked".into());
-        let mut s = PresetStore::open(m.clone());
-        assert!(s.replace_keeping_copy(vec![p]).is_err());
+        let mut s = PresetStore::keeping_copies(m.clone());
+        assert!(s.replace(vec![p]).is_err());
         assert_eq!(m.0.borrow().writes, 0);
     }
 }
