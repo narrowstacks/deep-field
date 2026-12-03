@@ -1,9 +1,12 @@
 //! A saved document (config.json, presets.json and the like) and the one rule for what happens to
-//! it. Loading finds it read, missing (its default stands in) or unreadable. An unreadable one is
-//! never saved over: its bytes, or why they couldn't be read, are kept, and a save is refused until
-//! it reads again, or until the caller chooses `overwrite`, which keeps a copy first. An edit
-//! writes before it changes the value in memory, so a write that fails leaves memory and storage as
-//! they were and returns the error, and nothing shows a change that wasn't saved.
+//! it. Loading finds it read, missing (its default stands in) or unreadable. One that couldn't be
+//! read at all is never saved over; one that read but isn't valid is either refused too or kept
+//! aside first and replaced, as the document's `OnInvalid`, chosen when it is opened, says. An
+//! edit lands on the document as it is stored now (`edit`, `editable`), or is refused when it was
+//! worked out from a version another program has since replaced (`edit_seen`). A save writes
+//! before it changes the value in memory, so a write that fails leaves memory and storage as they
+//! were and returns the error, and nothing shows a change that wasn't saved. `SaveError::describe`
+//! is what both apps tell the user about a save that wrote nothing.
 //!
 //! Where the bytes live is a `Storage`: `SavedFile` (an atomic write, and a version stamp that
 //! notices another process's save) for the stores here, and `Handed` for the Mac, which keeps the
@@ -43,11 +46,24 @@ pub trait Format {
     fn encode(value: &Self::Value) -> Result<Vec<u8>, String>;
 }
 
+/// What a save does to a document that read but isn't this document (`Unreadable::Invalid`). One
+/// that couldn't be read at all is never saved over either way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OnInvalid {
+    /// Refused until it reads: for a file the user can fix by hand and would rather keep as it is
+    /// (Windows' presets.json, the lock screen's record).
+    Refuse,
+    /// Kept aside (`Storage::keep_copy`) and then replaced, for a document whose user is told where
+    /// the copy went and whose edits would otherwise go nowhere (the settings, the schedule, the
+    /// Mac's presets).
+    KeepCopy,
+}
+
 /// Why the stored document didn't read.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Unreadable {
-    /// Read, but not this document (a typo, a newer version's shape). `overwrite` keeps these bytes
-    /// before it replaces them.
+    /// Read, but not this document (a typo, a newer version's shape). `OnInvalid` says whether a
+    /// save keeps these bytes and replaces them or is refused.
     Invalid { reason: String, bytes: Vec<u8> },
     /// Not read at all (locked, no permission): its contents are unknown and may be fine, so
     /// nothing replaces it until a read works.
@@ -96,17 +112,21 @@ pub enum SaveError {
     Copy(io::Error),
     /// The write (or the encoding before it) failed.
     Write(io::Error),
-    /// The unreadable document was replaced by one that reads since it was looked at, so it isn't
-    /// saved over; the next `reload` picks it up.
+    /// Another program stored a version the edit didn't see, so it isn't saved over it; the next
+    /// `reload` picks that version up.
     Changed,
 }
 
-impl std::fmt::Display for SaveError {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl SaveError {
+    /// What to tell the user, both apps' one wording, with `name` for the document ("config.json",
+    /// or "it" after a caller's own "couldn't save <the file>: "). The reason comes first where
+    /// there is one, since a tray tooltip has room for little else.
+    pub fn describe(&self, name: &str) -> String {
         match self {
-            SaveError::Unreadable(e) => write!(f, "it doesn't read ({e})"),
-            SaveError::Copy(e) | SaveError::Write(e) => write!(f, "{e}"),
-            SaveError::Changed => write!(f, "it changed since it was read"),
+            SaveError::Unreadable(e) => format!("{name} doesn't read ({e}), so it isn't saved over; fix or move it and try again"),
+            SaveError::Copy(e) => format!("{e} (keeping a copy of {name})"),
+            SaveError::Write(e) => e.to_string(),
+            SaveError::Changed => format!("{name} was changed elsewhere meanwhile, so this change isn't saved; try again"),
         }
     }
 }
@@ -116,16 +136,20 @@ pub struct Saved<F: Format, S: Storage = SavedFile> {
     storage: S,
     value: F::Value,
     state: State,
+    on_invalid: OnInvalid,
     /// The version last read or written; None until one is.
     seen: Option<S::Version>,
     /// The version last reported as unreadable, so it is reported once while still retried.
     failed: Option<S::Version>,
+    /// The value before a version that `edit_seen` read and refused to save over, for the next
+    /// `reload` to report as a change, since the caller hasn't heard of it.
+    unreported: Option<F::Value>,
 }
 
 impl<F: Format, S: Storage> Saved<F, S> {
     /// Reads the document now.
-    pub fn open(storage: S) -> Self {
-        let mut s = Self::unread(storage, State::Missing);
+    pub fn open(storage: S, on_invalid: OnInvalid) -> Self {
+        let mut s = Self::unread(storage, State::Missing, on_invalid);
         // what it found is the state
         let _ = s.read_now();
         s
@@ -134,11 +158,11 @@ impl<F: Format, S: Storage> Saved<F, S> {
     /// A document that refuses saves for `why` without being read (there is nowhere to read it
     /// from); `reload` still tries.
     pub fn refusing(storage: S, why: String) -> Self {
-        Self::unread(storage, State::Unreadable(Unreadable::Blocked(why)))
+        Self::unread(storage, State::Unreadable(Unreadable::Blocked(why)), OnInvalid::Refuse)
     }
 
-    fn unread(storage: S, state: State) -> Self {
-        Saved { storage, value: F::Value::default(), state, seen: None, failed: None }
+    fn unread(storage: S, state: State, on_invalid: OnInvalid) -> Self {
+        Saved { storage, value: F::Value::default(), state, on_invalid, seen: None, failed: None, unreported: None }
     }
 
     pub fn value(&self) -> &F::Value {
@@ -206,9 +230,25 @@ impl<F: Format, S: Storage> Saved<F, S> {
 
     /// Picks up a version another program stored since the last look, and reads an unreadable
     /// one again on every call (a lock or a half-finished write may be over), quietly after the
-    /// first. A version that doesn't read keeps the value as it was. Before an edit, call this and
-    /// check `unreadable()`, so the edit lands on the document as it is now.
+    /// first. A version that doesn't read keeps the value as it was. An edit goes through `edit`,
+    /// `editable` or `edit_seen`, which look first themselves; a change `edit_seen` found and
+    /// refused to save over is still reported here, once.
     pub fn reload(&mut self) -> Reload<F::Value> {
+        let found = self.look();
+        let Some(before) = self.unreported.take() else { return found };
+        match found {
+            // the bad version is news too; the change is reported next time
+            Reload::Unreadable(e) => {
+                self.unreported = Some(before);
+                Reload::Unreadable(e)
+            }
+            _ if self.state == State::Missing => Reload::Gone(before),
+            _ => Reload::Changed(before),
+        }
+    }
+
+    /// `reload`, but for what is stored only.
+    fn look(&mut self) -> Reload<F::Value> {
         let version = self.storage.version();
         // while unreadable, the version last read is read again: a good file put back with the
         // time and length it had then (a restore, an editor's undo) shows that old stamp. Not the
@@ -225,31 +265,103 @@ impl<F: Format, S: Storage> Saved<F, S> {
         }
     }
 
-    /// Writes `new`, then makes it the value. Refused while the document doesn't read.
-    pub fn save(&mut self, new: F::Value) -> Result<(), SaveError> {
-        if let State::Unreadable(u) = &self.state {
-            return Err(SaveError::Unreadable(u.reason().to_string()));
-        }
-        self.commit(new)
-    }
-
-    /// `save`, but over a document that is read and invalid too, after keeping a copy of it: for a
-    /// store whose user is told where the copy went. One that couldn't be read at all is still
-    /// refused. The copy's name (`Storage::keep_copy`) when one was kept.
-    pub fn overwrite(&mut self, new: F::Value) -> Result<Option<String>, SaveError> {
-        if let State::Unreadable(Unreadable::Invalid { .. }) = &self.state {
+    /// Writes `new`, then makes it the value. A document that doesn't read is refused, or, one
+    /// that read but is invalid under `OnInvalid::KeepCopy`, kept aside first: Ok with the copy's
+    /// name (`Storage::keep_copy`) when one was kept.
+    pub fn save(&mut self, new: F::Value) -> Result<Option<String>, SaveError> {
+        let keeps = self.on_invalid == OnInvalid::KeepCopy;
+        if keeps && matches!(self.state, State::Unreadable(Unreadable::Invalid { .. })) {
             self.recheck_invalid()?;
         }
         let kept = match &self.state {
-            State::Unreadable(Unreadable::Blocked(e)) => return Err(SaveError::Unreadable(e.clone())),
-            State::Unreadable(Unreadable::Invalid { bytes, .. }) => {
+            State::Unreadable(Unreadable::Invalid { bytes, .. }) if keeps => {
                 // the copy is extra, not the document, so it may stay even if the write then fails
                 Some(self.storage.keep_copy(bytes).map_err(SaveError::Copy)?)
             }
+            State::Unreadable(u) => return Err(SaveError::Unreadable(u.reason().to_string())),
             _ => None,
         };
         self.commit(new)?;
         Ok(kept)
+    }
+
+    /// The value to edit, as stored now: another program's version since the last look is read
+    /// first, and one that didn't read is read again, since a transient failure (a lock, a
+    /// half-finished write) may be over. Err, why it doesn't read, when a save would be refused;
+    /// an invalid document that a save keeps aside gives the value it had (the default if none
+    /// read). For a job that saves more than once; `edit` is the one-save form.
+    pub fn editable(&mut self) -> Result<&F::Value, Unreadable> {
+        let _ = self.look();
+        match &self.state {
+            State::Unreadable(u @ Unreadable::Blocked(_)) => Err(u.clone()),
+            State::Unreadable(u) if self.on_invalid == OnInvalid::Refuse => Err(u.clone()),
+            _ => Ok(&self.value),
+        }
+    }
+
+    /// An edit of the document as stored now (`editable`): `change` gets that value and returns
+    /// the new one, or None to save nothing, with what the caller wants back. Refused, without
+    /// calling `change`, when a save would be; Ok with that and the kept copy's name (`save`).
+    pub fn edit<T>(&mut self, change: impl FnOnce(&F::Value) -> (Option<F::Value>, T)) -> Result<(T, Option<String>), SaveError> {
+        let current = self.editable().map_err(|u| SaveError::Unreadable(u.reason().to_string()))?;
+        match change(current) {
+            (None, out) => Ok((out, None)),
+            (Some(new), out) => Ok((out, self.save(new)?)),
+        }
+    }
+
+    /// An edit worked out from the value as last read (a whole list, the schedule a window
+    /// shows) rather than the one stored now: refused (`SaveError::Changed`) when another program
+    /// has since stored, or deleted, something else. That version becomes the value rather than
+    /// being undone, and the next `reload` still reports it. `change` is as `edit`'s, given the
+    /// value; `save` decides about a version that doesn't read.
+    pub fn edit_seen<T>(&mut self, change: impl FnOnce(&F::Value) -> (Option<F::Value>, T)) -> Result<(T, Option<String>), SaveError>
+    where
+        F::Value: PartialEq,
+    {
+        self.check_seen()?;
+        match change(&self.value) {
+            (None, out) => Ok((out, None)),
+            (Some(new), out) => Ok((out, self.save(new)?)),
+        }
+    }
+
+    /// For `edit_seen`: whether what is stored now is still what the value was taken from. One
+    /// that reads (or is gone) is taken in, quietly when it holds the same, else kept for `reload`
+    /// to report and Err; one that doesn't read becomes the state, for `save` to decide on. A
+    /// document that couldn't be read is looked at again every time, as `reload` does.
+    fn check_seen(&mut self) -> Result<(), SaveError>
+    where
+        F::Value: PartialEq,
+    {
+        let version = self.storage.version();
+        match &self.state {
+            State::Read | State::Missing if self.seen.as_ref() == Some(&version) => return Ok(()),
+            State::Unreadable(Unreadable::Invalid { .. }) if self.failed.as_ref() == Some(&version) => return Ok(()),
+            _ => {}
+        }
+        match self.fetch() {
+            Ok(found) => {
+                let same = match &found {
+                    Some(v) => *v == self.value,
+                    None => self.value == F::Value::default(),
+                };
+                self.seen = Some(version);
+                self.failed = None;
+                let before = self.adopt(found);
+                if same {
+                    return Ok(());
+                }
+                // the earliest value it replaced, when a second one comes before the report
+                self.unreported.get_or_insert(before);
+                Err(SaveError::Changed)
+            }
+            Err(u) => {
+                self.failed = Some(version);
+                self.state = State::Unreadable(u);
+                Ok(())
+            }
+        }
     }
 
     /// Before an invalid document is replaced: whether it is still the version that didn't read.
@@ -277,7 +389,7 @@ impl<F: Format, S: Storage> Saved<F, S> {
 
     /// The caller couldn't use the version that read (the Mac's own decoder turned down what the
     /// core made of it, a bug on our side, not the user's), so from here it is treated as one
-    /// that doesn't read: `save` refuses it and `overwrite` keeps it before replacing it.
+    /// that read but is invalid, which `save` refuses or keeps aside as `OnInvalid` says.
     pub fn reject(&mut self, reason: String) {
         if self.state != State::Read {
             return;
@@ -507,6 +619,7 @@ impl Storage for Handed {
 pub(crate) mod tests {
     use super::*;
     use std::cell::RefCell;
+    use OnInvalid::{KeepCopy, Refuse};
     use std::rc::Rc;
 
     /// What a `Memory` storage holds; the test keeps a handle to change it underneath.
@@ -607,25 +720,25 @@ pub(crate) mod tests {
 
     #[test]
     fn loading_tells_read_missing_and_unreadable_apart() {
-        let read: Saved<Number, Memory> = Saved::open(Memory::holding("7"));
+        let read: Saved<Number, Memory> = Saved::open(Memory::holding("7"), Refuse);
         assert_eq!((read.state(), *read.value()), (&State::Read, 7));
-        let missing: Saved<Number, Memory> = Saved::open(Memory::default());
+        let missing: Saved<Number, Memory> = Saved::open(Memory::default(), Refuse);
         assert_eq!((missing.state(), *missing.value()), (&State::Missing, 0));
-        let invalid: Saved<Number, Memory> = Saved::open(Memory::holding("x"));
+        let invalid: Saved<Number, Memory> = Saved::open(Memory::holding("x"), Refuse);
         assert_eq!(invalid.unreadable(), Some(&Unreadable::Invalid { reason: "not a number".into(), bytes: b"x".to_vec() }));
         let locked = Memory::holding("7");
         locked.0.borrow_mut().fail_reads = Some("locked".into());
-        let blocked: Saved<Number, Memory> = Saved::open(locked);
+        let blocked: Saved<Number, Memory> = Saved::open(locked, Refuse);
         assert_eq!(blocked.unreadable(), Some(&Unreadable::Blocked("locked".into())));
     }
 
     #[test]
     fn a_failed_write_leaves_memory_and_storage_as_they_were() {
         let m = Memory::holding("1");
-        let mut s: Saved<Number, Memory> = Saved::open(m.clone());
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone(), KeepCopy);
         m.0.borrow_mut().fail_writes = true;
         assert!(matches!(s.save(2), Err(SaveError::Write(_))));
-        assert!(matches!(s.overwrite(2), Err(SaveError::Write(_))));
+        assert!(matches!(s.edit(|_| (Some(2), ())), Err(SaveError::Write(_))));
         assert_eq!((*s.value(), m.text().as_deref(), s.state()), (1, Some("1"), &State::Read));
         // and its own failed write isn't taken for another program's change
         assert_eq!(s.reload(), Reload::Unchanged);
@@ -638,27 +751,29 @@ pub(crate) mod tests {
     #[test]
     fn an_unreadable_document_is_saved_over_only_by_choice_and_after_a_copy() {
         let m = Memory::holding("x");
-        let mut s: Saved<Number, Memory> = Saved::open(m.clone());
-        assert!(matches!(s.save(3), Err(SaveError::Unreadable(_))));
-        assert_eq!(s.reload(), Reload::Unchanged, "reported at load, retried quietly");
+        let mut r: Saved<Number, Memory> = Saved::open(m.clone(), Refuse);
+        assert!(matches!(r.save(3), Err(SaveError::Unreadable(_))));
+        assert_eq!(r.reload(), Reload::Unchanged, "reported at load, retried quietly");
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone(), KeepCopy);
         // no copy, no write
         m.0.borrow_mut().fail_copies = true;
-        assert!(matches!(s.overwrite(3), Err(SaveError::Copy(_))));
+        assert!(matches!(s.save(3), Err(SaveError::Copy(_))));
         assert_eq!((m.text().as_deref(), *s.value()), (Some("x"), 0));
         m.0.borrow_mut().fail_copies = false;
-        assert!(s.overwrite(3).unwrap().is_some(), "a copy kept");
+        assert!(s.save(3).unwrap().is_some(), "a copy kept");
         assert_eq!((m.text().as_deref(), m.0.borrow().copy.clone()), (Some("3"), Some(b"x".to_vec())));
         assert_eq!((*s.value(), s.state()), (3, &State::Read));
-        assert!(s.overwrite(4).unwrap().is_none(), "nothing left to keep");
+        assert!(s.save(4).unwrap().is_none(), "nothing left to keep");
     }
 
     #[test]
     fn a_document_that_cannot_be_read_is_never_saved_over() {
         let m = Memory::holding("5");
         m.0.borrow_mut().fail_reads = Some("locked".into());
-        let mut s: Saved<Number, Memory> = Saved::open(m.clone());
-        assert!(matches!(s.overwrite(1), Err(SaveError::Unreadable(_))));
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone(), KeepCopy);
         assert!(matches!(s.save(1), Err(SaveError::Unreadable(_))));
+        let mut r: Saved<Number, Memory> = Saved::open(m.clone(), Refuse);
+        assert!(matches!(r.save(1), Err(SaveError::Unreadable(_))));
         assert_eq!(m.0.borrow().writes, 0);
         // the lock goes without the version changing: the next look reads it again
         m.0.borrow_mut().fail_reads = None;
@@ -672,7 +787,7 @@ pub(crate) mod tests {
     #[test]
     fn a_new_version_is_read_and_a_bad_one_reported_once() {
         let m = Memory::holding("1");
-        let mut s: Saved<Number, Memory> = Saved::open(m.clone());
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone(), Refuse);
         assert_eq!(s.reload(), Reload::Unchanged);
         m.set("x");
         assert_eq!(s.reload(), Reload::Unreadable("not a number".into()));
@@ -690,10 +805,10 @@ pub(crate) mod tests {
     #[test]
     fn a_bad_version_replaced_by_a_good_one_since_is_not_saved_over() {
         let m = Memory::holding("x");
-        let mut s: Saved<Number, Memory> = Saved::open(m.clone());
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone(), KeepCopy);
         // another program fixes it, and an edit comes before the next look
         m.set("5");
-        assert!(matches!(s.overwrite(3), Err(SaveError::Changed)));
+        assert!(matches!(s.save(3), Err(SaveError::Changed)));
         assert_eq!((m.text().as_deref(), m.0.borrow().copy.clone()), (Some("5"), None));
         assert_eq!(s.reload(), Reload::Changed(0));
         assert_eq!(*s.value(), 5);
@@ -701,21 +816,21 @@ pub(crate) mod tests {
         m.set("y");
         assert!(matches!(s.reload(), Reload::Unreadable(_)));
         m.set("w");
-        assert!(s.overwrite(4).unwrap().is_some());
+        assert!(s.save(4).unwrap().is_some());
         assert_eq!((m.text().as_deref(), m.0.borrow().copy.clone()), (Some("4"), Some(b"w".to_vec())));
         // and a deleted one leaves nothing to keep
         m.set("v");
         assert!(matches!(s.reload(), Reload::Unreadable(_)));
         m.0.borrow_mut().bytes = None;
         m.0.borrow_mut().version += 1;
-        assert!(s.overwrite(6).unwrap().is_none());
+        assert!(s.save(6).unwrap().is_none());
         assert_eq!(m.text().as_deref(), Some("6"));
     }
 
     #[test]
     fn a_good_version_restored_with_its_old_stamp_is_read() {
         let m = Memory::holding("1");
-        let mut s: Saved<Number, Memory> = Saved::open(m.clone());
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone(), KeepCopy);
         let good = m.0.borrow().version;
         m.set("x");
         assert!(matches!(s.reload(), Reload::Unreadable(_)));
@@ -726,7 +841,7 @@ pub(crate) mod tests {
             h.version = good;
         }
         // an edit before the next look leaves it alone, and that look reads it
-        assert!(matches!(s.overwrite(3), Err(SaveError::Changed)));
+        assert!(matches!(s.save(3), Err(SaveError::Changed)));
         assert_eq!(s.reload(), Reload::Changed(1));
         assert_eq!((s.state(), *s.value()), (&State::Read, 1));
         assert_eq!(s.reload(), Reload::Unchanged);
@@ -735,7 +850,7 @@ pub(crate) mod tests {
     #[test]
     fn a_write_landing_straight_after_its_own_is_still_read() {
         let m = Memory::holding("1");
-        let mut s: Saved<Number, Memory> = Saved::open(m.clone());
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone(), Refuse);
         m.0.borrow_mut().then = Some(b"9".to_vec());
         s.save(2).unwrap();
         assert_eq!(s.reload(), Reload::Changed(2));
@@ -748,7 +863,7 @@ pub(crate) mod tests {
         let dir = temp_dir("saved-file");
         let path = dir.join("n.json");
         std::fs::write(&path, "1").unwrap();
-        let mut s: Saved<Number> = Saved::open(SavedFile::new(path.clone()));
+        let mut s: Saved<Number> = Saved::open(SavedFile::new(path.clone()), KeepCopy);
         assert_eq!(s.reload(), Reload::Unchanged);
         // a bad version, then a good one of the same length with the same time
         let t = SystemTime::now() + std::time::Duration::from_secs(5);
@@ -763,7 +878,7 @@ pub(crate) mod tests {
         std::fs::write(&path, "y").unwrap();
         set_mtime(&path, t + std::time::Duration::from_secs(1));
         assert!(matches!(s.reload(), Reload::Unreadable(_)));
-        assert!(s.overwrite(3).unwrap().is_some());
+        assert!(s.save(3).unwrap().is_some());
         assert_eq!(std::fs::read_to_string(dir.join("n.invalid.json")).unwrap(), "y");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "3");
         let _ = std::fs::remove_dir_all(&dir);
@@ -772,28 +887,122 @@ pub(crate) mod tests {
     #[test]
     fn a_rejected_version_is_kept_before_it_is_replaced() {
         let m = Memory::holding("7");
-        let mut s: Saved<Number, Memory> = Saved::open(m.clone());
+        let mut r: Saved<Number, Memory> = Saved::open(m.clone(), Refuse);
+        r.reject("the app couldn't use it".into());
+        assert_eq!(r.reload(), Reload::Unchanged, "a look doesn't take back the rejection");
+        assert!(matches!(r.save(1), Err(SaveError::Unreadable(e)) if e == "the app couldn't use it"));
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone(), KeepCopy);
         s.reject("the app couldn't use it".into());
         assert_eq!(s.reload(), Reload::Unchanged, "a look doesn't take back the rejection");
-        assert!(matches!(s.save(1), Err(SaveError::Unreadable(e)) if e == "the app couldn't use it"));
-        assert!(s.overwrite(1).unwrap().is_some(), "a copy kept");
+        assert!(s.save(1).unwrap().is_some(), "a copy kept");
         assert_eq!((m.text().as_deref(), m.0.borrow().copy.clone()), (Some("1"), Some(b"7".to_vec())));
         // only a version that read can be rejected: nothing else changes state
-        let mut missing: Saved<Number, Memory> = Saved::open(Memory::default());
+        let mut missing: Saved<Number, Memory> = Saved::open(Memory::default(), Refuse);
         missing.reject("x".into());
         assert_eq!(missing.state(), &State::Missing);
     }
 
     #[test]
     fn handed_bytes_come_back_as_what_to_write_and_keep() {
-        let mut s: Saved<Number, Handed> = Saved::open(Handed::new(Some(b"x".to_vec()), "n"));
+        let mut s: Saved<Number, Handed> = Saved::open(Handed::new(Some(b"x".to_vec()), "n"), KeepCopy);
         assert!(s.unreadable().is_some());
-        assert!(s.overwrite(4).unwrap().is_some());
+        assert!(s.save(4).unwrap().is_some());
         assert_eq!((s.storage().written.as_deref(), s.storage().kept.as_deref()), (Some(&b"4"[..]), Some(&b"x"[..])));
-        let mut fresh: Saved<Number, Handed> = Saved::open(Handed::new(None, "n"));
+        let mut fresh: Saved<Number, Handed> = Saved::open(Handed::new(None, "n"), KeepCopy);
         assert_eq!(fresh.state(), &State::Missing);
-        assert!(fresh.overwrite(2).unwrap().is_none());
+        assert!(fresh.save(2).unwrap().is_none());
         assert_eq!((fresh.storage().written.as_deref(), fresh.storage().kept.as_deref()), (Some(&b"2"[..]), None));
+    }
+
+    #[test]
+    fn an_edit_lands_on_the_document_as_stored_now() {
+        let m = Memory::holding("1");
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone(), Refuse);
+        m.set("5");
+        assert_eq!(s.edit(|n| (Some(n + 1), *n)).unwrap(), (5, None));
+        assert_eq!((m.text().as_deref(), *s.value()), (Some("6"), 6));
+        assert_eq!(s.reload(), Reload::Unchanged, "the edit's look took it in");
+        // nothing to change writes nothing
+        let writes = m.0.borrow().writes;
+        assert_eq!(s.edit(|_| (None, "kept")).unwrap(), ("kept", None));
+        assert_eq!(m.0.borrow().writes, writes);
+    }
+
+    #[test]
+    fn an_edit_is_refused_before_it_is_worked_out_as_the_document_says() {
+        // a bad version: refused where the document refuses it, and kept aside where it doesn't
+        let m = Memory::holding("1");
+        let mut r: Saved<Number, Memory> = Saved::open(m.clone(), Refuse);
+        let mut k: Saved<Number, Memory> = Saved::open(m.clone(), KeepCopy);
+        m.set("x");
+        let mut asked = false;
+        assert!(matches!(r.edit(|n| { asked = true; (Some(n + 1), ()) }), Err(SaveError::Unreadable(e)) if e == "not a number"));
+        assert!(!asked, "a refused edit isn't worked out");
+        assert!(r.editable().is_err());
+        assert_eq!(*k.editable().unwrap(), 1, "the value it had stands in");
+        assert_eq!(k.edit(|n| (Some(n + 1), ())).unwrap(), ((), Some("copy".into())));
+        assert_eq!((m.text().as_deref(), m.0.borrow().copy.as_deref()), (Some("2"), Some(&b"x"[..])));
+        // one that can't be read is refused by both, and read again by the next edit
+        m.0.borrow_mut().fail_reads = Some("locked".into());
+        m.set("3");
+        assert!(matches!(k.edit(|n| (Some(n + 1), ())), Err(SaveError::Unreadable(e)) if e == "locked"));
+        assert!(matches!(k.editable(), Err(Unreadable::Blocked(_))));
+        m.0.borrow_mut().fail_reads = None;
+        assert_eq!(*k.editable().unwrap(), 3);
+    }
+
+    #[test]
+    fn an_edit_from_the_value_seen_never_undoes_a_change_it_did_not_see() {
+        let m = Memory::holding("1");
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone(), KeepCopy);
+        // another program's change: refused, and it is the value now, which the next look reports
+        m.set("5");
+        assert!(matches!(s.edit_seen(|_| (Some(9), ())), Err(SaveError::Changed)));
+        assert_eq!((m.text().as_deref(), *s.value()), (Some("5"), 5));
+        assert_eq!(s.reload(), Reload::Changed(1));
+        assert_eq!(s.reload(), Reload::Unchanged, "once");
+        // a new version holding the same is no change, and the edit saves
+        m.set("5");
+        assert_eq!(s.edit_seen(|n| (Some(n + 1), ())).unwrap(), ((), None));
+        assert_eq!(m.text().as_deref(), Some("6"));
+        // deleted is a change too, unless the value was the default
+        m.0.borrow_mut().bytes = None;
+        m.0.borrow_mut().version += 1;
+        assert!(matches!(s.edit_seen(|_| (Some(9), ())), Err(SaveError::Changed)));
+        assert_eq!(s.reload(), Reload::Gone(6));
+        m.0.borrow_mut().version += 1;
+        assert!(s.edit_seen(|_| (Some(9), ())).is_ok());
+        // a bad version since is kept aside, as this document does
+        m.set("x");
+        assert_eq!(s.edit_seen(|_| (Some(2), ())).unwrap(), ((), Some("copy".into())));
+        assert_eq!((m.text().as_deref(), m.0.borrow().copy.as_deref()), (Some("2"), Some(&b"x"[..])));
+        // and refused by one that refuses it
+        let mut r: Saved<Number, Memory> = Saved::open(m.clone(), Refuse);
+        m.set("y");
+        assert!(matches!(r.edit_seen(|_| (Some(3), ())), Err(SaveError::Unreadable(_))));
+        assert_eq!(m.text().as_deref(), Some("y"));
+    }
+
+    #[test]
+    fn a_value_worked_out_while_the_document_did_not_read_is_never_saved_over_it() {
+        // read while it was half written, so the value is the default; whole again by the save
+        let m = Memory::holding("[");
+        let mut s: Saved<Number, Memory> = Saved::open(m.clone(), KeepCopy);
+        m.set("7");
+        assert!(matches!(s.edit_seen(|_| (Some(1), ())), Err(SaveError::Changed)));
+        assert_eq!(m.text().as_deref(), Some("7"));
+        assert_eq!(s.reload(), Reload::Changed(0), "reported by the next look");
+    }
+
+    #[test]
+    fn save_errors_read_the_same_everywhere() {
+        let e = |k| io::Error::other(k);
+        assert_eq!(SaveError::Write(e("disk full")).describe("config.json"), "disk full");
+        assert_eq!(SaveError::Copy(e("read-only")).describe("config.json"), "read-only (keeping a copy of config.json)");
+        assert_eq!(SaveError::Unreadable("locked".into()).describe("schedule.json"),
+                   "schedule.json doesn't read (locked), so it isn't saved over; fix or move it and try again");
+        assert_eq!(SaveError::Changed.describe("schedule.json"),
+                   "schedule.json was changed elsewhere meanwhile, so this change isn't saved; try again");
     }
 
     #[test]

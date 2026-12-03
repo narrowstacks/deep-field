@@ -83,8 +83,12 @@ and Photos code:
   (`SliderRow("id", value:)` on the Mac, `slider!("id", field)` on Windows).
   What happens to a saved document (settings, presets, the schedule, Windows' lock screen
   record) is one rule, `core/src/saved.rs`: one that doesn't read is never saved over until it
-  does, or until a save keeps a copy of it first (a later, different copy goes beside the first
-  under a timestamped name, never over it), and an edit is written before it changes memory.
+  does, or, where the document is opened with `OnInvalid::KeepCopy`, until a save keeps a copy of
+  it first (a later, different copy goes beside the first under a timestamped name, never over
+  it). An edit goes through `Saved::edit` (or `editable`, or `edit_seen` for a change worked out
+  from the value held), which reads the stored version first and refuses as the document says;
+  it is written before it changes memory. `SaveError::describe` is the one wording of a failed
+  save.
   Windows' files use its `SavedFile`; the Mac's UserDefaults go through
   `Config/SavedCore.swift`, which hands the stored bytes to the core for each decision and keeps
   the copies.
