@@ -123,10 +123,9 @@ enum DevCommands {
             let c = args.config()
             let start = LiveEarthClock.date(c)
             let home = HistoricalClouds.point(latitude: c.homeLatitude, longitude: c.homeLongitude)
-            guard let source = HistoricalClouds.source(for: start, home: home, distance: c.earthDistance) else {
+            guard HistoricalClouds.shared.prefetch(from: start, seconds: span, home: home, distance: c.earthDistance) else {
                 print("no past clouds for that moment"); exit(1)
             }
-            HistoricalClouds.shared.prefetch(from: start, seconds: span, source: source)
             exit(0)
         }
         guard args.has("--list-events") || args.has("--snapshot") || args.has("--benchmark")

@@ -11,21 +11,8 @@
 //! textures `request` named. The cache files are the ones each app has always written (gray PNG
 //! maps, raw little-endian float32 flows, `.partial` notes), so the Mac and Windows can share them.
 //!
-//! The C interface for the Mac (not added yet) fits on top as about four calls:
-//!
-//! ```c
-//! // fetch: a GET with a timeout, the body in *out (freed by the core with df_buffer_free)
-//! typedef bool (*DFFetch)(void *ctx, const char *url, size_t max_bytes, double timeout,
-//!                         DFBuffer *out, bool *too_large);
-//! DFCloudStore *df_cloud_store_open(const char *dir, DFFetch fetch, void *ctx);
-//! // the frames to draw (keys of frames uploaded through df_cloud_store_change) and how far
-//! // between the two maps the moment is; false while they're still coming
-//! bool df_cloud_store_request(DFCloudStore *, double date, double hx, double hy, double hz,
-//!                             double distance, double now, bool wait, DFCloudMoment *out);
-//! // the next upload (bytes set) or drop (bytes empty) to apply, in order; false when none left
-//! bool df_cloud_store_change(DFCloudStore *, DFCloudFrame *key, DFBuffer *bytes);
-//! void df_cloud_store_free(DFCloudStore *);
-//! ```
+//! The Mac reaches it through the C interface in ffi/src/clouds.rs (df_cloud_store_*), which
+//! takes its fetch as a callback.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

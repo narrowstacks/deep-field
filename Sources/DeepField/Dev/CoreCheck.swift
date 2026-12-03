@@ -133,11 +133,24 @@ enum CoreCheck {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let california = HistoricalClouds.point(latitude: 37, longitude: -120)
         let europe = HistoricalClouds.point(latitude: 50, longitude: 10)
-        let cases: [(Double, SIMD3<Double>, HistoricalClouds.Source?)] = [
-            (3600, california, nil), (5 * 86400, california, .gibs), (5 * 86400, europe, nil), (30 * 86400, europe, .gridsat),
+        // the store's source shows in what it fetches first (GIBS's colormap, or GridSat's frame),
+        // answered as too long so nothing is tried again or saved; too recent fetches nothing
+        let cases: [(Double, SIMD3<Double>, String?)] = [
+            (3600, california, nil), (5 * 86400, california, "gibs.earthdata"), (5 * 86400, europe, nil),
+            (30 * 86400, europe, "/gridsat/"),
         ]
-        for (age, home, want) in cases where HistoricalClouds.source(for: now - age, home: home, distance: 4.2, now: now) != want {
-            failures.append("cloud history source \(age) s ago: not \(want.map(\.rawValue) ?? "none")")
+        for (age, home, want) in cases {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("deepfield-check-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: dir) }
+            var asked: [String] = []
+            guard let store = CloudStore(directory: dir, fetch: { url, _, _ in asked.append(url); return .tooLarge }) else {
+                failures.append("cloud history store: not opened")
+                continue
+            }
+            store.wait = true
+            let moment = store.request(now - age, home: home, distance: 4.2, now: now)
+            let ok = moment == nil && (want.map { w in asked.count == 1 && asked[0].contains(w) } ?? asked.isEmpty)
+            if !ok { failures.append("cloud history \(age) s ago: fetched \(asked), not \(want ?? "nothing")") }
         }
         return failures
     }

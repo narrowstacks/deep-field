@@ -369,10 +369,8 @@ package final class Renderer {
         if c.earthClouds && c.earthFreezeTime {
             let date = LiveEarthClock.date(c, elapsed: elapsed, now: now, timeLapse: timeLapse)
             let home = HistoricalClouds.point(latitude: c.homeLatitude, longitude: c.homeLongitude)
-            if let source = HistoricalClouds.source(for: date, home: home, distance: c.earthDistance,
-                                                    now: Date(timeIntervalSince1970: now)) {
-                moment = HistoricalClouds.shared.moment(date, source: source, device: device, queue: queue)
-            }
+            moment = HistoricalClouds.shared.moment(date, home: home, distance: c.earthDistance,
+                                                    now: Date(timeIntervalSince1970: now), device: device, queue: queue)
         }
         s.p = SIMD4(moment == nil ? 0 : 1, moment?.fraction ?? 0, 0, 0)
         enc.setFragmentTexture(moment?.a ?? placeholder, index: 20)

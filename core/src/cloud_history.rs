@@ -16,8 +16,7 @@
 //! turning the downloaded bytes into maps and flows, and the cache's rules (what a whole file is,
 //! when a partial map is fetched again, the size cap). `store` puts them together into the cache
 //! and its fetching, given an app's HTTP client (render-wgpu/src/historical_clouds.rs adapts it
-//! for wgpu). The Mac's Rendering/HistoricalClouds.swift still does that part itself, through
-//! ffi/.
+//! for wgpu, and the Mac's Rendering/HistoricalClouds.swift for Metal, through ffi/).
 
 pub mod store;
 

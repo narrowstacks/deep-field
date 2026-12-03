@@ -130,10 +130,11 @@ view is North America and the Pacific and the date is within its last ~2.5 month
 NOAA's GridSat-B1 every 3 hours since 1980 (via NCEI's OPeNDAP server). Each frame is turned into
 a cloud cover map, the motion between consecutive frames is found by block matching, and the
 shader carries both frames along that motion so clouds drift between frames instead of fading.
-The core decides the source and turns the downloaded bytes into maps and flows
-(`core/src/cloud_history.rs`, as the live feeds' sources, files and aurora JSON in
-`core/src/live_earth_feeds.rs`, and the star catalog's map in `core/src/star_map.rs`);
-`Rendering/HistoricalClouds.swift` downloads, caches and uploads them. Everything is cached under `.../LiveEarth/history`, checked when read (a damaged file is removed and fetched again) and kept under `CACHE_MAX_BYTES` (512 MB, about 300 frames: two days of GIBS at 10 minutes, or a month of GridSat at 3 hours), the frames used longest ago going first. `--prefetch-history` keeps its whole span even past the cap, but later use of other moments trims it like anything else. A GIBS map made while a satellite didn't answer has a `.partial` note beside it and is fetched again hourly, up to six tries, until it is complete. Command-line renders wait for the downloads;
+The core's cloud history store (`core/src/cloud_history/store.rs`) decides the source,
+downloads through the app's HTTP client, caches and retries, and hands back maps and flows to
+upload (as the live feeds' sources, files and aurora JSON come from `core/src/live_earth_feeds.rs`,
+and the star catalog's map from `core/src/star_map.rs`); `Rendering/HistoricalClouds.swift`
+gives it URLSession and uploads what it hands back. Everything is cached under `.../LiveEarth/history`, checked when read (a damaged file is removed and fetched again) and kept under `CACHE_MAX_BYTES` (512 MB, about 300 frames: two days of GIBS at 10 minutes, or a month of GridSat at 3 hours), the frames used longest ago going first. `--prefetch-history` keeps its whole span even past the cap, but later use of other moments trims it like anything else. A GIBS map made while a satellite didn't answer has a `.partial` note beside it and is fetched again hourly, up to six tries, until it is complete. Command-line renders wait for the downloads;
 `--prefetch-history SECONDS --config ...` fetches a whole span first, so parallel renders of a
 time-lapse find it cached.
 
