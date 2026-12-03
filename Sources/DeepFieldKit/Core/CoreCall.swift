@@ -14,9 +14,10 @@ import Foundation
 /// number) goes through `optionalFlag` or `optionalNumber`.
 ///
 /// Calls whose plain value has no failure value of its own are taken as they come: a Bool
-/// (`needsShells`), a count or date (`df_days_from_civil`), a handle, a buffer, the clock's bases
-/// (0 after a panic, as for a render) or nothing at all. A panic there reads as an ordinary answer;
-/// the core's log line (`Core.startLogging`) is its only trace.
+/// (`needsShells`), a count or date (`df_days_from_civil`), the clock's bases (0 after a panic, as
+/// for a render) or nothing at all. A panic there reads as an ordinary answer; the core's log line
+/// (`Core.startLogging`) is its only trace. Handles and buffers are different: a NULL handle or a
+/// short buffer is checked where it's used.
 ///
 /// Only the wrappers in `Core/` and the `*Core.swift` files call `df_*` functions
 /// (scripts/check-core-calls.py, in CI), so every string the core returns is read through one of
