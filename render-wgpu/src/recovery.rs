@@ -193,9 +193,8 @@ impl Default for Recovery {
 }
 
 /// The renderer's attempts: from a second to a minute apart, `RENDERER_ATTEMPTS` of them. Also
-/// the first renderer's at startup, where the GPU may not be ready yet (a driver installing at
-/// sign-in).
-pub fn renderer_backoff() -> Backoff {
+/// the first renderer's at startup (`Recovery::starting`).
+fn renderer_backoff() -> Backoff {
     Backoff::new(Duration::from_secs(1), Duration::from_secs(60), RENDERER_ATTEMPTS)
 }
 
@@ -368,6 +367,12 @@ impl PlacementFixes {
 }
 
 impl Recovery {
+    /// The state at launch, before there is a renderer: the first is made through the same backoff
+    /// as one lost later, since the GPU may not be ready yet (a driver installing at sign-in).
+    pub fn starting() -> Recovery {
+        Recovery { gpu_failed: true, ..Recovery::default() }
+    }
+
     /// A frame or a screen failed in a way only a new renderer fixes (a panic, out of memory).
     pub fn gpu_failed(&mut self) {
         self.gpu_failed = true;
@@ -735,6 +740,35 @@ mod tests {
         assert_eq!(rc.step(t, true, true, false), Step::Wait);
         rc.remade(true);
         assert_eq!(rc.step(t, false, true, false), Step::BuildScreens);
+    }
+
+    #[test]
+    fn the_first_renderer_is_made_before_any_screen_and_backs_off_like_a_lost_one() {
+        let mut now = Instant::now();
+        let mut rc = Recovery::starting();
+        // nothing drawn, nothing owed
+        assert!(!rc.restore_owed().get());
+        // made at once, whether or not the wallpaper is on the desktop
+        assert_eq!(rc.step(now, false, false, false), Step::RemakeRenderer);
+        assert_eq!(rc.step(now, false, true, false), Step::Wait);
+        // a GPU that never starts: the same attempts as a lost one, then one report
+        let mut rc = Recovery::starting();
+        assert_eq!(fail_remakes(&mut rc, &mut now), RENDERER_ATTEMPTS);
+        assert_eq!(rc.trouble(true, false), Some(Trouble::GpuGaveUp));
+        assert_eq!(rc.step(now + Duration::from_secs(3600), false, true, false), Step::Wait);
+        // a display change, Explorer back or Show on Desktop toggled tries again
+        rc.fresh_start();
+        assert_eq!(rc.trouble(true, false), None);
+        assert_eq!(rc.step(now, false, true, false), Step::RemakeRenderer);
+        // it starts: the screens next
+        rc.remade(true);
+        assert_eq!(rc.step(now, false, true, false), Step::BuildScreens);
+        // with Show on Desktop off, a renderer that starts owes no attempts
+        let mut rc = Recovery::starting();
+        assert_eq!(rc.step(now, false, false, false), Step::RemakeRenderer);
+        rc.remade(false);
+        assert_eq!(rc.step(now, false, false, false), Step::Idle);
+        assert!(!rc.take_restore());
     }
 
     #[test]

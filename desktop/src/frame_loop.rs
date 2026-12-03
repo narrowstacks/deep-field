@@ -369,13 +369,16 @@ pub fn software_note(r: &Renderer) -> Option<&'static str> {
     r.software().then_some(SOFTWARE_NOTE)
 }
 
-/// A new renderer on the old one's clock, or why there's none yet (a driver still installing,
-/// the adapter disabled). The old renderer's shader warm-up stops when it is dropped.
-pub fn remake_renderer(old: &Renderer, store: &ConfigStore) -> Result<Renderer, String> {
+/// A renderer, with every scene warmed up from the current one, or why there's none yet (a driver
+/// still installing, the adapter disabled). A new one after a GPU failure keeps the `old` one's
+/// clock; the old renderer's shader warm-up stops when it is dropped.
+pub fn make_renderer(old: Option<&Renderer>, store: &ConfigStore) -> Result<Renderer, String> {
     let mut r = catch_unwind(|| Renderer::new(Purpose::Live)).unwrap_or_else(|_| Err("the GPU failed while starting".into()))?;
-    r.set_clock_start(old.clock_start());
+    if let Some(old) = old {
+        r.set_clock_start(old.clock_start());
+    }
     r.warm(store.config.scene, &Renderer::scene_formats(&store.config), 6);
-    log_info!("rendering again on {}", gpu_name(&r));
+    log_info!("rendering {}on {}", if old.is_some() { "again " } else { "" }, gpu_name(&r));
     Ok(r)
 }
 
