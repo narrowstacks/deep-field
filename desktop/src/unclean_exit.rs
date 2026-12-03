@@ -13,17 +13,39 @@ pub fn path() -> PathBuf {
     deepfield_core::config_store::dir().join(FILE)
 }
 
-/// The record's line while the wallpaper shows on the desktop (Show on Desktop on), so whoever
-/// finds the record knows whether a last frame may be left behind the icons.
-const SHOWING: &str = "showing on the desktop";
+/// The record's line while a frame we drew may be behind the desktop icons (one was presented
+/// and the desktop picture hasn't been set again since), so whoever finds the record knows
+/// whether the desktop picture needs setting again.
+pub const SHOWING: &str = "showing on the desktop";
+/// The line that says no frame is left there. The last of the two lines in the record counts, so
+/// the crash handler can add the state at the moment of the crash after what the loop wrote.
+pub const NOT_SHOWING: &str = "nothing left on the desktop";
+
+/// The crash helper's notes (`deepfield-wallpaper --restore-desktop-after`). The first two mean it
+/// saw to the desktop picture, so the next launch leaves it alone.
+pub const HELPER_RESTORED: &str = "the crash helper set the desktop picture again";
+pub const HELPER_LEFT_ALONE: &str = "the crash helper left the desktop picture alone: the wallpaper wasn't showing";
+pub const HELPER_COULDNT_WAIT: &str =
+    "the crash helper couldn't wait for the crashed run; the desktop picture was left alone";
 
 /// What the last run's record says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LastRun {
     /// Its lines, joined with "; ", for the log.
     pub text: String,
-    /// The wallpaper was showing on the desktop when it ended, so its last frame may still be.
+    /// A frame was left on the desktop when it ended, so it may still be behind the icons.
     pub showing: bool,
+    /// The crash helper has already seen to the desktop picture.
+    pub helper_done: bool,
+}
+
+impl LastRun {
+    /// Whether the next launch must set the desktop picture again: a frame was left behind and
+    /// the crash helper didn't already deal with it (restoring twice re-sets the background and
+    /// moves a slideshow on).
+    pub fn needs_restore(&self) -> bool {
+        self.showing && !self.helper_done
+    }
 }
 
 /// The record at `path`, if there is one.
@@ -31,9 +53,10 @@ pub fn read(path: &Path) -> Option<LastRun> {
     let bytes = std::fs::read(path).ok()?;
     let text = String::from_utf8_lossy(&bytes);
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-    let showing = lines.contains(&SHOWING);
+    let showing = lines.iter().rev().find(|l| **l == SHOWING || **l == NOT_SHOWING).is_some_and(|l| *l == SHOWING);
+    let helper_done = lines.iter().any(|l| *l == HELPER_RESTORED || *l == HELPER_LEFT_ALONE);
     let text = if lines.is_empty() { "no details".to_string() } else { lines.join("; ") };
-    Some(LastRun { text, showing })
+    Some(LastRun { text, showing, helper_done })
 }
 
 /// Adds `line` to the record at `path` if there is one (the crash helper's note). Never makes
@@ -68,7 +91,7 @@ impl Running {
         (running, last)
     }
 
-    /// Whether the wallpaper shows on the desktop now; the record follows it.
+    /// Whether a frame may be behind the desktop icons now; the record follows it.
     pub fn showing(&mut self, on: bool) {
         if on != self.showing {
             self.showing = on;
@@ -197,17 +220,41 @@ mod tests {
         assert_eq!(last, Some(LastRun {
             text: "run 2; showing on the desktop; crashed with exception 0xC0000005 at 0x10; helper ran".into(),
             showing: true,
+            helper_done: false,
         }));
+        assert!(last.unwrap().needs_restore());
         // one turned off before it ended
         running.showing(true);
         running.showing(false);
         std::mem::forget(running);
         let (running, last) = Running::begin(path.clone(), "run 4");
-        assert_eq!(last, Some(LastRun { text: "run 3".into(), showing: false }));
+        assert_eq!(last, Some(LastRun { text: "run 3".into(), showing: false, helper_done: false }));
         drop(running);
         let (running, last) = Running::begin(path.clone(), "run 5");
         assert_eq!(last, None);
         drop(running);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn last_of(name: &str, lines: &[&str]) -> LastRun {
+        let dir = std::env::temp_dir().join(format!("deepfield-unclean-{name}-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(FILE);
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        let last = read(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        last
+    }
+
+    #[test]
+    fn the_last_state_line_counts_and_the_helpers_note_settles_the_restore() {
+        // the crash handler's state, written after the loop's, wins either way
+        assert!(!last_of("a", &["run", SHOWING, "crashed", NOT_SHOWING]).showing);
+        assert!(last_of("b", &["run", NOT_SHOWING, "crashed", SHOWING]).needs_restore());
+        // the helper already set the picture again, or found nothing to do
+        assert!(!last_of("c", &["run", SHOWING, "crashed", HELPER_RESTORED]).needs_restore());
+        assert!(!last_of("d", &["run", SHOWING, HELPER_LEFT_ALONE]).needs_restore());
+        // a helper that couldn't wait leaves it to the launch
+        assert!(last_of("e", &["run", SHOWING, HELPER_COULDNT_WAIT]).needs_restore());
     }
 }

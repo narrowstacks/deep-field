@@ -205,12 +205,14 @@ pub fn run_wallpaper() -> i32 {
     1
 }
 
-/// The wallpaper stopped on a panic nothing caught: the desktop picture comes back (Explorer
-/// would otherwise keep the last frame), and a message says where the log is. Deep Field can be
+/// The wallpaper stopped on a panic nothing caught: the desktop picture comes back if a frame was
+/// left behind the icons (Explorer would otherwise keep it), and a message says where the log is. Deep Field can be
 /// started again while the message is up.
 #[cfg(windows)]
 pub fn wallpaper_crashed(what: &str) {
-    wallpaper::restore_desktop();
+    if wallpaper::take_restore_owed() {
+        wallpaper::restore_desktop();
+    }
     app_state::release_wallpaper();
     let at = log::path().map_or_else(String::new, |p| format!("\n\nThe log, for a bug report, is {}", p.display()));
     error_box(&format!("Deep Field stopped after an internal error and put your desktop picture back.\n\n{what}{at}"));

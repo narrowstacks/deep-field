@@ -20,6 +20,7 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
@@ -48,8 +49,8 @@ use crate::config::WallpaperConfig;
 use crate::config_store::{ConfigStore, PatchError};
 use crate::events::EventSchedule;
 use crate::recovery::{
-    check_placement, plan_screens, renderer_backoff, Backoff, DisplaySettle, Placement, PlacementFixes, Recovery, Step,
-    PLACEMENT_ATTEMPTS, RENDERER_ATTEMPTS,
+    check_placement, plan_screens, renderer_backoff, Backoff, DisplaySettle, Placement, PlacementFixes, Recovery,
+    RestoreOwed, Step, PLACEMENT_ATTEMPTS, RENDERER_ATTEMPTS,
 };
 use crate::renderer::{Purpose, Renderer};
 use crate::transition::TransitionStyle;
@@ -165,17 +166,36 @@ static REBUILD_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// exit doesn't do either again.
 static SESSION_ENDED: AtomicBool = AtomicBool::new(false);
 
+/// Whether a frame drawn is still behind the desktop icons (`Recovery::restore_owed`), the one
+/// flag every path that puts the desktop back consults, so it is done once and only when owed:
+/// setting the picture again re-sets the background and moves a slideshow on. Set once the loop's
+/// recovery is made; nothing is drawn before that.
+static RESTORE_OWED: OnceLock<RestoreOwed> = OnceLock::new();
+
+/// Whether a restore is owed now, without settling it (the crash handler's record line).
+pub fn restore_owed() -> bool {
+    RESTORE_OWED.get().is_some_and(RestoreOwed::get)
+}
+
+/// Whether a restore is owed, settling it, so no other path does it again.
+pub fn take_restore_owed() -> bool {
+    RESTORE_OWED.get().is_some_and(RestoreOwed::take)
+}
+
 /// What quitting does, done inside `WM_ENDSESSION` while the process still has the time. The
-/// wallpaper windows are hidden first, as the loop's exit drops them before restoring, so the
-/// repainted desktop isn't left under our last frame.
+/// record and the log line go first: the desktop picture's COM calls can stall at shutdown, and a
+/// process ended then must not leave a record that reads as a crash. The wallpaper windows are
+/// hidden before restoring, as the loop's exit drops them first, so the repainted desktop isn't
+/// left under our last frame.
 fn end_session() {
     if !SESSION_ENDED.swap(true, Ordering::SeqCst) {
         log_info!("the session is ending");
-        hide_screens();
-        restore_desktop();
-        // the process may be ended before the loop's exit removes it
         unclean_exit::end(&unclean_exit::path());
         log_info!("quit");
+        hide_screens();
+        if take_restore_owed() {
+            restore_desktop();
+        }
     }
 }
 
@@ -509,8 +529,8 @@ pub fn run() -> Result<(), String> {
     let crashed_last_time = last_run.is_some();
     if let Some(last) = &last_run {
         log_warn!("the last run ended without quitting: {}", last.text);
-        // its last frame may still be behind the icons, if the crash filter's helper didn't run
-        if last.showing {
+        // its last frame may still be behind the icons, unless the crash filter's helper saw to it
+        if last.needs_restore() {
             restore_desktop();
         }
     }
@@ -526,7 +546,6 @@ pub fn run() -> Result<(), String> {
         }
     }
     let mut on_desktop = crate::app_state::AppState::load().wallpaper_enabled;
-    running.showing(on_desktop);
     // DEEPFIELD_TEST_CRASH=av|overflow crashes here, to try the crash filter (`crate::crash`)
     if let Ok(how) = std::env::var("DEEPFIELD_TEST_CRASH") {
         crate::crash::crash_now(&how);
@@ -573,6 +592,7 @@ pub fn run() -> Result<(), String> {
     let events = EventSchedule::new(seed);
     // making the renderer or the screens again after Explorer restarts or the GPU fails
     let mut recovery = Recovery::default();
+    let _ = RESTORE_OWED.set(recovery.restore_owed());
     // frames that panic on a bug, which stop the wallpaper until the look changes
     let mut frame_panics = FramePanics::default();
     let mut screens = Vec::new();
@@ -845,8 +865,11 @@ pub fn run() -> Result<(), String> {
         // others are kept), with the backoff. Not while the displays settle: the screens are all
         // made again then. Nor while a bug in the look's frames has stopped it (`FramePanics`).
         let bug_stopped = frame_panics.stopped(&store.config);
-        // the record says whether a crash may leave a frame behind the icons
-        running.showing(on_desktop);
+        // The record says whether a crash may leave a frame behind the icons. Not once the session
+        // has ended, which removed the record: writing it again would read as a crash.
+        if !SESSION_ENDED.load(Ordering::SeqCst) {
+            running.showing(restore_owed());
+        }
         let want_screens = on_desktop && !bug_stopped;
         let step = if settle.pending() {
             Step::Idle
@@ -1045,7 +1068,7 @@ pub fn run() -> Result<(), String> {
         }
     }
     drop(screens);
-    if !SESSION_ENDED.load(Ordering::SeqCst) {
+    if take_restore_owed() {
         restore_desktop();
     }
     drop(updater);
