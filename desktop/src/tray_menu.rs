@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use deepfield_core::config::{SceneKind, WallpaperConfig, PIXEL_SIZES};
 use deepfield_core::presets::PresetStore;
 use deepfield_core::schedule::{Mode, WallpaperSchedule};
-use deepfield_render::recovery::Trouble;
+use crate::recovery::Trouble;
 
 pub enum TrayAction {
     /// Show on Desktop: the scene behind the icons, or the desktop picture back

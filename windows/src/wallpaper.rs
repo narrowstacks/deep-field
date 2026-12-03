@@ -15,15 +15,16 @@
 //! window's place no longer match what was built. A lost swap chain is configured again, and a
 //! lost GPU device (driver update or reset) gets a new renderer, with backoff.
 //!
-//! What each screen draws and when, transitions, pacing, the pause policy and the schedule runner
-//! are `deepfield_desktop::frame_loop`'s; this is the windows, the messages and the loop.
+//! The windows and what keeps them showing are `crate::screens`'s; what each screen draws and
+//! when, transitions, pacing, the pause policy and the schedule runner are
+//! `deepfield_desktop::frame_loop`'s. This is the messages, the tray, the command line and the
+//! loop, which starts before the GPU does: the first renderer is made through the same recovery
+//! as one lost later.
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use raw_window_handle::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -37,72 +38,25 @@ use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CON
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use deepfield_desktop::frame_loop::{
-    desktop_clock, frame_interval, gpu_name, idle_wait, loop_sleep, next_frame, remake_renderer, schedule_changed,
-    software_note, start_transition, FrameGaps, FramePanics, Pane, PausedLook, Rebuild, COVER_CHECK, IDLE_TICK,
+    desktop_clock, frame_interval, gpu_name, idle_wait, loop_sleep, make_renderer, next_frame, schedule_changed,
+    software_note, start_transition, FrameGaps, PausedLook, COVER_CHECK, IDLE_TICK,
 };
 use deepfield_desktop::supervise::{bug_note, last_run_note};
-use deepfield_desktop::tray_menu::{no_gpu_note, wallpaper_note};
 use deepfield_desktop::unclean_exit;
 pub use deepfield_desktop::frame_loop::frame_rate_choices;
 
 use crate::config::WallpaperConfig;
 use crate::config_store::{ConfigStore, PatchError};
 use crate::events::EventSchedule;
-use crate::recovery::{
-    check_placement, plan_screens, renderer_backoff, Backoff, DisplaySettle, Placement, PlacementFixes, Recovery,
-    RestoreOwed, Step, PLACEMENT_ATTEMPTS, RENDERER_ATTEMPTS,
-};
-use crate::renderer::{Purpose, Renderer};
+use deepfield_desktop::recovery::RestoreOwed;
+
+use crate::recovery::Backoff;
+use crate::renderer::Renderer;
+use crate::screens::{monitors, Screens};
 use crate::transition::TransitionStyle;
 use crate::presets::PresetStore;
 use crate::schedule::{self, ScheduleState, ScheduleStore, SystemCalendar};
 use crate::tray::{Problem, Tray, TrayAction};
-use crate::view::View;
-
-/// Where wallpaper windows go: the window to parent to, and (24H2+) the icon view to stay below.
-struct DesktopHost {
-    parent: HWND,
-    below: Option<HWND>,
-}
-
-unsafe extern "system" fn find_worker(top: HWND, out: LPARAM) -> BOOL {
-    // the WorkerW that matters is the one right after the top-level window holding the icons
-    if let Ok(_view) = FindWindowExW(top, HWND::default(), w!("SHELLDLL_DefView"), PCWSTR::null()) {
-        if let Ok(worker) = FindWindowExW(HWND::default(), top, w!("WorkerW"), PCWSTR::null()) {
-            *(out.0 as *mut HWND) = worker;
-        }
-    }
-    TRUE
-}
-
-fn find_desktop_host() -> Option<DesktopHost> {
-    unsafe {
-        let progman = FindWindowW(w!("Progman"), PCWSTR::null()).ok()?;
-        // ask Explorer to create the WorkerW behind the icons (harmless if it already exists)
-        let mut result = 0usize;
-        SendMessageTimeoutW(progman, 0x052C, WPARAM(0xD), LPARAM(0x1), SMTO_NORMAL, 1000, Some(&mut result));
-        // Windows 11 24H2+: the icon view and the WorkerW are both children of Progman
-        if let Ok(view) = FindWindowExW(progman, HWND::default(), w!("SHELLDLL_DefView"), PCWSTR::null()) {
-            if FindWindowExW(progman, HWND::default(), w!("WorkerW"), PCWSTR::null()).is_ok() {
-                return Some(DesktopHost { parent: progman, below: Some(view) });
-            }
-        }
-        let mut worker = HWND::default();
-        let _ = EnumWindows(Some(find_worker), LPARAM(&mut worker as *mut HWND as isize));
-        if !worker.is_invalid() {
-            return Some(DesktopHost { parent: worker, below: None });
-        }
-        None
-    }
-}
-
-unsafe extern "system" fn collect_monitor(m: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
-    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-    if GetMonitorInfoW(m, &mut info).as_bool() {
-        (*(out.0 as *mut Vec<RECT>)).push(info.rcMonitor);
-    }
-    TRUE
-}
 
 /// Each display's refresh rate in Hz (NSScreen.maximumFramesPerSecond on the Mac). Windows
 /// reports 0 or 1 for a display left at its hardware default; those are left out.
@@ -126,33 +80,6 @@ pub fn display_rates() -> Vec<i64> {
     rates
 }
 
-/// Every monitor's rectangle in virtual-screen pixels.
-fn monitors() -> Vec<RECT> {
-    let mut rects: Vec<RECT> = Vec::new();
-    unsafe {
-        let _ = EnumDisplayMonitors(HDC::default(), None, Some(collect_monitor), LPARAM(&mut rects as *mut Vec<RECT> as isize));
-    }
-    rects
-}
-
-/// A rectangle as a comparable value, for `plan_screens` and `check_placement`.
-type RectKey = (i32, i32, i32, i32);
-
-fn rect_key(r: &RECT) -> RectKey {
-    (r.left, r.top, r.right, r.bottom)
-}
-
-/// Every monitor's rectangle, each once.
-fn monitor_keys() -> Vec<RectKey> {
-    let mut keys: Vec<RectKey> = Vec::new();
-    for k in monitors().iter().map(rect_key) {
-        if !keys.contains(&k) {
-            keys.push(k);
-        }
-    }
-    keys
-}
-
 /// Sent by `deepfield --quit` to a running copy.
 const WM_DEEPFIELD_QUIT: u32 = WM_APP + 2;
 /// The registered TaskbarCreated message, which Explorer broadcasts to top-level windows (the
@@ -166,10 +93,10 @@ static REBUILD_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// exit doesn't do either again.
 static SESSION_ENDED: AtomicBool = AtomicBool::new(false);
 
-/// Whether a frame drawn is still behind the desktop icons (`Recovery::restore_owed`), the one
+/// Whether a frame drawn is still behind the desktop icons (`Screens::restore_owed`), the one
 /// flag every path that puts the desktop back consults, so it is done once and only when owed:
 /// setting the picture again re-sets the background and moves a slideshow on. Set once the loop's
-/// recovery is made; nothing is drawn before that.
+/// screens are made; nothing is drawn before that.
 static RESTORE_OWED: OnceLock<RestoreOwed> = OnceLock::new();
 
 /// Whether a restore is owed now, without settling it (the crash handler's record line).
@@ -337,77 +264,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
 }
 
-/// One monitor's wallpaper: its window, and the pane that draws to it (its view, and whether a
-/// frame is due).
-pub struct Screen {
-    /// the monitor's rectangle in virtual-screen pixels, for whether windows cover it
-    monitor: RECT,
-    pane: Pane,
-    /// It presented a frame since it was made (`Recovery::screens_shown`).
-    shown: bool,
-    /// After `pane`, so its surface is dropped before the window it draws to is destroyed.
-    window: OwnedWindow,
-}
-
-impl Screen {
-    fn new(r: &Renderer, host: &DesktopHost, rect: RECT) -> Option<Screen> {
-        unsafe {
-            let instance = GetModuleHandleW(None).ok()?;
-            // the host's client coordinates start at the virtual screen's top left
-            let mut pts = [POINT { x: rect.left, y: rect.top }];
-            MapWindowPoints(HWND::default(), host.parent, &mut pts);
-            let (w, h) = ((rect.right - rect.left) as u32, (rect.bottom - rect.top) as u32);
-            let hwnd = CreateWindowExW(
-                WS_EX_NOACTIVATE,
-                w!("DeepFieldWallpaper"),
-                w!("Deep Field"),
-                WS_CHILD | WS_CLIPSIBLINGS,
-                pts[0].x, pts[0].y, w as i32, h as i32,
-                host.parent,
-                HMENU::default(),
-                instance,
-                None,
-            )
-            .map_err(|e| log_warn!("no wallpaper window for the display at {},{}: {e}", rect.left, rect.top))
-            .ok()?;
-            // destroyed if anything below fails or panics, rather than left over the monitor
-            let window = OwnedWindow(hwnd);
-            if let Some(view) = host.below {
-                // just below the icons, above Explorer's own wallpaper layer
-                let _ = SetWindowPos(hwnd, view, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            }
-            let mut handle = Win32WindowHandle::new(std::num::NonZeroIsize::new(hwnd.0 as isize)?);
-            handle.hinstance = std::num::NonZeroIsize::new(instance.0 as isize);
-            let surface = r
-                .instance
-                .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
-                    raw_display_handle: Some(RawDisplayHandle::Windows(WindowsDisplayHandle::new())),
-                    raw_window_handle: RawWindowHandle::Win32(handle),
-                })
-                .map_err(|e| log_warn!("no GPU surface for the display at {},{}: {e}", rect.left, rect.top))
-                .ok()?;
-            let view = View::new(r, surface, (w, h))
-                .map_err(|e| log_warn!("the display at {},{} can't show the wallpaper: {e}", rect.left, rect.top))
-                .ok()?;
-            // shown only now that it can draw, so a display that can't isn't given a window that
-            // flashes up and goes at every attempt
-            let _ = ShowWindow(hwnd, SW_SHOWNA);
-            Some(Screen { monitor: rect, pane: Pane::new(view), shown: false, window })
-        }
-    }
-
-    /// False once its window is gone: Explorer took it down with the desktop window it was in.
-    fn alive(&self) -> bool {
-        unsafe { IsWindow(self.window.0).as_bool() }
-    }
-
-    /// Where its window is now, in virtual-screen pixels; None when that can't be read.
-    fn window_rect(&self) -> Option<RECT> {
-        let mut r = RECT::default();
-        unsafe { GetWindowRect(self.window.0, &mut r) }.ok().map(|_| r)
-    }
-}
-
 /// What MsgWaitForMultipleObjects returns when its time ran out (WAIT_TIMEOUT).
 const WAIT_TIMEOUT_CODE: u32 = 0x102;
 
@@ -455,101 +311,6 @@ impl Drop for FrameTimer {
     }
 }
 
-/// A window destroyed when dropped, including on an early return or a panic partway through
-/// making a screen, so no black window is left over a monitor.
-struct OwnedWindow(HWND);
-
-impl Drop for OwnedWindow {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DestroyWindow(self.0);
-        }
-    }
-}
-
-/// Gives each monitor a window and surface: screens whose window lives and whose monitor is
-/// still there are kept (`plan_screens`), and the other monitors get new ones. None are made
-/// when the desktop window isn't there (Explorer not running or still starting) or the GPU is
-/// lost, and a monitor whose surface fails is left without; the main loop tries again later. A
-/// panic (wgpu's, configuring a surface on a device lost meanwhile, or any other) is reported to
-/// `recovery` as a GPU failure, so it goes through the renderer's attempt limit. Returns the
-/// monitors it built for, for whether every one has its screen and for `check_placement`.
-fn build_screens(r: &Renderer, recovery: &mut Recovery, screens: &mut Vec<Screen>) -> Vec<RectKey> {
-    let keys = monitor_keys();
-    let have: Vec<_> = screens.iter().map(|s| (rect_key(&s.monitor), s.alive())).collect();
-    let plan = plan_screens(&keys, &have);
-    let mut keep = plan.keep.iter();
-    screens.retain(|_| keep.next().copied().unwrap_or(false));
-    let count = screens.len() + plan.make.len();
-    if r.is_lost() {
-        screens.clear();
-        return keys;
-    }
-    if plan.make.is_empty() {
-        return keys;
-    }
-    let Some(host) = find_desktop_host() else {
-        log_warn!("could not find the desktop window behind the icons");
-        return keys;
-    };
-    let missing: Vec<RECT> =
-        plan.make.iter().map(|&(left, top, right, bottom)| RECT { left, top, right, bottom }).collect();
-    // screens made before a panic drop as it unwinds, and each destroys its window
-    match catch_unwind(AssertUnwindSafe(|| missing.iter().filter_map(|m| Screen::new(r, &host, *m)).collect::<Vec<_>>())) {
-        Ok(made) => {
-            if made.len() < missing.len() {
-                log_warn!("{} of {} displays have no wallpaper; trying again later", missing.len() - made.len(), count);
-            }
-            screens.extend(made);
-        }
-        Err(_) => {
-            log_error!("making the wallpaper windows failed");
-            recovery.gpu_failed();
-        }
-    }
-    keys
-}
-
-/// Whether every monitor (`monitor_count`, how many the last `build_screens` found, None before
-/// one since the displays changed) has its screen and every screen's window still exists. With no
-/// monitors there's nothing to show, which isn't a failure to report.
-fn screens_ok(screens: &[Screen], monitor_count: Option<usize>) -> bool {
-    match monitor_count {
-        None => false,
-        Some(0) => screens.is_empty(),
-        Some(n) => screens.len() == n && screens.iter().all(|s| s.alive()),
-    }
-}
-
-/// Compares the monitors and each screen's window with what the screens were built for
-/// (`check_placement`).
-fn placement(screens: &[Screen], built: &[RectKey]) -> Placement {
-    let windows: Vec<_> =
-        screens.iter().map(|s| (rect_key(&s.monitor), s.window_rect().map(|r| rect_key(&r)))).collect();
-    check_placement(&monitor_keys(), built, &windows)
-}
-
-/// Show on Desktop: a window per monitor, or none and the desktop picture back. The process
-/// keeps running either way, for the tray icon and the schedule. Either way is a fresh start
-/// for the recovery's attempt counts. Turned on, the loop's recovery step makes the windows, so
-/// none are made while a GPU failure waits for a new renderer.
-fn set_on_desktop(on: bool, screens: &mut Vec<Screen>, recovery: &mut Recovery) {
-    recovery.fresh_start();
-    if !on {
-        take_down(screens, recovery);
-    }
-}
-
-/// Drops the screens and, if a frame was drawn since it was last done, sets the desktop picture
-/// again, which Explorer otherwise keeps covered by that frame. Also when the screens are
-/// already gone: a display change drops them without restoring, expecting new ones.
-fn take_down(screens: &mut Vec<Screen>, recovery: &mut Recovery) {
-    screens.clear();
-    if recovery.take_restore() {
-        restore_desktop();
-    }
-}
-
 /// The primary display's size in pixels (the process is per-monitor DPI aware), which the lock
 /// screen still is rendered at.
 fn primary_size() -> (u32, u32) {
@@ -566,26 +327,6 @@ pub fn restore_desktop() {
 fn power_saving() -> bool {
     let mut s = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut s).is_ok() && s.SystemStatusFlag == 1 }
-}
-
-/// Updates which screens show any desktop (the Mac's occlusion state): a screen under a
-/// maximized or full-screen window, or a stack of them, stops drawing.
-fn update_uncovered(screens: &mut [Screen]) {
-    if crate::visibility::ignore_occlusion() {
-        screens.iter_mut().for_each(|s| s.pane.uncovered = true);
-        return;
-    }
-    let rects: Vec<RECT> = screens.iter().map(|s| s.monitor).collect();
-    for (s, shows) in screens.iter_mut().zip(crate::visibility::uncovered(&rects)) {
-        if s.pane.uncovered != shows {
-            let m = s.monitor;
-            log_debug!("{} drawing on the display at {},{} (covered: {})", if shows { "resume" } else { "stop" }, m.left, m.top,
-                       !shows);
-        }
-        // a paused screen that was covered may have lost its picture, so it draws once more
-        s.pane.needs_draw |= shows && !s.pane.uncovered;
-        s.pane.uncovered = shows;
-    }
 }
 
 pub fn run() -> Result<(), String> {
@@ -661,59 +402,26 @@ pub fn run() -> Result<(), String> {
         tray.set_problem(Problem::Config, Some(&store.unreadable_note(e)));
     }
     let mut presets = crate::presets::PresetStore::load();
-    let last_run = || last_run_note(crashed_last_time, launched.elapsed());
-    let Some(mut r) = first_renderer(&tray, &mut store, &presets, updater.as_ref(), &control, &mut on_desktop, &last_run)
-    else {
-        begin_quit();
-        drop(updater);
-        if loop_finished_quit(running) && !SESSION_ENDED.load(Ordering::SeqCst) {
-            log_info!("quit");
-        }
-        return Ok(());
-    };
-    log_info!("rendering on {}", gpu_name(&r));
-    // every scene ready before it is picked, the current one first
-    r.warm(store.config.scene, &Renderer::scene_formats(&store.config), 6);
-    // a CPU adapter ray-marches every scene on this thread, so say why the wallpaper is slow
-    tray.set_problem(Problem::Gpu, software_note(&r));
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
     let events = EventSchedule::new(seed);
-    // making the renderer or the screens again after Explorer restarts or the GPU fails
-    let mut recovery = Recovery::default();
-    let _ = RESTORE_OWED.set(recovery.restore_owed());
-    // frames that panic on a bug, which stop the wallpaper until the look changes
-    let mut frame_panics = FramePanics::default();
-    let mut screens = Vec::new();
-    // the monitors the last `build_screens` found; None since the displays changed
-    let mut built: Option<Vec<RectKey>> = None;
-    // a display change waiting for the displays to settle, and the backoff on fixing what the
-    // periodic placement check finds
-    let mut settle = DisplaySettle::default();
-    let mut placement_fixes = PlacementFixes::default();
-    if on_desktop {
-        built = Some(build_screens(&r, &mut recovery, &mut screens));
-    }
+    // None until the GPU starts. One that isn't ready at sign-in (a driver installing, the adapter
+    // still starting) gets the backoff a GPU lost later does, with the tray up to say so, rather
+    // than an error box and no wallpaper; the tray and the command line work meanwhile.
+    let mut r: Option<Renderer> = None;
+    // the windows, and the recovery that makes them and the renderer (the first one too) again
+    let mut screens = Screens::default();
+    let _ = RESTORE_OWED.set(screens.restore_owed());
     tray.update_desktop(on_desktop);
-    // the guide again, until it is finished or the desktop turned on another way (the tray's Show
-    // on Desktop may have been used while the renderer started)
-    if crate::app_state::AppState::load().guide_due() {
-        crate::tray::request_customize("welcome");
-    }
     let mut lock_screen = crate::lock_screen::LockScreenStill::start(&store.config, crate::lock_screen::WinRtLockScreen);
     let mut location = crate::location::LocationProvider::start(crate::location::locate);
     let mut schedules = ScheduleStore::load();
     let mut sched_state = ScheduleState::load_from(&ScheduleState::path());
     tray.update_schedule(schedules.schedule());
     tray.set_problem(Problem::Schedule, schedules.problem().as_deref());
-    // the first switch cuts straight over, since nothing is on screen yet
-    if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, &r, false) {
-        report_save(&tray, &store, saved);
-    }
     let mut paused = false;
     let mut next = Instant::now();
     let mut last_config_check = Instant::now();
     let mut demos = crate::demo::DemoWatcher::default();
-    crate::demo::record_wallpaper_clock(r.elapsed());
     // the display link never ticks faster than its display on the Mac; with Mailbox nothing
     // here holds frames back, so the fastest display's refresh rate caps the frame rate
     let mut fastest_display = display_rates().into_iter().max().unwrap_or(60);
@@ -753,15 +461,10 @@ pub fn run() -> Result<(), String> {
         }
         // the displays changed or Explorer restarted, also while a menu's modal loop ran
         if REBUILD_REQUESTED.swap(false, Ordering::Relaxed) {
-            settle.changed(Instant::now());
+            screens.displays_changed(Instant::now());
         }
-        if settle.take_due(Instant::now()) {
-            // made again by the recovery step below, unless a GPU failure is pending
-            log_info!("the displays changed; making the wallpaper windows again");
-            screens.clear();
-            built = None;
-            recovery.fresh_start();
-            placement_fixes.reset();
+        // made again by the tick below, unless a GPU failure is pending
+        if screens.settled(Instant::now()) {
             fastest_display = display_rates().into_iter().max().unwrap_or(60);
             woke = true;
         }
@@ -773,8 +476,7 @@ pub fn run() -> Result<(), String> {
                     on_desktop = !on_desktop;
                     log_info!("Show on Desktop {}", if on_desktop { "on" } else { "off" });
                     crate::app_state::AppState::update(|s| s.set_on_desktop(on_desktop));
-                    set_on_desktop(on_desktop, &mut screens, &mut recovery);
-                    frame_panics.reset();
+                    screens.set_on_desktop(on_desktop);
                     tray.update_desktop(on_desktop);
                 }
                 TrayAction::Customize => crate::tray::open_customize(),
@@ -796,7 +498,7 @@ pub fn run() -> Result<(), String> {
                         if let Some(old) = schedules.set(s) {
                             schedule_changed(&old, &schedules, &mut sched_state);
                             if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets,
-                                                              &mut screens, &r, true) {
+                                                              &mut screens, r.as_ref(), true) {
                                 report_save(&tray, &store, saved);
                             }
                         }
@@ -808,7 +510,7 @@ pub fn run() -> Result<(), String> {
                         if let Some(old) = schedules.set(s) {
                             schedule_changed(&old, &schedules, &mut sched_state);
                             if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets,
-                                                              &mut screens, &r, true) {
+                                                              &mut screens, r.as_ref(), true) {
                                 report_save(&tray, &store, saved);
                             }
                         }
@@ -829,7 +531,7 @@ pub fn run() -> Result<(), String> {
                 }
                 TrayAction::CopyDiagnostics => crate::troubleshooting::copy_diagnostics(&crate::troubleshooting::State {
                     config: &store.config,
-                    gpu: gpu_name(&r),
+                    gpu: r.as_ref().map_or_else(|| "none yet (waiting for the GPU to start)".into(), gpu_name),
                     on_desktop,
                     paused,
                     schedule: schedules.schedule().enabled,
@@ -864,9 +566,10 @@ pub fn run() -> Result<(), String> {
                     }
                     match result {
                         Ok(warnings) => {
-                            if fade > 0.0 {
+                            // without a renderer yet, the change shows once it starts
+                            if let Some(r) = r.as_ref().filter(|_| fade > 0.0) {
                                 let style = TransitionStyle::from_raw(&style).unwrap_or(TransitionStyle::Dissolve);
-                                start_transition(panes(&mut screens), &r, &before, store.config.scene, fade, style);
+                                start_transition(screens.panes(), r, &before, store.config.scene, fade, style);
                             }
                             serde_json::json!({ "config": store.config, "warnings": warnings })
                         }
@@ -910,8 +613,8 @@ pub fn run() -> Result<(), String> {
             // Each second, rather than only at the next switch's time: that also catches waking
             // from sleep, a new clock time or time zone, and an edit. A slot switches only once.
             if schedules.schedule().enabled {
-                if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, &r,
-                                                  true) {
+                if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens,
+                                                  r.as_ref(), true) {
                     report_save(&tray, &store, saved);
                 }
                 tray.update(&store.config, paused);
@@ -926,76 +629,61 @@ pub fn run() -> Result<(), String> {
             if location.tick(&mut placed) {
                 change_config(&tray, &mut store, |c| *c = placed);
             }
-            // the lock screen still follows the look, a few seconds after it settles; only a lost
-            // GPU, not a failed still, takes the wallpaper down
+            // the lock screen still follows the look, a few seconds after it settles (once there is
+            // a renderer); only a lost GPU, not a failed still, takes the wallpaper down
             lock_screen.config_changed(&store.config);
-            if !lock_screen.tick(&r, &store.config, primary_size()) {
-                recovery.gpu_failed();
+            if r.as_ref().is_some_and(|r| !lock_screen.tick(r, &store.config, primary_size())) {
+                screens.gpu_failed();
             }
             // the welcome guide's Set as Wallpaper
             if let Some(s) = app_state.poll() {
                 if s.wallpaper_enabled != on_desktop {
                     on_desktop = s.wallpaper_enabled;
-                    set_on_desktop(on_desktop, &mut screens, &mut recovery);
-                    frame_panics.reset();
+                    screens.set_on_desktop(on_desktop);
                     tray.update_desktop(on_desktop);
                 }
             }
         }
 
-        if test_gpu_loss.is_some_and(|t| Instant::now() >= t) {
+        if let Some(r) = r.as_ref().filter(|_| test_gpu_loss.is_some_and(|t| Instant::now() >= t)) {
             test_gpu_loss = None;
             log_warn!("destroying the GPU device (DEEPFIELD_TEST_GPU_LOSS)");
             r.device.destroy();
         }
-        // Explorer restarted (taking our windows with its own) and TaskbarCreated was missed, the
-        // desktop window wasn't there yet when last looked for, the GPU was lost, or a frame
-        // failed past fixing. While the GPU is down the desktop picture shows.
-        // A monitor without its screen counts as not ok, so it is tried again (only it: the
-        // others are kept), with the backoff. Not while the displays settle: the screens are all
-        // made again then. Nor while a bug in the look's frames has stopped it (`FramePanics`).
-        let bug_stopped = frame_panics.stopped(&store.config);
         // The record says whether a crash may leave a frame behind the icons. Not once the session
         // has ended, which removed the record: writing it again would read as a crash.
         if !SESSION_ENDED.load(Ordering::SeqCst) {
             running.showing(restore_owed());
         }
-        let want_screens = on_desktop && !bug_stopped;
-        let step = if settle.pending() {
-            Step::Idle
-        } else {
-            recovery.step(Instant::now(), r.is_lost(), want_screens, screens_ok(&screens, built.as_ref().map(Vec::len)))
-        };
-        match step {
-            Step::Idle => {}
-            Step::BuildScreens => built = Some(build_screens(&r, &mut recovery, &mut screens)),
-            step @ (Step::RemakeRenderer | Step::Wait | Step::GiveUp) => {
-                take_down(&mut screens, &mut recovery);
-                if step == Step::GiveUp {
-                    log_error!("the GPU failed {RENDERER_ATTEMPTS} times in a row; showing the desktop picture until the \
-                                displays change, Explorer restarts or Show on Desktop is turned off and on");
-                }
-                if step == Step::RemakeRenderer {
-                    match remake_renderer(&r, &store) {
-                        Ok(fresh) => {
-                            r = fresh;
-                            tray.set_problem(Problem::Gpu, software_note(&r));
-                            recovery.remade(on_desktop);
-                            if on_desktop {
-                                built = Some(build_screens(&r, &mut recovery, &mut screens));
-                            }
+        let tick = screens.tick(Instant::now(), r.as_ref(), on_desktop, &store.config);
+        if tick.make_renderer {
+            match make_renderer(r.as_ref(), &store) {
+                Ok(fresh) => {
+                    let first = r.is_none();
+                    let r = r.insert(fresh);
+                    tray.set_problem(Problem::Gpu, software_note(r));
+                    screens.renderer_made(r, on_desktop, first);
+                    if first {
+                        crate::demo::record_wallpaper_clock(r.elapsed());
+                        // the guide again, until it is finished or the desktop turned on another
+                        // way (the tray's Show on Desktop may have been used while the renderer
+                        // started)
+                        if crate::app_state::AppState::load().guide_due() {
+                            crate::tray::request_customize("welcome");
                         }
-                        Err(e) => log_warn!("no GPU yet ({e}); trying again in {:?}", recovery.renderer_delay()),
+                        // the first switch cuts straight over, since nothing is on screen yet
+                        if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets,
+                                                          &mut screens, Some(r), false) {
+                            report_save(&tray, &store, saved);
+                        }
                     }
                 }
+                Err(e) => log_warn!("no GPU yet ({e}); trying again in {:?}", screens.renderer_delay()),
             }
         }
-        // the desktop window or a display that stays missing, or the GPU given up on, shows on
-        // the tray until the wallpaper is back (or Show on Desktop is turned off)
-        let trouble = recovery.trouble(want_screens, screens_ok(&screens, built.as_ref().map(Vec::len)));
-        tray.set_problem(Problem::Wallpaper, trouble.map(|t| wallpaper_note(t, !screens.is_empty())).as_deref());
+        tray.set_problem(Problem::Wallpaper, screens.note(r.is_some()).as_deref());
         let stopped = deepfield_desktop::supervise::stopped();
-        tray.set_problem(Problem::Bug, bug_note(bug_stopped, &stopped).as_deref());
+        tray.set_problem(Problem::Bug, bug_note(tick.bug_stopped, &stopped).as_deref());
         tray.set_problem(Problem::LastRun, last_run_note(crashed_last_time, launched.elapsed()));
 
         // Out of frames to draw, the loop slept until a message or the idle tick. A message may
@@ -1008,30 +696,7 @@ pub fn run() -> Result<(), String> {
             let hidden = crate::visibility::desktop_hidden();
             if last_cover_check.elapsed() >= COVER_CHECK {
                 last_cover_check = Instant::now();
-                update_uncovered(&mut screens);
-                // A display change whose message was missed, or a window placed before Explorer
-                // moved its desktop window: the screens are made again, with backoff in case the
-                // mismatch doesn't clear.
-                if let Some(b) = built.as_ref().filter(|_| on_desktop && !settle.pending()) {
-                    match placement_fixes.found(Instant::now(), placement(&screens, b)) {
-                        None | Some(Placement::Fine) => {}
-                        Some(Placement::DisplaysChanged) => {
-                            log_info!("the displays are not the ones the wallpaper windows were made for");
-                            settle.changed(Instant::now());
-                        }
-                        Some(Placement::Misplaced(off)) => {
-                            // only those: the recovery step makes them again at the next pass
-                            log_info!("{} wallpaper window(s) not on their display; making them again",
-                                      off.iter().filter(|&&o| o).count());
-                            let mut off = off.into_iter();
-                            screens.retain(|_| !off.next().unwrap_or(false));
-                        }
-                    }
-                    if placement_fixes.take_gave_up() {
-                        log_warn!("the wallpaper windows still don't match the displays after {PLACEMENT_ATTEMPTS} \
-                                   attempts; leaving them until the displays change");
-                    }
-                }
+                screens.cover_check(Instant::now(), on_desktop);
                 if hidden != desktop_was_hidden {
                     log_debug!("{} drawing (displays asleep, locked or switched user: {hidden})", if hidden { "stop" } else { "resume" });
                 }
@@ -1039,21 +704,21 @@ pub fn run() -> Result<(), String> {
             }
             // out of sight (every screen covered, or the displays asleep, the session locked or
             // another user on the console), the shader clock may restart unseen
-            let shows = !hidden && screens.iter().any(|s| s.pane.uncovered);
-            desktop_clock(|k| k.seen(r.elapsed(), shows, hidden));
+            let shows = !hidden && screens.any_uncovered();
+            if let Some(r) = &r {
+                desktop_clock(|k| k.seen(r.elapsed(), shows, hidden));
+            }
             // A paused wallpaper still shows a change once. Frames are only drawn for that, so
             // it's checked here.
             if paused_look.changed(paused, &store.config) {
-                screens.iter_mut().for_each(|s| s.pane.needs_draw = true);
+                screens.redraw();
             }
             // nothing is drawn that nobody can see: not on a covered screen, and nowhere while
-            // the displays sleep, the session is locked or another user has the console
-            drawing = !hidden && screens.iter().any(|s| s.pane.wants_frame(paused));
-            if !drawing {
-                frame_gaps.stopped();
-                fine_pacing = false;
-                next = now + idle_wait(hidden, paused, screens.len());
-            } else {
+            // the displays sleep, the session is locked or another user has the console (nor
+            // before the first renderer, when there are no screens)
+            let draw_on = r.as_ref().filter(|_| !hidden && screens.wants_frame(paused));
+            drawing = draw_on.is_some();
+            if let Some(r) = draw_on {
                 // a CPU adapter draws on this thread, which also answers the system's messages, the
                 // command line and what's clicked in the tray menu (the menu itself runs on the
                 // tray's thread), so it gets the power-saving rate to leave time for them
@@ -1064,78 +729,21 @@ pub fn run() -> Result<(), String> {
                 demos.poll(r.elapsed());
                 let demo = demos.demo(r.elapsed());
                 let elapsed = r.elapsed();
-                let mut rebuild = None;
-                let mut presented = false;
-                // a frame panicked on a bug, not the GPU: skipped, and counted
-                let mut bug = false;
-                // the screens to make again: their window or their surface is gone
-                let mut lost = Vec::new();
-                // A frame may be presented from here on, so the restore it will need is owed, and
-                // the record says so, first: a crash or a kill partway through errs toward one
-                // restore too many, never a frame left behind the icons. Not once the session has
-                // ended, which did its restore and removed the record.
-                if !SESSION_ENDED.load(Ordering::SeqCst) {
-                    recovery.drawing();
-                    running.showing(restore_owed());
-                }
-                for (i, s) in screens.iter_mut().enumerate().filter(|(_, s)| s.pane.uncovered) {
-                    // its window went with Explorer: the screens are made again at the next pass
-                    if !s.alive() {
-                        rebuild = Some(Rebuild::Screens);
-                        lost.push(i);
-                        continue;
-                    }
-                    // Paused partway through a transition: end on the new look. A covered screen
-                    // waits until it shows again.
-                    if !paused || s.pane.end_fade() || s.pane.needs_draw {
-                        match s.pane.draw_guarded(&r, &store, &events, elapsed, &demo) {
-                            Ok(true) => {
-                                presented = true;
-                                frames += 1;
-                                s.pane.needs_draw = false;
-                                s.shown = true;
-                            }
-                            Ok(false) => {}
-                            Err(Rebuild::Renderer) => {
-                                rebuild = Some(Rebuild::Renderer);
-                                break;
-                            }
-                            Err(Rebuild::Screens) => {
-                                rebuild = Some(Rebuild::Screens);
-                                lost.push(i);
-                            }
-                            Err(Rebuild::Bug) => bug = true,
-                        }
-                    }
-                }
-                if presented {
+                let record = (!SESSION_ENDED.load(Ordering::SeqCst)).then_some(&mut running);
+                let pass = screens.draw_pass(r, &store, &events, elapsed, &demo, paused, record);
+                frames += pass.frames;
+                if pass.frames > 0 {
                     frame_gaps.presented(Instant::now());
                 }
-                recovery.frame_pass(presented, rebuild == Some(Rebuild::Renderer));
-                // one display drawing isn't enough: a screen made again that never presents must
-                // not start the screens' backoff over
-                if rebuild.is_none() && screens.iter().filter(|s| s.pane.uncovered).all(|s| s.shown) {
-                    recovery.screens_shown();
-                }
-                // Made again at the next pass, through the same backoff as a missing desktop. Only
-                // those: the others keep drawing.
-                if rebuild == Some(Rebuild::Screens) {
-                    let mut i = 0;
-                    screens.retain(|_| {
-                        i += 1;
-                        !lost.contains(&(i - 1))
-                    });
-                }
-                if bug && frame_panics.panicked(Instant::now(), &store.config) {
-                    log_error!("frames of {} keep failing on a bug; showing the desktop picture until the look changes",
-                               store.config.scene.raw());
-                    take_down(&mut screens, &mut recovery);
-                }
+            } else {
+                frame_gaps.stopped();
+                fine_pacing = false;
+                next = now + idle_wait(hidden, paused, screens.len());
             }
         }
         // wakes for a settled display change too
         let now = Instant::now();
-        let mut sleep = loop_sleep(now, next, settle.wait(now), fine_pacing && frame_timer.is_some());
+        let mut sleep = loop_sleep(now, next, screens.settle_wait(now), fine_pacing && frame_timer.is_some());
         let armed = match (sleep.timer_100ns, &frame_timer) {
             (Some(due), Some(t)) => t.set(due),
             (None, Some(t)) => {
@@ -1147,7 +755,7 @@ pub fn run() -> Result<(), String> {
         if sleep.timer_100ns.is_some() && !armed {
             log_warn!("couldn't set the high-resolution timer; frames are paced by the system timer");
             frame_timer = None;
-            sleep = loop_sleep(now, next, settle.wait(now), false);
+            sleep = loop_sleep(now, next, screens.settle_wait(now), false);
         }
         let handles = frame_timer.as_ref().filter(|_| armed).map(|t| [t.0]);
         unsafe {
@@ -1248,139 +856,6 @@ fn wait_for_tray(wait: Duration, control: &crate::control::Server) -> bool {
     }
 }
 
-/// The first renderer. A GPU that isn't ready at sign-in (a driver installing, the adapter still
-/// starting) gets the backoff a GPU lost later does, with the tray up to say so, rather than an
-/// error box and no wallpaper. After `RENDERER_ATTEMPTS` it waits for the displays to change or
-/// Explorer to restart, as the main loop does. Meanwhile the tray works, but for Pause and the
-/// schedule (which wait for the renderer), and so do the command line's status, settings,
-/// changes and quit. None: quit while waiting.
-fn first_renderer(tray: &Tray, store: &mut ConfigStore, presets: &PresetStore, updater: Option<&crate::updater::Updater>,
-                  control: &crate::control::Server, on_desktop: &mut bool,
-                  last_run: &dyn Fn() -> Option<&'static str>) -> Option<Renderer> {
-    use crate::control::Request;
-    let mut backoff = renderer_backoff();
-    loop {
-        let now = Instant::now();
-        if backoff.due(now) {
-            let made = catch_unwind(|| Renderer::new(Purpose::Live))
-                .unwrap_or_else(|_| Err("the GPU failed while starting".into()));
-            match made {
-                Ok(r) => {
-                    tray.set_problem(Problem::Wallpaper, None);
-                    return Some(r);
-                }
-                Err(e) => {
-                    backoff.failed(now);
-                    if backoff.gave_up() {
-                        log_error!("no GPU after {RENDERER_ATTEMPTS} attempts ({e}); trying again when the displays \
-                                    change or Explorer restarts");
-                    } else {
-                        log_warn!("no GPU yet ({e}); trying again in {:?}", backoff.delay());
-                    }
-                    tray.set_problem(Problem::Wallpaper, Some(&no_gpu_note(backoff.gave_up())));
-                }
-            }
-        }
-        unsafe {
-            let mut msg = MSG::default();
-            while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
-                if msg.message == WM_QUIT {
-                    return None;
-                }
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        }
-        // a display change or Explorer back: a new reason to try
-        if REBUILD_REQUESTED.swap(false, Ordering::Relaxed) {
-            backoff.reset();
-        }
-        // the last run's crash, cleared after a few minutes as in the main loop
-        tray.set_problem(Problem::LastRun, last_run());
-        tray.supervise();
-        while let Some(action) = tray.poll() {
-            match action {
-                TrayAction::Quit => return None,
-                TrayAction::ToggleWallpaper => {
-                    *on_desktop = !*on_desktop;
-                    log_info!("Show on Desktop {}", if *on_desktop { "on" } else { "off" });
-                    crate::app_state::AppState::update(|s| s.set_on_desktop(*on_desktop));
-                }
-                TrayAction::Customize => crate::tray::open_customize(),
-                TrayAction::Request(r) => crate::tray::request_customize(r),
-                // the look is saved now and shows once the renderer starts
-                TrayAction::Scene(s) => change_config(tray, store, |c| c.set_scene(s)),
-                TrayAction::ToggleLockScreen => change_config(tray, store, |c| c.lock_screen_still = !c.lock_screen_still),
-                TrayAction::PixelSize(n) => change_config(tray, store, |c| c.pixel_size = n),
-                TrayAction::Preset(id) => {
-                    if let Some(p) = presets.by_id(&id) {
-                        change_config(tray, store, |c| *c = p.applied(c));
-                    }
-                }
-                TrayAction::CheckForUpdates => {
-                    if let Some(u) = updater {
-                        u.check_now();
-                    }
-                }
-                TrayAction::EditSettings => crate::tray::open_in_background(store.path().clone().into_os_string()),
-                TrayAction::ShowLogs => crate::troubleshooting::show_logs(),
-                TrayAction::ToggleVerbose => crate::troubleshooting::set_verbose(!crate::log::verbose()),
-                TrayAction::ToggleIgnoreOcclusion => {
-                    crate::visibility::set_ignore_occlusion(!crate::visibility::ignore_occlusion_setting())
-                }
-                TrayAction::CopyDiagnostics => crate::troubleshooting::copy_diagnostics(&crate::troubleshooting::State {
-                    config: &store.config,
-                    gpu: "none yet (waiting for the GPU to start)".into(),
-                    on_desktop: *on_desktop,
-                    paused: false,
-                    schedule: false,
-                    screens: 0,
-                }),
-                TrayAction::TogglePause | TrayAction::ToggleSchedule | TrayAction::SkipSchedule => {
-                    log_info!("that menu item waits until the GPU starts")
-                }
-            }
-            // a click toggles a check item on its own; put the marks back as they are
-            tray.update(&store.config, false);
-            tray.update_presets(presets, &store.config);
-            tray.update_desktop(*on_desktop);
-            tray.update_verbose(crate::log::verbose());
-            tray.update_ignore_occlusion();
-        }
-        show_pipe(tray, control);
-        while let Some((request, reply)) = control.try_next() {
-            let answer = match request {
-                Request::Status => serde_json::json!({ "paused": false, "onDesktop": *on_desktop }),
-                Request::Config => serde_json::json!({ "config": store.config }),
-                // the Customize window's edits are saved now and show once the renderer starts
-                Request::Patch { patch, .. } => {
-                    let result = store.patch(&patch);
-                    if !matches!(result, Err(PatchError::Rejected(_))) {
-                        report_save(tray, store, result.as_ref().map(|_| ()).map_err(|e| e.reason().to_string()));
-                    }
-                    match result {
-                        Ok(warnings) => serde_json::json!({ "config": store.config, "warnings": warnings }),
-                        Err(e) => serde_json::json!({ "error": e.reason() }),
-                    }
-                }
-                Request::Pause { .. } => serde_json::json!({ "error": "Deep Field is waiting for the GPU to start" }),
-                Request::Quit => {
-                    let _ = reply.send(crate::control::ok());
-                    std::thread::sleep(Duration::from_millis(150));
-                    return None;
-                }
-            };
-            let _ = reply.send(answer);
-        }
-        if crate::updater::Updater::quit_requested() {
-            return None;
-        }
-        unsafe {
-            let _ = MsgWaitForMultipleObjects(None, false, IDLE_TICK.as_millis() as u32, QS_ALLINPUT);
-        }
-    }
-}
-
 unsafe extern "system" fn ask_to_quit(hwnd: HWND, found: LPARAM) -> BOOL {
     let mut class = [0u16; 64];
     let n = GetClassNameW(hwnd, &mut class) as usize;
@@ -1430,15 +905,11 @@ fn report_save(tray: &Tray, store: &ConfigStore, saved: Result<(), String>) {
     }
 }
 
-/// Runs the schedule now on the system's calendar (`frame_loop::run_schedule`).
+/// Runs the schedule now on the system's calendar (`frame_loop::run_schedule`). Not before the
+/// first renderer: its first run then cuts straight to the entry due.
 fn run_schedule(schedules: &ScheduleStore, state: &mut ScheduleState, store: &mut ConfigStore, presets: &PresetStore,
-                screens: &mut [Screen], r: &Renderer, fade: bool) -> Option<Result<(), String>> {
-    deepfield_desktop::frame_loop::run_schedule(schedules, state, store, presets, panes(screens), r, fade, &SystemCalendar)
-}
-
-/// Each screen's pane, for what starts a transition on all of them.
-fn panes(screens: &mut [Screen]) -> impl Iterator<Item = &mut Pane> {
-    screens.iter_mut().map(|s| &mut s.pane)
+                screens: &mut Screens, r: Option<&Renderer>, fade: bool) -> Option<Result<(), String>> {
+    deepfield_desktop::frame_loop::run_schedule(schedules, state, store, presets, screens.panes(), r?, fade, &SystemCalendar)
 }
 
 /// Each monitor's width over its height, for whether a sky event would show on any of them.
