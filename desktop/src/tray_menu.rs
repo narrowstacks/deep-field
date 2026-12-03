@@ -1,7 +1,7 @@
 //! The tray menu without the tray: its items, what each does, their titles and when they're
-//! checked, and the request file that opens the Customize window on one of its dialogs. The host
-//! draws it with its own tray library (tray-icon on Windows) and hands back a `TrayAction` for
-//! each click.
+//! checked, the request file that opens the Customize window on one of its dialogs, and the
+//! commands that update a tray running on a thread of its own. The host draws it with its own
+//! tray library (tray-icon on Windows) and hands back a `TrayAction` for each click.
 
 use std::path::PathBuf;
 
@@ -220,6 +220,128 @@ pub fn no_gpu_note(gave_up: bool) -> String {
     format!("{what} {SEE_TROUBLESHOOTING}")
 }
 
+/// What the tray shows, sent from the wallpaper's loop to the thread that runs the tray, so the
+/// menu's modal loop holds up only that thread. Each says how its part looks now, so only the
+/// latest of a kind matters (`coalesce`, `Shown`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum TrayCommand {
+    /// The Scene and Pixel Size checks, Use Scene on Lock Screen, and Pause's title.
+    Checks { scene: SceneKind, pixel_size: i64, lock_screen: bool, paused: bool },
+    /// Show on Desktop's check, and whether Pause can be used.
+    Desktop(bool),
+    Verbose(bool),
+    IgnoreOcclusion(bool),
+    /// The schedule toggle's check and title, and whether Next in Schedule shows.
+    Schedule { enabled: bool, title: &'static str, skip: bool },
+    /// The Presets submenu, made again.
+    Presets(PresetsMenu),
+    /// The preset check moved to this preset's item, or off all of them.
+    CurrentPreset(Option<String>),
+    Tooltip(String),
+}
+
+/// The Presets submenu's contents: each preset's id and name, the current one, and a note about
+/// entries or a file this version can't read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PresetsMenu {
+    pub presets: Vec<(String, String)>,
+    pub current: Option<String>,
+    pub problem: Option<String>,
+}
+
+impl TrayCommand {
+    pub fn checks(c: &WallpaperConfig, paused: bool) -> TrayCommand {
+        TrayCommand::Checks { scene: c.scene, pixel_size: c.pixel_size, lock_screen: c.lock_screen_still, paused }
+    }
+
+    pub fn schedule(s: &WallpaperSchedule) -> TrayCommand {
+        TrayCommand::Schedule { enabled: s.enabled, title: schedule_title(s), skip: shows_skip(s) }
+    }
+
+    pub fn presets(store: &PresetStore, c: &WallpaperConfig) -> TrayCommand {
+        TrayCommand::Presets(PresetsMenu {
+            presets: store.presets().iter().map(|p| (p.id.clone(), p.name.clone())).collect(),
+            current: current_preset(store, c),
+            problem: store.problem(),
+        })
+    }
+
+    /// Which part of the menu or icon it sets; a later command of the same kind replaces it.
+    fn kind(&self) -> usize {
+        match self {
+            TrayCommand::Checks { .. } => 0,
+            TrayCommand::Desktop(_) => 1,
+            TrayCommand::Verbose(_) => 2,
+            TrayCommand::IgnoreOcclusion(_) => 3,
+            TrayCommand::Schedule { .. } => 4,
+            TrayCommand::Presets(_) => 5,
+            TrayCommand::CurrentPreset(_) => 6,
+            TrayCommand::Tooltip(_) => 7,
+        }
+    }
+
+    /// It sets check marks (or the titles beside them), which a click on a check item changes
+    /// on its own.
+    fn marks(&self) -> bool {
+        !matches!(self, TrayCommand::Presets(_) | TrayCommand::Tooltip(_))
+    }
+}
+
+const KINDS: usize = 8;
+
+/// The commands that queued up while the tray's thread was busy (its menu open), down to the
+/// latest of each kind, in the order those came.
+pub fn coalesce(commands: Vec<TrayCommand>) -> Vec<TrayCommand> {
+    let mut last = [None; KINDS];
+    for (i, c) in commands.iter().enumerate() {
+        last[c.kind()] = Some(i);
+    }
+    commands.into_iter().enumerate().filter(|(i, c)| last[c.kind()] == Some(*i)).map(|(_, c)| c).collect()
+}
+
+/// The latest command of each kind: on the loop's side what the tray was last told, so a command
+/// that changes nothing isn't sent (some are made every second); on the tray's side what it shows,
+/// to put the marks back after a click toggles one.
+#[derive(Default)]
+pub struct Shown([Option<TrayCommand>; KINDS]);
+
+impl Shown {
+    /// Keeps `c` as the latest of its kind. False when it's the same as the last.
+    pub fn record(&mut self, c: &TrayCommand) -> bool {
+        // a rebuilt Presets submenu checks its current preset itself
+        if let TrayCommand::Presets(p) = c {
+            self.0[6] = Some(TrayCommand::CurrentPreset(p.current.clone()));
+        }
+        let slot = &mut self.0[c.kind()];
+        if slot.as_ref() == Some(c) {
+            return false;
+        }
+        *slot = Some(c.clone());
+        true
+    }
+
+    /// The latest commands that set check marks, to apply again after a click.
+    pub fn marks(&self) -> impl Iterator<Item = &TrayCommand> {
+        self.0.iter().flatten().filter(|c| c.marks())
+    }
+}
+
+/// The tooltip's problems as the loop reports them; some callers pass theirs every pass.
+#[derive(Default)]
+pub struct Problems([Option<String>; PROBLEMS]);
+
+impl Problems {
+    /// Sets `kind`'s problem (None clears it). The new tooltip when that changed it.
+    pub fn set(&mut self, kind: Problem, problem: Option<&str>) -> Option<String> {
+        let slot = &mut self.0[kind as usize];
+        if slot.as_deref() == problem {
+            return None;
+        }
+        *slot = problem.map(str::to_string);
+        Some(tooltip(&self.0))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +389,73 @@ mod tests {
         assert!(shows_skip(&s));
         s.entries.truncate(1);
         assert!(!shows_skip(&s));
+    }
+
+    fn preset_menu(current: Option<&str>) -> PresetsMenu {
+        PresetsMenu {
+            presets: vec![("a".into(), "Dusk".into()), ("b".into(), "Storm".into())],
+            current: current.map(str::to_string),
+            problem: None,
+        }
+    }
+
+    #[test]
+    fn queued_commands_come_down_to_the_latest_of_each_kind() {
+        let checks = |paused| TrayCommand::Checks { scene: SceneKind::GasGiant, pixel_size: 4, lock_screen: false, paused };
+        let queued = vec![
+            checks(false),
+            TrayCommand::Tooltip("Deep Field: one".into()),
+            TrayCommand::Desktop(true),
+            checks(true),
+            TrayCommand::Tooltip("Deep Field".into()),
+        ];
+        assert_eq!(coalesce(queued), vec![TrayCommand::Desktop(true), checks(true), TrayCommand::Tooltip("Deep Field".into())]);
+        assert!(coalesce(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn a_command_that_changes_nothing_is_not_sent_again() {
+        let mut shown = Shown::default();
+        assert!(shown.record(&TrayCommand::Desktop(true)));
+        assert!(!shown.record(&TrayCommand::Desktop(true)));
+        assert!(shown.record(&TrayCommand::Desktop(false)));
+        // other kinds are separate
+        assert!(shown.record(&TrayCommand::Verbose(false)));
+        // a rebuilt submenu checks its own current preset, so the same check after it is nothing new
+        assert!(shown.record(&TrayCommand::Presets(preset_menu(Some("b")))));
+        assert!(!shown.record(&TrayCommand::CurrentPreset(Some("b".into()))));
+        assert!(shown.record(&TrayCommand::CurrentPreset(None)));
+    }
+
+    #[test]
+    fn a_click_puts_back_the_marks_the_tray_was_told() {
+        let mut shown = Shown::default();
+        shown.record(&TrayCommand::CurrentPreset(Some("a".into())));
+        shown.record(&TrayCommand::Presets(preset_menu(Some("b"))));
+        shown.record(&TrayCommand::Tooltip("Deep Field".into()));
+        shown.record(&TrayCommand::Verbose(true));
+        let marks: Vec<_> = shown.marks().cloned().collect();
+        // the rebuild's current preset, not the older check; no rebuild or tooltip again
+        assert_eq!(marks, vec![TrayCommand::Verbose(true), TrayCommand::CurrentPreset(Some("b".into()))]);
+    }
+
+    #[test]
+    fn the_tooltip_changes_only_with_its_problems() {
+        let mut p = Problems::default();
+        assert_eq!(p.set(Problem::Pipe, None), None);
+        assert_eq!(p.set(Problem::Pipe, Some(PIPE_NOTE)), Some(format!("Deep Field: {PIPE_NOTE}")));
+        // reported again every pass: nothing new
+        assert_eq!(p.set(Problem::Pipe, Some(PIPE_NOTE)), None);
+        assert_eq!(p.set(Problem::Pipe, None), Some("Deep Field".into()));
+    }
+
+    #[test]
+    fn commands_follow_the_config_and_schedule() {
+        let c = WallpaperConfig { lock_screen_still: true, ..Default::default() };
+        assert_eq!(TrayCommand::checks(&c, true),
+                   TrayCommand::Checks { scene: c.scene, pixel_size: c.pixel_size, lock_screen: true, paused: true });
+        let s = WallpaperSchedule::default();
+        assert_eq!(TrayCommand::schedule(&s), TrayCommand::Schedule { enabled: false, title: "Set Up Schedule...", skip: false });
     }
 
     #[test]
