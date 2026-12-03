@@ -48,7 +48,9 @@ pub use deepfield_desktop::frame_loop::frame_rate_choices;
 use crate::config::WallpaperConfig;
 use crate::config_store::{ConfigStore, PatchError};
 use crate::events::EventSchedule;
-use crate::recovery::{Backoff, RestoreOwed};
+use deepfield_desktop::recovery::RestoreOwed;
+
+use crate::recovery::Backoff;
 use crate::renderer::Renderer;
 use crate::screens::{monitors, Screens};
 use crate::transition::TransitionStyle;

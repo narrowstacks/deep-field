@@ -1,9 +1,10 @@
 //! The wallpaper's screens: one borderless child window per monitor behind the desktop icons, and
 //! what keeps them showing. `Screens` owns the windows with the state that decides when they are
-//! made again (the displays settling, the placement check, the renderer's and the screens'
-//! backoff, frames that panic on a bug) and whether a frame is still behind the icons, so the
-//! loop in `crate::wallpaper` asks it to `tick`, `draw_pass` and `take_down` and doesn't touch
-//! those pieces itself. The frame pass is `deepfield_desktop::frame_loop::draw_pass`, tested there.
+//! made again and whether a frame is still behind the icons, so the loop in `crate::wallpaper`
+//! asks it to `tick`, `draw_pass` and `take_down` and doesn't touch those pieces itself. The
+//! decisions (the displays settling, the placement check, the renderer's and the screens' backoff,
+//! and their order) are `deepfield_desktop::recovery`'s, and the frame pass
+//! `deepfield_desktop::frame_loop::draw_pass`, both tested there; this is the windows they act on.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::{Duration, Instant};
@@ -16,16 +17,14 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use deepfield_desktop::frame_loop::{draw_pass, FramePanics, Pane, Pass, PassScreen};
+use deepfield_desktop::recovery::{check_placement, plan_screens, Inputs, Recovery, RestoreOwed, Step, Trouble};
 use deepfield_desktop::tray_menu::{no_gpu_note, wallpaper_note};
 use deepfield_desktop::unclean_exit::Running;
 
 use crate::config::WallpaperConfig;
 use crate::config_store::ConfigStore;
 use crate::events::{DemoMap, EventSchedule};
-use crate::recovery::{
-    check_placement, plan_screens, DisplaySettle, Placement, PlacementFixes, Recovery, RestoreOwed, Step, Trouble,
-    PLACEMENT_ATTEMPTS, RENDERER_ATTEMPTS,
-};
+use crate::recovery::RENDERER_ATTEMPTS;
 use crate::renderer::Renderer;
 use crate::view::View;
 
@@ -220,18 +219,11 @@ pub struct Screens {
     list: Vec<Screen>,
     /// the monitors the last `build` found; None since the displays changed
     built: Option<Vec<RectKey>>,
-    /// a display change waiting for the displays to settle
-    settle: DisplaySettle,
-    /// the backoff on fixing what the periodic placement check finds
-    placement_fixes: PlacementFixes,
-    /// making the renderer or the screens again after Explorer restarts or the GPU fails, the
-    /// first renderer, and whether a frame is still behind the icons
+    /// making the renderer or the screens again after Explorer restarts, the displays change or
+    /// the GPU fails, the first renderer, and whether a frame is still behind the icons
     recovery: Recovery,
     /// frames that panic on a bug, which stop the wallpaper until the look changes
     frame_panics: FramePanics,
-    /// Whether the wallpaper should show, as the last `tick` found: Show on Desktop on, and no bug
-    /// has stopped the look.
-    wanted: bool,
 }
 
 impl Default for Screens {
@@ -240,11 +232,8 @@ impl Default for Screens {
         Screens {
             list: Vec::new(),
             built: None,
-            settle: DisplaySettle::default(),
-            placement_fixes: PlacementFixes::default(),
             recovery: Recovery::starting(),
             frame_panics: FramePanics::default(),
-            wanted: false,
         }
     }
 }
@@ -259,26 +248,24 @@ impl Screens {
     /// The displays changed or Explorer restarted: the screens are all made again once the
     /// displays have settled.
     pub fn displays_changed(&mut self, now: Instant) {
-        self.settle.changed(now);
+        self.recovery.displays_changed(now);
     }
 
     /// True once, when the last display change has settled: the screens are dropped, to be made
     /// again by the next `tick` (unless a GPU failure is pending), and every count starts over.
     pub fn settled(&mut self, now: Instant) -> bool {
-        if !self.settle.take_due(now) {
+        if !self.recovery.settled(now) {
             return false;
         }
         log_info!("the displays changed; making the wallpaper windows again");
         self.list.clear();
         self.built = None;
-        self.recovery.fresh_start();
-        self.placement_fixes.reset();
         true
     }
 
     /// How long the loop may sleep before a display change settles, if one is waiting.
     pub fn settle_wait(&self, now: Instant) -> Option<Duration> {
-        self.settle.wait(now)
+        self.recovery.settle_wait(now)
     }
 
     /// Show on Desktop: a window per monitor, or none and the desktop picture back. The process
@@ -319,22 +306,17 @@ impl Screens {
         }
     }
 
-    /// The recovery step, once a pass: makes the screens that are missing, or takes them down while
-    /// the GPU is down, and says when to make a renderer. Explorer restarted (taking our windows
-    /// with its own) and TaskbarCreated was missed, the desktop window wasn't there yet when last
-    /// looked for, the GPU was lost, or a frame failed past fixing. While the GPU is down the
-    /// desktop picture shows. A monitor without its screen counts as not ok, so it is tried again
-    /// (only it: the others are kept), with the backoff. Not while the displays settle: the
-    /// screens are all made again then. Nor while a bug in the look's frames has stopped it.
+    /// The recovery step, once a pass (`Recovery::step`, which decides in what order): makes the
+    /// screens that are missing, or takes them down while the GPU is down, and says when to make
+    /// a renderer. Explorer restarted (taking our windows with its own) and TaskbarCreated was
+    /// missed, the desktop window wasn't there yet when last looked for, the GPU was lost, or a
+    /// frame failed past fixing. While the GPU is down the desktop picture shows. A monitor
+    /// without its screen counts as not ok, so it is tried again (only it: the others are kept),
+    /// with the backoff.
     pub fn tick(&mut self, now: Instant, r: Option<&Renderer>, on_desktop: bool, look: &WallpaperConfig) -> Tick {
         let bug_stopped = self.frame_panics.stopped(look);
-        self.wanted = on_desktop && !bug_stopped;
-        let step = if self.settle.pending() {
-            Step::Idle
-        } else {
-            let lost = r.is_some_and(Renderer::is_lost);
-            self.recovery.step(now, lost, self.wanted, self.ok())
-        };
+        let lost = r.is_some_and(Renderer::is_lost);
+        let step = self.recovery.step(Inputs { now, lost, on_desktop, bug_stopped, screens_ok: self.ok() });
         match step {
             Step::Idle => {}
             Step::BuildScreens => {
@@ -375,7 +357,7 @@ impl Screens {
     /// is turned off); before the first renderer (`renderer` false), that the GPU hasn't started,
     /// whether or not the wallpaper is wanted.
     pub fn note(&self, renderer: bool) -> Option<String> {
-        let trouble = self.recovery.trouble(self.wanted, self.ok());
+        let trouble = self.recovery.trouble(self.recovery.wanted(), self.ok());
         if !renderer {
             return Some(no_gpu_note(trouble == Some(Trouble::GpuGaveUp)));
         }
@@ -426,33 +408,24 @@ impl Screens {
     }
 
     /// The periodic look at the screens: which of them windows cover, and whether the windows
-    /// still match the displays. A display change whose message was missed, or a window placed
-    /// before Explorer moved its desktop window: the screens are made again, with backoff in case
-    /// the mismatch doesn't clear.
+    /// still match the displays (`Recovery::placement`). A display change whose message was
+    /// missed, or a window placed before Explorer moved its desktop window: the screens are made
+    /// again, with backoff in case the mismatch doesn't clear.
     pub fn cover_check(&mut self, now: Instant, on_desktop: bool) {
         self.update_uncovered();
-        let Some(built) = self.built.as_ref().filter(|_| on_desktop && !self.settle.pending()) else {
+        let Some(built) = &self.built else {
             return;
         };
-        let windows: Vec<_> =
-            self.list.iter().map(|s| (rect_key(&s.monitor), s.window_rect().map(|r| rect_key(&r)))).collect();
-        let found = check_placement(&monitor_keys(), built, &windows);
-        match self.placement_fixes.found(now, found) {
-            None | Some(Placement::Fine) => {}
-            Some(Placement::DisplaysChanged) => {
-                log_info!("the displays are not the ones the wallpaper windows were made for");
-                self.settle.changed(now);
-            }
-            Some(Placement::Misplaced(off)) => {
-                // only those: the next tick makes them again
-                log_info!("{} wallpaper window(s) not on their display; making them again", off.iter().filter(|&&o| o).count());
-                let mut off = off.into_iter();
-                self.list.retain(|_| !off.next().unwrap_or(false));
-            }
-        }
-        if self.placement_fixes.take_gave_up() {
-            log_warn!("the wallpaper windows still don't match the displays after {PLACEMENT_ATTEMPTS} attempts; leaving \
-                       them until the displays change");
+        let list = &self.list;
+        let check = || {
+            let windows: Vec<_> = list.iter().map(|s| (rect_key(&s.monitor), s.window_rect().map(|r| rect_key(&r)))).collect();
+            check_placement(&monitor_keys(), built, &windows)
+        };
+        if let Some(off) = self.recovery.placement(now, on_desktop, check) {
+            // only those: the next tick makes them again
+            log_info!("{} wallpaper window(s) not on their display; making them again", off.iter().filter(|&&o| o).count());
+            let mut off = off.into_iter();
+            self.list.retain(|_| !off.next().unwrap_or(false));
         }
     }
 

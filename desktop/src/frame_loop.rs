@@ -14,10 +14,10 @@ use deepfield_core::presets::PresetStore;
 use deepfield_core::scene_params::DesktopClock;
 use deepfield_core::schedule::{self, LocalCalendar, ScheduleState, ScheduleStore, WallpaperSchedule};
 use deepfield_core::transition::TransitionStyle;
-use deepfield_render::recovery::Recovery;
 use deepfield_render::renderer::{Purpose, Renderer};
 use deepfield_render::view::{self, View};
 
+use crate::recovery::Recovery;
 use crate::supervise::panic_text;
 
 /// What a failed frame needs made again.
@@ -677,7 +677,7 @@ mod tests {
         assert!(!p.panicked(t + PANIC_SPELL * 10 + Duration::from_secs(2), &c));
     }
 
-    use deepfield_render::recovery::Step;
+    use crate::recovery::{Inputs, Step};
 
     /// A screen for the frame pass, with the frame it will draw.
     #[derive(Debug)]
@@ -725,6 +725,10 @@ mod tests {
         })
     }
 
+    fn step(rc: &mut Recovery, now: Instant, lost: bool, want: bool, screens_ok: bool) -> Step {
+        rc.step(Inputs { now, lost, on_desktop: want, bug_stopped: false, screens_ok })
+    }
+
     fn ids(screens: &[Fake]) -> Vec<u32> {
         screens.iter().map(|s| s.id).collect()
     }
@@ -733,7 +737,7 @@ mod tests {
     fn just_built() -> (Recovery, Instant) {
         let t = Instant::now();
         let mut rc = Recovery::default();
-        assert_eq!(rc.step(t, false, true, false), Step::BuildScreens);
+        assert_eq!(step(&mut rc, t, false, true, false), Step::BuildScreens);
         (rc, t)
     }
 
@@ -745,8 +749,8 @@ mod tests {
         assert_eq!(p, Pass { frames: 2, stop: false });
         assert!(screens.iter().all(|s| s.shown && !s.needs_draw));
         // a window lost later is replaced at once
-        assert_eq!(rc.step(t, false, true, true), Step::Idle);
-        assert_eq!(rc.step(t, false, true, false), Step::BuildScreens);
+        assert_eq!(step(&mut rc, t, false, true, true), Step::Idle);
+        assert_eq!(step(&mut rc, t, false, true, false), Step::BuildScreens);
         assert!(rc.take_restore());
     }
 
@@ -758,14 +762,14 @@ mod tests {
         assert_eq!(pass(&mut screens, false, &mut rc, &mut FramePanics::default(), t).frames, 1);
         assert_eq!(ids(&screens), [1, 2]);
         // so a screen lost now waits for the backoff rather than being made again at once
-        assert_eq!(rc.step(t, false, true, true), Step::Idle);
-        assert_eq!(rc.step(t, false, true, false), Step::Idle);
+        assert_eq!(step(&mut rc, t, false, true, true), Step::Idle);
+        assert_eq!(step(&mut rc, t, false, true, false), Step::Idle);
         // a covered screen doesn't hold it up
         screens[1].uncovered = false;
         pass(&mut screens, false, &mut rc, &mut FramePanics::default(), t);
         assert_eq!(screens[1].drawn, 1);
-        assert_eq!(rc.step(t, false, true, true), Step::Idle);
-        assert_eq!(rc.step(t, false, true, false), Step::BuildScreens);
+        assert_eq!(step(&mut rc, t, false, true, true), Step::Idle);
+        assert_eq!(step(&mut rc, t, false, true, false), Step::BuildScreens);
     }
 
     #[test]
@@ -777,8 +781,8 @@ mod tests {
         assert_eq!(pass(&mut screens, false, &mut rc, &mut FramePanics::default(), t).frames, 2);
         assert_eq!(ids(&screens), [1, 4]);
         // made again through the screens' backoff, not at once
-        assert_eq!(rc.step(t, false, true, false), Step::Idle);
-        assert_eq!(rc.step(t + Duration::from_secs(1), false, true, false), Step::BuildScreens);
+        assert_eq!(step(&mut rc, t, false, true, false), Step::Idle);
+        assert_eq!(step(&mut rc, t + Duration::from_secs(1), false, true, false), Step::BuildScreens);
     }
 
     #[test]
@@ -788,7 +792,7 @@ mod tests {
         assert_eq!(pass(&mut screens, false, &mut rc, &mut FramePanics::default(), t).frames, 1);
         assert_eq!(screens[2].drawn, 0);
         assert_eq!(ids(&screens), [1, 2, 3]);
-        assert_eq!(rc.step(t, false, true, true), Step::RemakeRenderer);
+        assert_eq!(step(&mut rc, t, false, true, true), Step::RemakeRenderer);
         assert!(rc.take_restore());
     }
 
@@ -822,7 +826,7 @@ mod tests {
         assert!(pass(&mut screens, false, &mut rc, &mut panics, t + Duration::from_millis(100)).stop);
         // a bug is no screen or renderer failure: both stay, and no renderer is made
         assert_eq!(ids(&screens), [1, 2]);
-        assert_eq!(rc.step(t, false, true, true), Step::Idle);
+        assert_eq!(step(&mut rc, t, false, true, true), Step::Idle);
         assert!(panics.stopped(&WallpaperConfig::default()));
     }
 
