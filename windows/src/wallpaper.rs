@@ -19,7 +19,7 @@
 //! are `deepfield_desktop::frame_loop`'s; this is the windows, the messages and the loop.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -195,32 +195,64 @@ fn begin_quit() {
     LOOP_QUITTING.store(true, Ordering::SeqCst);
 }
 
-/// Quit from the tray while the loop is stuck (in a driver call, say), so nothing reads the
-/// Quit: called on the tray's thread once its icon is gone, it ends the process. The desktop
-/// picture is owed back only if a frame is behind the icons, and is set by the crash filter's
-/// helper once this process has ended: our windows belong to the stuck thread and can't be hidden
-/// from here, and setting it while they cover the desktop would leave the last frame behind them.
-/// The record says what happened, for the next launch's log (not the tray: it isn't a crash).
-/// TerminateProcess rather than an exit that runs DLL teardown, which a thread stuck in a driver
-/// may hold a lock for.
-pub fn quit_stuck_loop() -> ! {
-    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
-    let record = unclean_exit::path();
-    if take_restore_owed() {
-        log_error!("Quit: the wallpaper's loop is stuck; ending the process, then setting the desktop picture again");
-        unclean_exit::append(&record, unclean_exit::HUNG_QUIT);
-        // the state line last, which the helper reads
-        unclean_exit::append(&record, unclean_exit::SHOWING);
-        if !crate::crash::start_restore_helper() {
-            // the last frame may stay behind the icons until the desktop repaints, but the next
-            // launch sets the picture again, since the record says so
-            log_error!("the desktop picture helper couldn't start; the next launch puts the desktop picture back");
-        }
+/// Set while the loop's own quit is setting the desktop picture again, after it took the owed
+/// flag. A restore cut off by `quit_stuck_loop` (Explorer stalling it past the limit) is still
+/// owed, so the helper does it.
+static RESTORING: AtomicBool = AtomicBool::new(false);
+
+/// Who finishes the quit: the loop, once its teardown is done (`loop_finished_quit`), or the
+/// tray's thread (`quit_stuck_loop`). Only the first touches the record, so the loop can't remove
+/// the record the tray just wrote, nor the tray end one the loop has settled.
+static QUIT_OWNER: AtomicU8 = AtomicU8::new(QUIT_OWNER_NONE);
+const QUIT_OWNER_NONE: u8 = 0;
+const QUIT_OWNER_LOOP: u8 = 1;
+const QUIT_OWNER_TRAY: u8 = 2;
+
+/// The loop's quit ends with `running`: its record is removed as it drops, unless the tray's
+/// thread has already claimed the quit and written the record for its helper, which is then kept.
+/// False then: the tray's thread is ending the process and has logged the quit.
+fn loop_finished_quit(running: unclean_exit::Running) -> bool {
+    let ours = QUIT_OWNER.compare_exchange(QUIT_OWNER_NONE, QUIT_OWNER_LOOP, Ordering::SeqCst, Ordering::SeqCst).is_ok();
+    if ours {
+        drop(running);
     } else {
-        log_error!("Quit: the wallpaper's loop is stuck; ending the process");
-        unclean_exit::end(&record);
+        std::mem::forget(running);
     }
-    log_info!("quit");
+    ours
+}
+
+/// Quit from the tray when the loop didn't act on it within `waited` (stuck in a driver call, say):
+/// called on the tray's thread once its icon is gone, it ends the process. The desktop picture is
+/// owed back only if a frame is behind the icons (or the loop's own restore was under way), and is
+/// set by the crash filter's helper once this process has ended: our windows belong to the loop's
+/// thread and can't be hidden from here, and setting it while they cover the desktop would leave
+/// the last frame behind them. The record says what happened, for the next launch's log (not the
+/// tray: it isn't a crash). TerminateProcess rather than an exit that runs DLL teardown, which a
+/// thread stuck in a driver may hold a lock for.
+pub fn quit_stuck_loop(waited: Duration) -> ! {
+    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    let ours = QUIT_OWNER.compare_exchange(QUIT_OWNER_NONE, QUIT_OWNER_TRAY, Ordering::SeqCst, Ordering::SeqCst).is_ok();
+    // the loop finished its quit just now: its record and restore are settled, and the process is ending
+    if ours {
+        let record = unclean_exit::path();
+        let secs = waited.as_secs();
+        if take_restore_owed() || RESTORING.load(Ordering::SeqCst) {
+            log_error!("Quit: the wallpaper's loop didn't quit within {secs} s; ending the process, then setting the \
+                        desktop picture again");
+            unclean_exit::append(&record, unclean_exit::HUNG_QUIT);
+            // the state line last, which the helper reads
+            unclean_exit::append(&record, unclean_exit::SHOWING);
+            if !crate::crash::start_restore_helper() {
+                // the last frame may stay behind the icons until the desktop repaints, but the next
+                // launch sets the picture again, since the record says so
+                log_error!("the desktop picture helper couldn't start; the next launch puts the desktop picture back");
+            }
+        } else {
+            log_error!("Quit: the wallpaper's loop didn't quit within {secs} s; ending the process");
+            unclean_exit::end(&record);
+        }
+        log_info!("quit");
+    }
     unsafe {
         let _ = TerminateProcess(GetCurrentProcess(), 0);
     }
@@ -629,10 +661,12 @@ pub fn run() -> Result<(), String> {
         tray.set_problem(Problem::Config, Some(&store.unreadable_note(e)));
     }
     let mut presets = crate::presets::PresetStore::load();
-    let Some(mut r) = first_renderer(&tray, &mut store, &presets, updater.as_ref(), &control, &mut on_desktop) else {
+    let last_run = || last_run_note(crashed_last_time, launched.elapsed());
+    let Some(mut r) = first_renderer(&tray, &mut store, &presets, updater.as_ref(), &control, &mut on_desktop, &last_run)
+    else {
         begin_quit();
         drop(updater);
-        if !SESSION_ENDED.load(Ordering::SeqCst) {
+        if loop_finished_quit(running) && !SESSION_ENDED.load(Ordering::SeqCst) {
             log_info!("quit");
         }
         return Ok(());
@@ -1136,10 +1170,12 @@ pub fn run() -> Result<(), String> {
     begin_quit();
     drop(screens);
     if take_restore_owed() {
+        RESTORING.store(true, Ordering::SeqCst);
         restore_desktop();
+        RESTORING.store(false, Ordering::SeqCst);
     }
     drop(updater);
-    if !SESSION_ENDED.load(Ordering::SeqCst) {
+    if loop_finished_quit(running) && !SESSION_ENDED.load(Ordering::SeqCst) {
         log_info!("quit");
     }
     Ok(())
@@ -1219,7 +1255,8 @@ fn wait_for_tray(wait: Duration, control: &crate::control::Server) -> bool {
 /// schedule (which wait for the renderer), and so do the command line's status, settings,
 /// changes and quit. None: quit while waiting.
 fn first_renderer(tray: &Tray, store: &mut ConfigStore, presets: &PresetStore, updater: Option<&crate::updater::Updater>,
-                  control: &crate::control::Server, on_desktop: &mut bool) -> Option<Renderer> {
+                  control: &crate::control::Server, on_desktop: &mut bool,
+                  last_run: &dyn Fn() -> Option<&'static str>) -> Option<Renderer> {
     use crate::control::Request;
     let mut backoff = renderer_backoff();
     loop {
@@ -1258,6 +1295,8 @@ fn first_renderer(tray: &Tray, store: &mut ConfigStore, presets: &PresetStore, u
         if REBUILD_REQUESTED.swap(false, Ordering::Relaxed) {
             backoff.reset();
         }
+        // the last run's crash, cleared after a few minutes as in the main loop
+        tray.set_problem(Problem::LastRun, last_run());
         tray.supervise();
         while let Some(action) = tray.poll() {
             match action {

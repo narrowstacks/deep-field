@@ -351,9 +351,11 @@ fn run_tray(c: &WallpaperConfig, updates: bool, loop_thread: u32, wake: &Wake, c
         }
         // Reached only while the loop hasn't dropped its handle (that ends this thread above).
         // The icon goes first, so it doesn't linger in the notification area after the process.
-        if quit_at.is_some_and(|t| model::quit_is_stuck(t.elapsed(), crate::wallpaper::loop_quitting())) {
-            drop(ui);
-            crate::wallpaper::quit_stuck_loop();
+        if let Some(waited) = quit_at.map(|t| t.elapsed()) {
+            if model::quit_is_stuck(waited, crate::wallpaper::loop_quitting()) {
+                drop(ui);
+                crate::wallpaper::quit_stuck_loop(waited);
+            }
         }
         // after a Quit, a look now and then at whether the loop took it
         let wait = if quit_at.is_some() { QUIT_CHECK_MS } else { INFINITE };
