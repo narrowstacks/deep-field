@@ -3,17 +3,41 @@
 //! complete, so a failed or abandoned export leaves the old file as it was.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-/// The temporary name an export to `target` is written under: `wall.mp4` becomes
-/// `wall.partial.mp4`, in the same folder (so the rename stays on one volume and is atomic). The
-/// extension stays because Media Foundation picks the container from it.
-pub fn partial_path(target: &Path) -> PathBuf {
+/// A temporary name an export to `target` may be written under: `wall.mp4` becomes
+/// `wall.partial-<process>-<n>.mp4`, in the same folder (so the rename stays on one volume and is
+/// atomic). The extension stays because Media Foundation picks the container from it.
+fn partial_path(target: &Path, n: u64) -> PathBuf {
     let stem = target.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let tag = format!("partial-{}-{n}", std::process::id());
     let name = match target.extension() {
-        Some(ext) => format!("{stem}.partial.{}", ext.to_string_lossy()),
-        None => format!("{stem}.partial"),
+        Some(ext) => format!("{stem}.{tag}.{}", ext.to_string_lossy()),
+        None => format!("{stem}.{tag}"),
     };
     target.with_file_name(name)
+}
+
+/// Makes the temporary file for an export to `target`, at a name nothing uses: created here, so
+/// it is ours to delete. A file already at a name is never touched, since it may be a finished
+/// export kept after a failed rename, or a file of the user's.
+fn claim_temp(target: &Path) -> Result<PathBuf, String> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    claim_temp_from(target, &NEXT)
+}
+
+/// `claim_temp`, numbering the names from `next`.
+fn claim_temp_from(target: &Path, next: &AtomicU64) -> Result<PathBuf, String> {
+    let mut last = None;
+    for _ in 0..100 {
+        let temp = partial_path(target, next.fetch_add(1, Ordering::Relaxed));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&temp) {
+            Ok(_) => return Ok(temp),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => return Err(format!("could not write next to {}: {e}", target.display())),
+        }
+    }
+    Err(format!("could not write next to {}: {}", target.display(), last.expect("the loop ran")))
 }
 
 /// The path a save dialog returned, checked against the file type being saved (`ext` without the
@@ -77,12 +101,11 @@ fn replace(temp: &Path, target: &Path) -> Result<(), String> {
     Err(format!("could not replace {}: {e}", target.display()))
 }
 
-/// Runs `write` with a temporary path next to `target`, and renames its file over `target` when
-/// `write` succeeds. When it fails (or panics) the temporary file is deleted and `target` is
-/// untouched. A temporary file left by an earlier crash is cleared first.
+/// Runs `write` with a temporary path next to `target` (an empty file made for it), and renames
+/// its file over `target` when `write` succeeds. When it fails (or panics) the temporary file is
+/// deleted and `target` is untouched. Only the file made for this call is ever deleted.
 pub fn write_replacing<T>(target: &Path, write: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
-    let temp = partial_path(target);
-    discard(&temp);
+    let temp = claim_temp(target)?;
     let mut cleanup = Cleanup { temp: &temp, keep: false };
     let value = write(&temp)?;
     // from here the temporary file is a finished export: if the rename fails (the target is open
@@ -98,9 +121,18 @@ mod tests {
 
     #[test]
     fn partial_name_keeps_the_extension_and_folder() {
-        assert_eq!(partial_path(Path::new("/a/b/wall.mp4")), Path::new("/a/b/wall.partial.mp4"));
-        assert_eq!(partial_path(Path::new("wall.tar.png")), Path::new("wall.tar.partial.png"));
-        assert_eq!(partial_path(Path::new("/a/wall")), Path::new("/a/wall.partial"));
+        let pid = std::process::id();
+        assert_eq!(partial_path(Path::new("/a/b/wall.mp4"), 3), PathBuf::from(format!("/a/b/wall.partial-{pid}-3.mp4")));
+        assert_eq!(partial_path(Path::new("wall.tar.png"), 0), PathBuf::from(format!("wall.tar.partial-{pid}-0.png")));
+        assert_eq!(partial_path(Path::new("/a/wall"), 1), PathBuf::from(format!("/a/wall.partial-{pid}-1")));
+    }
+
+    /// The files in `dir` with "partial" in their names.
+    fn partials(dir: &Path) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path())
+            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().contains("partial"))).collect();
+        v.sort();
+        v
     }
 
     #[test]
@@ -125,7 +157,7 @@ mod tests {
         std::fs::write(&target, b"old").unwrap();
         write_replacing(&target, |tmp| std::fs::write(tmp, b"new").map_err(|e| e.to_string())).unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
-        assert!(!partial_path(&target).exists());
+        assert!(partials(&dir).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -140,7 +172,7 @@ mod tests {
         });
         assert_eq!(result, Err("disk full".to_string()));
         assert_eq!(std::fs::read(&target).unwrap(), b"old");
-        assert!(!partial_path(&target).exists());
+        assert!(partials(&dir).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -151,8 +183,16 @@ mod tests {
         let target = dir.join("a.png");
         std::fs::create_dir(&target).unwrap();
         let err = write_replacing(&target, |tmp| std::fs::write(tmp, b"done").map_err(|e| e.to_string())).unwrap_err();
-        assert!(err.contains("a.partial.png"), "{err}");
-        assert_eq!(std::fs::read(partial_path(&target)).unwrap(), b"done");
+        let kept = partials(&dir);
+        assert_eq!(kept.len(), 1);
+        assert!(err.contains(&*kept[0].to_string_lossy()), "{err}");
+        assert_eq!(std::fs::read(&kept[0]).unwrap(), b"done");
+        // a second try that fails the same way keeps both finished files
+        write_replacing(&target, |tmp| std::fs::write(tmp, b"again").map_err(|e| e.to_string())).unwrap_err();
+        let both = partials(&dir);
+        assert_eq!(both.len(), 2);
+        assert!(both.contains(&kept[0]));
+        assert_eq!(std::fs::read(&kept[0]).unwrap(), b"done");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -168,7 +208,36 @@ mod tests {
             });
         });
         assert!(caught.is_err());
-        assert!(!partial_path(&target).exists());
+        assert!(partials(&dir).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn files_at_other_partial_names_are_never_touched() {
+        let dir = scratch("theirs");
+        let target = dir.join("a.png");
+        // the old fixed name: a finished export kept by an earlier version, or the user's file
+        let old = dir.join("a.partial.png");
+        std::fs::write(&old, b"kept").unwrap();
+        let ok: Result<(), String> = write_replacing(&target, |_| Err("cancelled".into()));
+        assert!(ok.is_err());
+        write_replacing(&target, |tmp| std::fs::write(tmp, b"new").map_err(|e| e.to_string())).unwrap();
+        assert_eq!(std::fs::read(&old).unwrap(), b"kept");
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert_eq!(partials(&dir), vec![old]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_name_in_use_is_skipped_not_taken_over() {
+        let dir = scratch("taken");
+        let target = dir.join("a.mp4");
+        let taken = partial_path(&target, 0);
+        std::fs::write(&taken, b"someone's").unwrap();
+        let next = AtomicU64::new(0);
+        let temp = claim_temp_from(&target, &next).unwrap();
+        assert_eq!(temp, partial_path(&target, 1));
+        assert_eq!(std::fs::read(&taken).unwrap(), b"someone's");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
