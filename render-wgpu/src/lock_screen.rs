@@ -55,6 +55,9 @@ pub struct LockState {
     pub ours_unread: bool,
     /// the still the lock screen shows
     pub current: Option<PathBuf>,
+    /// The still being set: saved before it is set and cleared after, so one still here at the
+    /// next job means that set didn't finish.
+    pub setting: Option<PathBuf>,
     /// what was last done, or what went wrong
     pub status: String,
     /// a render is in flight

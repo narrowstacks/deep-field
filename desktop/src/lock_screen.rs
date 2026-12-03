@@ -269,7 +269,14 @@ impl<I: LockScreenImage, S: Storage> Worker<I, S> {
                 Done::Yes
             }
             Job::Set { rgba, width, height, force } => {
-                set_still(&self.image, &mut state, &self.folder, &rgba, width, height, force);
+                let doc = &mut self.doc;
+                let mut save = |s: &LockState| {
+                    if s == doc.value() {
+                        return Ok(());
+                    }
+                    doc.save(s.clone()).map_err(|e| e.to_string())
+                };
+                set_still(&self.image, &mut state, &self.folder, &rgba, width, height, force, &mut save);
                 Done::Yes
             }
             Job::Failed(status) => {
@@ -307,9 +314,12 @@ fn showing(image: &impl LockScreenImage, state: &LockState) -> Showing {
     }
 }
 
-/// Saves the still and sets it, first keeping a copy of the picture it replaces.
+/// Saves the still and sets it, first keeping a copy of the picture it replaces. The record of
+/// that copy is saved (`save`) before the still is set: a still set first and the run ended
+/// before the record was written would leave the next Set taking our still for the user's.
+#[allow(clippy::too_many_arguments)]
 fn set_still(image: &impl LockScreenImage, state: &mut LockState, folder: &Path, rgba: &[u8], width: u32, height: u32,
-             force: bool) {
+             force: bool, save: &mut dyn FnMut(&LockState) -> Result<(), String>) {
     state.busy = false;
     match showing(image, state) {
         Showing::Unknown(e) => {
@@ -317,6 +327,12 @@ fn set_still(image: &impl LockScreenImage, state: &mut LockState, folder: &Path,
             return;
         }
         // the user picked another picture since we last set ours: leave it unless forced
+        // A set that recorded the copy and then didn't finish (the run ended before ours was set),
+        // with the kept picture still showing: it is set now, and the copy stays as it is. Without
+        // the marker, the kept picture showing is the user choosing it again, and left alone.
+        Showing::Theirs(shown)
+            if state.setting.is_some()
+                && state.original.as_ref().is_some_and(|o| std::fs::read(o).is_ok_and(|b| b == shown)) => {}
         Showing::Theirs(_) if state.original.is_some() && !force => {
             state.status = LEFT_ALONE.into();
             return;
@@ -360,7 +376,16 @@ fn set_still(image: &impl LockScreenImage, state: &mut LockState, folder: &Path,
         state.status = format!("Couldn't make the still: {e}");
         return;
     }
-    if let Err(e) = image.set_image(&path) {
+    state.setting = Some(path.clone());
+    if let Err(e) = save(state) {
+        state.setting = None;
+        let _ = std::fs::remove_file(&path);
+        state.status = format!("Couldn't save what was kept of your lock screen picture: {e}");
+        return;
+    }
+    let set = image.set_image(&path);
+    state.setting = None;
+    if let Err(e) = set {
         let _ = std::fs::remove_file(&path);
         state.status = format!("Couldn't set the lock screen picture: {e}");
         return;
@@ -439,6 +464,7 @@ fn restore_original(image: &impl LockScreenImage, state: &mut LockState, folder:
     state.ours = None;
     state.ours_unread = false;
     state.current = None;
+    state.setting = None;
     clean_up(state, folder);
     if let Some(o) = original {
         let _ = std::fs::remove_file(o);
@@ -595,6 +621,8 @@ mod tests {
         /// reads still to fail
         failing: RefCell<usize>,
         fail_sets: RefCell<bool>,
+        /// a set that never returns, as the run ending while setting
+        panic_sets: RefCell<bool>,
         sets: RefCell<usize>,
         /// spotlight chooses the picture until one is set
         spotlight: RefCell<bool>,
@@ -615,6 +643,9 @@ mod tests {
         fn set_image(&self, path: &Path) -> Result<(), String> {
             if *self.fail_sets.borrow() {
                 return Err("busy".into());
+            }
+            if *self.panic_sets.borrow() {
+                panic!("ended while setting");
             }
             let mut b = b"stored:".to_vec();
             b.extend(std::fs::read(path).map_err(|e| e.to_string())?);
@@ -669,6 +700,42 @@ mod tests {
         assert_eq!(&*w.image.shown.borrow(), &[b"stored:", USERS].concat());
         assert_eq!(w.doc.value().original, None);
         assert!(!w.folder.join("original.jpg").exists());
+        done(w);
+    }
+
+    #[test]
+    fn the_copy_is_recorded_before_the_still_is_set() {
+        let mut w = worker("interrupted");
+        *w.image.panic_sets.borrow_mut() = true;
+        let job = Job::Set { rgba: vec![9, 9, 9, 255], width: 1, height: 1, force: false };
+        assert!(catch_unwind(AssertUnwindSafe(|| w.run(job))).is_err());
+        // what the file says, as the next run finds it
+        let _ = w.doc.reload();
+        assert_eq!(kept(&w).as_deref(), Some(USERS));
+        assert!(w.doc.value().setting.is_some());
+        assert_eq!(&*w.image.shown.borrow(), USERS);
+        // the next Set finishes the job rather than leaving the user's picture as a newer choice
+        *w.image.panic_sets.borrow_mut() = false;
+        set(&mut w, false);
+        assert!(w.image.shown.borrow().starts_with(b"stored:"));
+        assert!(w.doc.value().status.starts_with("Set at"));
+        assert_eq!(kept(&w).as_deref(), Some(USERS));
+        assert!(set_aside_copies(&w).is_empty());
+        assert_eq!(w.run(Job::Restore), Done::Yes);
+        assert_eq!(&*w.image.shown.borrow(), &[b"stored:", USERS].concat());
+        done(w);
+    }
+
+    #[test]
+    fn the_kept_picture_chosen_again_after_a_finished_set_is_left_alone() {
+        let mut w = worker("chosen-again");
+        set(&mut w, false);
+        assert_eq!(w.doc.value().setting, None);
+        // the user picks the same picture again in Windows' settings
+        *w.image.shown.borrow_mut() = USERS.to_vec();
+        set(&mut w, false);
+        assert_eq!(w.doc.value().status, LEFT_ALONE);
+        assert_eq!(&*w.image.shown.borrow(), USERS);
         done(w);
     }
 

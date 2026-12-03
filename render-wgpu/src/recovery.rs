@@ -133,6 +133,29 @@ pub enum Step {
 /// Attempts at a new renderer, with no frame shown between them, before giving up.
 pub const RENDERER_ATTEMPTS: u32 = 10;
 
+/// Whether a frame presented is still behind the desktop icons, so the desktop picture must be
+/// set again to replace it. Shared: the loop sets and takes it, and the session's end (in the
+/// window procedure) and a crash handler's thread read or take it too.
+#[derive(Clone, Debug, Default)]
+pub struct RestoreOwed(Arc<AtomicBool>);
+
+impl RestoreOwed {
+    /// A frame was presented.
+    pub fn mark(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether a restore is owed, without settling it.
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// Whether a restore is owed, settling it: only one caller gets true per frame drawn.
+    pub fn take(&self) -> bool {
+        self.0.swap(false, Ordering::SeqCst)
+    }
+}
+
 /// The host loop's recovery decisions: when to make the renderer or the screens again, with
 /// backoff on both. The renderer's attempts back off from a second to a minute and stop after
 /// `RENDERER_ATTEMPTS` without a frame shown, so a failure that never clears doesn't recompile
@@ -146,10 +169,13 @@ pub struct Recovery {
     gave_up_reported: bool,
     /// A frame was presented since the desktop picture was last set again. Explorer keeps the
     /// last frame drawn behind the icons until then, also after the windows are gone.
-    drawn: bool,
+    drawn: RestoreOwed,
     /// Every screen showing presented a frame since the screens were last made
     /// (`screens_shown`).
     shown: bool,
+    /// Whether a restore was owed before the pass under way (`drawing`) marked it, so a pass
+    /// that ends with nothing presented and nothing failed can hand back what it marked.
+    owed_before_pass: Option<bool>,
 }
 
 impl Default for Recovery {
@@ -159,8 +185,9 @@ impl Default for Recovery {
             renderer: renderer_backoff(),
             screens: Backoff::new(Duration::from_secs(1), Duration::from_secs(10), u32::MAX),
             gave_up_reported: false,
-            drawn: false,
+            drawn: RestoreOwed::default(),
             shown: false,
+            owed_before_pass: None,
         }
     }
 }
@@ -389,18 +416,33 @@ impl Recovery {
     /// keeps failing would be made again every second forever. The frame shown still has to be
     /// replaced by the desktop picture.
     pub fn frame_pass(&mut self, presented: bool, renderer_failed: bool) {
+        // Nothing reached the screen and nothing failed (a surface that gave no frame, say): the
+        // pass's mark is handed back, so a renderer that never draws doesn't owe a restore. A
+        // failed pass keeps it, as the frame may have been presented before the error came.
+        if self.owed_before_pass.take() == Some(false) && !presented && !renderer_failed {
+            self.drawn.take();
+        }
         if renderer_failed {
-            self.drawn |= presented;
+            if presented {
+                self.drawn.mark();
+            }
             self.gpu_failed();
         } else if presented {
             self.presented();
         }
     }
 
+    /// Frames are about to be drawn, and any of them may be presented: a restore is owed from now
+    /// on, before one is, so nothing that reads the flag meanwhile (a crash's record) misses it.
+    pub fn drawing(&mut self) {
+        self.owed_before_pass = Some(self.drawn.get());
+        self.drawn.mark();
+    }
+
     /// A frame was presented: the renderer works, and its later failures start counting from
     /// zero.
     pub fn presented(&mut self) {
-        self.drawn = true;
+        self.drawn.mark();
         self.renderer.reset();
         self.gave_up_reported = false;
     }
@@ -417,7 +459,13 @@ impl Recovery {
     /// frames were presented, however the screens went (a display change drops them without
     /// restoring).
     pub fn take_restore(&mut self) -> bool {
-        std::mem::take(&mut self.drawn)
+        self.drawn.take()
+    }
+
+    /// The flag `take_restore` reads, for the paths outside the loop that put the desktop back
+    /// (the session ending, a crash), so a restore is done once and only when a frame is owed one.
+    pub fn restore_owed(&self) -> RestoreOwed {
+        self.drawn.clone()
     }
 
     /// A new reason to try (displays changed, Explorer restarted, Show on Desktop toggled):
@@ -762,6 +810,45 @@ mod tests {
         assert!(!rc.take_restore());
         assert_eq!(rc.step(t, false, true, false), Step::Wait);
         assert!(!rc.take_restore());
+    }
+
+    #[test]
+    fn a_restore_is_owed_before_the_first_frame_is_presented() {
+        let mut rc = Recovery::default();
+        let owed = rc.restore_owed();
+        rc.drawing();
+        // a crash now, before the pass reports what it presented, still finds it owed
+        assert!(owed.get());
+        // and a pass that presented nothing (a frame failing) still restores, once
+        rc.frame_pass(false, true);
+        assert!(rc.take_restore());
+        assert!(!rc.take_restore());
+        // a pass that drew nothing and failed nothing owes nothing it didn't before
+        rc.drawing();
+        rc.frame_pass(false, false);
+        assert!(!owed.get());
+        // nor takes back a restore owed by an earlier frame
+        rc.presented();
+        rc.drawing();
+        rc.frame_pass(false, false);
+        assert!(owed.get());
+    }
+
+    #[test]
+    fn the_shared_flag_settles_a_restore_once_wherever_it_is_taken() {
+        let mut rc = Recovery::default();
+        let owed = rc.restore_owed();
+        assert!(!owed.get());
+        rc.presented();
+        assert!(owed.get());
+        // the session's end takes it, so the loop's exit doesn't restore again
+        assert!(owed.take());
+        assert!(!rc.take_restore());
+        // a frame failing past fixing after it presented still owes one, which the loop takes
+        rc.frame_pass(true, true);
+        assert!(owed.get());
+        assert!(rc.take_restore());
+        assert!(!owed.get() && !owed.take());
     }
 
     #[test]

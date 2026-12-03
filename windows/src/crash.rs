@@ -6,8 +6,9 @@
 //! - It adds the exception and the module it happened in to this run's record
 //!   (`deepfield_desktop::unclean_exit`), which the next launch reports.
 //! - It starts this program again as a helper (`RESTORE_FLAG`) that waits for this process to end,
-//!   then sets the desktop picture again if the wallpaper was showing. Setting it from inside the
-//!   crashing process wouldn't do: our windows still cover the desktop until the process ends,
+//!   then sets the desktop picture again if a frame was left behind the icons (the record says,
+//!   with the state at the moment of the crash added). Setting it from inside the crashing process
+//!   wouldn't do: our windows still cover the desktop until the process ends,
 //!   hiding them means sending messages to a thread that may be the one that crashed, and the
 //!   desktop picture's COM calls aren't safe in a process a driver may have left broken.
 //!
@@ -136,9 +137,14 @@ unsafe fn record_crash() {
     let n = unclean_exit::crash_line(CODE.load(Ordering::SeqCst), &name[..len.min(name.len())], address, offset, &mut line);
     let opened = CreateFileW(PCWSTR(path.as_ptr()), FILE_APPEND_DATA.0, FILE_SHARE_READ, None, OPEN_ALWAYS,
                              FILE_ATTRIBUTE_NORMAL, HANDLE::default());
+    // Whether a frame is behind the icons right now, which the loop's line may be a pass behind
+    // on; the record's last such line counts. Both are static strings, so no heap.
+    let state = if crate::wallpaper::restore_owed() { unclean_exit::SHOWING } else { unclean_exit::NOT_SHOWING };
     if let Ok(file) = opened {
         let mut written = 0u32;
         let _ = WriteFile(file, Some(&line[..n]), Some(&mut written), None);
+        let _ = WriteFile(file, Some(state.as_bytes()), Some(&mut written), None);
+        let _ = WriteFile(file, Some(b"\n"), Some(&mut written), None);
         let _ = CloseHandle(file);
     }
 }
@@ -157,8 +163,8 @@ unsafe fn start_helper() {
 }
 
 /// The helper: waits for the crashed process `pid` to end, so its windows are gone, then sets the
-/// desktop picture again as the user has it if the wallpaper was showing, and notes in the record
-/// what it did. It waits as long as it takes (Windows' error report can hold the process open), as
+/// desktop picture again as the user has it if a frame was left behind the icons, and notes in the
+/// record what it did. It waits as long as it takes (Windows' error report can hold the process open), as
 /// an idle helper costs nothing, and only a process seen to end counts: setting the picture while
 /// our windows still cover it would leave the last frame behind them.
 pub fn restore_after(pid: u32) {
@@ -175,12 +181,12 @@ pub fn restore_after(pid: u32) {
     };
     let record = unclean_exit::path();
     let note = if !ended {
-        "the crash helper couldn't wait for the crashed run; the desktop picture was left alone"
+        unclean_exit::HELPER_COULDNT_WAIT
     } else if unclean_exit::read(&record).is_some_and(|r| r.showing) {
         crate::desktop_picture::restore();
-        "the crash helper set the desktop picture again"
+        unclean_exit::HELPER_RESTORED
     } else {
-        "the crash helper left the desktop picture alone: the wallpaper wasn't showing"
+        unclean_exit::HELPER_LEFT_ALONE
     };
     unclean_exit::append(&record, note);
 }
