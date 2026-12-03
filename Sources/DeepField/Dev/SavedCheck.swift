@@ -81,6 +81,21 @@ extension CoreCheck {
         }
 
         autoreleasepool {
+            // a saved scene the app doesn't list loads as Black Hole, switched to as picking it
+            // does, so the parked scene keeps its tilt (the core's rule, `show_listed_scene`)
+            reset()
+            var parked = WallpaperConfig()
+            parked.tilt = 30
+            parked.scene = .nebula
+            parked.tilt = 12
+            guard let data = try? JSONEncoder().encode(parked) else { return failures.append("saved: encode") }
+            d.set(data, forKey: "config")
+            let store = ConfigStore(defaults: d, keptFile: kept)
+            expect(store.config.scene == .blackHole && store.config.tilt == 30 && store.config.sceneTilt["nebula"] == 12,
+                   "a saved unlisted scene loads as \(store.config.scene) at \(store.config.tilt)")
+        }
+
+        autoreleasepool {
             // settings the core reads but the app's decoder turns down (a bug of ours): kept the same way
             reset()
             var varied = WallpaperConfig()

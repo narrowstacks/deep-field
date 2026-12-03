@@ -1,3 +1,4 @@
+import CDeepFieldCore
 import Foundation
 
 /// Everything on the Image tab: tone, glow and the pixel look.
@@ -87,39 +88,16 @@ extension WallpaperConfig {
         }
     }
 
-    /// Called as `scene` changes: puts the old scene's image settings back where they belong,
-    /// then brings in the new scene's.
-    mutating func swapImage(leaving old: SceneKind) {
-        let shared: ImageSettings
-        if hasOwnImage(old) {
-            sceneImage[old.rawValue] = image
-            shared = sharedImage ?? image
-        } else {
-            shared = image
+    /// Called as `scene` changes: the core puts the old scene's image settings and tilt back where
+    /// they belong and brings in the new scene's (`WallpaperConfig::set_scene`, which Windows
+    /// switches with too). Replacing the whole config doesn't run `scene`'s didSet again. If the
+    /// core can't answer (logged), the scene changes alone.
+    mutating func switchScene(leaving old: SceneKind) {
+        guard let json = CoreCall.json(self) else { return }
+        let out = json.withCString { c in
+            old.rawValue.withCString { o in scene.rawValue.withCString { df_config_set_scene(c, o, $0) } }
         }
-        if let own = sceneImage[scene.rawValue] {
-            sharedImage = shared
-            image = own
-        } else {
-            sharedImage = nil
-            image = shared
-        }
-    }
-
-    /// Called as `scene` changes: keeps the old scene's tilt, then brings in the new scene's.
-    mutating func swapTilt(leaving old: SceneKind) {
-        if old.hasTilt { sceneTilt[old.rawValue] = tilt }
-        tilt = sceneTilt[scene.rawValue] ?? sharedTilt
-        normalizeTilts()
-    }
-
-    /// Drops parked tilts that mean nothing, so configs with the same tilts compare equal. Tilts of
-    /// scenes this build doesn't know stay, for the version that does.
-    mutating func normalizeTilts() {
-        sceneTilt = sceneTilt.filter { name, value in
-            value != sharedTilt && name != scene.rawValue && SceneKind(rawValue: name)?.hasTilt != false
-        }
-        if !scene.hasTilt { tilt = sharedTilt }
+        if let switched = CoreCall.decode(WallpaperConfig.self, out, "config switched to \(scene.rawValue)") { self = switched }
     }
 }
 

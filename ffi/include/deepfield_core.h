@@ -58,6 +58,11 @@ char *df_config_normalize(const char *config_json);
 char *df_config_normalize_live(const char *config_json);
 /// The default config, as saved JSON.
 char *df_config_default(void);
+/// A config held in memory (JSON, read as is) switched from scene `leaving` to `scene` (SceneKind
+/// raw values), as JSON: the old scene's tilt and own image settings are parked and the new
+/// scene's brought in. The config's own "scene" is ignored, since the app asks once the field has
+/// changed. NULL if the config doesn't parse or a scene is unknown.
+char *df_config_set_scene(const char *config, const char *leaving, const char *scene);
 
 /// A config held in memory, as saved-format JSON read as is (no migrations); NULL if it doesn't
 /// parse. Bakes, frames and the questions below about a config take this handle, so the app
@@ -76,6 +81,11 @@ char *df_star_colors(void);
 /// index order, a Metal pixel format name such as "rgba16Float", or null where the scene binds a
 /// placeholder), "shellSlots": the same for a bake that traces the orbit shells}.
 char *df_render_recipes(void);
+/// Each scene's traits, as a JSON object by SceneKind raw value: {"listed": offered in the scene
+/// lists, "extraBloom": glow added to the bloom setting, "drawsRealSky": the real sky over a place
+/// on Earth, "hasTilt": a Tilt slider of its own, "hasPlanets": shows the orbiting planets,
+/// "lensing": 0 none, 1 black hole, 2 wormhole}.
+char *df_scene_traits(void);
 
 /// The scene's color presets (`scene` is a SceneKind raw value), its default look first, as a
 /// JSON array of {"name", "swatches": [RGB], "matches": whether the config wears it}. Empty for a
@@ -86,10 +96,6 @@ char *df_color_presets(const char *scene, const DFConfig *config);
 char *df_color_preset_apply(const char *scene, const char *name, const DFConfig *config);
 
 void df_string_free(char *s);
-
-/// How a scene bends light (a SceneKind raw value): 0 not at all (or unknown, or after a
-/// panic), 1 black hole, 2 wormhole.
-float df_scene_lensing(const char *scene);
 
 /// The sun's height in degrees at a place and moment (seconds since 1970), and the lit fraction
 /// of the Moon; either out pointer may be NULL.
@@ -382,6 +388,9 @@ typedef struct {
 
 /// Whether a bake for this config traces the orbit shells (lensed scenes with planets); false for NULL.
 bool df_config_needs_shells(const DFConfig *c);
+/// The camera's elevation in degrees for the config's scene: its tilt, the galaxy's or tidal
+/// disruption's viewing angle, or the default for a scene without one; NaN for NULL.
+double df_config_camera_tilt(const DFConfig *c);
 
 /// An event schedule; `enabled` false stops the shared sky events only.
 DFEvents *df_events_new(uint64_t seed, bool enabled);

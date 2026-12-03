@@ -1,7 +1,7 @@
 //! The defaults and fixed colors the Mac reads from the core rather than keeping its own copies:
-//! the default config, the shared palette presets, the star type swatches and each scene's render
-//! recipe. The tuned colors
-//! behind them are worked out from shader light in `palette.rs`.
+//! the default config, the shared palette presets, the star type swatches, and each scene's traits
+//! and render recipe. The tuned colors behind them are worked out from shader light in
+//! `palette.rs`.
 
 use std::ffi::c_char;
 
@@ -36,6 +36,25 @@ pub extern "C" fn df_star_colors() -> *mut c_char {
     guard("df_star_colors", || {
         let map: Map<String, Value> =
             StarType::ALL.iter().map(|t| (t.raw().to_owned(), json!(t.color()))).collect();
+        out(serde_json::to_string(&map).ok())
+    })
+}
+
+/// Each scene's traits, as a JSON object by SceneKind raw value: {"listed", "extraBloom",
+/// "drawsRealSky", "hasTilt", "hasPlanets", "lensing"} (SceneKind's methods of those names).
+#[no_mangle]
+pub extern "C" fn df_scene_traits() -> *mut c_char {
+    guard("df_scene_traits", || {
+        let map: Map<String, Value> = SceneKind::ALL
+            .iter()
+            .map(|&s| {
+                let v = json!({
+                    "listed": s.is_listed(), "extraBloom": s.extra_bloom(), "drawsRealSky": s.draws_real_sky(),
+                    "hasTilt": s.has_tilt(), "hasPlanets": s.has_planets(), "lensing": s.lensing(),
+                });
+                (s.raw().to_owned(), v)
+            })
+            .collect();
         out(serde_json::to_string(&map).ok())
     })
 }
@@ -108,6 +127,18 @@ mod tests {
         assert_eq!(v["blackHole"]["slots"][3], Value::Null);
         assert_eq!(v["blackHole"]["shellSlots"][3], "rgba16Unorm");
         assert_eq!(v["galaxy"]["slots"].as_array().unwrap().len(), 10);
+    }
+
+    #[test]
+    fn traits_for_every_scene() {
+        let v = take(df_scene_traits());
+        assert_eq!(v.as_object().unwrap().len(), SceneKind::ALL.len());
+        assert_eq!(v["nebula"]["listed"], false);
+        assert_eq!((v["eclipse"]["extraBloom"].clone(), v["auroraOrbit"]["extraBloom"].clone()), (json!(-0.22), json!(0.4)));
+        assert_eq!((v["liveEarth"]["drawsRealSky"].clone(), v["liveEarth"]["hasTilt"].clone()), (json!(true), json!(false)));
+        assert_eq!((v["quasar"]["hasTilt"].clone(), v["comet"]["hasTilt"].clone()), (json!(false), json!(true)));
+        assert_eq!((v["binary"]["hasPlanets"].clone(), v["comet"]["hasPlanets"].clone()), (json!(true), json!(false)));
+        assert_eq!((v["wormhole"]["lensing"].clone(), v["galaxy"]["lensing"].clone()), (json!(2.0), json!(0.0)));
     }
 
     #[test]

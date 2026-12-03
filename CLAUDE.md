@@ -60,7 +60,8 @@ and the Customize UI. `SceneKind::shader_index`
 - Use `sq(x)` for squares. Metal's `pow(x, 2.0)` is undefined for negative `x` and once blacked
   out half a scene; keep the base of any other `pow` non-negative.
 - Picked colors go through `Tuned` and `level` in `core/src/palette.rs` so a pick shows as picked.
-- A scene can add or subtract glow with `SceneKind.extraBloom`.
+- A scene can add or subtract glow with `SceneKind::extra_bloom` (`core/src/config.rs`, which holds the
+  scene traits both apps read).
 - Add the scene to `SCENES` in `Design/Brand/media.py` (a moment that shows it well) and a gallery
   cell to the README; the media script stops if a listed scene is missing.
 

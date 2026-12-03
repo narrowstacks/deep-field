@@ -72,6 +72,7 @@ package final class ConfigStore: ObservableObject {
         if d.data(forKey: key) == nil, let old = UserDefaults(suiteName: "local.eventhorizon.wallpaper")?.data(forKey: key) {
             d.set(old, forKey: key)
         }
+        // a saved scene the app doesn't list comes back as Black Hole (the core's `ConfigJson`)
         let found = SavedCore.read(.config, d.data(forKey: key), as: String?.self)
         // the next save keeps a copy (`save`), and the note then says where
         let lost = "Your saved settings didn't load; showing the defaults"
@@ -98,7 +99,6 @@ package final class ConfigStore: ObservableObject {
             config = WallpaperConfig()
             loadNote = lost
         }
-        if !config.scene.isListed { config.scene = .blackHole }
     }
 
     /// Saves are debounced, so dragging a slider writes once when it settles.

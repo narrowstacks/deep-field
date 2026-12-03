@@ -1,3 +1,4 @@
+import CDeepFieldCore
 import Foundation
 
 package struct WallpaperConfig: Codable, Equatable {
@@ -14,12 +15,12 @@ package struct WallpaperConfig: Codable, Equatable {
         return c
     }()
 
-    /// Switching scenes also swaps in that scene's tilt, and its own image settings if it has them.
+    /// Switching scenes also swaps in that scene's tilt, and its own image settings if it has them
+    /// (`switchScene`, through the core).
     package var scene: SceneKind {
         didSet {
             guard scene != oldValue else { return }
-            swapImage(leaving: oldValue)
-            swapTilt(leaving: oldValue)
+            switchScene(leaving: oldValue)
         }
     }
 
@@ -375,13 +376,10 @@ package struct WallpaperConfig: Codable, Equatable {
     package static let defaultTilt = 6.3
 
     /// Camera elevation for the current scene; the galaxy and tidal disruption have their own, and
-    /// scenes that don't offer a tilt stay at the default.
+    /// scenes that don't offer a tilt stay at the default (the core's `camera_tilt`). The default
+    /// too if the core couldn't read the config, when the default look is drawn.
     package var cameraTilt: Double {
-        switch scene {
-        case .galaxy: galaxyView
-        case .tidalDisruption: tdeView
-        default: scene.hasTilt ? tilt : Self.defaultTilt
-        }
+        CoreConfig.with(self) { h in h.map { df_config_camera_tilt($0) } } ?? Self.defaultTilt
     }
 
     /// Anything that changes the precomputed ray lookups; other changes apply on the next frame.

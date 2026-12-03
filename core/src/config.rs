@@ -629,7 +629,8 @@ macro_rules! config_struct {
 }
 
 config_struct! {
-    /// Set it with `set_scene` to swap in the scene's own image settings like the Swift didSet.
+    /// Set it with `set_scene` to swap in the scene's own image settings and tilt; the Mac's
+    /// `scene` didSet calls it (df_config_set_scene).
     scene: SceneKind = SceneKind::BlackHole,
 
     // Look
@@ -1156,6 +1157,14 @@ impl WallpaperConfig {
         self.swap_tilt(old);
     }
 
+    /// A scene the app doesn't list (the parked Nebula) becomes Black Hole, switched to as picking
+    /// it does, so the nebula's tilt and image settings stay parked for it. Both apps' loaders.
+    pub fn show_listed_scene(&mut self) {
+        if !self.scene.is_listed() {
+            self.set_scene(SceneKind::BlackHole);
+        }
+    }
+
     fn swap_image(&mut self, old: SceneKind) {
         let scene = self.scene;
         let shared = if self.has_own_image(old) {
@@ -1452,32 +1461,57 @@ mod tests {
         assert_eq!((c.tilt, c.shared_tilt), (15.0, DEFAULT_TILT));
     }
 
+    // Helpers for the tilt checks (after the Mac's TiltCheck.swift).
+
+    fn tilted() -> Vec<SceneKind> {
+        SceneKind::ALL.iter().copied().filter(|k| k.has_tilt()).collect()
+    }
+
+    /// What `k` shows, switched to on a copy as thumbnails and exports do.
+    fn shown(c: &WallpaperConfig, k: SceneKind) -> f64 {
+        let mut c = c.clone();
+        c.set_scene(k);
+        c.camera_tilt()
+    }
+
+    fn shown_all(c: &WallpaperConfig) -> Vec<f64> {
+        SceneKind::ALL.iter().map(|&k| shown(c, k)).collect()
+    }
+
+    /// `c` with every scene that has a tilt at its own, 2 degrees and up, and `active` active.
+    fn distinct(c: &WallpaperConfig, active: SceneKind) -> WallpaperConfig {
+        let mut c = c.clone();
+        for (i, &k) in tilted().iter().enumerate() {
+            c.set_scene(k);
+            c.tilt = 2.0 + i as f64;
+        }
+        c.set_scene(active);
+        c
+    }
+
+    fn saved(c: &WallpaperConfig) -> WallpaperConfig {
+        WallpaperConfig::decode(&serde_json::to_string(c).unwrap()).unwrap()
+    }
+
+    /// A save by a version with one shared tilt.
+    fn old_save(scene: SceneKind, tilt: f64) -> Map<String, Value> {
+        let Value::Object(mut d) = serde_json::to_value(WallpaperConfig::default()).unwrap() else { unreachable!() };
+        d.remove("sceneTilt");
+        d.remove("sharedTilt");
+        d.insert("scene".into(), scene.raw().into());
+        d.insert("tilt".into(), tilt.into());
+        d
+    }
+
+    fn load(d: &Map<String, Value>) -> WallpaperConfig {
+        WallpaperConfig::decode(&Value::Object(d.clone()).to_string()).unwrap()
+    }
+
     #[test]
     fn tilt_check() {
         // after TiltCheck.swift: each scene keeps its own tilt, through scene switches and saves
         let all = SceneKind::ALL;
-        let tilted: Vec<SceneKind> = all.iter().copied().filter(|k| k.has_tilt()).collect();
-        let shown = |c: &WallpaperConfig, k: SceneKind| { let mut c = c.clone(); c.set_scene(k); c.camera_tilt() };
-        let shown_all = |c: &WallpaperConfig| all.iter().map(|&k| shown(c, k)).collect::<Vec<_>>();
-        let distinct = |c: &WallpaperConfig, active: SceneKind| {
-            let mut c = c.clone();
-            for (i, &k) in tilted.iter().enumerate() {
-                c.set_scene(k);
-                c.tilt = 2.0 + i as f64;
-            }
-            c.set_scene(active);
-            c
-        };
-        let saved = |c: &WallpaperConfig| WallpaperConfig::decode(&serde_json::to_string(c).unwrap()).unwrap();
-        let old_save = |scene: SceneKind, tilt: f64| {
-            let Value::Object(mut d) = serde_json::to_value(WallpaperConfig::default()).unwrap() else { unreachable!() };
-            d.remove("sceneTilt");
-            d.remove("sharedTilt");
-            d.insert("scene".into(), scene.raw().into());
-            d.insert("tilt".into(), tilt.into());
-            d
-        };
-        let load = |d: &Map<String, Value>| WallpaperConfig::decode(&Value::Object(d.clone()).to_string()).unwrap();
+        let tilted = tilted();
         let d = WallpaperConfig::default();
 
         // scenes without a tilt draw the same whatever is set, even set directly
@@ -1568,6 +1602,135 @@ mod tests {
         let c = load(&newer);
         assert!(shown_all(&c) == shown_all(&before) && c.scene_tilt.get("aNewerScene") == Some(&24.5), "a newer version's scene disturbed the tilts");
         assert_eq!(saved(&c), c, "a newer version's scene isn't stable");
+    }
+
+    #[test]
+    fn tilts_through_presets_resets_the_command_line_and_looks() {
+        // the rest of what TiltCheck.swift checked, which the Mac now asks the core for
+        use crate::customization::{is_customized, resetting_scene, visible_settings};
+        use crate::presets::UserPreset;
+        let all = SceneKind::ALL;
+        let tilted = tilted();
+        let d = WallpaperConfig::default();
+
+        // an older version's view of a new save: the active scene's tilt, or the shared one, and
+        // its save loads back with that tilt for every scene
+        for &active in all {
+            let c = distinct(&load(&old_save(SceneKind::Galaxy, 20.0)), active);
+            let dict = serde_json::to_value(&c).unwrap();
+            let want = if active.has_tilt() { c.camera_tilt() } else { 20.0 };
+            assert_eq!(dict["tilt"].as_f64(), Some(want), "{active:?}: an older version would show {}", dict["tilt"]);
+            let back = load(&old_save(active, want));
+            assert!(tilted.iter().all(|&k| shown(&back, k) == c.tilt), "{active:?}: downgrading and upgrading again");
+        }
+
+        // presets: exact, recognized again, and the same through a file; old ones as they were
+        let mut now = d.clone();
+        now.set_scene(SceneKind::Eclipse);
+        now.tilt = 17.0;
+        for &active in all {
+            let c = distinct(&d, active);
+            let preset = UserPreset::new("p", c.clone());
+            let applied = preset.applied(&now);
+            assert!(applied == c && shown_all(&applied) == shown_all(&c), "{active:?}: a preset didn't apply its tilts");
+            let mut visited = applied.clone();
+            all.iter().for_each(|&k| visited.set_scene(k));
+            visited.set_scene(active);
+            assert_eq!(preset.applied(&visited), visited, "{active:?}: a preset isn't current after visiting other scenes");
+            let Value::Object(file) = serde_json::from_str(&preset.file_data(false)).unwrap() else { unreachable!() };
+            assert_eq!(UserPreset::from_json(&file).unwrap().config, c, "{active:?}: a preset file lost tilts");
+
+            let old = Value::Object(old_save(active, 20.0));
+            for wrapper in [serde_json::json!({"name": "o", "config": old}),
+                            serde_json::json!({"format": "deep-field-preset", "version": 1, "name": "o", "config": old})] {
+                let p = UserPreset::from_json(wrapper.as_object().unwrap()).expect("an old preset didn't load");
+                let was = load(&old_save(active, 20.0));
+                assert_eq!(p.applied(&was), was, "{active:?}: an old preset is no longer current");
+                assert!(tilted.iter().all(|&k| shown(&p.applied(&now), k) == 20.0), "{active:?}: an old preset's tilt");
+                // once the settings are saved in the new format and the preset isn't
+                let resaved = saved(&was);
+                assert_eq!(p.applied(&resaved), resaved, "{active:?}: an old preset isn't current after a new save");
+            }
+        }
+
+        // a reset puts back that scene's tilt and no other's, from any scene, after an upgrade too
+        for &active in all {
+            let mut upgraded = load(&old_save(SceneKind::Comet, 20.0));
+            upgraded.set_scene(active);
+            for c in [distinct(&d, active), upgraded] {
+                for &k in all {
+                    let r = resetting_scene(&c, k);
+                    let mut want = shown_all(&c);
+                    if k.has_tilt() {
+                        want[all.iter().position(|&x| x == k).unwrap()] = DEFAULT_TILT;
+                    }
+                    assert_eq!(shown_all(&r), want, "on {active:?}, resetting {k:?} changed other tilts");
+                    assert_eq!(is_customized(&c, k), k.has_tilt(), "on {active:?}, {k:?}'s tilt and its Reset disagree");
+                    assert!(!is_customized(&r, k) && saved(&r) == r && r.scene == active, "on {active:?}, resetting {k:?} isn't finished");
+                }
+            }
+        }
+
+        // the command line acts on the current scene, or the one named in the same command
+        let set = |args: &[String], c: &WallpaperConfig| {
+            crate::keys::assignments(args).and_then(|l| crate::keys::apply(&l, c, false)).ok()
+        };
+        for &active in all {
+            let c = distinct(&d, active);
+            let before = shown_all(&c);
+            for &k in all {
+                let (scene, tilt) = (format!("scene={}", k.raw()), "tilt=24.5".to_string());
+                for args in [[scene.clone(), tilt.clone()], [tilt, scene]] {
+                    let (got, warnings) = set(&args, &c).unwrap();
+                    assert_eq!(got.scene, k, "{args:?} on {active:?} didn't switch");
+                    let mut want = before.clone();
+                    if k.has_tilt() {
+                        want[all.iter().position(|&x| x == k).unwrap()] = 24.5;
+                    }
+                    assert_eq!(shown_all(&got), want, "{args:?} on {active:?}");
+                    let warned: Vec<String> = if k.has_tilt() { vec![] } else { vec![format!("{} has no tilt, so it wasn't changed", k.title())] };
+                    assert_eq!(warnings, warned, "{args:?} on {active:?}");
+                }
+            }
+            // what `reset tilt` applies
+            let (alone, _) = set(&["tilt=6.3".to_string()], &c).unwrap();
+            let mut want = before.clone();
+            if active.has_tilt() {
+                want[all.iter().position(|&x| x == active).unwrap()] = 6.3;
+            }
+            assert_eq!(shown_all(&alone), want, "tilt=6.3 on {active:?}");
+            assert_eq!(shown_all(&set(&["bloom=0.5".to_string()], &c).unwrap().0), before, "another setting on {active:?} moved a tilt");
+        }
+        assert!(set(&["sceneTilt.comet=3".to_string()], &d).is_none() && set(&["sharedTilt=3".to_string()], &d).is_none(),
+                "parked tilts can be set");
+        let names = crate::keys::listed_keys(&distinct(&d, SceneKind::Comet), true);
+        assert!(!names.iter().any(|n| n.starts_with("sceneTilt") || n == "sharedTilt"), "parked tilts are listed");
+
+        // only the active scene's tilt is part of its look and its lock screen still
+        for &active in all {
+            let c = distinct(&d, active);
+            for &k in &tilted {
+                let mut other = c.clone();
+                other.set_scene(k);
+                other.tilt = 24.5;
+                other.set_scene(active);
+                let own = k == active;
+                assert_eq!(visible_settings(&c) == visible_settings(&other), !own, "{active:?}'s look, after {k:?}'s tilt");
+                assert_eq!(c.bake_key() == other.bake_key(), !own, "{active:?}'s bake, after {k:?}'s tilt");
+                assert_eq!(crate::still::look(&c) == crate::still::look(&other), !own, "{active:?}'s lock screen still, after {k:?}'s tilt");
+            }
+            if !active.has_tilt() {
+                // a different upgrade is the same picture here
+                let (old, other) = (load(&old_save(active, 20.0)), load(&old_save(active, 3.0)));
+                assert!(visible_settings(&old) == visible_settings(&other) && old.bake_key() == other.bake_key()
+                        && crate::still::look(&old) == crate::still::look(&other), "{active:?} depends on the shared tilt");
+            }
+        }
+        let mut disrupted = d.clone();
+        disrupted.set_scene(SceneKind::TidalDisruption);
+        let calm = visible_settings(&disrupted);
+        disrupted.photon_ring = 2.0;
+        assert_ne!(calm, visible_settings(&disrupted), "the photon ring isn't part of Star Meets Black Hole's look");
     }
 
     #[test]

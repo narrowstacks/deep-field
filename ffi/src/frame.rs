@@ -78,6 +78,16 @@ pub unsafe extern "C" fn df_config_needs_shells(c: *const WallpaperConfig) -> bo
     })
 }
 
+/// The camera's elevation for the config's scene (WallpaperConfig::camera_tilt), part of the key
+/// the app keeps its bake under. NaN for a NULL `c`.
+///
+/// # Safety
+/// `c` is NULL or came from `df_config_new` and is live.
+#[no_mangle]
+pub unsafe extern "C" fn df_config_camera_tilt(c: *const WallpaperConfig) -> f64 {
+    guard_or("df_config_camera_tilt", f64::NAN, || handle(c).map_or(f64::NAN, WallpaperConfig::camera_tilt))
+}
+
 #[no_mangle]
 pub extern "C" fn df_events_new(seed: u64, enabled: bool) -> *mut EventSchedule {
     guard("df_events_new", || {
@@ -368,6 +378,22 @@ mod tests {
         assert!(!shells(r#"{"scene":"blackHole","planetCount":0}"#));
         assert!(!shells(r#"{"scene":"galaxy","planetCount":3}"#));
         assert!(!shells(r#"{"scene":"tidalDisruption","planetCount":3}"#));
+    }
+
+    #[test]
+    fn camera_tilt_by_scene() {
+        let tilt = |json: &str| unsafe {
+            let j = std::ffi::CString::new(json).unwrap();
+            let c = df_config_new(j.as_ptr());
+            assert!(!c.is_null());
+            let t = df_config_camera_tilt(c);
+            df_config_free(c);
+            t
+        };
+        assert_eq!(tilt(r#"{"scene":"comet","tilt":20}"#), 20.0);
+        assert_eq!(tilt(r#"{"scene":"galaxy","tilt":20,"galaxyView":35}"#), 35.0);
+        assert_eq!(tilt(r#"{"scene":"liveEarth","tilt":20}"#), deepfield_core::config::DEFAULT_TILT);
+        assert!(unsafe { df_config_camera_tilt(std::ptr::null()) }.is_nan());
     }
 
     fn empty(b: DFBytes) -> bool {

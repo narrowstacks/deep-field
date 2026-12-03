@@ -27,7 +27,7 @@ use deepfield_core::color_presets::color_presets;
 use deepfield_core::config::{SceneKind, WallpaperConfig};
 use serde_json::json;
 
-use crate::guard::{guard, guard_or};
+use crate::guard::guard;
 
 /// Borrows a C string as UTF-8; None for NULL or invalid text.
 pub(crate) unsafe fn arg<'a>(s: *const c_char) -> Option<&'a str> {
@@ -126,14 +126,23 @@ pub unsafe extern "C" fn df_sky_at(latitude: f64, longitude: f64, unix_time: f64
     })
 }
 
-/// How a scene bends light (`scene` is a SceneKind raw value): 0 not at all, 1 a black hole's
-/// shadow, 2 a wormhole; 0 for an unknown scene.
+/// `config` (JSON, read as is) switched from scene `leaving` to `scene` (WallpaperConfig::set_scene),
+/// as JSON. Its own `scene` key is ignored: the Mac's `scene` didSet asks after the field has
+/// changed. NULL if the config doesn't parse or either scene is unknown.
 ///
 /// # Safety
-/// `scene` is NULL or a NUL-terminated string that lives for the call.
+/// The strings are NULL or NUL-terminated and live for the call.
 #[no_mangle]
-pub unsafe extern "C" fn df_scene_lensing(scene: *const c_char) -> f32 {
-    guard_or("df_scene_lensing", 0.0, || arg(scene).and_then(SceneKind::from_raw).map_or(0.0, SceneKind::lensing))
+pub unsafe extern "C" fn df_config_set_scene(config: *const c_char, leaving: *const c_char, scene: *const c_char) -> *mut c_char {
+    guard("df_config_set_scene", || {
+        let kind = |s| arg(s).and_then(SceneKind::from_raw);
+        let (Some(mut c), Some(leaving), Some(scene)) = (live_config(config), kind(leaving), kind(scene)) else {
+            return std::ptr::null_mut();
+        };
+        c.scene = leaving;
+        c.set_scene(scene);
+        out(serde_json::to_string(&c).ok())
+    })
 }
 
 /// # Safety
@@ -172,14 +181,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lensing_by_scene_name() {
-        let lens = |s: &str| unsafe { df_scene_lensing(CString::new(s).unwrap().as_ptr()) };
-        assert_eq!(lens("blackHole"), 1.0);
-        assert_eq!(lens("tidalDisruption"), 1.0);
-        assert_eq!(lens("wormhole"), 2.0);
-        assert_eq!(lens("galaxy"), 0.0);
-        assert_eq!(lens("noSuchScene"), 0.0);
-        assert_eq!(unsafe { df_scene_lensing(std::ptr::null()) }, 0.0);
+    fn switching_scenes_goes_through_set_scene() {
+        // the Mac hands over its config with the new scene already in it, and names the old one
+        let mut was = WallpaperConfig::default();
+        was.set_scene(SceneKind::Comet);
+        was.tilt = 20.0;
+        was.set_has_own_image(true);
+        was.bloom = 2.0;
+        let mut want = was.clone();
+        want.set_scene(SceneKind::Galaxy);
+        assert_eq!((want.scene_tilt.get("comet"), want.scene_image["comet"].bloom), (Some(&20.0), 2.0));
+        let mut asked = was.clone();
+        asked.scene = SceneKind::Galaxy;
+        let json = CString::new(serde_json::to_string(&asked).unwrap()).unwrap();
+        let (comet, galaxy) = (CString::new("comet").unwrap(), CString::new("galaxy").unwrap());
+        let got = call(|| unsafe { df_config_set_scene(json.as_ptr(), comet.as_ptr(), galaxy.as_ptr()) }).unwrap();
+        assert_eq!(serde_json::from_str::<WallpaperConfig>(&got).unwrap(), want);
+
+        let unknown = CString::new("noSuchScene").unwrap();
+        assert!(call(|| unsafe { df_config_set_scene(json.as_ptr(), unknown.as_ptr(), galaxy.as_ptr()) }).is_none());
+        assert!(call(|| unsafe { df_config_set_scene(json.as_ptr(), comet.as_ptr(), std::ptr::null()) }).is_none());
+        assert!(call(|| unsafe { df_config_set_scene(std::ptr::null(), comet.as_ptr(), galaxy.as_ptr()) }).is_none());
     }
 
     #[test]
