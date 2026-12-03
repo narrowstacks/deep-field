@@ -29,7 +29,10 @@ which frees and decodes what the core returns and names its failure rule: `requi
 app, only for fixed data built in (the catalog, recipes, traits); `optional` logs a call the core
 couldn't answer and hands back the fallback the caller names (the value as it was, never a
 default saved over the user's data) or nil for it to refuse; `answer` is for a call where NULL is
-one of the answers. Bakes and frames come
+one of the answers. A call returning a plain value checks it only where the value has a failure
+value of its own (-1, NaN); Bools, counts and dates read a panic's failure value as an answer,
+and the core's log is its only trace, while a NULL handle or short buffer is checked where it's
+used. Bakes and frames come
 back as the GPU buffers themselves (`core/src/frame.rs`), in the layouts both sides generate from
 `shaders/gpu_layouts.def`, so the Mac and Windows renderers bind the same bytes and add only what
 depends on their own GPU resources. `--check-core` hands the config to the core and back, names

@@ -24,6 +24,18 @@ enum CustomizationCheck {
         expect(bh.palette.receding == d.palette.receding, "black hole colors not reset")
         expect(bh.palette.galaxyCore == RGB(0, 0, 1), "black hole reset touched the galaxy's colors")
 
+        // a switch the core can't make (a NaN doesn't encode) leaves the scene and its settings
+        // as they were, rather than handing them to the new scene
+        var stuck = d
+        stuck.scene = .comet
+        stuck.bloom = 2
+        stuck.tilt = .nan
+        let unswitched = stuck
+        stuck.scene = .eclipse
+        expect(stuck.scene == .comet && stuck.bloom == 2 && stuck.tilt.isNaN && stuck.sceneTilt == unswitched.sceneTilt
+               && stuck.sceneImage == unswitched.sceneImage && stuck.sharedImage == unswitched.sharedImage,
+               "a failed scene switch changed the scene or its settings")
+
         failures += TiltCheck.failures()
         failures += PhoneGalleryCheck.failures()
 

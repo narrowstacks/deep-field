@@ -14,12 +14,21 @@ package struct WallpaperConfig: Codable, Equatable {
         return c
     }()
 
-    /// Switching scenes also swaps in that scene's tilt, and its own image settings if it has them
-    /// (`switchScene`, through the core).
+    /// Switching scenes also swaps in that scene's tilt, and its own image settings if it has them:
+    /// the core puts the old scene's back where they belong and brings in the new scene's
+    /// (`WallpaperConfig::set_scene`, which Windows switches with too). If the core can't answer
+    /// (logged), the scene stays as it was: changing it alone would hand the old scene's tilt and
+    /// image settings to the new one, to be saved there.
     package var scene: SceneKind {
         didSet {
             guard scene != oldValue else { return }
-            switchScene(leaving: oldValue)
+            // Neither assignment runs this didSet again: replacing the whole config doesn't, and
+            // nor does setting `scene` inside its own observer.
+            if let switched = CustomizationCore.switchingScene(self, leaving: oldValue) {
+                self = switched
+            } else {
+                scene = oldValue
+            }
         }
     }
 

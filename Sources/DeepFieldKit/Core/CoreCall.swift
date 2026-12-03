@@ -10,10 +10,18 @@ import Foundation
 /// app can't run without (catalogs, recipes, traits). Everything else is `optional`: logged here
 /// (callers don't log it again), and the caller gets the fallback it names, or nil where it
 /// refuses instead (keeps what it has, throws, saves nothing). `answer` is for a call where NULL
-/// is one of the answers.
+/// is one of the answers. A plain value with a failure value of its own (-1 for a flag, NaN for a
+/// number) goes through `optionalFlag` or `optionalNumber`.
+///
+/// Calls whose plain value has no failure value of its own are taken as they come: a Bool
+/// (`needsShells`), a count or date (`df_days_from_civil`), the clock's bases (0 after a panic, as
+/// for a render) or nothing at all. A panic there reads as an ordinary answer; the core's log line
+/// (`Core.startLogging`) is its only trace. Handles and buffers are different: a NULL handle or a
+/// short buffer is checked where it's used.
 ///
 /// Only the wrappers in `Core/` and the `*Core.swift` files call `df_*` functions
-/// (scripts/check-core-calls.py, in CI), so every call takes one of these.
+/// (scripts/check-core-calls.py, in CI), so every string the core returns is read through one of
+/// these.
 package enum CoreCall {
     /// `v` as JSON text for the core; nil, logged, if it can't be encoded.
     package static func json<T: Encodable>(_ v: T, file: String = #fileID, line: Int = #line) -> String? {
