@@ -122,7 +122,8 @@ pub mod mp4 {
             // before the first Media Foundation call, which is where a delay-loaded library
             // that's missing would end the program
             super::check_media_foundation(loads)?;
-            // a leftover file at `path` (the export's temporary name) goes only now, after the
+            // `path` is the empty temporary file `export_file::write_replacing` made for this
+            // export, so it is ours to remove for the writer to make again; only now, after the
             // check above
             let _ = std::fs::remove_file(path);
             unsafe {

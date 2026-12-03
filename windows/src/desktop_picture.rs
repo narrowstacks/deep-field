@@ -76,8 +76,8 @@ fn is_slideshow(status: i32) -> bool {
     status & DSS_SLIDESHOW.0 != 0
 }
 
-/// The background is a slideshow by the user's settings (`BackgroundType` 2), for when
-/// `IDesktopWallpaper` can't be asked.
+/// The background is a slideshow or Spotlight by the user's settings (`BackgroundType` 2 or 3),
+/// for when `IDesktopWallpaper` can't be asked.
 fn slideshow_in_settings() -> bool {
     let key = HSTRING::from(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers");
     let mut value = 0u32;
@@ -86,7 +86,7 @@ fn slideshow_in_settings() -> bool {
         RegGetValueW(HKEY_CURRENT_USER, &key, &HSTRING::from("BackgroundType"), RRF_RT_REG_DWORD, None,
                      Some(&mut value as *mut u32 as *mut _), Some(&mut size))
     };
-    read.is_ok() && value == 2
+    read.is_ok() && matches!(value, 2 | 3)
 }
 
 /// A string the shell allocated, as a Rust string, freed.
@@ -96,16 +96,31 @@ unsafe fn take(p: PWSTR) -> String {
     s
 }
 
+/// How a repaint failed, with the error's code and text.
+enum Failure {
+    /// Before anything was set, so setting the picture's path again can stand in, unless a
+    /// slideshow was seen by then (`slideshow`).
+    Before { slideshow: bool, code: windows::core::HRESULT, message: String },
+    /// In setting it, logged where it happened.
+    Setting,
+}
+
+impl Failure {
+    fn before(slideshow: bool) -> impl Fn(windows::core::Error) -> Failure {
+        move |e| Failure::Before { slideshow, code: e.code(), message: e.message().to_string() }
+    }
+}
+
 /// Sets the background again as the user has it. Needs COM on the calling thread.
-unsafe fn repaint(desktop: &IDesktopWallpaper) -> windows::core::Result<()> {
-    let status = desktop.GetStatus()?;
+unsafe fn repaint(desktop: &IDesktopWallpaper) -> Result<(), Failure> {
+    let status = desktop.GetStatus().map_err(Failure::before(false))?;
     let slideshow = is_slideshow(status.0);
     let mut attached = 0;
     let mut monitors = Vec::new();
     let mut pictures = Vec::new();
     // A monitor that can't be read is skipped rather than costing the others their repaint, but
     // still counted, so the rest aren't set as one picture over it.
-    for i in 0..desktop.GetMonitorDevicePathCount()? {
+    for i in 0..desktop.GetMonitorDevicePathCount().map_err(Failure::before(slideshow))? {
         let monitor = match desktop.GetMonitorDevicePathAt(i) {
             Ok(p) => take(p),
             Err(e) => {
@@ -129,9 +144,21 @@ unsafe fn repaint(desktop: &IDesktopWallpaper) -> windows::core::Result<()> {
         }
     }
     match plan(slideshow, spotlight_on(), attached, &pictures) {
-        Repaint::Slideshow => desktop.AdvanceSlideshow(PCWSTR::null(), DSD_FORWARD),
-        Repaint::Reload => SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, None, SPIF_UPDATEINIFILE),
-        Repaint::OnePicture(picture) => desktop.SetWallpaper(PCWSTR::null(), &HSTRING::from(picture)),
+        Repaint::Slideshow => desktop.AdvanceSlideshow(PCWSTR::null(), DSD_FORWARD).map_err(|e| {
+            // it can't move on while the slideshow is paused (as in a remote session), and setting
+            // its current picture would stop it, so our last frame stays until it moves on
+            log_warn!("couldn't move the desktop slideshow on to repaint it ({}, {:?}, status {:#x}); our last frame may \
+                       stay behind the icons until its next picture", e.message(), e.code(), status.0);
+            Failure::Setting
+        }),
+        Repaint::Reload => SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, None, SPIF_UPDATEINIFILE).map_err(|e| {
+            log_warn!("couldn't reload the desktop background for Spotlight ({}, {:?})", e.message(), e.code());
+            Failure::Setting
+        }),
+        Repaint::OnePicture(picture) => desktop.SetWallpaper(PCWSTR::null(), &HSTRING::from(picture)).map_err(|e| {
+            log_warn!("couldn't set the desktop picture again ({}, {:?})", e.message(), e.code());
+            Failure::Setting
+        }),
         Repaint::Pictures => {
             for (monitor, picture) in monitors.iter().zip(&pictures).filter(|(_, p)| !p.is_empty()) {
                 if let Err(e) = desktop.SetWallpaper(&HSTRING::from(monitor), &HSTRING::from(picture)) {
@@ -140,7 +167,10 @@ unsafe fn repaint(desktop: &IDesktopWallpaper) -> windows::core::Result<()> {
             }
             Ok(())
         }
-        Repaint::Color => desktop.SetBackgroundColor(desktop.GetBackgroundColor()?),
+        Repaint::Color => desktop.GetBackgroundColor().and_then(|c| desktop.SetBackgroundColor(c)).map_err(|e| {
+            log_warn!("couldn't set the desktop color again ({}, {:?})", e.message(), e.code());
+            Failure::Setting
+        }),
     }
 }
 
@@ -160,29 +190,31 @@ unsafe fn set_path_again() {
 /// Sets the desktop background again as the user has it, which repaints over our last frame.
 /// Waits for it, so a quit doesn't end the process partway.
 pub fn restore() {
-    // The error as a code and its text, taken while COM is still set up on that thread, and
-    // whether it was making the object that failed (true), the only case the path is set again:
-    // after a failure partway, setting it could undo what was already set.
+    // The error is taken as a code and its text while COM is still set up on that thread. The
+    // path is set again only when nothing was set yet: after a failure partway, setting it could
+    // undo what was already set.
     let done = crate::tray::on_shell_thread(|| unsafe {
         match CoCreateInstance::<_, IDesktopWallpaper>(&DesktopWallpaper, None, CLSCTX_ALL) {
-            Ok(desktop) => repaint(&desktop).map_err(|e| (false, e.code(), e.message())),
-            Err(e) => Err((true, e.code(), e.message())),
+            Ok(desktop) => repaint(&desktop),
+            Err(e) => Err(Failure::before(false)(e)),
         }
     });
-    match done {
-        Some(Ok(())) => {}
-        Some(Err((true, code, message))) if spotlight_on() || slideshow_in_settings() => {
-            log_warn!("couldn't reach the desktop background ({message}, {code:?}); left as it is, as setting its \
-                       picture by path would stop the slideshow or Spotlight");
+    let why = match done {
+        Some(Ok(())) | Some(Err(Failure::Setting)) => return,
+        Some(Err(Failure::Before { slideshow: true, code, message })) => {
+            log_warn!("couldn't read the desktop background ({message}, {code:?}); left as it is, as setting its \
+                       picture by path would stop the slideshow");
+            return;
         }
-        Some(Err((true, code, message))) => {
-            log_warn!("couldn't reach the desktop background ({message}, {code:?}); setting its picture by path");
-            unsafe { set_path_again() }
-        }
-        Some(Err((false, code, message))) => {
-            log_warn!("couldn't set the desktop background again ({message}, {code:?})");
-        }
-        None => log_warn!("setting the desktop background again failed"),
+        Some(Err(Failure::Before { code, message, .. })) => format!("{message}, {code:?}"),
+        None => "the shell thread stopped".to_string(),
+    };
+    if spotlight_on() || slideshow_in_settings() {
+        log_warn!("couldn't reach the desktop background ({why}); left as it is, as setting its picture by path would \
+                   stop the slideshow or Spotlight");
+    } else {
+        log_warn!("couldn't reach the desktop background ({why}); setting its picture by path");
+        unsafe { set_path_again() }
     }
 }
 
