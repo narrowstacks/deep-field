@@ -142,8 +142,8 @@ fn worker(rx: &Receiver<Job>, out: &Sender<Output>, restarted: bool) -> Exit {
     }
     // The wallpaper keeps Live Earth's clouds and aurora fresh; the preview reads its cache
     // instead of downloading the same maps a second time.
-    r.earth.feeds.allow_network.set(false);
-    r.earth.feeds.use_cache.set(true);
+    r.earth.feeds.set_network(false);
+    r.earth.feeds.set_cache(true);
     let start = Instant::now();
     let mut preview: Option<PreviewState> = None;
     let mut paused = false;

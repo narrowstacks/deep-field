@@ -23,6 +23,7 @@ pub mod customization;
 pub mod demo;
 pub mod diagnostics;
 pub mod events;
+pub mod fetch;
 pub mod frame;
 pub mod cli;
 pub mod keys;

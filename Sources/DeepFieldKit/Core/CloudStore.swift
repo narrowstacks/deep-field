@@ -2,21 +2,11 @@ import CDeepFieldCore
 import Foundation
 
 /// The core's cloud history store (deepfield_core::cloud_history::store): it picks the source for
-/// a past moment, fetches and caches its frames through the app's `Fetch`, fetches a map made from
+/// a past moment, fetches and caches its frames through the app's `CoreFetch.Get`, fetches a map made from
 /// only some satellites again later, keeps the folder under its size cap, and hands back the bytes
 /// to upload. Each change is handed out once, so a caller shared by several threads holds one lock
 /// across `request` and `applyChanges`.
 package final class CloudStore {
-    /// What one GET found: the body of a 2xx answer, an answer longer than allowed (final, not
-    /// asked again), or why there was none.
-    package enum Answer {
-        case body(Data), tooLarge, failed(String)
-    }
-
-    /// One GET of a URL, allowed at most `maxBytes` and `timeout` seconds. Called on the store's
-    /// worker threads (or the caller's, while waiting), so it blocks until it has the answer.
-    package typealias Fetch = (_ url: String, _ maxBytes: Int, _ timeout: TimeInterval) -> Answer
-
     /// A texture the store hands out: a map or a flow of one source's frame.
     package struct Frame: Hashable {
         let layer: Int32, source: Int32, t: Int64
@@ -47,32 +37,9 @@ package final class CloudStore {
 
     private let handle: OpaquePointer
 
-    /// The fetch, kept alive for the store's workers until the core releases it.
-    private final class FetchBox {
-        let fetch: Fetch
-        init(_ fetch: @escaping Fetch) { self.fetch = fetch }
-    }
-
     /// A store over the history folder `directory` (made when first written to).
-    package init?(directory: URL, fetch: @escaping Fetch) {
-        let ctx = Unmanaged.passRetained(FetchBox(fetch)).toOpaque()
-        let callbacks = DFFetch(ctx: ctx, get: { ctx, url, maxBytes, timeout, body, put in
-            guard let ctx, let url else { return 2 }
-            let fetch = Unmanaged<FetchBox>.fromOpaque(ctx).takeUnretainedValue().fetch
-            switch fetch(String(cString: url), maxBytes, timeout) {
-            case .body(let data):
-                data.withUnsafeBytes { put?(body, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
-                return 0
-            case .tooLarge:
-                return 1
-            case .failed(let why):
-                Array(why.utf8).withUnsafeBufferPointer { put?(body, $0.baseAddress, $0.count) }
-                return 2
-            }
-        }, release: { ctx in
-            if let ctx { Unmanaged<FetchBox>.fromOpaque(ctx).release() }
-        })
-        // the core releases the fetch even when it can't open the store
+    package init?(directory: URL, fetch: @escaping CoreFetch.Get) {
+        let callbacks = CoreFetch.callbacks(fetch)
         guard let h = directory.path.withCString({ df_cloud_store_open($0, callbacks) }) else { return nil }
         handle = h
     }

@@ -12,6 +12,7 @@ mod clouds;
 mod customization;
 mod defaults;
 mod events;
+mod feeds;
 mod frame;
 mod guard;
 #[cfg(test)]

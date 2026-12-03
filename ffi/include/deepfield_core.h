@@ -115,9 +115,10 @@ char *df_event_hidden_reason(uint64_t id, const DFConfig *config, const double *
 /// When each event kind starts in the first `minutes`, as JSON [[id, name, [seconds]]] (`--list-events`).
 char *df_events_list(uint64_t seed, double minutes, const DFConfig *config);
 
-// Live Earth's data (ffi/src/clouds.rs): the live feeds and star map, whose bytes the Mac fetches
-// and uploads, and the cloud history store, which fetches past clouds through the Mac's HTTP
-// client and hands back maps (gray, 2048x1024) and flows (float32 pairs, 512x256) to upload.
+// Live Earth's data (ffi/src/clouds.rs, ffi/src/feeds.rs): the star map, the cloud history store,
+// which fetches past clouds through the Mac's HTTP client and hands back maps (gray, 2048x1024)
+// and flows (float32 pairs, 512x256) to upload, and the live feeds' store, which fetches and
+// caches the cloud map and aurora forecast and hands back their image files.
 
 typedef struct {
     uint8_t *data;
@@ -130,17 +131,10 @@ void df_buffer_free(DFBuffer b);
 // Every call below that takes `data`/`size` bytes returns the empty buffer (NULL, 0) for a NULL
 // `data`, a zero `size` or bytes that aren't the format it reads.
 
-/// Live feed 0 (clouds) or 1 (aurora) as JSON {"url", "file_name", "fallback_name",
-/// "refresh_seconds", "max_bytes"}; NULL for another index.
-char *df_live_earth_feed(int32_t feed);
-
 /// The star catalog (stars.bin) as the RGBA star map, df_star_map_width() wide and half as tall.
 DFBuffer df_star_map(const uint8_t *data, size_t size);
 /// A constant (4096), so it has no failure value of its own: a panic returns it too.
 size_t df_star_map_width(void);
-
-/// NOAA's OVATION aurora JSON as a 360x181 gray grid (longitude east by latitude 90 down to -90).
-DFBuffer df_aurora_grid(const uint8_t *data, size_t size);
 
 /// Whether an image of this size may be decoded.
 bool df_image_size_ok(uint32_t width, uint32_t height);
@@ -150,13 +144,13 @@ bool df_image_size_ok(uint32_t width, uint32_t height);
 void df_clouds_map_size(size_t *width, size_t *height);
 void df_clouds_flow_size(size_t *width, size_t *height);
 
-/// The store's network. `get` is one GET of `url`, giving up after `timeout` seconds; it runs on
+/// A store's network. `get` is one GET of `url`, giving up after `timeout` seconds; it runs on
 /// the store's worker threads (or the caller's, while waiting), so it blocks until it has the
 /// answer. On a 2xx answer of at most `max_bytes` it hands the body to `put(body, data, size)`,
 /// in one or more pieces (each copied at once), and returns 0. It returns 1 when the answer is
 /// longer than `max_bytes` (final: it isn't asked again), and 2 for any other failure, after
 /// optionally putting a short reason as UTF-8 for the log. `release` is called once, when nothing
-/// will call `get` again (which may be after df_cloud_store_free, while a download finishes).
+/// will call `get` again (which may be after the store is freed, while a download finishes).
 typedef struct {
     void *ctx;
     int32_t (*get)(void *ctx, const char *url, size_t max_bytes, double timeout, void *body,
@@ -209,6 +203,32 @@ void df_cloud_store_forget(const DFCloudStore *s, DFCloudFrame frame);
 char *df_cloud_store_prefetch(const DFCloudStore *s, double start, double seconds, double home_x, double home_y,
                               double home_z, double distance, double now);
 void df_cloud_store_free(DFCloudStore *s);
+
+/// Live Earth's live feeds, feed 0 the cloud map and 1 the aurora forecast: when to fetch them,
+/// their cache and the bundled copies (deepfield_core::live_earth_feeds::FeedStore). Calls with a
+/// NULL store or another feed index do nothing and return false, NULL or the empty buffer.
+typedef struct DFFeedStore DFFeedStore;
+
+/// A store over the cache folder `dir`, with the bundled copies in `bundled_dir` (may be NULL);
+/// NULL for a NULL or non-UTF-8 `dir` (`fetch.release` is still called).
+DFFeedStore *df_feed_store_open(const char *dir, const char *bundled_dir, DFFetch fetch);
+/// Whether the store may fetch, and read the cache (both on at first; command-line renders turn
+/// them off, so they come out the same every time).
+void df_feed_store_set_options(const DFFeedStore *s, bool network, bool cache);
+/// The feed's new image file (a JPEG or PNG) to make its texture from, or the empty buffer when
+/// there's none: the cached copy (or the bundled one) first, then each fetched copy once. Starts a
+/// fetch in the background when the data is out of date. Call it on every frame the layer is on.
+DFBuffer df_feed_store_update(const DFFeedStore *s, int32_t feed);
+/// After an image df_feed_store_update gave that the caller couldn't make a texture from: a cached
+/// copy gives way to the bundled one (from the next update), and a fetched one counts as a failed
+/// fetch.
+void df_feed_store_reject(const DFFeedStore *s, int32_t feed);
+/// Whether the feed's data has been fetched, with when (Unix seconds) into `fetched`, and whether
+/// the last attempt to update it failed into `failed`; either out pointer may be NULL.
+bool df_feed_store_status(const DFFeedStore *s, int32_t feed, double *fetched, bool *failed);
+/// Fetches the feed now and waits (`--fetch-live-earth`): the file it was saved to, or NULL.
+char *df_feed_store_fetch(const DFFeedStore *s, int32_t feed);
+void df_feed_store_free(DFFeedStore *s);
 
 // User presets (ffi/src/presets.rs), as JSON {"id", "name", "config", "includesPlace"}; the
 // current settings as a handle.

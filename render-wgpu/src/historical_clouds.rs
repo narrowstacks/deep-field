@@ -1,22 +1,20 @@
 //! Real clouds for past moments: the wgpu adapter for the core's cloud history store
 //! (deepfield_core::cloud_history::store), which picks the source, fetches, caches, retries and
-//! trims. This gives it the HTTP client (live_earth_feeds::download) and the folder, the `history`
-//! folder of Live Earth's cache (live_earth_feeds::directory), and turns the maps and flows it
-//! hands back into textures for the shader.
+//! trims. This gives it the HTTP client (`http::Http`) and the folder, the `history` folder of
+//! Live Earth's cache (live_earth_feeds::directory), and turns the maps and flows it hands back
+//! into textures for the shader.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
-use deepfield_core::cloud_history::store::{Change, CloudStore, Fetch, FetchError, Frame, Layer, SystemClock};
+use deepfield_core::cloud_history::store::{Change, CloudStore, Frame, Layer, SystemClock};
 use deepfield_core::cloud_history::{FLOW_HEIGHT, FLOW_WIDTH, MAP_HEIGHT, MAP_WIDTH};
 use glam::DVec3;
 
 use crate::earth_maps::{self, Image};
-use crate::live_earth_feeds::DownloadError;
 
 /// What the shader needs for one moment: the frames either side, the motion between them, and
 /// how far between them the moment is (0 at `a`, 1 at `b`).
@@ -31,20 +29,8 @@ pub fn directory() -> PathBuf {
     crate::live_earth_feeds::directory().join("history")
 }
 
-/// The store's network: the GET Live Earth's feeds use.
-struct Http;
-
-impl Fetch for Http {
-    fn get(&self, url: &str, max_bytes: usize, timeout: f64) -> Result<Vec<u8>, FetchError> {
-        crate::live_earth_feeds::download(url, Duration::from_secs_f64(timeout), max_bytes).map_err(|e| match e {
-            DownloadError::TooLarge(n) => FetchError::TooLarge(n),
-            DownloadError::Failed(why) => FetchError::Failed(why),
-        })
-    }
-}
-
 fn open(dir: PathBuf) -> CloudStore {
-    CloudStore::open(dir, Arc::new(Http), Arc::new(SystemClock))
+    CloudStore::open(dir, Arc::new(crate::http::Http), Arc::new(SystemClock))
 }
 
 pub struct HistoricalClouds {

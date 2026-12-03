@@ -35,8 +35,9 @@ enum EarthMaps {
     }
 
     /// In the app bundle's Resources, or, for a `swift build` binary, the repo's Resources
-    /// folder found by walking up from the executable.
-    private static func directory() -> URL? {
+    /// folder found by walking up from the executable. It also holds the bundled copies of Live
+    /// Earth's live layers.
+    static func directory() -> URL? {
         ResourceLocator.directory(bundled: "Earth", repo: "Resources/Earth", marker: "night-lights.png")
     }
 
@@ -118,9 +119,6 @@ enum EarthMaps {
         return tex
     }
 
-    /// A file in the Earth maps folder (bundled fallbacks for Live Earth's live layers).
-    static func bundled(_ name: String) -> URL? { directory()?.appendingPathComponent(name) }
-
     /// Whether the image's header says a size the core lets us decode (read before any pixels
     /// are, so a forged header can't size an allocation).
     static func sizeAllowed(_ src: CGImageSource) -> Bool {
@@ -130,11 +128,22 @@ enum EarthMaps {
         return df_image_size_ok(UInt32(w), UInt32(h))
     }
 
-    /// An 8-bit image into a texture with a full mip chain: grayscale into r8, or color into
+    /// An 8-bit image file into a texture with a full mip chain: grayscale into r8, or color into
     /// sRGB rgba8 (so sampling returns linear light).
     static func load(_ url: URL, _ device: MTLDevice, _ queue: MTLCommandQueue, color: Bool = false) -> MTLTexture? {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil), sizeAllowed(src),
-              let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return load(src, device, queue, color: color)
+    }
+
+    /// `load` for an image file's bytes (Live Earth's live layers, which the core's store hands
+    /// over).
+    static func load(_ data: Data, _ device: MTLDevice, _ queue: MTLCommandQueue, color: Bool = false) -> MTLTexture? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return load(src, device, queue, color: color)
+    }
+
+    private static func load(_ src: CGImageSource, _ device: MTLDevice, _ queue: MTLCommandQueue, color: Bool) -> MTLTexture? {
+        guard sizeAllowed(src), let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         let w = image.width, h = image.height, bpp = color ? 4 : 1
         var pixels = [UInt8](repeating: 0, count: w * h * bpp)
         let drawn = pixels.withUnsafeMutableBytes { buf -> Bool in

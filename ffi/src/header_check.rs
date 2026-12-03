@@ -88,6 +88,7 @@ fn rust_base(name: &str) -> String {
         "Frame" => "DFFrame",
         "DesktopClock" => "DFClock",
         "CloudStore" => "DFCloudStore",
+        "FeedStore" => "DFFeedStore",
         "DFBytes" | "DFBuffer" | "DFCalendar" | "DFCliApp" | "DFFrameInput" | "DFFetch" | "DFCloudFrame" | "DFCloudMoment" => name,
         other => panic!("header_check doesn't know the Rust type {other}; add it to rust_base"),
     }
@@ -477,7 +478,7 @@ fn header_structs_match_the_repr_c_structs_field_for_field() {
 fn every_handle_the_rust_names_is_declared_opaque() {
     let header = parse_header(HEADER);
     let mut handles: Vec<String> =
-        ["WallpaperConfig", "EventSchedule", "Bake", "Frame", "DesktopClock", "CloudStore"].iter().map(|n| rust_base(n)).collect();
+        ["WallpaperConfig", "EventSchedule", "Bake", "Frame", "DesktopClock", "CloudStore", "FeedStore"].iter().map(|n| rust_base(n)).collect();
     handles.sort();
     let mut declared = header.opaque.clone();
     declared.sort();

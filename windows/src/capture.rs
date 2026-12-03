@@ -173,8 +173,8 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
     // Live Earth renders never fetch, and read the bundled cloud and aurora maps so they come
     // out the same every time (or the last fetched ones with --live-earth-cache); a past moment
     // waits for that day's clouds, which don't change, so it stays deterministic.
-    r.earth.feeds.allow_network.set(false);
-    r.earth.feeds.use_cache.set(o.live_earth_cache);
+    r.earth.feeds.set_network(false);
+    r.earth.feeds.set_cache(o.live_earth_cache);
     r.earth.history.set_blocking(true);
     r.earth.time_lapse.set(o.earth_time_lapse);
     // GPU errors are logged rather than panicking, so each output is checked before it's

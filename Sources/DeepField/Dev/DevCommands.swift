@@ -114,7 +114,7 @@ enum DevCommands {
             exit(CoreCheck.run() ? 0 : 1)
         }
         if args.has("--fetch-live-earth") {
-            exit(LiveEarthFeeds.shared.fetchNow(Renderer.shared.device, Renderer.shared.queue) ? 0 : 1)
+            exit(LiveEarthFeeds.shared.fetchNow() ? 0 : 1)
         }
         if let n = args.value("--earth-timelapse").flatMap(Double.init) { LiveEarthClock.timeLapse = n }
         if let span = args.value("--prefetch-history").flatMap(Double.init) {
