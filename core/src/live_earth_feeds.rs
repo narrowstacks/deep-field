@@ -209,7 +209,8 @@ impl FeedStore {
         let mut states = self.inner.states.lock().unwrap();
         let st = &mut states[feed as usize];
         match st.given.take() {
-            Some(Origin::Cache) => {
+            // a fetched copy that arrived meanwhile is newer than either, so it stays
+            Some(Origin::Cache) if !matches!(st.ready, Some((_, Origin::Fetched { .. }))) => {
                 st.fetched = None;
                 st.ready = self.inner.bundled(feed);
             }
@@ -217,7 +218,7 @@ impl FeedStore {
                 st.fetched = before;
                 st.failed = true;
             }
-            Some(Origin::Bundled) | None => {}
+            Some(Origin::Cache | Origin::Bundled) | None => {}
         }
     }
 
@@ -596,6 +597,22 @@ mod tests {
         store.reject(Feed::Clouds);
         assert_eq!(store.inner.states.lock().unwrap()[0].fetched, None);
         assert!(store.status(Feed::Clouds).1);
+    }
+
+    #[test]
+    fn rejecting_the_cache_keeps_a_fetched_copy_that_arrived_meanwhile() {
+        let s = Setup::new("reject-race");
+        s.cache(Feed::Clouds, &jpeg(2048, 1024));
+        s.table.answer(Feed::Clouds, jpeg(2048, 1000));
+        let store = s.open();
+        store.set_network(false);
+        assert_eq!(store.update(Feed::Clouds), Some(jpeg(2048, 1024)));
+        // the fetch lands while the app is still decoding the cached copy, which then fails
+        assert!(store.fetch(Feed::Clouds).is_ok());
+        store.reject(Feed::Clouds);
+        assert_eq!(store.update(Feed::Clouds), Some(jpeg(2048, 1000)), "the fetched copy, not the bundled one");
+        assert!(store.status(Feed::Clouds).0.is_some());
+        assert!(!store.status(Feed::Clouds).1);
     }
 
     #[test]

@@ -105,7 +105,7 @@ fn fits_size(device: &wgpu::Device, width: u32, height: u32) -> bool {
 }
 
 /// An image and its mip chain, made on the CPU on any thread and uploaded by `Mips::upload`.
-struct Mips {
+pub struct Mips {
     label: &'static str,
     format: wgpu::TextureFormat,
     channels: u32,
@@ -162,11 +162,11 @@ fn mips(img: Image, mipmapped: bool) -> Mips {
 
 impl Mips {
     /// Whether the device makes a texture this big (see `fits_device`).
-    fn fits(&self, device: &wgpu::Device) -> bool {
+    pub fn fits(&self, device: &wgpu::Device) -> bool {
         fits_size(device, self.width, self.height)
     }
 
-    fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
+    pub fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(self.label),
             size: wgpu::Extent3d { width: self.width, height: self.height, depth_or_array_layers: 1 },
@@ -208,6 +208,11 @@ fn srgb_to_linear(c: f32) -> f32 {
 fn linear_to_srgb(c: f32) -> f32 {
     let c = c.max(0.0).min(1.0);
     if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+}
+
+/// An image file's bytes decoded and mipmapped, on any thread, or None when they don't decode.
+pub fn decode_mips(bytes: &[u8], color: bool) -> Option<Mips> {
+    Some(mips(decode(bytes, color)?, true))
 }
 
 /// A file read and mipmapped, or None when it's missing or unreadable.

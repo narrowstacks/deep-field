@@ -19,6 +19,9 @@ package final class LiveEarthFeeds {
     /// this, and the store hands each image out once.
     private let lock = NSLock()
     private var textures: [Feed: MTLTexture] = [:]
+    /// Feeds whose new image is being decoded in the background; the store isn't asked for
+    /// another meanwhile.
+    private var decoding: Set<Feed> = []
 
     /// Off for command-line renders, so a snapshot never reaches the network.
     package var allowNetwork = true {
@@ -44,7 +47,25 @@ package final class LiveEarthFeeds {
         lock.lock()
         defer { lock.unlock() }
         // a cached copy that won't decode gives way to the bundled one at once
-        while let data = store.update(feed) {
+        while !decoding.contains(feed), let data = store.update(feed) {
+            // the first map loads here, as it always has; a fetched one replacing it is decoded
+            // off the render thread, and the old one shows until it's ready
+            if textures[feed] != nil {
+                decoding.insert(feed)
+                DispatchQueue.global(qos: .utility).async { [self] in
+                    let tex = EarthMaps.load(data, device, queue)
+                    lock.lock()
+                    defer { lock.unlock() }
+                    decoding.remove(feed)
+                    if let tex {
+                        textures[feed] = tex
+                    } else {
+                        Log.warning("couldn't make a texture of the Live Earth \(feed) map, keeping the old one")
+                        store.reject(feed)
+                    }
+                }
+                break
+            }
             if let tex = EarthMaps.load(data, device, queue) {
                 textures[feed] = tex
                 break
