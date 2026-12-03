@@ -1,4 +1,3 @@
-import CDeepFieldCore
 import Foundation
 
 package struct WallpaperConfig: Codable, Equatable {
@@ -379,7 +378,7 @@ package struct WallpaperConfig: Codable, Equatable {
     /// scenes that don't offer a tilt stay at the default (the core's `camera_tilt`). The default
     /// too if the core couldn't read the config, when the default look is drawn.
     package var cameraTilt: Double {
-        CoreConfig.with(self) { h in h.map { df_config_camera_tilt($0) } } ?? Self.defaultTilt
+        CoreConfig.cameraTilt(self, fallback: Self.defaultTilt)
     }
 
     /// Anything that changes the precomputed ray lookups; other changes apply on the next frame.

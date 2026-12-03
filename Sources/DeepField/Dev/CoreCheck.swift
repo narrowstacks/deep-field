@@ -1,4 +1,3 @@
-import CDeepFieldCore
 import DeepFieldKit
 import Foundation
 import ImageIO
@@ -36,7 +35,7 @@ enum CoreCheck {
         }
         // the defaults the app reads from the core: an empty list here would leave the menus bare
         let palettes = PaletteConfig.presets
-        let coreCount = (try? JSONSerialization.jsonObject(with: Core.paletteJSON()) as? [Any])?.count ?? -1
+        let coreCount = Core.paletteJSON().flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [Any] }?.count ?? -1
         if palettes.isEmpty || palettes.count != coreCount || palettes.first?.0 != "Gargantua"
             || palettes.first?.1 != WallpaperConfig().palette {
             failures.append("palette presets: \(palettes.map(\.0))")
@@ -74,7 +73,7 @@ enum CoreCheck {
         // a panic in the core comes back as the call's failure value, logged, in the library the
         // app links (an abort here would mean unwinding is off in its build)
         let logged = Core.panicsLogged
-        if df_panic_for_test() != nil || Core.panicsLogged != logged + 1 {
+        if !Core.panicContained() || Core.panicsLogged != logged + 1 {
             failures.append("a panic in the core wasn't contained and logged")
         }
 

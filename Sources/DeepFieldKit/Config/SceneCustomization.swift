@@ -1,4 +1,3 @@
-import CDeepFieldCore
 import Foundation
 
 /// Everything on the Image tab: tone, glow and the pixel look.
@@ -93,11 +92,7 @@ extension WallpaperConfig {
     /// switches with too). Replacing the whole config doesn't run `scene`'s didSet again. If the
     /// core can't answer (logged), the scene changes alone.
     mutating func switchScene(leaving old: SceneKind) {
-        guard let json = CoreCall.json(self) else { return }
-        let out = json.withCString { c in
-            old.rawValue.withCString { o in scene.rawValue.withCString { df_config_set_scene(c, o, $0) } }
-        }
-        if let switched = CoreCall.decode(WallpaperConfig.self, out, "config switched to \(scene.rawValue)") { self = switched }
+        if let switched = CustomizationCore.switchingScene(self, leaving: old) { self = switched }
     }
 }
 

@@ -1,5 +1,4 @@
 import AppKit
-import CDeepFieldCore
 import DeepFieldKit
 import SwiftUI
 
@@ -208,40 +207,19 @@ struct Tweak: Identifiable {
 
     static let all: [Tweak] = UICatalog.shared.tweaks.map { Tweak(id: $0.id, title: $0.title, detail: $0.detail) }
 
-    /// The tweaks offered in `c`'s scene and whether each is on, and whether Undo All back to
-    /// `base` would change anything. Undo All covers the tweaks left out too, so one turned on in
-    /// another scene isn't stuck on.
-    struct State: Decodable {
-        struct Row: Decodable { let id: String; let on: Bool }
-        let tweaks: [Row]
-        let canUndo: Bool
-    }
+    typealias State = CatalogCore.TweakState
 
-    /// No tweaks and nothing to undo if the core couldn't answer.
-    static func state(_ c: WallpaperConfig, base: WallpaperConfig) -> State {
-        let out = CoreConfig.with(c) { h in CoreConfig.with(base) { df_tweaks(h, $0) } }
-        return CoreCall.decode(State.self, out, "tweaks") ?? State(tweaks: [], canUndo: false)
-    }
+    // The core answers (CatalogCore); a change it couldn't make leaves `c` as it is.
 
-    // The changes below leave `c` as it is if the core couldn't make them.
+    static func state(_ c: WallpaperConfig, base: WallpaperConfig) -> State { CatalogCore.tweaks(c, base: base) }
 
-    /// `c` with the tweak turned on, or off back to `base`'s settings (or the defaults, when
-    /// `base` had it on already).
     static func toggling(_ id: String, _ c: WallpaperConfig, base: WallpaperConfig) -> WallpaperConfig {
-        let out = CoreConfig.with(c) { h in CoreConfig.with(base) { b in id.withCString { df_tweak_toggle($0, h, b) } } }
-        return CoreCall.decode(WallpaperConfig.self, out, "config with tweak \(id)") ?? c
+        CatalogCore.toggling(id, c, base: base)
     }
 
-    /// `c` with the tweak on, whether or not it was.
-    static func applying(_ id: String, _ c: WallpaperConfig) -> WallpaperConfig {
-        let out = CoreConfig.with(c) { h in id.withCString { df_tweak_apply($0, h) } }
-        return CoreCall.decode(WallpaperConfig.self, out, "config with tweak \(id) on") ?? c
-    }
+    static func applying(_ id: String, _ c: WallpaperConfig) -> WallpaperConfig { CatalogCore.applying(id, c) }
 
-    static func undoingAll(_ c: WallpaperConfig, to base: WallpaperConfig) -> WallpaperConfig {
-        let out = CoreConfig.with(c) { h in CoreConfig.with(base) { df_tweaks_undo_all(h, $0) } }
-        return CoreCall.decode(WallpaperConfig.self, out, "config with the tweaks undone") ?? c
-    }
+    static func undoingAll(_ c: WallpaperConfig, to base: WallpaperConfig) -> WallpaperConfig { CatalogCore.undoingAll(c, to: base) }
 }
 
 private struct TweakRow: View {

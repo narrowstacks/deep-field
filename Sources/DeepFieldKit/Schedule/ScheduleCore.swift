@@ -11,12 +11,12 @@ extension WallpaperSchedule {
         let out = CalendarBox.with(calendar) { cal in text.withCString { df_schedule_slot($0, date.timeIntervalSinceReferenceDate, cal) } }
         struct Found: Decodable { let entry: ScheduleEntry; let key: String; let next: Double? }
         // "null" (no entry due) decodes as nil inside the answer, so only a failure is the outer nil
-        guard let found = CoreCall.decode(Found?.self, out, "schedule slot"), let found else { return nil }
+        guard let found = CoreCall.optional(Found?.self, out, "schedule slot"), let found else { return nil }
         return Slot(entry: found.entry, key: found.key, next: found.next.map(Date.init(timeIntervalSinceReferenceDate:)))
     }
 
     /// What the schedule does at `now` from `state`: whether to switch, when to look again, and the
-    /// state after. nil, unlogged (the caller retries and logs once), if the core couldn't answer.
+    /// state after. nil, logged, if the core couldn't answer (the caller retries).
     package func evaluate(at now: Date, config: WallpaperConfig, presets: [UserPreset], state: ScheduleState,
                           fade: Bool, calendar: Calendar = .current) -> ScheduleEvaluation? {
         guard let s = CoreCall.json(self), let c = CoreCall.json(config), let p = CoreCall.json(presets),
@@ -27,7 +27,7 @@ extension WallpaperSchedule {
             } } } }
         }
         struct Found: Decodable { let `switch`: ScheduleEvaluation.Switch?; let next: Double?; let state: ScheduleState }
-        guard let data = CoreCall.take(out), let found = try? JSONDecoder().decode(Found.self, from: data) else { return nil }
+        guard let found = CoreCall.optional(Found.self, out, "schedule's next step") else { return nil }
         return ScheduleEvaluation(switch: found.switch, next: found.next.map(Date.init(timeIntervalSinceReferenceDate:)),
                                   state: found.state)
     }
@@ -36,7 +36,7 @@ extension WallpaperSchedule {
     func coreContinued(from old: WallpaperSchedule, at now: Date) -> WallpaperSchedule {
         guard let new = CoreCall.json(self), let prev = CoreCall.json(old) else { return self }
         let out = new.withCString { n in prev.withCString { df_schedule_continued(n, $0, now.timeIntervalSinceReferenceDate) } }
-        return CoreCall.decode(WallpaperSchedule.self, out, "continued schedule") ?? self
+        return CoreCall.optional(WallpaperSchedule.self, out, "continued schedule", fallback: self)
     }
 }
 
@@ -75,6 +75,22 @@ package struct ScheduleEvaluation {
     package let state: ScheduleState
 }
 
+extension TransitionStyle {
+    /// Random becomes one of the others, picked by the core when a transition starts. Logged, a
+    /// cross-fade for Random or the style itself if the core couldn't answer.
+    var coreResolved: TransitionStyle {
+        let fallback: TransitionStyle = self == .random ? .crossfade : self
+        guard let raw = CoreCall.optionalText(rawValue.withCString { df_transition_resolved($0) }, "transition \(rawValue) resolved") else {
+            return fallback
+        }
+        guard let style = TransitionStyle(rawValue: raw), style != .random else {
+            Log.error("the core resolved the transition \(rawValue) to \(raw)")
+            return fallback
+        }
+        return style
+    }
+}
+
 extension ScheduleStatus {
     /// Empty if the core couldn't answer.
     func coreText(at now: Date, calendar: Calendar) -> String {
@@ -87,11 +103,7 @@ extension ScheduleStatus {
                 } }
             } } }
         }
-        guard let text = CoreCall.text(out) else {
-            Log.error("the core couldn't make the schedule's status line")
-            return ""
-        }
-        return text
+        return CoreCall.optionalText(out, "schedule's status line", fallback: "")
     }
 }
 

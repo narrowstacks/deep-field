@@ -1,6 +1,5 @@
 import AppKit
 import AVFoundation
-import CDeepFieldCore
 import DeepFieldKit
 import UniformTypeIdentifiers
 
@@ -68,7 +67,7 @@ enum RenderCommand {
         let context = Context(cwd: cwd, home: NSHomeDirectory(), display: display ?? mainDisplay(),
                               presets: PresetStore.shared.presets, base: defaults ? nil : base())
         guard let args = CLICore.list(argv), let ctx = try? JSONEncoder().encode(context),
-              let text = CoreCall.text(df_cli_render_plan(args, String(decoding: ctx, as: UTF8.self))),
+              let text = CLICore.renderPlan(args, context: String(decoding: ctx, as: UTF8.self)),
               let r = try? JSONDecoder().decode(Answer.self, from: Data(text.utf8)) else {
             return ([], .failure(CLIError("the command line couldn't be read")))
         }

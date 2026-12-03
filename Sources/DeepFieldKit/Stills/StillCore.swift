@@ -25,7 +25,7 @@ package enum StillCore {
         o.width = max(0, o.width); o.height = max(0, o.height)
         guard let options = CoreCall.json(o) else { return nil }
         let out = CoreConfig.with(c) { h in options.withCString { df_phone_plan(h, $0) } }
-        return CoreCall.decode(MobileExport.Plan.self, out, "phone export plan")
+        return CoreCall.optional(MobileExport.Plan.self, out, "phone export plan")
     }
 
     /// `a` (4-byte pixels in rows `width` wide) moved towards `b` by `weight`.
@@ -41,17 +41,12 @@ package enum StillCore {
     /// What the lock screen still depends on: equal looks need no new still. The whole config if
     /// the core couldn't answer, so a change still makes a new one.
     package static func lockLook(_ c: WallpaperConfig) -> WallpaperConfig {
-        CoreCall.decode(WallpaperConfig.self, CoreConfig.with(c) { df_lock_still_look($0) }, "lock screen look") ?? c
+        CoreCall.optional(WallpaperConfig.self, CoreConfig.with(c) { df_lock_still_look($0) }, "lock screen look", fallback: c)
     }
 
     /// The moment the lock screen still shows; 0 if the core couldn't answer.
     static func representativeTime(_ c: WallpaperConfig) -> Double {
-        let t = CoreConfig.with(c) { df_lock_still_time($0) }
-        guard !t.isNaN else {
-            Log.error("the core couldn't give the lock screen still's moment")
-            return 0
-        }
-        return t
+        CoreCall.optionalNumber(CoreConfig.with(c) { df_lock_still_time($0) }, "lock screen still's moment", fallback: 0)
     }
 
     /// How to render the lock screen still for a screen of `width` x `height` pixels.
@@ -64,6 +59,6 @@ package enum StillCore {
 
     package static func lockPlan(_ c: WallpaperConfig, width: Int, height: Int) -> LockPlan? {
         let out = CoreConfig.with(c) { df_lock_still_plan($0, UInt32(width), UInt32(height)) }
-        return CoreCall.decode(LockPlan.self, out, "lock screen still plan")
+        return CoreCall.optional(LockPlan.self, out, "lock screen still plan")
     }
 }

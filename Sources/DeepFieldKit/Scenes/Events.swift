@@ -1,4 +1,3 @@
-import CDeepFieldCore
 import Foundation
 
 /// Rare sky events among the background stars, and each scene's own. The Rust core schedules
@@ -53,9 +52,7 @@ package struct EventSchedule {
     /// Every event kind by name, with the scene it belongs to (nil for the shared sky events), for
     /// the command line's `deepfield event`.
     package static let named: [(name: String, kind: Kind, scene: SceneKind?)] = {
-        struct Entry: Decodable { let name: String; let id: UInt64; let scene: String? }
-        let entries = CoreCall.decode([Entry].self, df_event_kinds(), "event kinds") ?? []
-        return entries.map { ($0.name, Kind(id: $0.id), $0.scene.flatMap(SceneKind.init(rawValue:))) }
+        CoreEvents.kinds().map { ($0.name, Kind(id: $0.id), $0.scene.flatMap(SceneKind.init(rawValue:))) }
     }()
 
     /// Why one of `named` can't appear in `scene`, if it's a shared sky event and the scene draws
@@ -69,19 +66,15 @@ package struct EventSchedule {
     /// (something covers the open sky, or it's too bright), for Show Me; nil if it could, or
     /// (logged) if the core couldn't tell.
     package static func hiddenReason(_ k: Kind, config c: WallpaperConfig, aspects: [Double], at t: Double) -> String? {
-        var answered = false
-        let s = CoreConfig.with(c) { df_event_hidden_reason(k.id, $0, aspects, aspects.count, t, &answered) }
-        let reason = CoreCall.text(s)
-        if !answered { Log.error("the core couldn't tell whether event \(k.id) would be seen") }
-        return answered ? reason : nil
+        CoreEvents.hiddenReason(k.id, config: c, aspects: aspects, at: t)
     }
 
     /// When each event kind (the sky's and each scene's own) starts in the first `minutes`, at the
     /// configured frequencies: (id, name, start seconds). The id is what `--demo` takes.
     package func list(minutes: Double, config c: WallpaperConfig) -> [(id: UInt64, name: String, starts: [Int])] {
-        let data = CoreCall.take(CoreConfig.with(c) { df_events_list(seed, minutes, $0) })
-        guard let data, let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[Any]] else {
-            Log.error("the core couldn't list the events")
+        guard let data = CoreEvents.list(seed: seed, minutes: minutes, config: c) else { return [] }
+        guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[Any]] else {
+            Log.error("the core's event list didn't decode")
             return []
         }
         return rows.compactMap { row in

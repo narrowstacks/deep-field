@@ -67,8 +67,7 @@ package final class Scheduler: ObservableObject {
         guard let e = store.schedule.evaluate(at: Date(), config: config.config, presets: PresetStore.shared.presets,
                                               state: before, fade: fade) else {
             // try again soon rather than waiting for a wake or a new day, backing off so a core
-            // that keeps failing isn't asked every minute; logged once per run of failures
-            if failures == 0 { Log.error("the core couldn't run the schedule; trying again in a minute") }
+            // that keeps failing isn't asked (or logged, by the call) every minute
             failures += 1
             wake(at: Date().addingTimeInterval(min(60 * Double(failures), 300)), fade: fade)
             return

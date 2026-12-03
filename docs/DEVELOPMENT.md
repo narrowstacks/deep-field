@@ -23,8 +23,13 @@ The app links the Rust core (`core/`, shared with the Windows port) through a sm
 first; run it yourself before a bare `swift build`. Configs cross as JSON in the saved config's
 format, once per change: the core keeps each as a `DFConfig` handle (`CoreConfig`, which caches
 the last few), and bakes, frames and the settings' questions about a config take the handle.
-Every call goes through `Core/CoreCall.swift`, which frees and decodes what the core returns and
-logs a call it couldn't answer, the caller falling back to a safe answer. Bakes and frames come
+Only `DeepFieldKit/Core/` and the `*Core.swift` files call `df_*` functions
+(`scripts/check-core-calls.py`, in CI), and each call there goes through `Core/CoreCall.swift`,
+which frees and decodes what the core returns and names its failure rule: `required` stops the
+app, only for fixed data built in (the catalog, recipes, traits); `optional` logs a call the core
+couldn't answer and hands back the fallback the caller names (the value as it was, never a
+default saved over the user's data) or nil for it to refuse; `answer` is for a call where NULL is
+one of the answers. Bakes and frames come
 back as the GPU buffers themselves (`core/src/frame.rs`), in the layouts both sides generate from
 `shaders/gpu_layouts.def`, so the Mac and Windows renderers bind the same bytes and add only what
 depends on their own GPU resources. `--check-core` hands the config to the core and back, names
