@@ -105,6 +105,12 @@ package final class CloudStore {
         }
     }
 
+    /// For an upload that couldn't be made into a texture: the frame no longer counts as loaded,
+    /// and is handed out again after the usual wait for a failure.
+    package func forget(_ frame: Frame) {
+        df_cloud_store_forget(handle, DFCloudFrame(layer: frame.layer, source: frame.source, t: frame.t))
+    }
+
     /// Fetches every frame and flow a span needs (`--prefetch-history`); nil when its start is too
     /// recent for past clouds.
     package func prefetch(from start: Date, seconds: Double, home: SIMD3<Double>, distance: Double, now: Date = Date()) -> Prefetched? {

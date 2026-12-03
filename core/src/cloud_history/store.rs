@@ -190,6 +190,16 @@ impl CloudStore {
         std::mem::take(&mut self.front.lock().unwrap().changes)
     }
 
+    /// For an adapter that couldn't make a texture from an upload: the frame no longer counts as
+    /// loaded, and is loaded again after the usual wait for a failure (`FAILED_WAIT`), so a frozen
+    /// moment gets its past clouds back without a restart.
+    pub fn forget(&self, frame: Frame) {
+        let mut front = self.front.lock().unwrap();
+        front.resident.retain(|k| *k != frame);
+        front.partial.remove(&frame);
+        self.inner.shared.lock().unwrap().failed.insert(frame, self.inner.clock.now());
+    }
+
     /// Fetches every frame and flow a span of `seconds` from `start` needs, a few at a time, so
     /// parallel renders find them all cached (`--prefetch-history`). None when the span's start
     /// is too recent for either source.
@@ -840,6 +850,31 @@ mod tests {
         assert!(store.changes().is_empty());
         // too recent for either source: the live map stands in
         assert_eq!(store.request(now - 60.0, pacific(), 3.0, now), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_frame_the_adapter_couldnt_upload_is_handed_out_again_after_the_failure_wait() {
+        let dir = temp_dir("forget");
+        let clock = Arc::new(FakeClock::default());
+        let store = store_in(&dir, Arc::new(NoFetch), clock.clone());
+        let step = Source::Gibs.step();
+        whole_map(&store, map_key(T));
+        whole_map(&store, map_key(T + step));
+        whole_flow(&store, flow_key(T));
+        let (date, now) = (T + step / 2.0, T + 10.0 * 86400.0);
+        assert!(store.request(date, pacific(), 3.0, now).is_some());
+        assert_eq!(store.changes().len(), 3);
+        // the texture for b couldn't be made
+        store.forget(map_key(T + step));
+        assert_eq!(store.request(date, pacific(), 3.0, now), None, "b no longer counts as loaded");
+        assert!(store.changes().is_empty(), "and isn't read again at once");
+        clock.advance(FAILED_WAIT - 60.0);
+        assert_eq!(store.request(date, pacific(), 3.0, now), None);
+        clock.advance(120.0);
+        assert!(store.request(date, pacific(), 3.0, now).is_some());
+        let changes = store.changes();
+        assert!(matches!(&changes[..], [Change::Upload(k, _)] if *k == map_key(T + step)), "only b uploaded again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

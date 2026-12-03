@@ -201,6 +201,9 @@ bool df_cloud_store_request(const DFCloudStore *s, double date, double home_x, d
 /// The next change to make, in order: upload `frame` from `bytes` (free them with df_buffer_free)
 /// or, with `bytes` empty, drop it. False when there are none left (or for a NULL argument).
 bool df_cloud_store_change(const DFCloudStore *s, DFCloudFrame *frame, DFBuffer *bytes);
+/// After an upload the caller couldn't make a texture from: `frame` no longer counts as loaded,
+/// and is handed out again after the usual wait for a failure (10 minutes).
+void df_cloud_store_forget(const DFCloudStore *s, DFCloudFrame frame);
 /// Fetches every frame and flow a span of `seconds` from `start` needs, as JSON {"source",
 /// "ready", "pairs"}; NULL when the span's start is too recent for past clouds.
 char *df_cloud_store_prefetch(const DFCloudStore *s, double start, double seconds, double home_x, double home_y,

@@ -55,6 +55,8 @@ package final class HistoricalClouds {
         let m = store.request(date, home: home, distance: distance, now: now)
         store.applyChanges { frame, bytes in
             textures[frame] = bytes.flatMap { Self.upload(frame, $0, device, queue) }
+            // a texture that couldn't be made is tried again later, as a failed download is
+            if bytes != nil && textures[frame] == nil { store.forget(frame) }
         }
         guard let m, let a = textures[m.a], let b = textures[m.b], let flow = textures[m.flow] else { return nil }
         return Moment(a: a, b: b, flow: flow, fraction: m.fraction)

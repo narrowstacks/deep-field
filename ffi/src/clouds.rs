@@ -295,6 +295,30 @@ pub unsafe extern "C" fn df_cloud_store_change(s: *const CloudStore, frame: *mut
     })
 }
 
+/// For an upload the caller couldn't make a texture from: `frame` no longer counts as loaded and
+/// is handed out again after the usual wait for a failure. Nothing for a NULL store or a frame
+/// with another layer or source.
+///
+/// # Safety
+/// `s` is NULL or a live store.
+#[no_mangle]
+pub unsafe extern "C" fn df_cloud_store_forget(s: *const CloudStore, frame: DFCloudFrame) {
+    guard("df_cloud_store_forget", || {
+        let Some(s) = s.as_ref() else { return };
+        let layer = match frame.layer {
+            0 => Layer::Map,
+            1 => Layer::Flow,
+            _ => return,
+        };
+        let source = match frame.source {
+            0 => Source::Gibs,
+            1 => Source::Gridsat,
+            _ => return,
+        };
+        s.store.forget(store::Frame { layer, source, t: frame.t });
+    })
+}
+
 /// Fetches every frame and flow a span of `seconds` from `start` needs (`--prefetch-history`), as
 /// JSON {"source", "ready", "pairs"}: the frame pairs ready of those the span has. NULL when the
 /// span's start is too recent for past clouds (and for a NULL store).
@@ -477,6 +501,12 @@ mod tests {
         let n = ch::MAP_WIDTH * ch::MAP_HEIGHT;
         assert_eq!(changes(s), [(0, 0, t0 as i64, n), (0, 0, (t0 + step) as i64, n), (1, 0, t0 as i64, flow.len())]);
         assert!(changes(s).is_empty(), "each change is given once");
+        assert!(request(s, t0 + step / 4.0).is_some(), "still loaded");
+        // a texture the caller couldn't make: no longer loaded, and left for a while
+        unsafe { df_cloud_store_forget(s, m.b) };
+        assert!(request(s, t0 + step / 4.0).is_none());
+        assert!(changes(s).is_empty());
+        unsafe { df_cloud_store_forget(s, DFCloudFrame { layer: 7, source: 0, t: 0 }) };
         assert!(seen.urls.lock().unwrap().is_empty(), "nothing fetched");
         unsafe { df_cloud_store_free(s) };
         assert_eq!(seen.released.load(Ordering::SeqCst), 1);
@@ -524,6 +554,7 @@ mod tests {
         let mut bytes = buffer(None);
         unsafe {
             df_cloud_store_set_wait(std::ptr::null(), true);
+            df_cloud_store_forget(std::ptr::null(), frame);
             assert!(request(std::ptr::null(), NOW).is_none());
             assert!(!df_cloud_store_change(std::ptr::null(), &mut frame, &mut bytes));
             assert!(df_cloud_store_prefetch(std::ptr::null(), NOW, 600.0, HOME.0, HOME.1, HOME.2, 4.2, NOW).is_null());
