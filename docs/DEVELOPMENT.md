@@ -222,9 +222,11 @@ frame).
 
 The core (`core/src/schedule.rs`, through `Schedule/ScheduleCore.swift` with the Mac's calendar for
 time zones and daylight saving) works out which entry is due from the clock alone (rotation
-counts intervals from a saved anchor; timed entries look back a week for the latest start), and
-`Schedule/Scheduler.swift` applies it once per slot, so a relaunch or a change made by hand doesn't
-repeat a switch. Nothing switches while a Focus filter is on. A switch goes through
+counts intervals from a saved anchor; timed entries look back a week for the latest start) and
+whether to switch to it (`schedule::evaluate`, `df_schedule_evaluate`): once per slot, so a
+relaunch or a change made by hand doesn't repeat a switch. `Schedule/Scheduler.swift` keeps the
+timer, keeps the last switch in UserDefaults (`scheduleLastSlot`, `scheduleLastLook`) and makes the
+switch. Nothing switches while a Focus filter is on. A switch goes through
 `ConfigStore.transition(to:seconds:style:)`: each wallpaper view keeps the outgoing bake, draws
 both looks into offscreen targets, and mixes them in `transitionFragment`. Every style dithers its
 mix back onto the levels, and a pixel that isn't moving or mixing keeps its exact color, so a
@@ -319,7 +321,7 @@ defaults write com.narrowstacks.DeepField debug -bool true     # log bake times,
 .build/release/DeepField --preset-roundtrip out.deepfield [--scene ...] [--config ...]   # write a preset file, read it back, compare
 .build/release/DeepField --preset-check file.deepfield         # load a preset file the way Import does
 .build/release/DeepField --check-customization                 # per-scene reset, tilt and image settings, on plain configs
-.build/release/DeepField --check-schedule                      # which entry rotation and timed schedules pick, DST included, and the status line
+.build/release/DeepField --check-schedule                      # the schedule's calendar through DST, running it, and the status line on this app's configs
 .build/release/DeepField --snapshot out.png --defaults --scene galaxy --transition-from ringedPlanet:0.5:blackHole
     # halfway through a schedule transition (dissolve, crossfade, pan, driftAway, warp, blackHole)
 build/DeepField.app/Contents/MacOS/DeepField --welcome          # show the first-launch guide

@@ -1,5 +1,5 @@
-//! Changing the wallpaper over time, for both apps (the Mac's reaches slots and continuations
-//! through ffi/src/schedule.rs, with its own calendar). Rotate steps through the entries every
+//! Changing the wallpaper over time, for both apps (the Mac's reaches slots, switches and
+//! continuations through ffi/src/schedule.rs, with its own calendar). Rotate steps through the entries every
 //! `interval_minutes` (in order or shuffled); Timed switches to each entry at its time of day on
 //! its weekdays, and holds it until the next one. Each switch takes `fade_seconds`, in the
 //! `transition` style.
@@ -473,8 +473,13 @@ impl ScheduleState {
     }
 
     pub fn load_from(path: &Path) -> ScheduleState {
-        let Ok(text) = std::fs::read_to_string(path) else { return ScheduleState::default() };
-        let Ok(Value::Object(d)) = serde_json::from_str::<Value>(&text) else { return ScheduleState::default() };
+        std::fs::read_to_string(path).ok().and_then(|text| ScheduleState::decode(&text)).unwrap_or_default()
+    }
+
+    /// The state from its JSON, or None if that isn't an object. A key that doesn't read is left
+    /// out alone.
+    pub fn decode(text: &str) -> Option<ScheduleState> {
+        let Ok(Value::Object(d)) = serde_json::from_str::<Value>(text) else { return None };
         let last_slot = d.get("lastSlot").and_then(Value::as_str).map(str::to_string);
         // the look through the config's lenient decoder, so one saved by another version reads
         let last_look = d.get("lastLook").and_then(Value::as_object).and_then(|l| {
@@ -483,7 +488,7 @@ impl ScheduleState {
                 config: WallpaperConfig::decode(&l.get("config")?.to_string())?,
             })
         });
-        ScheduleState { last_slot, last_look }
+        Some(ScheduleState { last_slot, last_look })
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
@@ -1388,5 +1393,226 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// The timed rules of the Mac's ScheduleCheck.swift, on a fixed offset (the Mac's calendar
+    /// adapter and daylight saving stay there).
+    #[test]
+    fn schedule_check_timed() {
+        let cal = FixedOffset(-5.0 * 3600.0);
+        let date = |y, m, d, h: i64, min: i64| cal.start(days_from_civil(y, m, d), h * 60 + min).unwrap();
+        let entry = |k, minute, weekdays: &[i64]| ScheduleEntry {
+            minute, weekdays: weekdays.iter().copied().collect(), ..ScheduleEntry::new(ScheduleTarget::Scene { kind: k })
+        };
+        let every: Vec<i64> = (1..=7).collect();
+        let morning = entry(SceneKind::Galaxy, 7 * 60, &every);
+        let evening = entry(SceneKind::Comet, 19 * 60 + 30, &every);
+        let weekend = entry(SceneKind::Pulsar, 10 * 60, &[1, 7]);
+        let t = WallpaperSchedule { mode: Mode::Timed, entries: vec![morning.clone(), evening.clone(), weekend.clone()], ..Default::default() };
+        let id = |at: f64| t.slot(at, &cal).map(|s| s.entry.id);
+        // 2026-11-16 is a Monday
+        assert_eq!(id(date(2026, 11, 16, 6, 0)), Some(evening.id.clone()), "before 7 keeps last night's");
+        assert_eq!(id(date(2026, 11, 16, 7, 0)), Some(morning.id.clone()), "7:00 switches to morning");
+        assert_eq!(id(date(2026, 11, 16, 12, 0)), Some(morning.id.clone()), "noon is still morning");
+        assert_eq!(id(date(2026, 11, 16, 20, 0)), Some(evening.id.clone()), "evening");
+        assert_eq!(t.slot(date(2026, 11, 16, 12, 0), &cal).unwrap().next, Some(date(2026, 11, 16, 19, 30)), "timed next");
+        // Saturday 2026-11-21: morning at 7, the weekend entry from 10
+        assert_eq!(id(date(2026, 11, 21, 11, 0)), Some(weekend.id.clone()), "weekend entry");
+        assert_eq!(id(date(2026, 11, 23, 8, 0)), Some(morning.id.clone()), "weekday after a weekend");
+        // a key per start: the same entry on two days switches twice
+        assert_ne!(t.slot(date(2026, 11, 16, 8, 0), &cal).unwrap().key, t.slot(date(2026, 11, 17, 8, 0), &cal).unwrap().key);
+
+        // a single weekly entry holds all week, and an empty schedule picks nothing
+        let only = WallpaperSchedule { mode: Mode::Timed, entries: vec![entry(SceneKind::Galaxy, 9 * 60, &[4])], ..Default::default() };
+        assert_eq!(only.slot(date(2026, 11, 16, 12, 0), &cal).map(|s| s.entry.id), Some(only.entries[0].id.clone()));
+        assert_eq!(WallpaperSchedule::default().slot(date(2026, 11, 16, 12, 0), &cal), None);
+    }
+
+    /// The status line rules of the Mac's ScheduleCheck.swift, case for case. The cases about the
+    /// Mac's own config model (its encoding, tilts, old saves) stay there.
+    #[test]
+    fn schedule_check_status() {
+        use crate::config::ImageSettings;
+        use crate::palette::rgb;
+
+        let cal = FixedOffset(0.0);
+        let now = 1_000_000.0;
+        let preset = UserPreset::new("Dusk", WallpaperConfig::default());
+        let a = ScheduleEntry::new(ScheduleTarget::Scene { kind: SceneKind::Galaxy });
+        let p = ScheduleEntry::new(ScheduleTarget::Preset { id: preset.id.clone() });
+        let plan = WallpaperSchedule { enabled: true, entries: vec![a, p], interval_minutes: 1440.0, anchor: now, ..Default::default() };
+        struct Case {
+            schedule: WallpaperSchedule,
+            config: WallpaperConfig,
+            presets: Vec<UserPreset>,
+            focus: bool,
+            last_slot: Option<String>,
+            last_look: Option<WallpaperConfig>,
+        }
+        let mut failures: Vec<String> = Vec::new();
+        let mut check = |what: &str, begins: &str, next: bool, entry: i64, change: &dyn Fn(&mut Case)| {
+            let at = now + entry as f64 * 86_400.0 + 60.0;
+            let mut look = WallpaperConfig::default();
+            look.scene_image.insert("comet".into(), ImageSettings::of(&look));
+            look.set_scene(if entry == 0 { SceneKind::Galaxy } else { SceneKind::BlackHole });
+            let mut c = Case {
+                schedule: plan.clone(), config: look.clone(), presets: vec![preset.clone()], focus: false,
+                last_slot: Some(plan.slot(at, &cal).unwrap().key), last_look: Some(look),
+            };
+            change(&mut c);
+            let state = ScheduleState {
+                last_look: c.last_look.clone().zip(c.last_slot.clone()).map(|(config, slot)| LastLook { slot, config }),
+                last_slot: c.last_slot.clone(),
+            };
+            let text = status(&c.schedule, &c.config, &c.presets, &state, c.focus, at, &cal);
+            if !(text.starts_with(begins) && text.contains("Next switch") == next) {
+                failures.push(format!("status, {what}: {text}"));
+            }
+        };
+        let by_hand = "Changed by hand since the last switch. Next switch ";
+        check("scene", "Now: Galaxy. Next switch ", true, 0, &|_| {});
+        check("preset", "Now: Dusk. Next switch ", true, 1, &|_| {});
+        check("off", "Off.", false, 0, &|c| {
+            c.schedule.enabled = false;
+            c.focus = true;
+        });
+        check("empty", "Nothing to show yet.", false, 0, &|c| c.schedule.entries.clear());
+        check("Focus", "A Focus filter is choosing the wallpaper. The schedule resumes when it ends.", false, 0, &|c| {
+            c.focus = true;
+            c.config.set_scene(SceneKind::Comet);
+        });
+        check("another scene", by_hand, true, 0, &|c| c.config.set_scene(SceneKind::Comet));
+        check("the scene's settings", by_hand, true, 0, &|c| c.config.galaxy_arms += 1);
+        check("the sky", by_hand, true, 0, &|c| c.config.nebula += 0.1);
+        check("a preset's settings", by_hand, true, 1, &|c| c.config.bloom += 0.1);
+        check("a color", by_hand, true, 1, &|c| c.config.palette.ring = rgb(0.1, 0.2, 0.3));
+
+        // what isn't a change by hand
+        check("the Mac's settings and place", "Now: Galaxy.", true, 0, &|c| {
+            c.config.fps = 60;
+            c.config.lock_screen_still = true;
+            c.config.lock_screen_smooth = true;
+            c.config.home_from_device = true;
+            c.config.home_latitude = 12.34;
+            c.config.home_longitude = 56.78;
+        });
+        check("another scene's settings", "Now: Galaxy.", true, 0, &|c| {
+            c.config.set_scene(SceneKind::Comet);
+            c.config.comet_tail_length = 2.0;
+            c.config.bloom = 1.0; // comet has its own image settings, so galaxy's stay
+            c.config.set_scene(SceneKind::Galaxy);
+            c.config.disk_size = 20.0;
+            c.config.palette.receding = rgb(0.1, 0.2, 0.3);
+        });
+        check("Star Meets Black Hole's photon ring", by_hand, true, 0, &|c| {
+            c.config.set_scene(SceneKind::TidalDisruption);
+            c.last_look = Some(c.config.clone());
+            c.config.photon_ring += 0.5;
+        });
+        let sky: [&dyn Fn(&mut WallpaperConfig); 16] = [
+            &|c| c.star_density += 0.1, &|c| c.nebula += 0.1, &|c| c.galaxies = !c.galaxies, &|c| c.milky_way = !c.milky_way,
+            &|c| c.sky_seed += 1, &|c| c.twinkles = crate::config::Frequency::Off, &|c| c.twinkle_brightness += 0.1,
+            &|c| c.twinkle_speed += 0.1, &|c| c.pulsars = !c.pulsars, &|c| c.supernovae = crate::config::Frequency::Off,
+            &|c| c.comets = crate::config::Frequency::Off,
+            &|c| c.palette.nebula_a = rgb(0.0, 0.0, 1.0), &|c| c.palette.nebula_b = rgb(0.0, 0.0, 1.0),
+            &|c| c.palette.galaxy = rgb(0.0, 0.0, 1.0), &|c| c.palette.star_warm = rgb(0.0, 0.0, 1.0),
+            &|c| c.palette.star_cool = rgb(0.0, 0.0, 1.0)];
+        for (i, edit) in sky.iter().enumerate() {
+            for (scene, begins) in [(SceneKind::LiveEarth, "Now: Galaxy."), (SceneKind::Galaxy, by_hand)] {
+                check(&format!("sky setting {i} on {}", scene.raw()), begins, true, 0, &|c| {
+                    c.config.set_scene(scene);
+                    c.last_look = Some(c.config.clone());
+                    edit(&mut c.config);
+                });
+            }
+        }
+        check("the preset edited later", "Now: Dusk.", true, 1, &|c| c.presets[0].config.bloom += 0.5);
+        check("the preset saved over with the look", "Now: Dusk.", true, 1, &|c| {
+            c.config.bloom += 0.5;
+            c.presets[0].config = c.config.clone();
+        });
+        check("a switch by an older version", "Now: Galaxy.", true, 0, &|c| {
+            c.last_look = None;
+            c.config.set_scene(SceneKind::Comet);
+        });
+        check("a switch about to happen", "Now: Galaxy.", true, 0, &|c| {
+            c.last_slot = Some("another".into());
+            c.config.set_scene(SceneKind::Comet);
+        });
+
+        // presets renamed or deleted, and entries removed
+        let deleted = "The scheduled preset was deleted, so the wallpaper stays as it is. Next switch ";
+        check("renamed", "Now: Dawn. Next switch ", true, 1, &|c| c.presets[0].name = "Dawn".into());
+        check("deleted", deleted, true, 1, &|c| c.presets.clear());
+        check("deleted before its switch", deleted, true, 1, &|c| {
+            c.presets.clear();
+            c.config.set_scene(SceneKind::Comet);
+            c.last_look = Some(c.config.clone());
+        });
+        check("deleted, then changed", by_hand, true, 1, &|c| {
+            c.presets.clear();
+            c.config.set_scene(SceneKind::Comet);
+        });
+        let remove = |c: &mut Case| {
+            let old = c.schedule.clone();
+            c.schedule.entries.remove(0);
+            c.schedule = c.schedule.continued(&old, now + 60.0);
+        };
+        check("removed", "Now: Galaxy (removed from the schedule). Next switch ", true, 0, &remove);
+        check("removed, then changed", by_hand, true, 0, &|c| {
+            remove(c);
+            c.config.set_scene(SceneKind::Comet);
+        });
+        check("removed before it showed", "The scheduled look was removed before it could show. Next switch ", true, 0, &|c| {
+            remove(c);
+            c.last_slot = Some("another".into());
+        });
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// Scheduler.evaluate's rules beyond the core's own tests above: an entry removed before it
+    /// could show isn't switched to, a schedule that's off does nothing, and the next look is at
+    /// the next switch plus a moment.
+    #[test]
+    fn evaluate_skips_a_removed_entry_and_a_schedule_thats_off() {
+        let cal = FixedOffset(0.0);
+        let now = 1_000_000.0;
+        let c = WallpaperConfig::default();
+        let a = ScheduleEntry::new(ScheduleTarget::Scene { kind: SceneKind::Galaxy });
+        let b = ScheduleEntry::new(ScheduleTarget::Scene { kind: SceneKind::Comet });
+        let s = WallpaperSchedule { enabled: true, entries: vec![a, b], interval_minutes: 60.0, anchor: now, ..Default::default() };
+        let mut cut = s.clone();
+        cut.entries.remove(0);
+        let cut = cut.continued(&s, now + 60.0);
+        let mut state = ScheduleState::default();
+        let e = evaluate(&cut, now + 60.0, &c, &[], &mut state, true, &cal);
+        assert_eq!(e, Evaluation { switch: None, next: Some(now + 3600.2) });
+        assert_eq!(state, ScheduleState::default(), "nothing recorded");
+
+        let off = WallpaperSchedule { enabled: false, ..s.clone() };
+        assert_eq!(evaluate(&off, now + 60.0, &c, &[], &mut state, true, &cal), Evaluation { switch: None, next: None });
+        assert_eq!(state, ScheduleState::default());
+
+        // the look already showing: recorded without a switch
+        let mut galaxy = c.clone();
+        galaxy.set_scene(SceneKind::Galaxy);
+        let e = evaluate(&s, now + 60.0, &galaxy, &[], &mut state, true, &cal);
+        assert!(e.switch.is_none());
+        assert_eq!(state.last_slot, Some(s.slot(now + 60.0, &cal).unwrap().key));
+        assert_eq!(state.look_for(state.last_slot.as_ref().unwrap()), Some(&galaxy));
+    }
+
+    #[test]
+    fn state_decodes_leniently() {
+        let mut c = WallpaperConfig::default();
+        c.set_scene(SceneKind::Comet);
+        let text = serde_json::to_string(&ScheduleState { last_slot: Some("k".into()), last_look: Some(LastLook { slot: "k".into(), config: c.clone() }) }).unwrap();
+        assert_eq!(ScheduleState::decode(&text).unwrap().look_for("k"), Some(&c));
+        assert_eq!(ScheduleState::decode("{}"), Some(ScheduleState::default()));
+        // a look that doesn't read is left out alone
+        let s = ScheduleState::decode(r#"{"lastSlot": "k", "lastLook": {"slot": "k"}}"#).unwrap();
+        assert_eq!((s.last_slot.as_deref(), s.last_look), (Some("k"), None));
+        assert_eq!(ScheduleState::decode("[]"), None);
+        assert_eq!(ScheduleState::decode("not json"), None);
     }
 }

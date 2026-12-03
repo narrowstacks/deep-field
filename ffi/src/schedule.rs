@@ -1,13 +1,13 @@
 //! The schedule's logic for the Mac (deepfield_core::schedule): which entry is due and when the
-//! next switch is, and how an edit carries a running rotation on. The Mac keeps the schedule as
-//! its own Codable type and passes it as JSON, and supplies its local calendar (time zone and
-//! daylight saving, how a time reads) through callbacks. The Schedule section's status line comes
-//! from here too.
+//! next switch is, whether to switch to it now, and how an edit carries a running rotation on.
+//! The Mac keeps the schedule as its own Codable type and passes it as JSON, and supplies its
+//! local calendar (time zone and daylight saving, how a time reads) through callbacks. The
+//! Schedule section's status line comes from here too.
 
 use std::ffi::{c_char, c_void};
 
 use deepfield_core::presets::UserPreset;
-use deepfield_core::schedule::{status, LastLook, LocalCalendar, ScheduleState, WallpaperSchedule};
+use deepfield_core::schedule::{evaluate, status, LastLook, LocalCalendar, ScheduleState, WallpaperSchedule};
 use serde_json::{json, Value};
 
 use crate::guard::{guard, guard_or};
@@ -76,6 +76,28 @@ pub unsafe extern "C" fn df_schedule_status(schedule_json: *const c_char, config
         };
         let state = ScheduleState { last_slot, last_look };
         out(Some(status(&s, &c, &presets, &state, focus_active, now, &cal)))
+    })
+}
+
+/// Runs the schedule at `now` (schedule::evaluate): whether to switch, when to look again, and
+/// the state after, as JSON {"switch": {"config", "seconds", "style"} or null, "next": seconds or
+/// null, "state": {"lastSlot", "lastLook": {"slot", "config"}}}. `state` is that state as last
+/// saved, missing keys for none; `fade` false cuts straight over. A preset that doesn't parse is
+/// left out (an entry naming it leaves the wallpaper as it is); NULL if anything else doesn't.
+///
+/// # Safety
+/// The strings are NUL-terminated; `cal`'s callbacks work for the call.
+#[no_mangle]
+pub unsafe extern "C" fn df_schedule_evaluate(schedule_json: *const c_char, config: *const c_char, presets: *const c_char,
+                                              state: *const c_char, fade: bool, now: f64, cal: DFCalendar) -> *mut c_char {
+    guard("df_schedule_evaluate", || {
+        let (Some(s), Some(c)) = (schedule(schedule_json), live_config(config)) else { return std::ptr::null_mut() };
+        let Some(Value::Array(list)) = arg(presets).and_then(|p| serde_json::from_str(p).ok()) else { return std::ptr::null_mut() };
+        let presets: Vec<UserPreset> = list.into_iter().filter_map(preset_value).collect();
+        let Some(mut state) = arg(state).and_then(ScheduleState::decode) else { return std::ptr::null_mut() };
+        let e = evaluate(&s, now, &c, &presets, &mut state, fade, &cal);
+        let switch = e.switch.map(|sw| json!({ "config": sw.config, "seconds": sw.seconds, "style": sw.style }));
+        out(serde_json::to_string(&json!({ "switch": switch, "next": e.next, "state": state })).ok())
     })
 }
 
@@ -176,6 +198,65 @@ mod tests {
         let text = unsafe { CStr::from_ptr(out) }.to_string_lossy().into_owned();
         unsafe { crate::df_string_free(out) };
         Some(text)
+    }
+
+    fn run(schedule: &str, config: &str, presets: &str, state: &str, fade: bool, now: f64) -> Option<Value> {
+        let c = |s: &str| CString::new(s).unwrap();
+        let (s, cf, p, st) = (c(schedule), c(config), c(presets), c(state));
+        let out = unsafe { df_schedule_evaluate(s.as_ptr(), cf.as_ptr(), p.as_ptr(), st.as_ptr(), fade, now, CAL) };
+        if out.is_null() {
+            return None;
+        }
+        let text = unsafe { CStr::from_ptr(out) }.to_string_lossy().into_owned();
+        unsafe { crate::df_string_free(out) };
+        Some(serde_json::from_str(&text).unwrap())
+    }
+
+    #[test]
+    fn evaluate_through_the_c_interface() {
+        let mut s = WallpaperSchedule { enabled: true, interval_minutes: 1.0, anchor: 0.0, fade_seconds: 4.0, ..Default::default() };
+        s.entries = vec![
+            ScheduleEntry::new(ScheduleTarget::Scene { kind: SceneKind::Comet }),
+            ScheduleEntry::new(ScheduleTarget::Preset { id: "p".into() }),
+        ];
+        let schedule = serde_json::to_string(&s).unwrap();
+        let config = serde_json::to_string(&WallpaperConfig::default()).unwrap();
+
+        // the first look: a switch with the schedule's fade, the next look just after the next
+        // switch, and the state to keep
+        let e = run(&schedule, &config, "[]", "{}", true, 30.0).unwrap();
+        assert_eq!(e["switch"]["config"]["scene"], "comet");
+        assert_eq!((e["switch"]["seconds"].as_f64(), e["switch"]["style"].as_str()), (Some(4.0), Some("dissolve")));
+        assert_eq!(e["next"].as_f64(), Some(60.2));
+        let key = s.slot(30.0, &FixedOffset(0.0)).unwrap().key;
+        assert_eq!(e["state"]["lastSlot"], key.as_str());
+        assert_eq!((e["state"]["lastLook"]["slot"].as_str(), e["state"]["lastLook"]["config"]["scene"].as_str()),
+                   (Some(key.as_str()), Some("comet")));
+        // at launch it cuts straight over
+        assert_eq!(run(&schedule, &config, "[]", "{}", false, 30.0).unwrap()["switch"]["seconds"].as_f64(), Some(0.0));
+
+        // the state it handed back holds that slot, so the same slot again doesn't switch
+        let state = e["state"].to_string();
+        let again = run(&schedule, &config, "[]", &state, true, 40.0).unwrap();
+        assert!(again["switch"].is_null());
+        assert_eq!(again["state"], e["state"]);
+
+        // a preset that doesn't read is left out, so its entry leaves the wallpaper alone, and a
+        // good one is still switched to
+        let good = format!(r#"{{"id": "p", "name": "Dusk", "config": {config}}}"#);
+        let bad = r#"[{"id": "p", "name": "Broken", "config": {"scene": "noSuchScene"}}]"#;
+        let e = run(&schedule, &config, bad, &state, true, 90.0).unwrap();
+        assert!(e["switch"].is_null());
+        assert_ne!(e["state"]["lastSlot"], key.as_str(), "the slot is still recorded");
+        let mut dusk = WallpaperConfig::default();
+        dusk.set_scene(SceneKind::Comet);
+        let e = run(&schedule, &serde_json::to_string(&dusk).unwrap(), &format!("[{good}]"), &state, true, 90.0).unwrap();
+        assert_eq!(e["switch"]["config"]["scene"], "blackHole");
+
+        // what the app itself passes wrong is refused
+        assert_eq!(run("{", &config, "[]", "{}", true, 30.0), None);
+        assert_eq!(run(&schedule, &config, "{}", "{}", true, 30.0), None);
+        assert_eq!(run(&schedule, &config, "[]", "[]", true, 30.0), None);
     }
 
     #[test]

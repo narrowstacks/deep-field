@@ -290,6 +290,11 @@ char *df_schedule_continued(const char *new_json, const char *old_json, double n
 char *df_schedule_status(const char *schedule_json, const char *config_json, const char *presets_json,
                          const char *last_slot, const char *last_look, bool focus_active, double now,
                          DFCalendar cal);
+/// Runs the schedule at `now`: {"switch": {"config", "seconds", "style"} or null, "next", "state"}.
+/// `state_json` is {"lastSlot", "lastLook": {"slot", "config"}} as last saved, either key missing
+/// for none; `fade` false cuts straight over. NULL if an input doesn't parse.
+char *df_schedule_evaluate(const char *schedule_json, const char *config_json, const char *presets_json,
+                           const char *state_json, bool fade, double now, DFCalendar cal);
 /// Days from 1970-01-01 for a Gregorian date (0 after a panic).
 int64_t df_days_from_civil(int64_t year, int64_t month, int64_t day);
 /// The Gregorian date of a day from 1970-01-01; any out pointer may be NULL. After a panic the

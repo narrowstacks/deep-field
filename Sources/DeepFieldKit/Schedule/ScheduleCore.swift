@@ -15,12 +15,64 @@ extension WallpaperSchedule {
         return Slot(entry: found.entry, key: found.key, next: found.next.map(Date.init(timeIntervalSinceReferenceDate:)))
     }
 
+    /// What the schedule does at `now` from `state`: whether to switch, when to look again, and the
+    /// state after. nil, unlogged (the caller retries and logs once), if the core couldn't answer.
+    package func evaluate(at now: Date, config: WallpaperConfig, presets: [UserPreset], state: ScheduleState,
+                          fade: Bool, calendar: Calendar = .current) -> ScheduleEvaluation? {
+        guard let s = CoreCall.json(self), let c = CoreCall.json(config), let p = CoreCall.json(presets),
+              let st = CoreCall.json(state) else { return nil }
+        let out = CalendarBox.with(calendar) { cal in
+            s.withCString { s in c.withCString { c in p.withCString { p in st.withCString { st in
+                df_schedule_evaluate(s, c, p, st, fade, now.timeIntervalSinceReferenceDate, cal)
+            } } } }
+        }
+        struct Found: Decodable { let `switch`: ScheduleEvaluation.Switch?; let next: Double?; let state: ScheduleState }
+        guard let data = CoreCall.take(out), let found = try? JSONDecoder().decode(Found.self, from: data) else { return nil }
+        return ScheduleEvaluation(switch: found.switch, next: found.next.map(Date.init(timeIntervalSinceReferenceDate:)),
+                                  state: found.state)
+    }
+
     /// `self` as it is if the core couldn't answer.
     func coreContinued(from old: WallpaperSchedule, at now: Date) -> WallpaperSchedule {
         guard let new = CoreCall.json(self), let prev = CoreCall.json(old) else { return self }
         let out = new.withCString { n in prev.withCString { df_schedule_continued(n, $0, now.timeIntervalSinceReferenceDate) } }
         return CoreCall.decode(WallpaperSchedule.self, out, "continued schedule") ?? self
     }
+}
+
+/// What the last switch left (the core's `ScheduleState`): the slot's key, and the look that
+/// switch put on screen, kept with its slot so an old one is never compared after a later switch.
+package struct ScheduleState: Codable, Equatable {
+    package struct LastLook: Codable, Equatable {
+        package var slot: String
+        package var config: WallpaperConfig
+
+        package init(slot: String, config: WallpaperConfig) {
+            self.slot = slot
+            self.config = config
+        }
+    }
+    package var lastSlot: String?
+    package var lastLook: LastLook?
+
+    package init(lastSlot: String? = nil, lastLook: LastLook? = nil) {
+        self.lastSlot = lastSlot
+        self.lastLook = lastLook
+    }
+}
+
+/// What `WallpaperSchedule.evaluate` worked out.
+package struct ScheduleEvaluation {
+    /// A switch due now: to `config`, over `seconds` (0 cuts straight over), in `style` (never Random).
+    package struct Switch: Decodable {
+        package let config: WallpaperConfig
+        package let seconds: Double
+        package let style: TransitionStyle
+    }
+    package let `switch`: Switch?
+    /// When to look again: just after the next switch is due.
+    package let next: Date?
+    package let state: ScheduleState
 }
 
 extension ScheduleStatus {
