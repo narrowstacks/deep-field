@@ -3,23 +3,10 @@ import Foundation
 
 /// What a schedule entry switches to: a saved preset (its whole look), or a scene (keeping the
 /// current settings, as picking it in the gallery does).
+/// The core works out the look each makes (`ScheduleTarget::applied`).
 package enum ScheduleTarget: Codable, Hashable {
     case preset(UUID)
     case scene(SceneKind)
-
-    /// The config this target makes from `current`, or nil if its preset is gone.
-    package func applied(over current: WallpaperConfig,
-                 presets: [UserPreset] = PresetStore.shared.presets) -> WallpaperConfig? {
-        switch self {
-        case let .preset(id):
-            return presets.first { $0.id == id }?.applied(over: current)
-        case let .scene(kind):
-            guard kind.isListed else { return nil }
-            var c = current
-            c.scene = kind
-            return c
-        }
-    }
 }
 
 /// How one look gives way to the next (see `transitionFragment`).
