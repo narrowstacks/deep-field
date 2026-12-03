@@ -11,6 +11,9 @@ bytemuck.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 getrandom.workspace = true
+# PNG files (png_codec): the past clouds' cached maps and the GIBS frames. Pure Rust and already in
+# the Windows build; the Mac library only links what it calls.
+png.workspace = true
 # The Unix desktops' time zone, for the schedule (system_calendar). Optional and without the
 # bundled database, so the Mac library doesn't carry it; the Windows crate turns it on off Windows.
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"], optional = true }

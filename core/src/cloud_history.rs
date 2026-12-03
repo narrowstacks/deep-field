@@ -14,9 +14,12 @@
 //!
 //! This is the part with no network or GPU: which source a moment uses, where its data is,
 //! turning the downloaded bytes into maps and flows, and the cache's rules (what a whole file is,
-//! when a partial map is fetched again, the size cap). Each app downloads, caches and uploads
-//! them itself (render-wgpu/src/historical_clouds.rs, and the Mac's
-//! Rendering/HistoricalClouds.swift through ffi/).
+//! when a partial map is fetched again, the size cap). `store` puts them together into the cache
+//! and its fetching, given an app's HTTP client (render-wgpu/src/historical_clouds.rs adapts it
+//! for wgpu). The Mac's Rendering/HistoricalClouds.swift still does that part itself, through
+//! ffi/.
+
+pub mod store;
 
 use std::collections::HashMap;
 
@@ -24,7 +27,7 @@ use glam::DVec3;
 
 use crate::astronomy;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Source {
     Gibs,
     Gridsat,

@@ -78,7 +78,7 @@ pub fn run(argv: &[String], host: &impl Host) -> Result<(), String> {
     r.check_size(size.0.div_ceil(px), size.1.div_ceil(px))?;
     // never fetched, so renders come out the same; a past moment waits for that day's clouds
     r.earth.feeds.allow_network.set(false);
-    r.earth.history.blocking.set(true);
+    r.earth.history.set_blocking(true);
 
     if let Some(m) = &p.motion {
         // Live Earth's clock follows the scene's, so a time-lapse shows the day going by

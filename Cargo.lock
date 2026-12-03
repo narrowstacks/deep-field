@@ -276,6 +276,7 @@ dependencies = [
  "getrandom",
  "glam",
  "jiff",
+ "png",
  "serde",
  "serde_json",
 ]

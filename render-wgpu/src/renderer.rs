@@ -1312,15 +1312,14 @@ impl Renderer {
         maps[7] = aurora;
         // A frozen moment in the past (and a time-lapse running from one) shows that day's real
         // clouds, moving between frames; anything else keeps the live map.
-        let mut moment = None;
-        if c.earth_clouds && c.earth_freeze_time {
+        let moment = if c.earth_clouds && c.earth_freeze_time {
             // the frame's own moment and clock, so the clouds match the sun and Moon
             let date = input.earth_date(c);
             let home = crate::astronomy::point(c.home_latitude, c.home_longitude);
-            if let Some(source) = crate::historical_clouds::source(date, home, c.earth_distance, input.wall_clock) {
-                moment = self.earth.history.moment(date, source, device, queue);
-            }
-        }
+            self.earth.history.moment(date, home, c.earth_distance, input.wall_clock, device, queue)
+        } else {
+            None
+        };
         s.p = [if moment.is_some() { 1.0 } else { 0.0 }, moment.as_ref().map_or(0.0, |m| m.fraction), 0.0, 0.0];
         if let Some(m) = moment {
             maps[10] = Some(m.a);

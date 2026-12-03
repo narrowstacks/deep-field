@@ -164,10 +164,9 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
         let now = crate::scenes::live_earth::now();
         let start = crate::scenes::live_earth::date(&c, 0.0, now, 0.0);
         let home = crate::astronomy::point(c.home_latitude, c.home_longitude);
-        let Some(source) = crate::historical_clouds::source(start, home, c.earth_distance, now) else {
+        if !crate::historical_clouds::prefetch(start, span, home, c.earth_distance, now) {
             return Err("no past clouds for that moment".into());
-        };
-        crate::historical_clouds::prefetch(start, span, source);
+        }
         return Ok(());
     }
     let r = Renderer::new(Purpose::Command)?;
@@ -176,7 +175,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
     // waits for that day's clouds, which don't change, so it stays deterministic.
     r.earth.feeds.allow_network.set(false);
     r.earth.feeds.use_cache.set(o.live_earth_cache);
-    r.earth.history.blocking.set(true);
+    r.earth.history.set_blocking(true);
     r.earth.time_lapse.set(o.earth_time_lapse);
     // GPU errors are logged rather than panicking, so each output is checked before it's
     // written, and anything else (the benchmark) fails here

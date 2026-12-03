@@ -34,6 +34,7 @@ pub mod math;
 pub mod palette;
 pub mod phone;
 pub mod planets;
+pub mod png_codec;
 pub mod presets;
 pub mod render_recipe;
 pub mod saved;
