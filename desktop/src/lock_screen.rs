@@ -327,9 +327,12 @@ fn set_still(image: &impl LockScreenImage, state: &mut LockState, folder: &Path,
             return;
         }
         // the user picked another picture since we last set ours: leave it unless forced
-        // The picture showing is the one kept: a set that recorded the copy and then didn't finish
-        // (the run ended before ours was set). It is set now, and the copy stays as it is.
-        Showing::Theirs(shown) if state.original.as_ref().is_some_and(|o| std::fs::read(o).is_ok_and(|b| b == shown)) => {}
+        // A set that recorded the copy and then didn't finish (the run ended before ours was set),
+        // with the kept picture still showing: it is set now, and the copy stays as it is. Without
+        // the marker, the kept picture showing is the user choosing it again, and left alone.
+        Showing::Theirs(shown)
+            if state.setting.is_some()
+                && state.original.as_ref().is_some_and(|o| std::fs::read(o).is_ok_and(|b| b == shown)) => {}
         Showing::Theirs(_) if state.original.is_some() && !force => {
             state.status = LEFT_ALONE.into();
             return;
@@ -373,12 +376,16 @@ fn set_still(image: &impl LockScreenImage, state: &mut LockState, folder: &Path,
         state.status = format!("Couldn't make the still: {e}");
         return;
     }
+    state.setting = Some(path.clone());
     if let Err(e) = save(state) {
+        state.setting = None;
         let _ = std::fs::remove_file(&path);
         state.status = format!("Couldn't save what was kept of your lock screen picture: {e}");
         return;
     }
-    if let Err(e) = image.set_image(&path) {
+    let set = image.set_image(&path);
+    state.setting = None;
+    if let Err(e) = set {
         let _ = std::fs::remove_file(&path);
         state.status = format!("Couldn't set the lock screen picture: {e}");
         return;
@@ -457,6 +464,7 @@ fn restore_original(image: &impl LockScreenImage, state: &mut LockState, folder:
     state.ours = None;
     state.ours_unread = false;
     state.current = None;
+    state.setting = None;
     clean_up(state, folder);
     if let Some(o) = original {
         let _ = std::fs::remove_file(o);
@@ -704,6 +712,7 @@ mod tests {
         // what the file says, as the next run finds it
         let _ = w.doc.reload();
         assert_eq!(kept(&w).as_deref(), Some(USERS));
+        assert!(w.doc.value().setting.is_some());
         assert_eq!(&*w.image.shown.borrow(), USERS);
         // the next Set finishes the job rather than leaving the user's picture as a newer choice
         *w.image.panic_sets.borrow_mut() = false;
@@ -714,6 +723,19 @@ mod tests {
         assert!(set_aside_copies(&w).is_empty());
         assert_eq!(w.run(Job::Restore), Done::Yes);
         assert_eq!(&*w.image.shown.borrow(), &[b"stored:", USERS].concat());
+        done(w);
+    }
+
+    #[test]
+    fn the_kept_picture_chosen_again_after_a_finished_set_is_left_alone() {
+        let mut w = worker("chosen-again");
+        set(&mut w, false);
+        assert_eq!(w.doc.value().setting, None);
+        // the user picks the same picture again in Windows' settings
+        *w.image.shown.borrow_mut() = USERS.to_vec();
+        set(&mut w, false);
+        assert_eq!(w.doc.value().status, LEFT_ALONE);
+        assert_eq!(&*w.image.shown.borrow(), USERS);
         done(w);
     }
 
