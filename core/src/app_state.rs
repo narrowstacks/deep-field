@@ -18,11 +18,14 @@ pub struct AppState {
     pub welcome_shown: bool,
     /// Troubleshooting's Verbose Logging: the log keeps detail too (`crate::log`).
     pub verbose_logging: bool,
+    /// Troubleshooting's Draw Under Covering Windows (Windows): every screen keeps drawing under
+    /// other windows, for a see-through overlay that would otherwise count as covering it.
+    pub ignore_occlusion: bool,
 }
 
 impl Default for AppState {
     fn default() -> AppState {
-        AppState { wallpaper_enabled: true, welcome_shown: false, verbose_logging: false }
+        AppState { wallpaper_enabled: true, welcome_shown: false, verbose_logging: false, ignore_occlusion: false }
     }
 }
 
@@ -133,5 +136,15 @@ mod tests {
         // an older state file without the field, or none at all, has the desktop on
         assert!(!AppState::default().guide_due());
         assert!(!parse(Ok("{}".into())).unwrap().guide_due());
+    }
+
+    #[test]
+    fn ignoring_covering_windows_is_off_until_turned_on_and_kept() {
+        let old = r#"{"wallpaperEnabled": true, "welcomeShown": true, "verboseLogging": false}"#;
+        assert!(!parse(Ok(old.into())).unwrap().ignore_occlusion);
+        let on = AppState { ignore_occlusion: true, ..Default::default() };
+        let text = serde_json::to_string(&on).unwrap();
+        assert!(text.contains("\"ignoreOcclusion\":true"), "{text}");
+        assert!(parse(Ok(text)).unwrap().ignore_occlusion);
     }
 }

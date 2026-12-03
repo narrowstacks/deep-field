@@ -32,6 +32,8 @@ pub enum TrayAction {
     ShowLogs,
     /// Troubleshooting's Verbose Logging
     ToggleVerbose,
+    /// Troubleshooting's Draw Under Covering Windows
+    ToggleIgnoreOcclusion,
     /// Troubleshooting: version, system, GPU, settings and the recent log on the clipboard
     CopyDiagnostics,
     /// the updater's check, in a copy that can update itself
@@ -52,6 +54,9 @@ pub enum Item {
     EditSettings,
     ShowLogs,
     Verbose,
+    /// Keeps every screen drawing under windows that seem to cover it: a full-screen see-through
+    /// overlay (capture and overlay tools) otherwise stops it, as `DEEPFIELD_IGNORE_OCCLUSION` does.
+    IgnoreOcclusion,
     CopyDiagnostics,
     CheckForUpdates,
     Quit,
@@ -72,6 +77,7 @@ impl Item {
             Item::EditSettings => "Edit Settings File...",
             Item::ShowLogs => "Show Logs",
             Item::Verbose => "Verbose Logging",
+            Item::IgnoreOcclusion => "Draw Under Covering Windows",
             Item::CopyDiagnostics => "Copy Diagnostics",
             Item::CheckForUpdates => "Check for Updates...",
             Item::Quit => "Quit Deep Field",
@@ -90,6 +96,7 @@ impl Item {
             Item::EditSettings => TrayAction::EditSettings,
             Item::ShowLogs => TrayAction::ShowLogs,
             Item::Verbose => TrayAction::ToggleVerbose,
+            Item::IgnoreOcclusion => TrayAction::ToggleIgnoreOcclusion,
             Item::CopyDiagnostics => TrayAction::CopyDiagnostics,
             Item::CheckForUpdates => TrayAction::CheckForUpdates,
             Item::Quit => TrayAction::Quit,
@@ -170,9 +177,15 @@ pub enum Problem {
     Config,
     /// schedule.json not reading or saving.
     Schedule,
+    /// The command line's pipe isn't up (`PIPE_NOTE`).
+    Pipe,
 }
 
-pub const PROBLEMS: usize = 4;
+pub const PROBLEMS: usize = 5;
+
+/// The tooltip's note while the command line's pipe can't be made, its name most likely taken by
+/// another process: commands and the Customize window can't reach this copy.
+pub const PIPE_NOTE: &str = "Commands and Customize can't reach it (Troubleshooting: Show Logs)";
 
 /// The tooltip's longest, in characters (Windows cuts it there).
 pub const TOOLTIP_MAX: usize = 127;
@@ -227,6 +240,12 @@ mod tests {
             assert!(note.len() + "Deep Field: ".len() <= TOOLTIP_MAX, "{note}");
             assert!(note.ends_with("Copy Diagnostics)"), "{note}");
         }
+        assert!(PIPE_NOTE.len() + "Deep Field: ".len() <= TOOLTIP_MAX);
+        // the pipe's note comes last, after everything more urgent
+        let mut p: [Option<String>; PROBLEMS] = Default::default();
+        p[Problem::Pipe as usize] = Some(PIPE_NOTE.into());
+        p[Problem::Schedule as usize] = Some("schedule".into());
+        assert_eq!(tooltip(&p), format!("Deep Field: schedule; {PIPE_NOTE}"));
     }
 
     #[test]

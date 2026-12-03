@@ -8,7 +8,7 @@
 //! sleep, the session locking and another user taking the console come from a hidden top-level
 //! window registered for power and session notifications.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use windows::core::w;
 use windows::Win32::Foundation::*;
@@ -16,8 +16,12 @@ use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{RegisterPowerSettingNotification, POWERBROADCAST_SETTING};
-use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
-use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
+use windows::Win32::System::RemoteDesktop::{
+    WTSFreeMemory, WTSQuerySessionInformationW, WTSRegisterSessionNotification, WTSSessionInfoEx, NOTIFY_FOR_THIS_SESSION,
+    WTSINFOEXW, WTS_CONNECTSTATE_CLASS, WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSDisconnected,
+    WTS_SESSIONSTATE_LOCK,
+};
+use windows::Win32::System::SystemServices::GUID_SESSION_DISPLAY_STATUS;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 static DISPLAYS_OFF: AtomicBool = AtomicBool::new(false);
@@ -30,10 +34,37 @@ pub fn desktop_hidden() -> bool {
     DISPLAYS_OFF.load(Ordering::Relaxed) || LOCKED.load(Ordering::Relaxed) || SESSION_AWAY.load(Ordering::Relaxed)
 }
 
-/// `DEEPFIELD_IGNORE_OCCLUSION=1` keeps every screen drawing under other windows, like the Mac's
-/// `ignoreOcclusion` default, for measuring or recording.
+/// Troubleshooting's Draw Under Covering Windows: 0 until read from the app state, then 1 off
+/// or 2 on.
+static IGNORE_SETTING: AtomicU8 = AtomicU8::new(0);
+
+/// Every screen keeps drawing under other windows, like the Mac's `ignoreOcclusion` default:
+/// with the tray's Draw Under Covering Windows on (for a see-through overlay that counts as
+/// covering the screen), or `DEEPFIELD_IGNORE_OCCLUSION=1` (for measuring or recording).
 pub fn ignore_occlusion() -> bool {
-    std::env::var_os("DEEPFIELD_IGNORE_OCCLUSION").is_some_and(|v| v != "0")
+    let setting = match IGNORE_SETTING.load(Ordering::Relaxed) {
+        0 => {
+            let on = crate::app_state::AppState::load().ignore_occlusion;
+            IGNORE_SETTING.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+            on
+        }
+        n => n == 2,
+    };
+    setting || std::env::var_os("DEEPFIELD_IGNORE_OCCLUSION").is_some_and(|v| v != "0")
+}
+
+/// Turns Draw Under Covering Windows on or off, for this run and the next. The environment
+/// variable, when set, still keeps every screen drawing.
+pub fn set_ignore_occlusion(on: bool) {
+    IGNORE_SETTING.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+    crate::app_state::AppState::update(|s| s.ignore_occlusion = on);
+    log_info!("drawing under covering windows {}", if on { "on" } else { "off" });
+}
+
+/// The setting alone, without the environment variable, for the tray's toggle.
+pub fn ignore_occlusion_setting() -> bool {
+    ignore_occlusion();
+    IGNORE_SETTING.load(Ordering::Relaxed) == 2
 }
 
 /// Handles the notifications `watch_system` asks for. Returns true when the message was one.
@@ -41,7 +72,9 @@ pub fn handle_message(msg: u32, wp: WPARAM, lp: LPARAM) -> bool {
     match msg {
         WM_POWERBROADCAST if wp.0 as u32 == PBT_POWERSETTINGCHANGE && lp.0 != 0 => {
             let setting = unsafe { &*(lp.0 as *const POWERBROADCAST_SETTING) };
-            if setting.PowerSetting == GUID_CONSOLE_DISPLAY_STATE && setting.DataLength >= 1 {
+            // this session's displays, not the console's: over Remote Desktop the host's monitor
+            // sleeping says nothing about the screen the remote user sees
+            if setting.PowerSetting == GUID_SESSION_DISPLAY_STATUS && setting.DataLength >= 1 {
                 // 0 off, 1 on, 2 dimmed (still showing)
                 DISPLAYS_OFF.store(setting.Data[0] == 0, Ordering::Relaxed);
             }
@@ -81,10 +114,40 @@ pub fn watch_system() -> Option<HWND> {
             None,
         )
         .ok()?;
-        let _ = RegisterPowerSettingNotification(hwnd, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        let _ = RegisterPowerSettingNotification(hwnd, &GUID_SESSION_DISPLAY_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
         let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+        // session changes come only as they happen, so a copy started while the session is
+        // locked or disconnected reads how it is now (after registering, so none is missed)
+        if let Some((state, flags)) = session_now() {
+            let (locked, away) = session_start(state, flags);
+            LOCKED.store(locked, Ordering::Relaxed);
+            SESSION_AWAY.store(away, Ordering::Relaxed);
+        }
         Some(hwnd)
     }
+}
+
+/// This session's connect state and lock flags (`WTSINFOEX_LEVEL1_W`).
+fn session_now() -> Option<(WTS_CONNECTSTATE_CLASS, i32)> {
+    unsafe {
+        let mut buf = windows::core::PWSTR::null();
+        let mut bytes = 0u32;
+        WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut buf, &mut bytes)
+            .map_err(|e| log_warn!("couldn't read whether the session is locked: {e}"))
+            .ok()?;
+        let info = (bytes as usize >= std::mem::size_of::<WTSINFOEXW>())
+            .then(|| *(buf.0 as *const WTSINFOEXW))
+            .filter(|i| i.Level == 1)
+            .map(|i| (i.Data.WTSInfoExLevel1.SessionState, i.Data.WTSInfoExLevel1.SessionFlags));
+        WTSFreeMemory(buf.0 as *mut _);
+        info
+    }
+}
+
+/// Whether the session starts locked and away from the screen. The lock flag can also be
+/// unknown, which counts as unlocked, as before; only a disconnected session is away.
+fn session_start(state: WTS_CONNECTSTATE_CLASS, flags: i32) -> (bool, bool) {
+    (flags == WTS_SESSIONSTATE_LOCK as i32, state == WTSDisconnected)
 }
 
 /// Whether a top-level window hides what's behind it. Layered windows are see-through unless
@@ -170,6 +233,19 @@ pub fn uncovered(monitors: &[RECT]) -> Vec<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::System::RemoteDesktop::{WTSActive, WTS_SESSIONSTATE_UNKNOWN, WTS_SESSIONSTATE_UNLOCK};
+
+    #[test]
+    fn a_copy_started_on_the_lock_screen_starts_locked() {
+        assert_eq!(session_start(WTSActive, WTS_SESSIONSTATE_LOCK as i32), (true, false));
+        assert_eq!(session_start(WTSActive, WTS_SESSIONSTATE_UNLOCK as i32), (false, false));
+        assert_eq!(session_start(WTSActive, WTS_SESSIONSTATE_UNKNOWN as i32), (false, false));
+    }
+
+    #[test]
+    fn a_disconnected_session_starts_away() {
+        assert_eq!(session_start(WTSDisconnected, WTS_SESSIONSTATE_UNLOCK as i32), (false, true));
+    }
 
     /// Prints whether each monitor shows any desktop right now; run it with windows maximized
     /// and not: `cargo test --lib -- --ignored --nocapture desktop_coverage`

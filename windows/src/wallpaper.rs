@@ -159,6 +159,41 @@ static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 /// rather than a thread message: a modal loop (the tray menu, a message box) running at the time
 /// would take a thread message off the queue and drop it, and the change would be missed.
 static REBUILD_REQUESTED: AtomicBool = AtomicBool::new(false);
+/// Set once the session's end has put the desktop back and logged the quit, so the loop's own
+/// exit doesn't do either again.
+static SESSION_ENDED: AtomicBool = AtomicBool::new(false);
+
+/// What quitting does, done inside `WM_ENDSESSION` while the process still has the time. The
+/// wallpaper windows are hidden first, as the loop's exit drops them before restoring, so the
+/// repainted desktop isn't left under our last frame.
+fn end_session() {
+    if !SESSION_ENDED.swap(true, Ordering::SeqCst) {
+        log_info!("the session is ending");
+        hide_screens();
+        restore_desktop();
+        log_info!("quit");
+    }
+}
+
+unsafe extern "system" fn hide_screen(hwnd: HWND, _: LPARAM) -> BOOL {
+    let mut class = [0u16; 64];
+    let n = GetClassNameW(hwnd, &mut class) as usize;
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    let child = GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CHILD.0 != 0;
+    if child && pid == std::process::id() && String::from_utf16_lossy(&class[..n]) == "DeepFieldWallpaper" {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+    }
+    TRUE
+}
+
+/// Hides this process's wallpaper windows, which live inside Explorer's desktop windows. Hidden
+/// rather than destroyed: their GPU surfaces still point at them until the loop drops the screens.
+fn hide_screens() {
+    unsafe {
+        let _ = EnumChildWindows(GetDesktopWindow(), Some(hide_screen), LPARAM(0));
+    }
+}
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
@@ -172,10 +207,28 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             REBUILD_REQUESTED.store(true, Ordering::Relaxed);
             LRESULT(0)
         }
-        WM_DEEPFIELD_QUIT => {
+        // `taskkill` without /F, and Restart Manager when an install finds the tray menu open,
+        // close the hidden system window; left to DefWindowProcW that destroys it and the process
+        // runs on without its notifications, so it quits instead
+        WM_DEEPFIELD_QUIT | WM_CLOSE => {
             PostQuitMessage(0);
             LRESULT(0)
         }
+        // Restart Manager (an install or update): Explorer stays and the process is asked to
+        // go, so the loop's own exit tears down and restores as for any quit
+        WM_ENDSESSION if wp.0 != 0 && lp.0 as u32 & ENDSESSION_CLOSEAPP != 0 => {
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        // sign-out or shutdown: the process may be ended as soon as this returns, so the desktop
+        // goes back and the last log line is written now, not when the loop gets the quit message
+        WM_ENDSESSION if wp.0 != 0 => {
+            end_session();
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        // nothing to save, so the session may always end
+        WM_QUERYENDSESSION => LRESULT(1),
         WM_ERASEBKGND => LRESULT(1),
         // the displays sleeping, the session locking or switching users (crate::visibility)
         _ if crate::visibility::handle_message(msg, wp, lp) => LRESULT(1),
@@ -402,14 +455,10 @@ fn primary_size() -> (u32, u32) {
     unsafe { (GetSystemMetrics(SM_CXSCREEN).max(1) as u32, GetSystemMetrics(SM_CYSCREEN).max(1) as u32) }
 }
 
-/// Explorer keeps the last frame we drew behind the icons; setting the wallpaper again repaints it.
+/// Explorer keeps the last frame we drew behind the icons; setting the background again as the
+/// user has it repaints it (`crate::desktop_picture`).
 pub fn restore_desktop() {
-    unsafe {
-        let mut path = [0u16; 260];
-        if SystemParametersInfoW(SPI_GETDESKWALLPAPER, path.len() as u32, Some(path.as_mut_ptr() as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).is_ok() {
-            let _ = SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(path.as_mut_ptr() as *mut _), SPIF_SENDCHANGE);
-        }
-    }
+    crate::desktop_picture::restore();
 }
 
 /// Battery saver on: the frame rate caps at 12, like Low Power Mode on a Mac.
@@ -483,7 +532,9 @@ pub fn run() -> Result<(), String> {
     let mut presets = crate::presets::PresetStore::load();
     let Some(mut r) = first_renderer(&tray, &mut store, &presets, updater.as_ref(), &control, &mut on_desktop) else {
         drop(updater);
-        log_info!("quit");
+        if !SESSION_ENDED.load(Ordering::SeqCst) {
+            log_info!("quit");
+        }
         return Ok(());
     };
     log_info!("rendering on {}", gpu_name(&r));
@@ -624,11 +675,17 @@ pub fn run() -> Result<(), String> {
                     }
                 }
                 TrayAction::TogglePause => paused = !paused,
-                TrayAction::EditSettings => crate::tray::open(store.path().as_os_str()),
+                TrayAction::EditSettings => crate::tray::open_in_background(store.path().clone().into_os_string()),
                 TrayAction::ShowLogs => crate::troubleshooting::show_logs(),
                 TrayAction::ToggleVerbose => {
                     crate::troubleshooting::set_verbose(!crate::log::verbose());
                     tray.update_verbose(crate::log::verbose());
+                }
+                TrayAction::ToggleIgnoreOcclusion => {
+                    crate::visibility::set_ignore_occlusion(!crate::visibility::ignore_occlusion_setting());
+                    tray.update_ignore_occlusion();
+                    // the screens' covered state is worked out again on the next pass
+                    last_cover_check = Instant::now() - COVER_CHECK;
                 }
                 TrayAction::CopyDiagnostics => crate::troubleshooting::copy_diagnostics(&crate::troubleshooting::State {
                     config: &store.config,
@@ -652,6 +709,7 @@ pub fn run() -> Result<(), String> {
         if crate::updater::Updater::quit_requested() {
             break 'run;
         }
+        show_pipe(&tray, &control);
         while let Some((request, reply)) = control.try_next() {
             use crate::control::Request;
             let answer = match request {
@@ -942,9 +1000,13 @@ pub fn run() -> Result<(), String> {
         }
     }
     drop(screens);
-    restore_desktop();
+    if !SESSION_ENDED.load(Ordering::SeqCst) {
+        restore_desktop();
+    }
     drop(updater);
-    log_info!("quit");
+    if !SESSION_ENDED.load(Ordering::SeqCst) {
+        log_info!("quit");
+    }
     Ok(())
 }
 
@@ -1041,9 +1103,12 @@ fn first_renderer(tray: &Tray, store: &mut ConfigStore, presets: &PresetStore, u
                         u.check_now();
                     }
                 }
-                TrayAction::EditSettings => crate::tray::open(store.path().as_os_str()),
+                TrayAction::EditSettings => crate::tray::open_in_background(store.path().clone().into_os_string()),
                 TrayAction::ShowLogs => crate::troubleshooting::show_logs(),
                 TrayAction::ToggleVerbose => crate::troubleshooting::set_verbose(!crate::log::verbose()),
+                TrayAction::ToggleIgnoreOcclusion => {
+                    crate::visibility::set_ignore_occlusion(!crate::visibility::ignore_occlusion_setting())
+                }
                 TrayAction::CopyDiagnostics => crate::troubleshooting::copy_diagnostics(&crate::troubleshooting::State {
                     config: &store.config,
                     gpu: "none yet (waiting for the GPU to start)".into(),
@@ -1061,7 +1126,9 @@ fn first_renderer(tray: &Tray, store: &mut ConfigStore, presets: &PresetStore, u
             tray.update_presets(presets, &store.config);
             tray.update_desktop(*on_desktop);
             tray.update_verbose(crate::log::verbose());
+            tray.update_ignore_occlusion();
         }
+        show_pipe(tray, control);
         while let Some((request, reply)) = control.try_next() {
             let answer = match request {
                 Request::Status => serde_json::json!({ "paused": false, "onDesktop": *on_desktop }),
@@ -1125,6 +1192,13 @@ fn change_config(tray: &Tray, store: &mut ConfigStore, f: impl FnOnce(&mut Wallp
     if !patch.is_empty() {
         let saved = store.patch(&patch).map(|_| ()).map_err(|e| e.reason().to_string());
         report_save(tray, store, saved);
+    }
+}
+
+/// The command line's pipe not being up shows on the tray icon until it is.
+fn show_pipe(tray: &Tray, control: &crate::control::Server) {
+    if let Some(up) = control.pipe_change() {
+        tray.set_problem(Problem::Pipe, (!up).then_some(deepfield_desktop::tray_menu::PIPE_NOTE));
     }
 }
 

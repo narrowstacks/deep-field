@@ -35,6 +35,8 @@ pub mod control;
 /// The requests and their framing, under the name the Customize window knows them by.
 pub use deepfield_desktop::control as control_wire;
 #[cfg(windows)]
+pub mod desktop_picture;
+#[cfg(windows)]
 pub mod location;
 pub mod lock_screen;
 #[cfg(windows)]

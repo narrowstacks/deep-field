@@ -10,7 +10,7 @@
 
 use std::fs::File;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -53,6 +53,10 @@ fn pipe_name() -> String {
 /// Requests in, each with where its reply goes; the wallpaper's loop answers them.
 pub struct Server {
     inbox: Inbox,
+    /// The pipe is made and taking clients (set from the retry thread once it is).
+    up: Arc<AtomicBool>,
+    /// What `pipe_change` last reported.
+    reported: std::cell::Cell<Option<bool>>,
 }
 
 impl Server {
@@ -66,31 +70,44 @@ impl Server {
     pub fn start(thread: u32) -> Server {
         let (outbox, inbox) = wire::queue();
         let name = pipe_name();
+        let up = Arc::new(AtomicBool::new(false));
         // until it's made, commands find the pipe missing, as if the wallpaper weren't running
-        if let Err(e) = listen_with(name.clone(), thread, outbox.clone()) {
-            log_error!("the command line pipe couldn't be created ({e}); trying again every {LISTEN_RETRY:?}");
-            let retry = std::thread::Builder::new().name("deepfield-control-retry".into()).spawn(move || loop {
-                std::thread::sleep(LISTEN_RETRY);
-                match listen_with(name.clone(), thread, outbox.clone()) {
-                    Ok(()) => {
-                        log_info!("the command line pipe is up");
-                        return;
+        match listen_with(name.clone(), thread, outbox.clone()) {
+            Ok(()) => up.store(true, Ordering::SeqCst),
+            Err(e) => {
+                log_error!("the command line pipe couldn't be created ({e}); trying again every {LISTEN_RETRY:?}");
+                let made = up.clone();
+                let retry = std::thread::Builder::new().name("deepfield-control-retry".into()).spawn(move || loop {
+                    std::thread::sleep(LISTEN_RETRY);
+                    match listen_with(name.clone(), thread, outbox.clone()) {
+                        Ok(()) => {
+                            log_info!("the command line pipe is up");
+                            made.store(true, Ordering::SeqCst);
+                            return;
+                        }
+                        Err(e) => log_debug!("the command line pipe still couldn't be created: {e}"),
                     }
-                    Err(e) => log_debug!("the command line pipe still couldn't be created: {e}"),
+                });
+                if let Err(e) = retry {
+                    log_error!("the command line pipe won't be tried again: {e}");
                 }
-            });
-            if let Err(e) = retry {
-                log_error!("the command line pipe won't be tried again: {e}");
             }
         }
-        Server { inbox }
+        Server { inbox, up, reported: Default::default() }
     }
 
     /// Listens on the pipe `name`; an error when it can't be made, or another process has it.
     pub fn listen(name: String, thread: u32) -> Result<Server, String> {
         let (outbox, inbox) = wire::queue();
         listen_with(name, thread, outbox)?;
-        Ok(Server { inbox })
+        Ok(Server { inbox, up: Arc::new(AtomicBool::new(true)), reported: Default::default() })
+    }
+
+    /// Whether the pipe is up, the first time it's asked and then each time that changes, for
+    /// the tray's note (`Problem::Pipe`); None when nothing changed.
+    pub fn pipe_change(&self) -> Option<bool> {
+        let up = self.up.load(Ordering::SeqCst);
+        (self.reported.replace(Some(up)) != Some(up)).then_some(up)
     }
 
     pub fn try_next(&self) -> Option<(Request, Reply)> {
@@ -122,36 +139,61 @@ fn listen_with(name: String, thread: u32, outbox: Outbox) -> Result<(), String> 
     Ok(())
 }
 
+/// The user a process runs as, as a SID string; None when its token can't be read (another
+/// user's process, for one).
+unsafe fn user_sid(process: HANDLE) -> Option<String> {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::{CloseHandle, LocalFree, HLOCAL};
+    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    use windows::Win32::System::Threading::OpenProcessToken;
+    let mut token = HANDLE::default();
+    OpenProcessToken(process, TOKEN_QUERY, &mut token).ok()?;
+    let mut len = 0u32;
+    let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
+    // u64s, so the TOKEN_USER read from the start is aligned
+    let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+    let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), len, &mut len);
+    let _ = CloseHandle(token);
+    got.ok()?;
+    let user = &*(buf.as_ptr() as *const TOKEN_USER);
+    let mut text = PWSTR::null();
+    ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;
+    let sid = text.to_string().ok();
+    let _ = LocalFree(HLOCAL(text.0.cast()));
+    sid
+}
+
+/// Whether the process at the other end of a client's `pipe` runs as this user. The pipe's name
+/// can be guessed, so another account's process that made it first would otherwise be sent the
+/// commands and settings changes meant for this user's wallpaper. An error says why it couldn't
+/// be told (another user's process usually can't be looked into, so that is the likely cause).
+fn server_is_ours(pipe: HANDLE) -> Result<bool, String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let mut pid = 0u32;
+        GetNamedPipeServerProcessId(pipe, &mut pid).map_err(|e| format!("no server process: {e}"))?;
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+            .map_err(|e| format!("process {pid} can't be opened: {e}"))?;
+        let theirs = user_sid(process);
+        let _ = CloseHandle(process);
+        let theirs = theirs.ok_or(format!("process {pid}'s user can't be read"))?;
+        let ours = user_sid(GetCurrentProcess()).ok_or("this process's user can't be read")?;
+        Ok(theirs == ours)
+    }
+}
+
 /// A security descriptor (as an address, so it can cross threads) whose DACL lets only this user
 /// in, or 0 for the default one when it can't be made. Kept for the life of the process: every
 /// pipe instance is made with it.
 fn owner_only() -> usize {
-    use windows::core::PWSTR;
-    use windows::Win32::Foundation::{CloseHandle, LocalFree, HLOCAL};
-    use windows::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-    };
-    use windows::Win32::Security::{GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER};
-    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+    use windows::Win32::Security::PSECURITY_DESCRIPTOR;
+    use windows::Win32::System::Threading::GetCurrentProcess;
     unsafe {
-        let sid = (|| {
-            let mut token = HANDLE::default();
-            OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
-            let mut len = 0u32;
-            let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
-            // u64s, so the TOKEN_USER read from the start is aligned
-            let mut buf = vec![0u64; (len as usize).div_ceil(8)];
-            let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), len, &mut len);
-            let _ = CloseHandle(token);
-            got.ok()?;
-            let user = &*(buf.as_ptr() as *const TOKEN_USER);
-            let mut text = PWSTR::null();
-            ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;
-            let sid = text.to_string().ok();
-            let _ = LocalFree(HLOCAL(text.0.cast()));
-            sid
-        })();
-        let Some(sid) = sid else {
+        let Some(sid) = user_sid(GetCurrentProcess()) else {
             log_warn!("the command line pipe keeps Windows' default access: this user's SID couldn't be read");
             return 0;
         };
@@ -386,7 +428,15 @@ impl Transport for Pipe {
         let deadline = Instant::now() + IO_LIMIT;
         loop {
             match std::fs::OpenOptions::new().read(true).write(true).open(&self.0) {
-                Ok(f) => return Ok(Some(f)),
+                Ok(f) => {
+                    let why = match server_is_ours(HANDLE(f.as_raw_handle())) {
+                        Ok(true) => return Ok(Some(f)),
+                        Ok(false) => "Deep Field's pipe belongs to another user's process".to_string(),
+                        Err(e) => format!("couldn't check who owns Deep Field's pipe ({e})"),
+                    };
+                    log_error!("{why}; nothing was sent");
+                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, why));
+                }
                 // every instance is taken for a moment (the next one is on its way)
                 Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(20));
@@ -461,6 +511,24 @@ mod tests {
             })
         }).collect();
         assert_eq!(threads.into_iter().map(|h| h.join().unwrap()).sum::<usize>(), 0);
+    }
+
+    #[test]
+    fn a_pipe_made_by_this_user_passes_the_owner_check() {
+        let (_, pipe) = serve("owner");
+        let f = pipe.connect().unwrap().unwrap();
+        assert_eq!(server_is_ours(HANDLE(f.as_raw_handle())), Ok(true));
+    }
+
+    #[test]
+    fn the_pipe_state_is_reported_once_per_change() {
+        let name = format!(r"\\.\pipe\DeepField-test-state-{}", std::process::id());
+        let server = Server::listen(name, 0).unwrap();
+        assert_eq!(server.pipe_change(), Some(true));
+        assert_eq!(server.pipe_change(), None);
+        server.up.store(false, Ordering::SeqCst);
+        assert_eq!(server.pipe_change(), Some(false));
+        assert_eq!(server.pipe_change(), None);
     }
 
     #[test]

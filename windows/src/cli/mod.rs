@@ -105,6 +105,11 @@ fn install(args: &[String]) -> Result<(), String> {
     } else {
         println!("{dir} is already on your PATH.");
     }
+    if let Ok(deepfield_desktop::path_list::PathLength::Long(n)) = crate::login::user_path_length() {
+        println!("note: your PATH is {n} characters. Past {} the Environment Variables window can't edit it and \
+                  some tools cut it short when they save it; past {} Windows drops it altogether.",
+                 deepfield_desktop::path_list::PATH_EDITABLE, deepfield_desktop::path_list::PATH_MAX);
+    }
     if crate::login::sibling_exe("deepfield-wallpaper.exe").is_none() {
         println!("note: deepfield-wallpaper.exe isn't beside this program, so `deepfield launch` won't find it");
     }
