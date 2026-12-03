@@ -46,6 +46,8 @@ pub mod login;
 pub mod mobile_export;
 pub mod schedule;
 #[cfg(windows)]
+pub mod screens;
+#[cfg(windows)]
 pub mod tray;
 #[cfg(windows)]
 pub mod tray_theme;

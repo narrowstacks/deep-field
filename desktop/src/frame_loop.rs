@@ -14,6 +14,7 @@ use deepfield_core::presets::PresetStore;
 use deepfield_core::scene_params::DesktopClock;
 use deepfield_core::schedule::{self, LocalCalendar, ScheduleState, ScheduleStore, WallpaperSchedule};
 use deepfield_core::transition::TransitionStyle;
+use deepfield_render::recovery::Recovery;
 use deepfield_render::renderer::{Purpose, Renderer};
 use deepfield_render::view::{self, View};
 
@@ -171,6 +172,95 @@ impl FramePanics {
     pub fn reset(&mut self) {
         *self = FramePanics::default();
     }
+}
+
+// MARK: the frame pass
+
+/// One display as the frame pass sees it: a `Pane` in the host's window.
+pub trait PassScreen {
+    /// False once its window is gone (on Windows, Explorer took it down with its desktop window).
+    fn alive(&self) -> bool;
+    /// Some of the display shows the desktop (`Pane::uncovered`).
+    fn uncovered(&self) -> bool;
+    /// Whether to draw on it this pass: always unpaused; paused, only to end a transition on the
+    /// new look or to show a change (`Pane::end_fade`, `Pane::needs_draw`).
+    fn due(&mut self, paused: bool) -> bool;
+    /// A frame was presented on it.
+    fn presented(&mut self);
+    /// It presented a frame since it was made, for the screens' backoff (`Recovery::screens_shown`).
+    fn shown(&self) -> bool;
+}
+
+/// What a frame pass did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Pass {
+    /// Frames presented, one per display that presented.
+    pub frames: u32,
+    /// The look's frames keep panicking on a bug (`FramePanics`): the host takes the screens down,
+    /// and the desktop picture shows until the look changes.
+    pub stop: bool,
+}
+
+/// One pass of the frame loop over the screens: a frame on each uncovered screen that is due one
+/// (`draw`, a host's `Pane::draw_guarded`), and what came of it told to `recovery` and `panics`.
+/// A screen whose window or surface is gone is dropped, to be made again at the next step through
+/// the screens' backoff, and the others keep drawing; a failure only a new renderer fixes ends
+/// the pass. The host calls `Recovery::drawing` first, so a restore is owed before anything is
+/// presented.
+pub fn draw_pass<S: PassScreen>(screens: &mut Vec<S>, paused: bool, recovery: &mut Recovery, panics: &mut FramePanics,
+                                now: Instant, look: &WallpaperConfig, mut draw: impl FnMut(&mut S) -> Result<bool, Rebuild>)
+                                -> Pass {
+    let mut pass = Pass::default();
+    let mut rebuild = None;
+    // a frame panicked on a bug, not the GPU: skipped, and counted
+    let mut bug = false;
+    // the screens to make again: their window or their surface is gone
+    let mut lost = Vec::new();
+    for (i, s) in screens.iter_mut().enumerate().filter(|(_, s)| s.uncovered()) {
+        if !s.alive() {
+            rebuild = Some(Rebuild::Screens);
+            lost.push(i);
+            continue;
+        }
+        if !s.due(paused) {
+            continue;
+        }
+        match draw(s) {
+            Ok(true) => {
+                pass.frames += 1;
+                s.presented();
+            }
+            Ok(false) => {}
+            Err(Rebuild::Renderer) => {
+                rebuild = Some(Rebuild::Renderer);
+                break;
+            }
+            Err(Rebuild::Screens) => {
+                rebuild = Some(Rebuild::Screens);
+                lost.push(i);
+            }
+            Err(Rebuild::Bug) => bug = true,
+        }
+    }
+    recovery.frame_pass(pass.frames > 0, rebuild == Some(Rebuild::Renderer));
+    // one display drawing isn't enough: a screen made again that never presents must not start
+    // the screens' backoff over
+    if rebuild.is_none() && screens.iter().filter(|s| s.uncovered()).all(|s| s.shown()) {
+        recovery.screens_shown();
+    }
+    if rebuild == Some(Rebuild::Screens) {
+        let mut i = 0;
+        screens.retain(|_| {
+            i += 1;
+            !lost.contains(&(i - 1))
+        });
+    }
+    if bug && panics.panicked(now, look) {
+        log_error!("frames of {} keep failing on a bug; showing the desktop picture until the look changes",
+                   look.scene.raw());
+        pass.stop = true;
+    }
+    pass
 }
 
 thread_local! {
@@ -585,6 +675,155 @@ mod tests {
         assert!(!p.panicked(t + PANIC_SPELL * 10 + Duration::from_secs(1), &c));
         p.reset();
         assert!(!p.panicked(t + PANIC_SPELL * 10 + Duration::from_secs(2), &c));
+    }
+
+    use deepfield_render::recovery::Step;
+
+    /// A screen for the frame pass, with the frame it will draw.
+    #[derive(Debug)]
+    struct Fake {
+        id: u32,
+        alive: bool,
+        uncovered: bool,
+        needs_draw: bool,
+        shown: bool,
+        frame: Result<bool, Rebuild>,
+        drawn: u32,
+    }
+
+    impl Fake {
+        fn new(id: u32, frame: Result<bool, Rebuild>) -> Fake {
+            Fake { id, alive: true, uncovered: true, needs_draw: true, shown: false, frame, drawn: 0 }
+        }
+    }
+
+    impl PassScreen for Fake {
+        fn alive(&self) -> bool {
+            self.alive
+        }
+        fn uncovered(&self) -> bool {
+            self.uncovered
+        }
+        fn due(&mut self, paused: bool) -> bool {
+            !paused || self.needs_draw
+        }
+        fn presented(&mut self) {
+            self.needs_draw = false;
+            self.shown = true;
+        }
+        fn shown(&self) -> bool {
+            self.shown
+        }
+    }
+
+    /// One pass as a host runs it, the restore marked owed first.
+    fn pass(screens: &mut Vec<Fake>, paused: bool, rc: &mut Recovery, panics: &mut FramePanics, now: Instant) -> Pass {
+        rc.drawing();
+        draw_pass(screens, paused, rc, panics, now, &WallpaperConfig::default(), |s| {
+            s.drawn += 1;
+            s.frame
+        })
+    }
+
+    fn ids(screens: &[Fake]) -> Vec<u32> {
+        screens.iter().map(|s| s.id).collect()
+    }
+
+    /// A recovery whose screens were just made, so their backoff has counted an attempt.
+    fn just_built() -> (Recovery, Instant) {
+        let t = Instant::now();
+        let mut rc = Recovery::default();
+        assert_eq!(rc.step(t, false, true, false), Step::BuildScreens);
+        (rc, t)
+    }
+
+    #[test]
+    fn every_screen_presenting_resets_the_screens_backoff() {
+        let (mut rc, t) = just_built();
+        let mut screens = vec![Fake::new(1, Ok(true)), Fake::new(2, Ok(true))];
+        let p = pass(&mut screens, false, &mut rc, &mut FramePanics::default(), t);
+        assert_eq!(p, Pass { frames: 2, stop: false });
+        assert!(screens.iter().all(|s| s.shown && !s.needs_draw));
+        // a window lost later is replaced at once
+        assert_eq!(rc.step(t, false, true, true), Step::Idle);
+        assert_eq!(rc.step(t, false, true, false), Step::BuildScreens);
+        assert!(rc.take_restore());
+    }
+
+    #[test]
+    fn a_screen_that_has_not_presented_keeps_the_screens_backoff() {
+        let (mut rc, t) = just_built();
+        // the second display's surface gives no frame yet
+        let mut screens = vec![Fake::new(1, Ok(true)), Fake::new(2, Ok(false))];
+        assert_eq!(pass(&mut screens, false, &mut rc, &mut FramePanics::default(), t).frames, 1);
+        assert_eq!(ids(&screens), [1, 2]);
+        // so a screen lost now waits for the backoff rather than being made again at once
+        assert_eq!(rc.step(t, false, true, true), Step::Idle);
+        assert_eq!(rc.step(t, false, true, false), Step::Idle);
+        // a covered screen doesn't hold it up
+        screens[1].uncovered = false;
+        pass(&mut screens, false, &mut rc, &mut FramePanics::default(), t);
+        assert_eq!(screens[1].drawn, 1);
+        assert_eq!(rc.step(t, false, true, true), Step::Idle);
+        assert_eq!(rc.step(t, false, true, false), Step::BuildScreens);
+    }
+
+    #[test]
+    fn a_screen_whose_window_or_surface_is_gone_is_dropped_and_the_others_draw() {
+        let (mut rc, t) = just_built();
+        let mut gone = Fake::new(2, Ok(true));
+        gone.alive = false;
+        let mut screens = vec![Fake::new(1, Ok(true)), gone, Fake::new(3, Err(Rebuild::Screens)), Fake::new(4, Ok(true))];
+        assert_eq!(pass(&mut screens, false, &mut rc, &mut FramePanics::default(), t).frames, 2);
+        assert_eq!(ids(&screens), [1, 4]);
+        // made again through the screens' backoff, not at once
+        assert_eq!(rc.step(t, false, true, false), Step::Idle);
+        assert_eq!(rc.step(t + Duration::from_secs(1), false, true, false), Step::BuildScreens);
+    }
+
+    #[test]
+    fn a_failure_only_a_new_renderer_fixes_ends_the_pass_and_still_owes_a_restore() {
+        let (mut rc, t) = just_built();
+        let mut screens = vec![Fake::new(1, Ok(true)), Fake::new(2, Err(Rebuild::Renderer)), Fake::new(3, Ok(true))];
+        assert_eq!(pass(&mut screens, false, &mut rc, &mut FramePanics::default(), t).frames, 1);
+        assert_eq!(screens[2].drawn, 0);
+        assert_eq!(ids(&screens), [1, 2, 3]);
+        assert_eq!(rc.step(t, false, true, true), Step::RemakeRenderer);
+        assert!(rc.take_restore());
+    }
+
+    #[test]
+    fn a_pass_that_presents_nothing_owes_nothing_new() {
+        let (mut rc, t) = just_built();
+        let owed = rc.restore_owed();
+        let mut screens = vec![Fake::new(1, Ok(true))];
+        screens[0].needs_draw = false;
+        // paused with nothing changed: not drawn, and the mark made before the pass is handed back
+        assert_eq!(pass(&mut screens, true, &mut rc, &mut FramePanics::default(), t).frames, 0);
+        assert_eq!(screens[0].drawn, 0);
+        assert!(!owed.get());
+        // a change while paused is drawn once
+        screens[0].needs_draw = true;
+        assert_eq!(pass(&mut screens, true, &mut rc, &mut FramePanics::default(), t).frames, 1);
+        assert_eq!(pass(&mut screens, true, &mut rc, &mut FramePanics::default(), t).frames, 0);
+        assert!(owed.get());
+    }
+
+    #[test]
+    fn frames_that_keep_panicking_on_a_bug_stop_the_wallpaper() {
+        let (mut rc, t) = just_built();
+        let mut panics = FramePanics::default();
+        // both displays panic in a pass: counted once per pass
+        let mut screens = vec![Fake::new(1, Err(Rebuild::Bug)), Fake::new(2, Err(Rebuild::Bug))];
+        for i in 1..FRAME_PANICS {
+            let p = pass(&mut screens, false, &mut rc, &mut panics, t + Duration::from_millis(16 * i as u64));
+            assert_eq!(p, Pass { frames: 0, stop: false });
+        }
+        assert!(pass(&mut screens, false, &mut rc, &mut panics, t + Duration::from_millis(100)).stop);
+        // a bug is no screen or renderer failure: both stay, and no renderer is made
+        assert_eq!(ids(&screens), [1, 2]);
+        assert_eq!(rc.step(t, false, true, true), Step::Idle);
+        assert!(panics.stopped(&WallpaperConfig::default()));
     }
 
     #[test]
