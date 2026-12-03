@@ -23,26 +23,62 @@ pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// keeps its time and length), so a save can tell its own version from one another process writes
 /// straight after.
 pub fn write_atomic_stamped(path: &Path, bytes: &[u8]) -> io::Result<std::fs::Metadata> {
-    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    let name = path.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
-    // unique per process and per call, so two processes (or threads) saving at once don't write
-    // into the same temporary file
-    static COUNT: AtomicU64 = AtomicU64::new(0);
-    let tmp = dir.join(format!(".{}.{}-{}.tmp", name.to_string_lossy(), std::process::id(),
-                               COUNT.fetch_add(1, Ordering::Relaxed)));
-    let written = File::create(&tmp)
-        .and_then(|mut f| {
+    let staged = Staged::write(path, bytes)?;
+    let meta = staged.meta.clone();
+    staged.commit().map(|_| meta)
+}
+
+/// A new version of a file written and synced beside it, not yet in place: `write_atomic` in two
+/// halves, so the slow half (writing, syncing) can run where a wait doesn't matter and the rename
+/// where it must happen (under a lock, or once the data is known to be good). Dropped without
+/// `commit`, the temporary file is removed.
+#[derive(Debug)]
+pub struct Staged {
+    tmp: PathBuf,
+    path: PathBuf,
+    meta: std::fs::Metadata,
+    done: bool,
+}
+
+impl Staged {
+    pub fn write(path: &Path, bytes: &[u8]) -> io::Result<Staged> {
+        let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let name = path.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
+        // unique per process and per call, so two processes (or threads) saving at once don't
+        // write into the same temporary file
+        static COUNT: AtomicU64 = AtomicU64::new(0);
+        let tmp = dir.join(format!(".{}.{}-{}.tmp", name.to_string_lossy(), std::process::id(),
+                                   COUNT.fetch_add(1, Ordering::Relaxed)));
+        let written = File::create(&tmp).and_then(|mut f| {
             f.write_all(bytes)?;
             // on disk before the rename, so a power cut can't leave the new name on empty data
             f.sync_all()?;
             f.metadata()
-        })
-        .and_then(|m| rename(&tmp, path).map(|_| m));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+        });
+        match written {
+            Ok(meta) => Ok(Staged { tmp, path: path.to_path_buf(), meta, done: false }),
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                Err(e)
+            }
+        }
     }
-    written
+
+    /// Renames the new version into place (removing the temporary file if that fails).
+    pub fn commit(mut self) -> io::Result<()> {
+        rename(&self.tmp, &self.path)?;
+        self.done = true;
+        Ok(())
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = std::fs::remove_file(&self.tmp);
+        }
+    }
 }
 
 /// Windows refuses to replace a file another process has open without delete sharing (a virus
@@ -230,6 +266,21 @@ pub(crate) mod tests {
         assert!(reads > 10 && writes > 2, "{reads} reads, {writes} writes");
         // no temporary files left behind
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_staged_file_takes_its_place_only_when_committed() {
+        let dir = temp_dir("staged");
+        let path = dir.join("map.jpg");
+        write_atomic_bytes(&path, b"old").unwrap();
+        let count = || std::fs::read_dir(&dir).unwrap().count();
+        let dropped = Staged::write(&path, b"bad").unwrap();
+        assert_eq!((std::fs::read(&path).unwrap(), count()), (b"old".to_vec(), 2), "written beside it");
+        drop(dropped);
+        assert_eq!((std::fs::read(&path).unwrap(), count()), (b"old".to_vec(), 1), "and removed unused");
+        Staged::write(&path, b"new").unwrap().commit().unwrap();
+        assert_eq!((std::fs::read(&path).unwrap(), count()), (b"new".to_vec(), 1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -118,8 +118,8 @@ enum CoreCheck {
     }
 
     /// Live Earth's feeds through the core: an aurora forecast with one bright point, fetched
-    /// through the feed store's fetch and read back with ImageIO, and the cloud history's choice of
-    /// source.
+    /// through the feed store's fetch, read back with ImageIO and saved once accepted, and the
+    /// cloud history's choice of source.
     private static func liveEarthFeeds() -> [String] {
         var failures: [String] = []
         var coords: [[Double]] = []
@@ -129,14 +129,19 @@ enum CoreCheck {
         defer { try? FileManager.default.removeItem(at: feedDir) }
         if let feeds = FeedStore(directory: feedDir, bundled: nil, fetch: { _, _, _ in .body(json) }) {
             feeds.setOptions(network: false, cache: true)
-            if feeds.fetch(.aurora) == nil { failures.append("aurora: not fetched") }
-            if let g = feeds.update(.aurora).flatMap(grayPixels), g.count == 360 * 181 {
-                // 50 * 2.55 + 0.5 is a hair under 128 in floating point, and truncates
-                if g[(90 - 65) * 360 + 10] != 127 || g.filter({ $0 > 0 }).count != 1 { failures.append("aurora grid: wrong values") }
+            if let image = feeds.fetch(.aurora) {
+                if let g = grayPixels(image.data), g.count == 360 * 181 {
+                    // 50 * 2.55 + 0.5 is a hair under 128 in floating point, and truncates
+                    if g[(90 - 65) * 360 + 10] != 127 || g.filter({ $0 > 0 }).count != 1 { failures.append("aurora grid: wrong values") }
+                } else {
+                    failures.append("aurora grid: not read")
+                }
+                let saved = feeds.accept(.aurora, image.id)
+                if saved.map({ FileManager.default.contents(atPath: $0) }) != image.data { failures.append("aurora: not saved when accepted") }
             } else {
-                failures.append("aurora grid: not read")
+                failures.append("aurora: not fetched")
             }
-            if feeds.fetch(.clouds) != nil { failures.append("clouds: JSON saved as the cloud map") }
+            if feeds.fetch(.clouds) != nil { failures.append("clouds: JSON handed out as the cloud map") }
         } else {
             failures.append("feed store: not opened")
         }

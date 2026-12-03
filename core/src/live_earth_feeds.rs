@@ -11,15 +11,18 @@
 //!   next half hour or so, refreshed every few minutes
 //!
 //! An app gives the store its HTTP client (a `Fetch`) and its folders, and keeps only the texture:
-//! it calls `update` on each frame the layer is on, and makes the texture from the image file's
-//! bytes when there are new ones. The Mac reaches it through ffi/src/feeds.rs (df_feed_store_*).
+//! it calls `update` on each frame the layer is on, makes the texture from the image file's bytes
+//! when there are new ones, and answers each with `accept` or `reject`. A fetched copy replaces
+//! the cached one only once accepted, so one the app can't decode never costs the good cache. The
+//! Mac reaches it through ffi/src/feeds.rs (df_feed_store_*).
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::download_limits::image_size_ok;
 use crate::fetch::{unix, Clock, Fetch};
+use crate::store::Staged;
 
 /// Live Earth's two live layers: the latest global cloud map and NOAA's aurora forecast.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -96,8 +99,19 @@ const RETRY_WAIT: f64 = 60.0;
 const FAILED_WAIT: f64 = 600.0;
 /// How long a fetch may take, seconds.
 const TIMEOUT: f64 = 60.0;
+/// How many images handed out may wait for `accept` or `reject` at once; an older one is
+/// forgotten (and a fetched one never saved).
+const AWAITING: usize = 4;
 
-/// Where an image `update` handed out came from, so `reject` knows what to fall back to.
+/// An image file's bytes (a JPEG or PNG) to make a texture from, and the id to answer with:
+/// `accept` once the texture is made, `reject` when it can't be.
+#[derive(Debug, PartialEq)]
+pub struct Image {
+    pub id: u64,
+    pub bytes: Vec<u8>,
+}
+
+/// Where an image came from, so `accept` and `reject` know what to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Origin {
     Cache,
@@ -106,20 +120,46 @@ enum Origin {
     Fetched { before: Option<f64> },
 }
 
+/// An image waiting to be handed out, or handed out and waiting for the app's answer. A fetched
+/// one's file is written beside the cache, and only renamed into place once the app accepts it.
+struct Pending {
+    id: u64,
+    bytes: Option<Vec<u8>>,
+    origin: Origin,
+    staged: Option<Staged>,
+}
+
+impl Pending {
+    fn fetched(&self) -> bool {
+        matches!(self.origin, Origin::Fetched { .. })
+    }
+}
+
 /// One feed's state, shared by the caller and the fetch running in the background.
 #[derive(Default)]
 struct State {
     /// Whether `update` has read the cache (or the bundled copy) yet.
     loaded: bool,
-    /// When the data on disk was fetched (Unix seconds); None while showing the bundled copy.
+    /// When the data showing was fetched (Unix seconds); None while showing the bundled copy.
     fetched: Option<f64>,
     last_attempt: Option<f64>,
     in_flight: bool,
     failed: bool,
-    /// An image file's bytes waiting for `update` to hand them out.
-    ready: Option<(Vec<u8>, Origin)>,
-    /// Where the last image handed out came from.
-    given: Option<Origin>,
+    /// An image waiting for `update` to hand it out.
+    ready: Option<Pending>,
+    /// Images handed out and not yet accepted or rejected, oldest first.
+    given: Vec<Pending>,
+    /// The newest image accepted, so one older answered late can't replace it (in the cache, or
+    /// with the bundled copy).
+    accepted: u64,
+}
+
+impl State {
+    /// Whether newer data than image `id` has been accepted, or a fetched copy is waiting or
+    /// handed out.
+    fn superseded(&self, id: u64) -> bool {
+        self.accepted > id || self.ready.iter().chain(&self.given).any(|p| p.id > id && p.fetched())
+    }
 }
 
 pub struct FeedStore {
@@ -134,6 +174,7 @@ struct Inner {
     fetch: Arc<dyn Fetch>,
     clock: Arc<dyn Clock>,
     states: Mutex<[State; 2]>,
+    next_id: AtomicU64,
 }
 
 impl FeedStore {
@@ -141,7 +182,7 @@ impl FeedStore {
     /// copies in `bundled` (None when the app can't find them).
     pub fn open(dir: PathBuf, bundled: Option<PathBuf>, fetch: Arc<dyn Fetch>, clock: Arc<dyn Clock>) -> FeedStore {
         FeedStore {
-            inner: Arc::new(Inner { dir, bundled, fetch, clock, states: Mutex::default() }),
+            inner: Arc::new(Inner { dir, bundled, fetch, clock, states: Mutex::default(), next_id: AtomicU64::new(1) }),
             network: AtomicBool::new(true),
             cache: AtomicBool::new(true),
         }
@@ -162,11 +203,12 @@ impl FeedStore {
         &self.inner.dir
     }
 
-    /// The feed's image file (a JPEG or PNG) when there is a new one to make the texture from:
-    /// the first call gives the cached copy (or the bundled one), later ones a freshly fetched
-    /// copy, each once. Also starts a fetch in the background when the data is out of date; what
-    /// it gets comes from a later call.
-    pub fn update(&self, feed: Feed) -> Option<Vec<u8>> {
+    /// The feed's image when there is a new one to make the texture from: the first call gives
+    /// the cached copy (or the bundled one), later ones a freshly fetched copy, each once. Also
+    /// starts a fetch in the background when the data is out of date; what it gets comes from a
+    /// later call. Answer each image with `accept` or `reject`; a fetched one reaches the cache
+    /// only when accepted. Calling again before answering is fine: each answer names its image.
+    pub fn update(&self, feed: Feed) -> Option<Image> {
         let inner = &self.inner;
         let now = inner.clock.now();
         let mut states = inner.states.lock().unwrap();
@@ -178,7 +220,7 @@ impl FeedStore {
             match cached {
                 Some(bytes) => {
                     st.fetched = modified(&path);
-                    st.ready = Some((bytes, Origin::Cache));
+                    st.ready = Some(inner.pending(bytes, Origin::Cache, None));
                 }
                 None => st.ready = inner.bundled(feed),
             }
@@ -197,28 +239,64 @@ impl FeedStore {
                 let _ = inner.refresh(feed);
             });
         }
-        let (bytes, origin) = st.ready.take()?;
-        st.given = Some(origin);
-        Some(bytes)
+        let ready = st.ready.take()?;
+        Some(st.give(ready))
     }
 
-    /// For an image `update` gave that the app couldn't make a texture from: a cached copy gives
-    /// way to the bundled one (from the next `update`), and a fetched one counts as a failed fetch,
-    /// tried again after the wait for a failure.
-    pub fn reject(&self, feed: Feed) {
+    /// For image `id`, made into a texture: a fetched copy is saved to the cache now (unless a
+    /// newer one already was). The cache file now holding the image, or None when none does (the
+    /// bundled copy, an id that isn't waiting for an answer, or a save that failed).
+    pub fn accept(&self, feed: Feed, id: u64) -> Option<PathBuf> {
+        let path = self.inner.path(feed);
         let mut states = self.inner.states.lock().unwrap();
         let st = &mut states[feed as usize];
-        match st.given.take() {
-            // a fetched copy that arrived meanwhile is newer than either, so it stays
-            Some(Origin::Cache) if !matches!(st.ready, Some((_, Origin::Fetched { .. }))) => {
+        let i = st.given.iter().position(|p| p.id == id)?;
+        let p = st.given.remove(i);
+        let newest = id > st.accepted;
+        st.accepted = st.accepted.max(id);
+        match p.origin {
+            Origin::Cache => Some(path),
+            Origin::Bundled => None,
+            Origin::Fetched { .. } => {
+                if !newest {
+                    return None;
+                }
+                // renamed outside the lock: on Windows a rename can wait for another program to
+                // let go of the file
+                drop(states);
+                match p.staged?.commit() {
+                    Ok(()) => Some(path),
+                    Err(e) => {
+                        crate::log_warn!("couldn't save the Live Earth {} map: {e}", feed.name());
+                        None
+                    }
+                }
+            }
+        }
+    }
+
+    /// For image `id`, which the app couldn't make a texture from: a cached copy gives way to the
+    /// bundled one (from the next `update`), and a fetched one counts as a failed fetch, tried again
+    /// after the wait for a failure, and isn't saved. Newer data than the image stays.
+    pub fn reject(&self, feed: Feed, id: u64) {
+        let mut states = self.inner.states.lock().unwrap();
+        let st = &mut states[feed as usize];
+        let Some(i) = st.given.iter().position(|p| p.id == id) else { return };
+        // dropping it removes a fetched copy's file
+        let p = st.given.remove(i);
+        if st.superseded(id) {
+            return;
+        }
+        match p.origin {
+            Origin::Cache => {
                 st.fetched = None;
                 st.ready = self.inner.bundled(feed);
             }
-            Some(Origin::Fetched { before }) => {
+            Origin::Fetched { before } => {
                 st.fetched = before;
                 st.failed = true;
             }
-            Some(Origin::Cache | Origin::Bundled) | None => {}
+            Origin::Bundled => {}
         }
     }
 
@@ -230,10 +308,27 @@ impl FeedStore {
         (st.fetched.or_else(|| modified(&self.inner.path(feed))), st.failed)
     }
 
-    /// `--fetch-live-earth`: fetches the feed now and waits; the file it was saved to, or why not.
-    pub fn fetch(&self, feed: Feed) -> Result<PathBuf, String> {
+    /// `--fetch-live-earth`: fetches the feed now and waits; the image, or why not. Like one from
+    /// `update`, it is saved to the cache only once the caller has decoded it and calls `accept`.
+    pub fn fetch(&self, feed: Feed) -> Result<Image, String> {
         self.inner.states.lock().unwrap()[feed as usize].in_flight = true;
-        self.inner.refresh(feed)
+        self.inner.refresh(feed)?;
+        let mut states = self.inner.states.lock().unwrap();
+        let st = &mut states[feed as usize];
+        let ready = st.ready.take().ok_or_else(|| "handed out meanwhile".to_string())?;
+        Ok(st.give(ready))
+    }
+}
+
+impl State {
+    /// Hands out an image, keeping it to answer for.
+    fn give(&mut self, mut p: Pending) -> Image {
+        let image = Image { id: p.id, bytes: p.bytes.take().unwrap_or_default() };
+        self.given.push(p);
+        if self.given.len() > AWAITING {
+            self.given.remove(0);
+        }
+        image
     }
 }
 
@@ -242,25 +337,39 @@ impl Inner {
         self.dir.join(feed.file_name())
     }
 
-    fn bundled(&self, feed: Feed) -> Option<(Vec<u8>, Origin)> {
-        let bytes = std::fs::read(self.bundled.as_ref()?.join(feed.fallback_name())).ok()?;
-        Some((bytes, Origin::Bundled))
+    fn pending(&self, bytes: Vec<u8>, origin: Origin, staged: Option<Staged>) -> Pending {
+        Pending { id: self.next_id.fetch_add(1, Ordering::Relaxed), bytes: Some(bytes), origin, staged }
     }
 
-    /// Fetches a feed and saves it, for `update` to hand out.
-    fn refresh(&self, feed: Feed) -> Result<PathBuf, String> {
-        let saved = self.fetch.get(feed.url(), feed.max_bytes(), TIMEOUT).map_err(|e| e.to_string())
-            .and_then(|data| self.save(feed, &data).ok_or_else(|| "bad data".to_string()));
+    fn bundled(&self, feed: Feed) -> Option<Pending> {
+        let bytes = std::fs::read(self.bundled.as_ref()?.join(feed.fallback_name())).ok()?;
+        Some(self.pending(bytes, Origin::Bundled, None))
+    }
+
+    /// Fetches a feed and writes it beside the cache, for `update` to hand out.
+    fn refresh(&self, feed: Feed) -> Result<(), String> {
+        self.remove_leftovers(feed);
+        let got = self.fetch.get(feed.url(), feed.max_bytes(), TIMEOUT).map_err(|e| e.to_string())
+            .and_then(|data| image_file(feed, &data).ok_or_else(|| "bad data".to_string()))
+            .and_then(|bytes| match Staged::write(&self.path(feed), &bytes) {
+                Ok(staged) => Ok((bytes, staged)),
+                Err(e) => Err(format!("couldn't write it: {e}")),
+            });
         let now = self.clock.now();
         let mut states = self.states.lock().unwrap();
         let st = &mut states[feed as usize];
         st.in_flight = false;
-        st.failed = saved.is_err();
-        match saved {
-            Ok(bytes) => {
-                st.ready = Some((bytes, Origin::Fetched { before: st.fetched }));
+        st.failed = got.is_err();
+        match got {
+            Ok((bytes, staged)) => {
+                // one never handed out is replaced, and what it replaced is what this replaces
+                let before = match st.ready.as_ref().map(|p| p.origin) {
+                    Some(Origin::Fetched { before }) => before,
+                    _ => st.fetched,
+                };
+                st.ready = Some(self.pending(bytes, Origin::Fetched { before }, Some(staged)));
                 st.fetched = Some(now);
-                Ok(self.path(feed))
+                Ok(())
             }
             Err(why) => {
                 crate::log_warn!("couldn't update the Live Earth {} map: {why}", feed.name());
@@ -269,22 +378,34 @@ impl Inner {
         }
     }
 
-    /// Saves fetched data to the cache as an image, replacing the old one only when the new one
-    /// is good; the file's bytes. Written through its own temporary file, so the app and a
-    /// command-line fetch saving at once can't mix their files.
-    fn save(&self, feed: Feed, data: &[u8]) -> Option<Vec<u8>> {
-        let bytes = match feed {
-            Feed::Clouds => {
-                let (w, h) = image_size(data)?;
-                if !image_size_ok(w, h) || w < 512 {
-                    return None;
-                }
-                data.to_vec()
+    /// Removes the files of fetched copies never accepted before the app quit. Only ones an hour
+    /// old go: a younger one may be another process's, still waiting for its decode.
+    fn remove_leftovers(&self, feed: Feed) {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
+        let prefix = format!(".{}.", feed.file_name());
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let old = entry.metadata().and_then(|m| m.modified()).ok()
+                .and_then(|m| m.elapsed().ok()).is_some_and(|age| age.as_secs() > 3600);
+            if name.starts_with(&prefix) && name.ends_with(".tmp") && old {
+                let _ = std::fs::remove_file(entry.path());
             }
-            Feed::Aurora => crate::png_codec::encode_gray(360, 181, &aurora_grid(data)?)?,
-        };
-        crate::store::write_atomic_bytes(&self.path(feed), &bytes).ok()?;
-        Some(bytes)
+        }
+    }
+}
+
+/// Fetched data as the image file the cache keeps, when it looks like a usable one: the cloud
+/// map's JPEG as it came (its header and ending checked; the app decodes the pixels, and answers
+/// with `accept` or `reject`), or the aurora's JSON drawn as a gray PNG. The ending is checked
+/// here because ImageIO decodes a JPEG cut short without complaint, filling in the missing rows.
+fn image_file(feed: Feed, data: &[u8]) -> Option<Vec<u8>> {
+    match feed {
+        Feed::Clouds => {
+            let (w, h) = image_size(data)?;
+            (image_size_ok(w, h) && w >= 512 && data.ends_with(&[0xFF, 0xD9])).then(|| data.to_vec())
+        }
+        Feed::Aurora => crate::png_codec::encode_gray(360, 181, &aurora_grid(data)?),
     }
 }
 
@@ -293,7 +414,7 @@ fn modified(path: &Path) -> Option<f64> {
 }
 
 /// Whether an image file's header gives a size the apps may decode. The pixels are decoded by the
-/// app (the Mac with ImageIO, as it always has), which says so with `reject` when it can't.
+/// app (the Mac with ImageIO, as it always has), which answers with `accept` or `reject`.
 fn readable(bytes: &[u8]) -> bool {
     image_size(bytes).is_some_and(|(w, h)| image_size_ok(w, h))
 }
@@ -473,11 +594,11 @@ mod tests {
     }
 
     /// Calls `update` until the background fetch's image arrives (or a few seconds pass).
-    fn next_update(store: &FeedStore, feed: Feed) -> Option<Vec<u8>> {
+    fn next_update(store: &FeedStore, feed: Feed) -> Option<Image> {
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(5) {
-            if let Some(b) = store.update(feed) {
-                return Some(b);
+            if let Some(image) = store.update(feed) {
+                return Some(image);
             }
             if !store.inner.states.lock().unwrap()[feed as usize].in_flight {
                 return None;
@@ -485,6 +606,17 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         None
+    }
+
+    fn bytes(image: Option<Image>) -> Option<Vec<u8>> {
+        image.map(|i| i.bytes)
+    }
+
+    /// The files in the cache folder, temporary ones included.
+    fn files(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        names.sort();
+        names
     }
 
     #[test]
@@ -507,18 +639,25 @@ mod tests {
         let s = Setup::new("fresh");
         s.cache(Feed::Clouds, &jpeg(2048, 1024));
         let store = s.open();
-        assert_eq!(store.update(Feed::Clouds), Some(jpeg(2048, 1024)));
+        let cached = store.update(Feed::Clouds).unwrap();
+        assert_eq!(cached.bytes, jpeg(2048, 1024));
+        assert_eq!(store.accept(Feed::Clouds, cached.id), Some(s.cache.join("clouds.jpg")));
         assert_eq!(store.update(Feed::Clouds), None, "handed out once");
         assert_eq!(s.table.asked(), 0, "the cache is under 3 hours old");
         let (fetched, failed) = store.status(Feed::Clouds);
         assert!((s.clock.now() - fetched.unwrap()).abs() < 60.0 && !failed);
-        // three hours on, it is fetched again
+        // three hours on, it is fetched again, and saved once the app has made its texture
         s.clock.advance(3.0 * 3600.0 + 1.0);
         s.table.answer(Feed::Clouds, jpeg(2048, 1000));
-        assert_eq!(next_update(&store, Feed::Clouds), Some(jpeg(2048, 1000)));
+        let fresh = next_update(&store, Feed::Clouds).unwrap();
+        assert_eq!(fresh.bytes, jpeg(2048, 1000));
         assert_eq!(s.table.asked(), 1);
+        assert_eq!(std::fs::read(s.cache.join("clouds.jpg")).unwrap(), jpeg(2048, 1024), "not saved before it's accepted");
+        assert_eq!(store.accept(Feed::Clouds, fresh.id), Some(s.cache.join("clouds.jpg")));
         assert_eq!(std::fs::read(s.cache.join("clouds.jpg")).unwrap(), jpeg(2048, 1000));
+        assert_eq!(files(&s.cache), ["clouds.jpg"], "no temporary file left");
         assert!((store.status(Feed::Clouds).0.unwrap() - s.clock.now()).abs() < 1.0);
+        assert_eq!(store.accept(Feed::Clouds, fresh.id), None, "answered once");
     }
 
     #[test]
@@ -527,11 +666,14 @@ mod tests {
         s.table.answer(Feed::Aurora, ovation(50.0));
         let store = s.open();
         assert_eq!(store.status(Feed::Aurora), (None, false));
-        assert_eq!(store.update(Feed::Aurora), Some(s.bundled(Feed::Aurora)));
+        let bundled = store.update(Feed::Aurora).unwrap();
+        assert_eq!(bundled.bytes, s.bundled(Feed::Aurora));
+        assert_eq!(store.accept(Feed::Aurora, bundled.id), None, "not in the cache");
         let png = next_update(&store, Feed::Aurora).expect("the fetched aurora");
+        assert!(store.accept(Feed::Aurora, png.id).is_some());
         // saved as the gray PNG both apps read, the bytes handed out
-        assert_eq!(std::fs::read(s.cache.join("aurora.png")).unwrap(), png);
-        let (w, h, px) = crate::png_codec::decode(&png, false).unwrap();
+        assert_eq!(std::fs::read(s.cache.join("aurora.png")).unwrap(), png.bytes);
+        let (w, h, px) = crate::png_codec::decode(&png.bytes, false).unwrap();
         assert_eq!((w, h, px[(90 - 65) * 360 + 10]), (360, 181, 127));
         assert!(store.status(Feed::Aurora).0.is_some());
         // a minute on it isn't stale yet: 20 minutes for the aurora
@@ -544,14 +686,14 @@ mod tests {
     fn a_failed_fetch_keeps_the_old_map_and_waits_ten_minutes() {
         let s = Setup::new("failed");
         let store = s.open();
-        assert_eq!(store.update(Feed::Clouds), Some(s.bundled(Feed::Clouds)));
+        assert_eq!(bytes(store.update(Feed::Clouds)), Some(s.bundled(Feed::Clouds)));
         assert_eq!(next_update(&store, Feed::Clouds), None);
         assert_eq!(store.status(Feed::Clouds), (None, true));
         assert_eq!(s.table.asked(), 1);
         s.clock.advance(599.0);
         assert_eq!(store.update(Feed::Clouds), None);
         assert_eq!(s.table.asked(), 1, "not before ten minutes");
-        // answers that aren't a usable map aren't saved: too narrow, not an image
+        // answers that aren't a usable map aren't handed out: too narrow, not an image
         s.table.answer(Feed::Clouds, jpeg(256, 128));
         s.clock.advance(2.0);
         assert_eq!(next_update(&store, Feed::Clouds), None);
@@ -560,7 +702,7 @@ mod tests {
         assert!(!s.cache.join("clouds.jpg").exists());
         s.table.answer(Feed::Aurora, b"{\"coordinates\": []}".to_vec());
         assert_eq!(store.fetch(Feed::Aurora), Err("bad data".into()));
-        assert!(!s.cache.join("aurora.png").exists());
+        assert_eq!(files(&s.cache), Vec::<String>::new());
     }
 
     #[test]
@@ -583,20 +725,91 @@ mod tests {
         s.cache(Feed::Clouds, &jpeg(2048, 1024));
         let store = s.open();
         store.set_network(false);
-        assert_eq!(store.update(Feed::Clouds), Some(jpeg(2048, 1024)));
+        let cached = store.update(Feed::Clouds).unwrap();
+        assert_eq!(cached.bytes, jpeg(2048, 1024));
         // the app couldn't decode the cached copy: the bundled one, and the data counts as unfetched
-        store.reject(Feed::Clouds);
-        assert_eq!(store.update(Feed::Clouds), Some(s.bundled(Feed::Clouds)));
-        store.reject(Feed::Clouds);
+        store.reject(Feed::Clouds, cached.id);
+        let bundled = store.update(Feed::Clouds).unwrap();
+        assert_eq!(bundled.bytes, s.bundled(Feed::Clouds));
+        store.reject(Feed::Clouds, bundled.id);
         assert_eq!(store.update(Feed::Clouds), None, "nothing behind the bundled copy");
         assert_eq!(store.inner.states.lock().unwrap()[0].fetched, None);
         // a fetched one it couldn't decode is a failed fetch
         s.table.answer(Feed::Clouds, jpeg(2048, 1000));
-        assert!(store.fetch(Feed::Clouds).is_ok());
-        assert_eq!(store.update(Feed::Clouds), Some(jpeg(2048, 1000)));
-        store.reject(Feed::Clouds);
+        let fetched = store.fetch(Feed::Clouds).unwrap();
+        assert_eq!(fetched.bytes, jpeg(2048, 1000));
+        store.reject(Feed::Clouds, fetched.id);
         assert_eq!(store.inner.states.lock().unwrap()[0].fetched, None);
         assert!(store.status(Feed::Clouds).1);
+        // an answer for an image that isn't waiting for one changes nothing
+        store.reject(Feed::Clouds, cached.id);
+        store.reject(Feed::Clouds, 999);
+        assert_eq!(store.update(Feed::Clouds), None);
+    }
+
+    #[test]
+    fn a_fetched_map_the_app_cant_decode_never_replaces_the_cache() {
+        let s = Setup::new("undecodable");
+        s.cache(Feed::Clouds, &jpeg(2048, 1024));
+        // a JPEG's header and ending around no image data: it passes the store's checks, and the
+        // app's decode fails
+        let bad = jpeg(2048, 1000);
+        s.table.answer(Feed::Clouds, bad.clone());
+        let store = s.open();
+        let cached = store.update(Feed::Clouds).unwrap();
+        assert!(store.accept(Feed::Clouds, cached.id).is_some());
+        s.clock.advance(3.0 * 3600.0 + 1.0);
+        let fetched = next_update(&store, Feed::Clouds).unwrap();
+        assert_eq!(fetched.bytes, bad);
+        store.reject(Feed::Clouds, fetched.id);
+        assert_eq!(std::fs::read(s.cache.join("clouds.jpg")).unwrap(), jpeg(2048, 1024));
+        assert_eq!(files(&s.cache), ["clouds.jpg"], "its temporary file removed");
+        assert!(store.status(Feed::Clouds).1, "a failed fetch");
+        // `--fetch-live-earth` the same: nothing saved until the caller has decoded it
+        let fetched = store.fetch(Feed::Clouds).unwrap();
+        assert_eq!(std::fs::read(s.cache.join("clouds.jpg")).unwrap(), jpeg(2048, 1024));
+        store.reject(Feed::Clouds, fetched.id);
+        assert_eq!(std::fs::read(s.cache.join("clouds.jpg")).unwrap(), jpeg(2048, 1024));
+        assert_eq!(files(&s.cache), ["clouds.jpg"]);
+        // so the next launch still starts from the good cache
+        let next = s.open();
+        next.set_network(false);
+        assert_eq!(bytes(next.update(Feed::Clouds)), Some(jpeg(2048, 1024)));
+    }
+
+    #[test]
+    fn a_cloud_map_cut_short_isnt_handed_out() {
+        let s = Setup::new("truncated");
+        // a whole header and then nothing: ImageIO would decode it, filling in the missing rows
+        let truncated = jpeg(2048, 1000)[..20].to_vec();
+        assert!(readable(&truncated));
+        s.table.answer(Feed::Clouds, truncated);
+        let store = s.open();
+        assert_eq!(store.fetch(Feed::Clouds), Err("bad data".into()));
+        assert_eq!(files(&s.cache), Vec::<String>::new());
+    }
+
+    #[test]
+    fn answers_name_their_image_so_update_can_be_called_while_one_is_decoding() {
+        let s = Setup::new("ids");
+        s.cache(Feed::Clouds, &jpeg(2048, 1024));
+        let store = s.open();
+        store.set_network(false);
+        let cached = store.update(Feed::Clouds).unwrap();
+        // two fetches land while the cached copy is still decoding
+        s.table.answer(Feed::Clouds, jpeg(2048, 1000));
+        let first = store.fetch(Feed::Clouds).unwrap();
+        s.table.answer(Feed::Clouds, jpeg(2048, 1001));
+        let second = store.fetch(Feed::Clouds).unwrap();
+        assert!(cached.id < first.id && first.id < second.id);
+        // the newer one is saved; the older one, accepted late, doesn't replace it
+        assert!(store.accept(Feed::Clouds, second.id).is_some());
+        assert_eq!(store.accept(Feed::Clouds, first.id), None);
+        assert_eq!(std::fs::read(s.cache.join("clouds.jpg")).unwrap(), jpeg(2048, 1001));
+        // the cached copy failing now doesn't bring the bundled one back over newer data
+        store.reject(Feed::Clouds, cached.id);
+        assert_eq!(store.update(Feed::Clouds), None);
+        assert_eq!(files(&s.cache), ["clouds.jpg"]);
     }
 
     #[test]
@@ -606,13 +819,30 @@ mod tests {
         s.table.answer(Feed::Clouds, jpeg(2048, 1000));
         let store = s.open();
         store.set_network(false);
-        assert_eq!(store.update(Feed::Clouds), Some(jpeg(2048, 1024)));
+        let cached = store.update(Feed::Clouds).unwrap();
+        assert_eq!(cached.bytes, jpeg(2048, 1024));
         // the fetch lands while the app is still decoding the cached copy, which then fails
-        assert!(store.fetch(Feed::Clouds).is_ok());
-        store.reject(Feed::Clouds);
-        assert_eq!(store.update(Feed::Clouds), Some(jpeg(2048, 1000)), "the fetched copy, not the bundled one");
+        store.inner.states.lock().unwrap()[0].in_flight = true;
+        store.inner.refresh(Feed::Clouds).unwrap();
+        store.reject(Feed::Clouds, cached.id);
+        assert_eq!(bytes(store.update(Feed::Clouds)), Some(jpeg(2048, 1000)), "the fetched copy, not the bundled one");
         assert!(store.status(Feed::Clouds).0.is_some());
         assert!(!store.status(Feed::Clouds).1);
+    }
+
+    #[test]
+    fn leftover_files_of_fetches_never_accepted_are_removed() {
+        let s = Setup::new("leftovers");
+        s.cache(Feed::Clouds, &jpeg(2048, 1024));
+        let old = s.cache.join(".clouds.jpg.1-0.tmp");
+        let young = s.cache.join(".clouds.jpg.1-1.tmp");
+        for f in [&old, &young] {
+            std::fs::write(f, b"x").unwrap();
+        }
+        crate::store::tests::set_mtime(&old, std::time::SystemTime::now() - Duration::from_secs(7200));
+        let store = s.open();
+        let _ = store.fetch(Feed::Clouds);
+        assert_eq!(files(&s.cache), [".clouds.jpg.1-1.tmp", "clouds.jpg"]);
     }
 
     #[test]
@@ -623,12 +853,12 @@ mod tests {
         let store = s.open();
         store.set_network(false);
         store.set_cache(false);
-        assert_eq!(store.update(Feed::Clouds), Some(s.bundled(Feed::Clouds)));
+        assert_eq!(bytes(store.update(Feed::Clouds)), Some(s.bundled(Feed::Clouds)));
         // with the cache on, one that doesn't read gives way to the bundled copy
         let cached = s.open();
         cached.set_network(false);
-        assert_eq!(cached.update(Feed::Aurora), Some(s.bundled(Feed::Aurora)));
-        assert_eq!(cached.update(Feed::Clouds), Some(jpeg(2048, 1024)));
+        assert_eq!(bytes(cached.update(Feed::Aurora)), Some(s.bundled(Feed::Aurora)));
+        assert_eq!(bytes(cached.update(Feed::Clouds)), Some(jpeg(2048, 1024)));
         assert_eq!(s.table.asked(), 0);
     }
 }

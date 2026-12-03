@@ -20,7 +20,7 @@ package final class LiveEarthFeeds {
     private let lock = NSLock()
     private var textures: [Feed: MTLTexture] = [:]
     /// Feeds whose new image is being decoded in the background; the store isn't asked for
-    /// another meanwhile.
+    /// another meanwhile, so the newest image is the last to land.
     private var decoding: Set<Feed> = []
 
     /// Off for command-line renders, so a snapshot never reaches the network.
@@ -47,33 +47,42 @@ package final class LiveEarthFeeds {
         lock.lock()
         defer { lock.unlock() }
         // a cached copy that won't decode gives way to the bundled one at once
-        while !decoding.contains(feed), let data = store.update(feed) {
+        while !decoding.contains(feed), let image = store.update(feed) {
             // the first map loads here, as it always has; a fetched one replacing it is decoded
             // off the render thread, and the old one shows until it's ready
             if textures[feed] != nil {
                 decoding.insert(feed)
                 DispatchQueue.global(qos: .utility).async { [self] in
-                    let tex = EarthMaps.load(data, device, queue)
+                    let tex = EarthMaps.load(image.data, device, queue)
+                    // answered before taking the lock: accepting a fetched map moves its file
+                    // into the cache
+                    answer(feed, image, made: tex != nil)
                     lock.lock()
                     defer { lock.unlock() }
                     decoding.remove(feed)
-                    if let tex {
-                        textures[feed] = tex
-                    } else {
-                        Log.warning("couldn't make a texture of the Live Earth \(feed) map, keeping the old one")
-                        store.reject(feed)
-                    }
+                    if let tex { textures[feed] = tex }
                 }
                 break
             }
-            if let tex = EarthMaps.load(data, device, queue) {
+            let tex = EarthMaps.load(image.data, device, queue)
+            answer(feed, image, made: tex != nil)
+            if let tex {
                 textures[feed] = tex
                 break
             }
-            Log.warning("couldn't make a texture of the Live Earth \(feed) map, keeping the old one")
-            store.reject(feed)
         }
         return textures[feed]
+    }
+
+    /// Tells the store whether an image became a texture: a fetched one is saved to the cache only
+    /// then.
+    private func answer(_ feed: Feed, _ image: FeedStore.Image, made: Bool) {
+        if made {
+            store?.accept(feed, image.id)
+        } else {
+            Log.warning("couldn't make a texture of the Live Earth \(feed) map, keeping the old one")
+            store?.reject(feed, image.id)
+        }
     }
 
     /// When the feed's data was fetched (nil: the bundled copy), and whether the last attempt to
@@ -82,14 +91,21 @@ package final class LiveEarthFeeds {
         store?.status(feed) ?? (nil, false)
     }
 
-    /// `--fetch-live-earth`: fetch both feeds now and wait, so the cache is fresh.
+    /// `--fetch-live-earth`: fetch both feeds now and wait, so the cache is fresh. Each is saved
+    /// only when it decodes, as the wallpaper would make its texture.
     package func fetchNow() -> Bool {
         guard let store else { return false }
         var saved: [Feed: String] = [:]
         let lock = NSLock()
         DispatchQueue.concurrentPerform(iterations: Feed.allCases.count) { i in
             let feed = Feed.allCases[i]
-            let path = store.fetch(feed)
+            let path = store.fetch(feed).flatMap { image -> String? in
+                guard EarthMaps.decodes(image.data) else {
+                    store.reject(feed, image.id)
+                    return nil
+                }
+                return store.accept(feed, image.id)
+            }
             lock.lock()
             saved[feed] = path
             lock.unlock()
