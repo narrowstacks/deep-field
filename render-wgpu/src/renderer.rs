@@ -548,10 +548,11 @@ impl Renderer {
         // line. WGSL text rather than naga's IR: given IR, wgpu 23 panicked on a validation error.
         let module = |label: &'static str, parts: &[shader::Part]| -> Result<wgpu::ShaderModule, String> {
             let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let m = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(shader::join(parts).into()),
-            });
+            let desc = wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(shader::join(parts).into()) };
+            // SAFETY: the shaders are ours, translated from the Metal the Mac runs natively with
+            // no checks, so every index stays in range and every loop ends there too (see
+            // `runtime_checks`).
+            let m = unsafe { device.create_shader_module_trusted(desc, runtime_checks()) };
             match pollster::block_on(scope.pop()) {
                 None => Ok(m),
                 Some(e) => {
@@ -1799,6 +1800,22 @@ impl<K: std::hash::Hash + Eq + Copy + std::fmt::Debug, P> Drop for Pending<'_, K
     }
 }
 
+/// The checks wgpu writes into the shaders. By default it clamps every array index and texture
+/// load and counts down a 64-bit counter in every loop, which keeps loops from being unrolled
+/// and costs the ray marches and noise octaves real GPU time. The Metal the shaders come from
+/// runs on the Mac with none of that, so only the integer division guard (nearly free) stays.
+/// `DEEPFIELD_SHADER_CHECKS=1` puts them all back, to rule them out when a frame looks wrong.
+fn runtime_checks() -> wgpu::ShaderRuntimeChecks {
+    checks_for(std::env::var_os("DEEPFIELD_SHADER_CHECKS").is_some_and(|v| v == "1"))
+}
+
+fn checks_for(all: bool) -> wgpu::ShaderRuntimeChecks {
+    if all {
+        return wgpu::ShaderRuntimeChecks::checked();
+    }
+    wgpu::ShaderRuntimeChecks { bounds_checks: false, force_loop_bounding: false, ..wgpu::ShaderRuntimeChecks::checked() }
+}
+
 /// DXC when dxcompiler.dll and dxil.dll are found together, beside the program or (while
 /// developing) in the newest Windows SDK; without them wgpu uses FXC, which ships with Windows
 /// but is far slower on big shaders. wgpu loads only dxcompiler.dll, by its path; dxcompiler.dll
@@ -1906,6 +1923,15 @@ mod tests {
         assert_eq!(parse_gpu_override(""), None);
         // an unknown value leaves the purpose's own choice
         assert_eq!(power_preference(Purpose::Live, parse_gpu_override("fast")), wgpu::PowerPreference::LowPower);
+    }
+
+    #[test]
+    fn shaders_drop_only_the_index_and_loop_checks() {
+        let c = checks_for(false);
+        assert!(!c.bounds_checks && !c.force_loop_bounding);
+        assert!(c.int_div_checks && c.ray_query_initialization_tracking);
+        let all = checks_for(true);
+        assert!(all.bounds_checks && all.force_loop_bounding && all.int_div_checks);
     }
 
     #[test]

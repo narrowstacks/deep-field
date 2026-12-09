@@ -51,6 +51,11 @@ bindings file and an entry in its layout in `render-wgpu/src/renderer.rs`.
   program starts instead of using the copy built in, and `DEEPFIELD_SHADERS=render-wgpu\wgsl`
   reads the bindings files from this folder, so a shader edit shows up without a rebuild.
 
+The modules are made without wgpu's index clamps and loop counters (`runtime_checks` in
+`render-wgpu/src/renderer.rs`), as the Metal runs on the Mac: a loop must end and an index stay in
+range on its own. `DEEPFIELD_SHADER_CHECKS=1` puts the checks back, to rule them out when a frame
+looks wrong or the GPU resets.
+
 A Metal mistake the translator can't make sense of stops the build with the `.metal` file and line.
 
 ## What the translation does
