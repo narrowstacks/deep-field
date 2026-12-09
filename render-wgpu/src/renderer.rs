@@ -25,9 +25,11 @@ pub use crate::render_recipe::BakeSlot as Slot;
 
 pub const SLOTS: [Slot; 10] = Slot::ALL;
 
-/// Each slot's texture format. The recipe's formats are the Mac's, which pack some lookups into
-/// 16-bit normalized formats; WebGPU can't write those from a compute shader, so every scene's
-/// slot keeps one wide format here.
+/// The format each slot is baked in. The recipe's formats are the Mac's, which keep some lookups
+/// in 16-bit normalized formats and vary a slot's format by scene, but a WGSL storage texture's
+/// format is fixed in the shader, so the bake writes one wide format per slot. A pass after the
+/// bake copies each into the Mac's format where the GPU can write it (`Renderer::read_format`),
+/// so frames read half the bytes or less and the wide textures are let go.
 fn slot_format(s: Slot) -> wgpu::TextureFormat {
     use wgpu::TextureFormat as T;
     match s {
@@ -36,6 +38,49 @@ fn slot_format(s: Slot) -> wgpu::TextureFormat {
         Slot::StarId => T::R32Uint,
         _ => T::Rgba32Float,
     }
+}
+
+/// The Mac's format for a slot, which the bake's wide texture is packed into once baked.
+fn recipe_format(f: crate::render_recipe::BakeFormat) -> wgpu::TextureFormat {
+    use crate::render_recipe::BakeFormat as B;
+    use wgpu::TextureFormat as T;
+    match f {
+        B::Rgba32Float => T::Rgba32Float,
+        B::Rgba16Float => T::Rgba16Float,
+        B::Rgba16Unorm => T::Rgba16Unorm,
+        B::Rgba16Snorm => T::Rgba16Snorm,
+        B::Rg16Snorm => T::Rg16Snorm,
+        B::R32Float => T::R32Float,
+        B::R16Uint => T::R16Uint,
+    }
+}
+
+/// The WGSL storage format of a format the pack pass writes.
+fn wgsl_storage_format(f: wgpu::TextureFormat) -> Option<&'static str> {
+    use wgpu::TextureFormat as T;
+    Some(match f {
+        T::Rgba32Float => "rgba32float",
+        T::Rgba16Float => "rgba16float",
+        T::Rgba16Unorm => "rgba16unorm",
+        T::Rgba16Snorm => "rgba16snorm",
+        T::Rg16Snorm => "rg16snorm",
+        T::R32Float => "r32float",
+        T::R16Uint => "r16uint",
+        _ => return None,
+    })
+}
+
+/// The pack pass: a lookup baked in its wide format, copied into the narrower one it's read in.
+fn pack_source(f: wgpu::TextureFormat) -> String {
+    let src = if f == wgpu::TextureFormat::R16Uint { "u32" } else { "f32" };
+    format!("@group(0) @binding(0) var src: texture_2d<{src}>;\n\
+             @group(0) @binding(1) var dst: texture_storage_2d<{fmt}, write>;\n\
+             @compute @workgroup_size(8, 8)\n\
+             fn pack(@builtin(global_invocation_id) id: vec3<u32>) {{\n\
+                 if (any(id.xy >= textureDimensions(src))) {{ return; }}\n\
+                 let v = textureLoad(src, id.xy, 0);\n\
+                 textureStore(dst, id.xy, v);\n\
+             }}\n", fmt = wgsl_storage_format(f).expect("a pack format"))
 }
 
 fn compute_pipeline(device: &wgpu::Device, module: &wgpu::ShaderModule, layout: &wgpu::BindGroupLayout, entry: &str) -> wgpu::ComputePipeline {
@@ -199,6 +244,8 @@ pub struct Renderer {
 
     /// By kernel name: the listed scenes' made at the start, the others on first use.
     bake_pipelines: RefCell<HashMap<&'static str, wgpu::ComputePipeline>>,
+    /// The pack pass for each narrow format, made the first time a bake needs it.
+    pack_pipelines: RefCell<HashMap<wgpu::TextureFormat, (wgpu::ComputePipeline, wgpu::BindGroupLayout)>>,
     bake_module: wgpu::ShaderModule,
     sky_pipeline: wgpu::ComputePipeline,
     bloom_bright: wgpu::ComputePipeline,
@@ -532,7 +579,9 @@ impl Renderer {
             &wgpu::DeviceDescriptor {
                 label: Some("deepfield"),
                 // GPU timestamps for --benchmark, where the GPU has them
-                required_features: adapter.features() & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS),
+                // and the 16-bit formats the Mac keeps some lookups in, which the pack pass writes
+                required_features: adapter.features() & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
+                    | wgpu::Features::TEXTURE_FORMAT_16BIT_NORM | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES),
                 required_limits: limits,
                 memory_hints: wgpu::MemoryHints::Performance,
                 ..Default::default()
@@ -775,6 +824,7 @@ impl Renderer {
             image_layout,
             present_layout,
             bake_pipelines: RefCell::new(bake_pipelines),
+            pack_pipelines: RefCell::new(HashMap::new()),
             bake_module,
             sky_pipeline,
             bloom_bright,
@@ -935,29 +985,35 @@ impl Renderer {
     pub fn bake(&self, w: u32, h: u32, c: &WallpaperConfig, old: Option<Baked>) -> Baked {
         let recipe = recipe_for(c);
         let mut old_textures = old.map(|b| (b.width, b.height, b.textures));
+        let make = |format: wgpu::TextureFormat| self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("bake"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+            view_formats: &[],
+        });
+        // Each used slot's texture as the frames read it, in the Mac's format where this GPU can
+        // write that (reused from the last bake when it has the same size and format), and the
+        // wide one the bake kernels write, which is a separate texture, dropped once packed, only
+        // where the two differ.
         let mut textures: Vec<Option<wgpu::Texture>> = Vec::new();
+        let mut wide: Vec<Option<wgpu::Texture>> = Vec::new();
         for (i, s) in SLOTS.iter().enumerate() {
-            if recipe.slots[i].is_none() {
+            let Some(f) = recipe.slots[i] else {
                 textures.push(None);
+                wide.push(None);
                 continue;
-            }
+            };
+            let format = self.read_format(*s, recipe_format(f));
             let reuse = match &mut old_textures {
-                Some((ow, oh, t)) if *ow == w && *oh == h => t[i].take(),
+                Some((ow, oh, t)) if *ow == w && *oh == h && t[i].as_ref().is_some_and(|t| t.format() == format) => t[i].take(),
                 _ => None,
             };
-            let t = reuse.unwrap_or_else(|| {
-                self.device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("bake"),
-                    size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: slot_format(*s),
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
-                    view_formats: &[],
-                })
-            });
-            textures.push(Some(t));
+            textures.push(Some(reuse.unwrap_or_else(|| make(format))));
+            wide.push((format != slot_format(*s)).then(|| make(slot_format(*s))));
         }
         let core = crate::frame::bake(c, w, h);
         let (p, tde) = (core.params, core.scene);
@@ -968,10 +1024,17 @@ impl Renderer {
         let views: Vec<wgpu::TextureView> = (0..SLOTS.len())
             .map(|i| textures[i].as_ref().unwrap_or(&self.placeholders[i]).create_view(&Default::default()))
             .collect();
+        // what the bake and sky passes write: the wide texture where the slot is packed after
+        let bake_views: Vec<wgpu::TextureView> = (0..SLOTS.len())
+            .map(|i| match &wide[i] {
+                Some(t) => t.create_view(&Default::default()),
+                None => views[i].clone(),
+            })
+            .collect();
 
         let mut entries: Vec<wgpu::BindGroupEntry> = [Slot::HitA, Slot::HitB, Slot::Shell0P, Slot::Shell0D, Slot::Shell1P, Slot::Shell1D, Slot::Dir, Slot::Info]
             .iter()
-            .map(|s| wgpu::BindGroupEntry { binding: *s as u32, resource: wgpu::BindingResource::TextureView(&views[*s as usize]) })
+            .map(|s| wgpu::BindGroupEntry { binding: *s as u32, resource: wgpu::BindingResource::TextureView(&bake_views[*s as usize]) })
             .collect();
         entries.push(wgpu::BindGroupEntry { binding: 10, resource: pbuf.as_entire_binding() });
         entries.push(wgpu::BindGroupEntry { binding: 11, resource: tbuf.as_entire_binding() });
@@ -981,10 +1044,10 @@ impl Renderer {
             layout: &self.sky_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 10, resource: pbuf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 20, resource: wgpu::BindingResource::TextureView(&views[Slot::Dir as usize]) },
-                wgpu::BindGroupEntry { binding: 21, resource: wgpu::BindingResource::TextureView(&views[Slot::Info as usize]) },
-                wgpu::BindGroupEntry { binding: 22, resource: wgpu::BindingResource::TextureView(&views[Slot::Sky as usize]) },
-                wgpu::BindGroupEntry { binding: 23, resource: wgpu::BindingResource::TextureView(&views[Slot::StarId as usize]) },
+                wgpu::BindGroupEntry { binding: 20, resource: wgpu::BindingResource::TextureView(&bake_views[Slot::Dir as usize]) },
+                wgpu::BindGroupEntry { binding: 21, resource: wgpu::BindingResource::TextureView(&bake_views[Slot::Info as usize]) },
+                wgpu::BindGroupEntry { binding: 22, resource: wgpu::BindingResource::TextureView(&bake_views[Slot::Sky as usize]) },
+                wgpu::BindGroupEntry { binding: 23, resource: wgpu::BindingResource::TextureView(&bake_views[Slot::StarId as usize]) },
             ],
         });
         let pipeline = self.bake_pipelines.borrow_mut().entry(recipe.bake)
@@ -1005,9 +1068,61 @@ impl Renderer {
             pass.set_bind_group(0, &sky_group, &[]);
             pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
         }
+        for (i, src) in bake_views.iter().enumerate() {
+            if let (Some(_), Some(dst)) = (&wide[i], &textures[i]) {
+                self.encode_pack(&mut enc, src, &views[i], dst.format(), w, h);
+            }
+        }
         self.queue.submit([enc.finish()]);
         let id = NEXT_BAKE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Baked { textures, views, id, key: c.bake_key(), core, width: w, height: h }
+    }
+
+    /// The format a slot is read in: the Mac's (`want`), where this device can write it from a
+    /// compute shader, which takes the 16-bit normalized ones' optional feature; else the wide one
+    /// the bake writes. `DEEPFIELD_WIDE_BAKE=1` keeps every slot wide.
+    fn read_format(&self, s: Slot, want: wgpu::TextureFormat) -> wgpu::TextureFormat {
+        let wide = slot_format(s);
+        if want == wide || wgsl_storage_format(want).is_none() || std::env::var_os("DEEPFIELD_WIDE_BAKE").is_some_and(|v| v == "1") {
+            return wide;
+        }
+        let features = self.device.features();
+        let usages = if features.contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES) {
+            self.adapter.get_texture_format_features(want).allowed_usages
+        } else {
+            want.guaranteed_format_features(features).allowed_usages
+        };
+        if features.contains(want.required_features()) && usages.contains(wgpu::TextureUsages::STORAGE_BINDING) { want } else { wide }
+    }
+
+    /// Copies a baked lookup from its wide texture (`src`) into `dst`, in `format`.
+    fn encode_pack(&self, enc: &mut wgpu::CommandEncoder, src: &wgpu::TextureView, dst: &wgpu::TextureView,
+                   format: wgpu::TextureFormat, w: u32, h: u32) {
+        let mut pipelines = self.pack_pipelines.borrow_mut();
+        let (pipeline, layout) = pipelines.entry(format).or_insert_with(|| {
+            let sample = if format == wgpu::TextureFormat::R16Uint { wgpu::TextureSampleType::Uint } else { UNFILTERABLE };
+            let layout = self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("pack"),
+                entries: &[tex_entry(0, wgpu::ShaderStages::COMPUTE, sample), storage_tex_entry(1, format)],
+            });
+            let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("pack"),
+                source: wgpu::ShaderSource::Wgsl(pack_source(format).into()),
+            });
+            (compute_pipeline(&self.device, &module, &layout, "pack"), layout)
+        });
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("pack"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(dst) },
+            ],
+        });
+        let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("pack"), timestamp_writes: None });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
     }
 
     fn uniform(&self, bytes: &[u8]) -> wgpu::Buffer {
@@ -1923,6 +2038,18 @@ mod tests {
         assert_eq!(parse_gpu_override(""), None);
         // an unknown value leaves the purpose's own choice
         assert_eq!(power_preference(Purpose::Live, parse_gpu_override("fast")), wgpu::PowerPreference::LowPower);
+    }
+
+    #[test]
+    fn every_pack_format_makes_valid_wgsl() {
+        use crate::render_recipe::BakeFormat as B;
+        for f in [B::Rgba32Float, B::Rgba16Float, B::Rgba16Unorm, B::Rgba16Snorm, B::Rg16Snorm, B::R32Float, B::R16Uint] {
+            let src = pack_source(recipe_format(f));
+            let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{f:?}: {}", e.emit_to_string(&src)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+                .validate(&module)
+                .unwrap_or_else(|e| panic!("{f:?}: {e:?}"));
+        }
     }
 
     #[test]

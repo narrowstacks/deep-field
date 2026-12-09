@@ -180,8 +180,9 @@ its scene switch (each scene's own tilt and image settings) is the core's `set_s
   screen for flat-space scenes, up to about 44 MB for the black hole with planets. Which
   textures, in which formats, with which bake kernel and fragment function, is each scene's
   render recipe in the core (`core/src/render_recipe.rs`), which both renderers read and the
-  translator's entry list is tested against. Windows keeps one wider format per texture, since
-  WebGPU can't write the 16-bit normalized ones from a compute shader.
+  translator's entry list is tested against. Windows bakes into one wide format per slot, since a
+  WGSL storage texture's format is fixed in the shader, then packs each into the Mac's format
+  where the GPU can write it and lets the wide ones go (`DEEPFIELD_WIDE_BAKE=1` keeps them).
 - **Low resolution on purpose.** It renders at 1/3 of screen resolution by default, and the
   compositor scales it up with nearest-neighbor filtering, so the GPU shades about 1/9 of the
   pixels.
