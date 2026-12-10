@@ -232,6 +232,15 @@ fn show_error_text(msg: &str) -> String {
 /// at once, which closing each one here couldn't promise. Shown here if the helper can't start.
 #[cfg(windows)]
 fn error_box_and_go(msg: &str) {
+    error_box_aside(msg);
+}
+
+/// Shows `msg` in a message box from the wallpaper's `SHOW_ERROR_FLAG` helper and returns at
+/// once. For the wallpaper's loop, which draws every frame and answers the command line's pipe:
+/// a box of its own would stop both until someone presses OK, so `deepfield launch` and the
+/// Customize window would find it not answering. Shown here, waiting, if the helper can't start.
+#[cfg(windows)]
+pub fn error_box_aside(msg: &str) {
     let helper = std::env::current_exe()
         .and_then(|exe| std::process::Command::new(exe).arg(SHOW_ERROR_FLAG).arg(show_error_text(msg)).spawn());
     if let Err(e) = helper {
