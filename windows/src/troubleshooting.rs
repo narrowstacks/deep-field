@@ -22,7 +22,7 @@ pub fn show_logs() {
                 crate::tray::open_in_background(dir.into_os_string());
             }
         }
-        Err(e) => crate::error_box(&format!("There's no log folder: {e}")),
+        Err(e) => crate::error_box_aside(&format!("There's no log folder: {e}")),
     }
 }
 
@@ -64,7 +64,7 @@ pub fn copy_diagnostics(s: &State) {
     let text = diagnostics::report(&report, log::home().as_deref());
     if let Err(e) = copy(&text) {
         log_warn!("couldn't copy the diagnostics: {e}");
-        crate::error_box(&format!("The diagnostics couldn't be copied: {e}"));
+        crate::error_box_aside(&format!("The diagnostics couldn't be copied: {e}"));
     }
 }
 

@@ -597,7 +597,8 @@ pub fn request_customize(request: &str) {
 /// brings the open window forward.
 pub fn open_customize() {
     if let Err(e) = start_customize() {
-        crate::error_box(&e);
+        log_warn!("{e}");
+        crate::error_box_aside(&e);
     }
 }
 
