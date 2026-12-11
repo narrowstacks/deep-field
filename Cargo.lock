@@ -457,7 +457,7 @@ dependencies = [
  "getrandom 0.2.17",
  "glam",
  "jiff",
- "png",
+ "png 0.18.1",
  "serde",
  "serde_json",
 ]
@@ -493,7 +493,7 @@ dependencies = [
  "deepfield-render",
  "ksni",
  "libc",
- "png",
+ "png 0.18.1",
  "raw-window-handle",
  "serde",
  "serde_json",
@@ -512,7 +512,7 @@ dependencies = [
  "jpeg-decoder",
  "msl2wgsl",
  "naga",
- "png",
+ "png 0.18.1",
  "pollster",
  "serde",
  "serde_json",
@@ -554,7 +554,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1584,7 +1584,7 @@ dependencies = [
  "objc2-app-kit 0.2.2",
  "objc2-foundation 0.2.2",
  "once_cell",
- "png",
+ "png 0.17.16",
  "thiserror 1.0.69",
  "windows-sys 0.59.0",
 ]
@@ -1966,6 +1966,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "82151a2fc869e011c153adc57cf2789ccb8d9906ce52c0b39a6b5697749d7526"
 dependencies = [
  "bitflags 1.3.2",
+ "crc32fast",
+ "fdeflate",
+ "flate2",
+ "miniz_oxide 0.8.9",
+]
+
+[[package]]
+name = "png"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61"
+dependencies = [
+ "bitflags 2.13.2",
  "crc32fast",
  "fdeflate",
  "flate2",
@@ -2686,7 +2699,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "once_cell",
- "png",
+ "png 0.17.16",
  "thiserror 2.0.21",
  "windows-sys 0.59.0",
 ]

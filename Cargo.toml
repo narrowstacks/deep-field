@@ -16,7 +16,7 @@ pollster = "0.4"
 glam = { version = "0.29", features = ["serde"] }
 naga = { version = "30", features = ["wgsl-in"] }
 bytemuck = { version = "1", features = ["derive"] }
-png = "0.17"
+png = "0.18"
 jpeg-decoder = { version = "0.3", default-features = false }
 ureq = "2"
 serde = { version = "1", features = ["derive"] }
