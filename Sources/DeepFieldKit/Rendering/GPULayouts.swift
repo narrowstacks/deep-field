@@ -103,7 +103,11 @@ package struct PlanetGPU {
     package var center = SIMD4<Float>(repeating: 0)   // xyz position, w = shell index
     package var colorA = SIMD4<Float>(repeating: 0)   // rgb, w = radius
     package var colorB = SIMD4<Float>(repeating: 0)   // rgb, w = noise seed
-    package var misc = SIMD4<Float>(repeating: 0)   // spin angle, band frequency, atmosphere strength
+    package var misc = SIMD4<Float>(repeating: 0)   // spin angle, band frequency, atmosphere strength, kind * 8 + rings
+    package var axis = SIMD4<Float>(repeating: 0)   // spin axis, w = outer ring radius (scene units, 0 = none)
+    package var e1 = SIMD4<Float>(repeating: 0)   // equatorial basis, w = inner ring radius
+    package var e2 = SIMD4<Float>(repeating: 0)   // equatorial basis, w = kind (0 gas, 1 ice, 2 rocky, 3 lava)
+    package var window = SIMD4<Float>(repeating: 0)   // where a ray crossing its shell can hit it: theta min, theta max, phi center, phi half-width
 }
 
 package struct StarGPU {

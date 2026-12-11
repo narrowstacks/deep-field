@@ -87,6 +87,10 @@ struct Planet {
     colorA: vec4<f32>,
     colorB: vec4<f32>,
     misc: vec4<f32>,
+    axis: vec4<f32>,
+    e1: vec4<f32>,
+    e2: vec4<f32>,
+    window: vec4<f32>,
 }
 
 struct Star {
@@ -175,7 +179,7 @@ struct DSRing {
 }
 
 
-// common.metal:148
+// common.metal:152
 fn hash13(p_in: vec3<f32>) -> f32 {
     var p = p_in;
     p = fract(p * 0.1031);
@@ -183,7 +187,7 @@ fn hash13(p_in: vec3<f32>) -> f32 {
     return fract((p.x + p.y) * p.z);
 }
 
-// common.metal:154
+// common.metal:158
 fn noise3(x: vec3<f32>) -> f32 {
     let i = floor(x);
     var f = fract(x);
@@ -199,17 +203,17 @@ fn noise3(x: vec3<f32>) -> f32 {
     return mix(mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y), mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
 }
 
-// common.metal:269
+// common.metal:273
 fn clockPasses() -> i32 {
     return select(1, 2, F.clock.y > 0.0);
 }
 
-// common.metal:270
+// common.metal:274
 fn clockTime(k: i32) -> f32 {
     return select(F.clock.x, F.time, k == 0);
 }
 
-// common.metal:271
+// common.metal:275
 fn clockWeight(k: i32) -> f32 {
     return select(F.clock.y, 1.0 - F.clock.y, k == 0);
 }

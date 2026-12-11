@@ -305,19 +305,27 @@ static float3 eclipseScene(FRAME_ARGS, float T)
         starVis *= exp(-dens * 0.2 * mV) / (1.0 + lum * 60.0);
     }
 
+    // the ground, where it's under this ray, covers everything beyond it, so the sky isn't shaded
+    // there (the far rims don't, and keep it)
+    bool ground = S.e.w > 0.5;
+    float3 Cm = float3(0.0, -(1.0 + EC_HEIGHT), 0.0);
+    float2 gs = ground ? sphereSpan(-Cm, rd, 1.0) : float2(0.0);
+    bool hitG = ground && gs.x < gs.y && gs.x > 0.0;
+
     // ---- sky ----
     float sd = dot(rd, sunD);
     float2 d = float2(dot(rd, sx), dot(rd, sy)) / max(sd, 1e-3) / ts;
     if (sd <= 0.0) d = float2(1e4);
     float r = length(d);
     float px = pixA / ts;                              // one pixel in sun radii
-    float3 col = SKY(p, octDecode(dirTex.read(p).xy), false) * starVis;
+    float3 col = float3(0.0);
+    if (!hitG) col = SKY(p, octDecode(dirTex.read(p).xy), false) * starVis;
 
     // the body in the sky, lit by the sun from beside it, so a crescent
     float tp = S.f.w;
     float pHit = 0.0;
     float3 planetCol = S.g.rgb;
-    if (tp > 0.0) {
+    if (tp > 0.0 && !hitG) {
         float3 Pc = S.f.xyz;
         float Rp = tp / sqrt(1.0 + tp * tp);
         float2 ps = sphereSpan(-Pc, rd, Rp);
@@ -409,7 +417,7 @@ static float3 eclipseScene(FRAME_ARGS, float T)
     }
 
     float3 sky = float3(0.0);
-    if (r < 1.0 + 20.0 * S.c.w) {   // well past where the corona has faded out
+    if (!hitG && r < 1.0 + 20.0 * S.c.w) {   // well past where the corona has faded out
         // corona, behind everything round the sun
         float3 cor = ecCorona(d, max(r, 1.0), T, S.c.w, S.c.rgb) * S.g.w;
         sky += cor * mix(0.05, 1.0, coronaVis) * smoothstep(1.0 - px, 1.0 + px, r);
@@ -589,7 +597,7 @@ static float3 eclipseScene(FRAME_ARGS, float T)
     col += sky * (1.0 - pHit);
 
     // everything beyond the air is dimmed (and reddened low down) by it, and its glow added
-    if (air) {
+    if (air && !hitG) {
         col = col * Tview + skyIn;
         // a thin cloud deck drifting overhead, lit by the sun (silver toward it) or, at totality,
         // from below by the horizon's glow
@@ -609,15 +617,12 @@ static float3 eclipseScene(FRAME_ARGS, float T)
     }
 
     // ---- the ground we stand on ----
-    if (S.e.w > 0.5) {
-        float3 Cm = float3(0.0, -(1.0 + EC_HEIGHT), 0.0);
-        float2 gs = sphereSpan(-Cm, rd, 1.0);
+    if (ground) {
         float dip = acos(1.0 / (1.0 + EC_HEIGHT));
         float el = asin(clamp(rd.y, -1.0, 1.0));
         float az = atan2(rd.x, rd.z);
         float relief = world == 1 ? 0.5 : (world == 2 ? 0.6 : 1.0);
         float sky_top = -dip + ecSkyline(az, relief);
-        bool hitG = gs.x < gs.y && gs.x > 0.0;
         float edgeAA = pixA * 0.8;
         float ridge = hitG ? 0.0 : smoothstep(sky_top + edgeAA, sky_top - edgeAA, el);
         float3 gcol = S.e.rgb;

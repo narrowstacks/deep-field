@@ -147,8 +147,16 @@ pub struct PlanetGpu {
     pub color_a: V4,
     /// rgb, w = noise seed
     pub color_b: V4,
-    /// spin angle, band frequency, atmosphere strength
+    /// spin angle, band frequency, atmosphere strength, kind * 8 + rings
     pub misc: V4,
+    /// spin axis, w = outer ring radius (scene units, 0 = none)
+    pub axis: V4,
+    /// equatorial basis, w = inner ring radius
+    pub e1: V4,
+    /// equatorial basis, w = kind (0 gas, 1 ice, 2 rocky, 3 lava)
+    pub e2: V4,
+    /// where a ray crossing its shell can hit it: theta min, theta max, phi center, phi half-width
+    pub window: V4,
 }
 
 #[repr(C)]

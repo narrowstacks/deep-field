@@ -120,8 +120,13 @@ static float3 lensedScene(FRAME_ARGS, float T)
         }
     }
     int count = int(F.planetCount);
+    float4 sp0 = float4(0.0), sp1 = float4(0.0);
     if (count > 0) {
-        float4 sp[2] = { shell0P.read(p), shell1P.read(p) };
+        sp0 = shell0P.read(p);
+        sp1 = shell1P.read(p);
+    }
+    if (count > 0 && planetsInShellWindows(sp0, sp1, planets, count)) {
+        float4 sp[2] = { sp0, sp1 };
         float radii[2] = { F.shellR0, F.shellR1 };
         for (int s = 0; s < 2; s++) {
             for (int k = 0; k < 2; k++) {

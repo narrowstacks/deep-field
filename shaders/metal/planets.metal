@@ -1,9 +1,8 @@
 // ---------- per-frame: planets (lensed scenes and star systems) ----------
 
-// What a planet is made of, unpacked from Planet.misc.w = kind * 8 + ring outer radius (in
-// planet radii, 0 = no rings); see `PlanetSpec::gpu` in crates/core/src/planets.rs. Kinds: 0 gas giant,
-// 1 ice giant, 2 rocky with oceans and clouds, 3 lava world. The spin axis leans by an angle taken from the
-// seed, mostly toward or away from the camera so rings open up rather than lie edge-on.
+// What a planet is made of. Kinds: 0 gas giant, 1 ice giant, 2 rocky with oceans and clouds,
+// 3 lava world. The spin axis leans by an angle taken from the seed, mostly toward or away from
+// the camera so rings open up rather than lie edge-on (see `PlanetSpec::look`).
 struct PlanetLook {
     int kind;
     float ringOut;        // outer ring radius, scene units (0 = none)
@@ -12,23 +11,15 @@ struct PlanetLook {
     float3 e1, e2;        // equatorial basis
 };
 
+// The core works these out once per frame (`PlanetSpec::look` in crates/core/src/planets.rs).
 static PlanetLook planetLook(Planet pl) {
     PlanetLook k;
-    float code = pl.misc.w;
-    k.kind = int(floor(code / 8.0 + 0.01));
-    float rs = code - float(k.kind) * 8.0;
-    float rp = pl.colorA.w;
-    // rings stay inside the bake shell's margin around the orbit (SceneGeometry.maxPlanetRadius)
-    k.ringOut = rs > 0.5 ? min(rs * rp, 0.62) : 0.0;
-    k.ringIn = rp * 1.2;
-    if (k.ringOut < rp * 1.45) k.ringOut = 0.0;
-    float seed = pl.colorB.w;
-    float h1 = fract(seed * 0.7131), h2 = fract(seed * 0.3917);
-    float tilt = (k.ringOut > 0.0 ? 0.38 + 0.25 * h1 : 0.45 * h1) * (h2 < 0.5 ? -1.0 : 1.0);
-    float az = (h2 - 0.5) * 1.2;
-    k.axis = normalize(float3(sin(tilt) * sin(az), cos(tilt), -sin(tilt) * cos(az)));
-    k.e1 = normalize(cross(k.axis, float3(0.0, 0.0, 1.0)));
-    k.e2 = cross(k.axis, k.e1);
+    k.kind = int(pl.e2.w + 0.5);
+    k.ringOut = pl.axis.w;
+    k.ringIn = pl.e1.w;
+    k.axis = pl.axis.xyz;
+    k.e1 = pl.e1.xyz;
+    k.e2 = pl.e2.xyz;
     return k;
 }
 
@@ -173,6 +164,27 @@ static float3 shadeRing(Planet pl, PlanetLook k, float3 Q, float density, consta
     return base * (lit * 1.1 + 0.015) * (0.35 + 0.65 * density);
 }
 
+// A cheap first cut for the planets, before any trig: whether any of a pixel's four shell
+// crossings (packed as recordShell does: the shells' position texels) has angles (theta from +y,
+// phi = atan2(z, x)) in some planet's window on its shell, a box round the cap
+// planetsNearShellPoint accepts (`PlanetSpec::window`). All four are tested at once, so most
+// pixels, far from every planet, skip the planet work with one short loop.
+static bool planetsInShellWindows(float4 sp0, float4 sp1, constant Planet* planets, int count) {
+    float4 tx = float4(sp0.x, sp0.z, sp1.x, sp1.z), ty = float4(sp0.y, sp0.w, sp1.y, sp1.w);
+    float4 packed = tx * 25.0 - 0.5;
+    float4 theta = packed - floor(packed / 4.0) * 4.0;
+    float4 phi = ty * 6.2831853 - 3.1415927;
+    float4 hit = float4(0.0);
+    for (int i = 0; i < count; i++) {
+        float4 w = planets[i].window;
+        float4 onShell = planets[i].center.w < 0.5 ? float4(1.0, 1.0, 0.0, 0.0) : float4(0.0, 0.0, 1.0, 1.0);
+        float4 dphi = abs(phi - w.z);
+        dphi = min(dphi, 6.2831853 - dphi);
+        hit += onShell * step(w.x, theta) * step(theta, w.y) * step(dphi, w.w);
+    }
+    return dot(hit * step(1e-6, tx), float4(1.0)) > 0.0;
+}
+
 // Whether any planet on this shell could be hit by a ray crossing it at X, whatever its
 // direction: the planet (and its rings) lies inside the shell (radius R), and a straight ray
 // stays within depth d of the shell for at most sqrt(2 R d) either side of X, so a hit needs
@@ -183,7 +195,7 @@ static bool planetsNearShellPoint(float3 X, float R, int shell, constant Planet*
         Planet pl = planets[i];
         if (int(pl.center.w) != shell) continue;
         float3 C = pl.center.xyz;
-        float re = max(pl.colorA.w, planetLook(pl).ringOut);
+        float re = max(pl.colorA.w, pl.axis.w);
         float d = max(R - length(C) + re, 0.0);
         float reach = re + sqrt(2.0 * R * d) + 0.05;
         if (length_squared(X - C) < reach * reach) return true;

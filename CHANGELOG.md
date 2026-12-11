@@ -32,6 +32,7 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 - Windows and Linux: every control in Customize and the welcome guide can be reached with the keyboard. Tab now stops at the segmented pickers, steppers, color presets, the Planets and Camera headers, the scene gallery and the guide's looks, a ring shows which one has the focus, Space or Enter presses it, and the arrow keys pick within a picker or the gallery and step a stepper.
 - Windows and Linux: Live Earth's clouds and aurora now download on school and work networks, in Customize's previews and exports too. They trust the certificates your system trusts and follow `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`, and on Windows the proxy set in Settings (a proxy that needs a PAC script or auto-detection still needs `HTTPS_PROXY`).
 - The wallpaper follows the system's reduce motion setting (Reduce motion on a Mac, Animation effects off on Windows, Reduce Animation on GNOME). By default it calms the scene: a quarter speed, no supernovae, flares, lightning or twinkles, and schedule changes dissolve. System > Reduce Motion can show a still instead, or ignore the setting, and says when it's in effect.
+- Black Hole, Wormhole (with planets) and Eclipse take about 10% less GPU time per frame: pixels far from every planet skip the planet work, and Eclipse no longer shades the sky behind its ground.
 
 ## [0.4.10] - 2026-11-25
 

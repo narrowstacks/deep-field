@@ -87,6 +87,10 @@ struct Planet {
     colorA: vec4<f32>,
     colorB: vec4<f32>,
     misc: vec4<f32>,
+    axis: vec4<f32>,
+    e1: vec4<f32>,
+    e2: vec4<f32>,
+    window: vec4<f32>,
 }
 
 struct Star {
@@ -175,7 +179,7 @@ struct DSRing {
 }
 
 
-// common.metal:226
+// common.metal:230
 @vertex
 fn fullscreenVertex(@builtin(vertex_index) vid: u32) -> VOut {
     let p = vec2<f32>(f32((vid << 1u) & 2u), f32(vid & 2u));
