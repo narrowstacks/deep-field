@@ -14,7 +14,7 @@ This is an early preview.
   other window, below the desktop icons' own window. On a Wayland session there is no such window
   type a client can use. Under Xwayland the wallpaper may run, but the compositor may not keep it
   behind your other windows; the log says so, and with no X server at all it stops with an error.
-  Plasma 6.8 and GNOME 49 and later are Wayland only, so on them you need an older release or
+  Plasma 6.8 and GNOME 49 and later are Wayland only, so on them you need an older release of that desktop, or
   another desktop for now.
 - **A Vulkan driver**, Mesa's or your GPU maker's. wgpu picks Vulkan on Linux
   (`WGPU_BACKEND` overrides it).
