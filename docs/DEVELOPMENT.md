@@ -324,7 +324,7 @@ with the log's path.
     [--demo 1:440]                                            # force event kind 1 to start at t=440 s
 # --preset takes a palette preset (Synthwave) or a color preset of the chosen scene
 # (--scene gasGiant --preset Neptune); see core/src/color_presets.rs.
-.build/release/DeepField --benchmark [--scene galaxy] [--size 3440x1440] [--frames 120]
+.build/release/DeepField --benchmark [--scene galaxy] [--size 3440x1440] [--frames 120] [--warmup 10] [--bench-out runs.json]
 .build/release/DeepField --list-events 60 --scene wormhole   # when events fire (seed 1)
 .build/release/DeepField --mobile-export outdir [--device 17-pro-max|1179x2556] [--live] [--smooth] \
     [--phone-pixel 4] [--zoom 1.2] [--shift 0.05] [--speed 2] [--scene comet] [--defaults]
@@ -381,7 +381,58 @@ the shared sky events), so check `--list-events` when you want a calm frame. Eve
 `--benchmark` renders every listed scene (or just `--scene`, hidden ones included) offscreen at
 3440x1440 and the configured pixel size. Per scene it prints the GPU time of a bake (ray trace
 plus sky pass, mean of 3 after a warm-up), the mean and max GPU time per frame over 120 frames
-starting at t = 300 s (`--time`), and the CPU time spent encoding each frame.
+starting at t = 300 s (`--time`) after 10 dropped ones (`--warmup`), and the CPU time spent
+encoding each frame. `--bench-out FILE.json` also writes every timed frame, for the script below.
+
+### Comparing performance
+
+One `--benchmark` run can't tell whether a change made a scene faster. Another app on the GPU, a
+clock change or a cold start moves a run by more than most shader edits do: a Windows session once
+measured an Eclipse baseline while the GPU ran 2 to 3 ms slow per frame, and reported a 15% speed-up
+for a change that was really 2% slower. `scripts/bench/ab.py` compares a baseline (A) with a
+candidate (B) in a way that survives that:
+
+- It runs A and B in turns, each in a fresh process, alternating which goes first (AB, BA, AB...),
+  after one untimed run of each, so a slow patch on the GPU hits both alike.
+- Each run drops `--warmup` frames (30 by default) and times `--frames` more (120); the run counts
+  as their median GPU time (`--metric wall` for wall time where the GPU has no timestamps).
+- Each round pairs an A run with the B run beside it. The verdict comes from the rounds' B/A
+  changes: their median, with a 95% interval that assumes nothing about the noise (the sign
+  test's, which needs at least 6 rounds; 10 is the default). B counts as faster or slower only when
+  the whole interval clears `--min-effect` (1% by default); an interval that excludes no change but
+  reaches inside 1% says "likely", and one that includes no change says the difference is noise.
+- It prints how far A's own runs spread, so a test taken while the GPU was busy says so.
+- `--pixels` also renders both sides at a few sizes and times (`--pixel-sizes`, `--pixel-times`)
+  and every value of the settings that pick shader paths (Eclipse's four worlds; `--vary KEY=V1,V2`
+  for others) and reports any frame that differs, so an optimization can show it changed nothing.
+  It exits with 3 when a frame differs.
+
+For a change to the shaders alone, one build can run both versions: build with the `dev-shaders`
+feature (it translates the Metal named by `DEEPFIELD_METAL` at startup; the Mac app reads that
+folder's `metal/` too), and `--base REF` runs A with the shaders at that git ref and B with the
+working tree's:
+
+```bash
+cargo build --release --features dev-shaders -p deepfield     # Windows: windows\scripts\dev.ps1 -DevShaders
+scripts/bench/ab.py --base main --scene eclipse --size 3840x2160 --pixels
+swift build -c release && scripts/bench/ab.py --base main --scene eclipse --size 3440x1440   # the Mac's (sets DYLD_FRAMEWORK_PATH itself)
+```
+
+For a change anywhere else (the core, the renderer), build the baseline in a worktree and pass both
+binaries; a Mac binary there reads its worktree's shaders:
+
+```bash
+git worktree add ../deep-field-base main
+(cd ../deep-field-base && cargo build --release -p deepfield)
+scripts/bench/ab.py --a ../deep-field-base/target/release/deepfield --b target/release/deepfield --scene eclipse
+```
+
+With nothing to compare (no `--b`, `--b-shaders` or `--base`), A and B are the same build, which
+measures the noise floor: the verdict should be no difference, and the interval shows how small a
+change this machine can see. Close other GPU work first (browsers, video, games), keep a laptop on
+power, and give a small change more `--rounds`. `--json OUT` writes every number, `--keep DIR` the
+runs and frames. CI runs the script end to end on both apps, and its tests
+(`python3 -m unittest scripts/bench/test_ab.py`), but a shared runner's timings decide nothing.
 
 ## Releasing
 

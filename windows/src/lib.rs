@@ -81,7 +81,9 @@ Deep Field for Windows: developer flags (`deepfield help` lists the commands)
   deepfield --fetch-live-earth   fetch Live Earth's cloud map and aurora forecast into the cache
   deepfield --prefetch-history SECONDS --config FILE
                                  fetch real past clouds for a frozen Live Earth moment and after it
-  deepfield --benchmark          time frames of a scene  [--scene KIND] [--size WxH] [--frames N]
+  deepfield --benchmark          time frames of a scene  [--scene KIND] [--size WxH] [--time SECONDS]
+      [--frames N] [--warmup N] [--no-events] [--demo NAME:START,...]
+      [--bench-out FILE.json]    every timed frame, for scripts/bench/ab.py (compare two builds)
   deepfield --list-scenes        scene kinds and titles
   deepfield --check-shaders      validate the WGSL
   deepfield --quit               stop the running wallpaper (the older spelling of `deepfield quit`)

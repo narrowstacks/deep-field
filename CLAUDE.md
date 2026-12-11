@@ -39,7 +39,9 @@ dev command line; read it before touching rendering or adding a scene.
   `shaders/gpu_layouts.def`. Change a layout there and run `shaders/generate_layouts.py`, which
   writes the Metal structs, `DeepFieldKit/Rendering/GPULayouts.swift` and
   `core/src/gpu_types.rs`; never edit those by hand (CI checks they match).
-- `--benchmark --defaults --scene <kind>`: keep frame GPU time under about 2 ms.
+- `--benchmark --defaults --scene <kind>`: keep frame GPU time under about 2 ms. Claim a speed-up
+  or slow-down only from `scripts/bench/ab.py` (interleaved runs, a noise verdict and `--pixels`),
+  never from two single runs; see "Comparing performance" in `docs/DEVELOPMENT.md`.
 - `--check-customization` checks per-scene reset and image settings. A scene's new config keys
   need its prefix (or an entry in `own_keys` in `core/src/customization.rs`) for Reset to cover
   them.

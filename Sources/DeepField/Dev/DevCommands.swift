@@ -6,7 +6,8 @@ import Foundation
 ///
 ///     --snapshot out.png [--size 3440x1440] [--time 10] [--no-events] [--transition-from scene:0.5:pan]
 ///         [--uniforms out.json]   (also the buffers the frame bound, for scripts/parity/compare.py)
-///     --benchmark [--size 3440x1440] [--time 300] [--frames 120] [--no-events]
+///     --benchmark [--size 3440x1440] [--time 300] [--frames 120] [--warmup 10] [--no-events]
+///         [--bench-out out.json]   (every timed frame, for scripts/bench/ab.py)
 ///     --list-events [minutes]
 ///     --mobile-export outdir [--device 17-pro-max|WIDTHxHEIGHT] [--live] [--smooth]
 ///         [--phone-pixel N] [--zoom 1.0] [--shift 0.0] [--speed 2]
@@ -27,7 +28,7 @@ enum DevCommands {
     /// `CLI.runIfRequested` has already run them.
     static let knownFlags: Set<String> = [
         "--snapshot", "--size", "--time", "--no-events", "--transition-from", "--uniforms",
-        "--benchmark", "--frames", "--list-events", "--live-earth-cache", "--earth-timelapse",
+        "--benchmark", "--frames", "--warmup", "--bench-out", "--list-events", "--live-earth-cache", "--earth-timelapse",
         "--mobile-export", "--device", "--live", "--smooth", "--phone-pixel", "--zoom", "--shift", "--speed",
         "--check-live", "--check-core", "--check-customization", "--check-schedule", "--check-picker",
         "--fetch-live-earth", "--prefetch-history", "--preset-roundtrip", "--preset-check",
@@ -38,7 +39,7 @@ enum DevCommands {
     static let usage = """
     Dev flags (each renders or prints, then exits, except --customize and --welcome, which start the app):
       --snapshot OUT.png [--size WxH] [--time S] [--no-events] [--transition-from SCENE:PROGRESS[:STYLE]] [--uniforms OUT.json]
-      --benchmark [--size WxH] [--time S] [--frames N] [--no-events]
+      --benchmark [--size WxH] [--time S] [--frames N] [--warmup N] [--no-events] [--bench-out OUT.json]
       --list-events [MINUTES]
       --mobile-export DIR [--device NAME|WxH] [--live] [--smooth] [--phone-pixel N] [--zoom Z] [--shift X] [--speed N]
       --check-live STILL.heic MOVIE.mov
@@ -186,8 +187,9 @@ enum DevCommands {
             let scenes = args.has("--scene") ? [config.scene] : SceneKind.listed
             Benchmark.run(config: config, scenes: scenes, size: size,
                           startTime: args.value("--time").flatMap(Double.init) ?? 300,
-                          frames: args.value("--frames").flatMap(Int.init) ?? 120,
-                          eventsEnabled: eventsEnabled)
+                          frames: max(1, args.value("--frames").flatMap(Int.init) ?? 120),
+                          warmUp: max(0, args.value("--warmup").flatMap(Int.init) ?? 10),
+                          eventsEnabled: eventsEnabled, samplesPath: args.value("--bench-out"))
             exit(0)
         }
     }

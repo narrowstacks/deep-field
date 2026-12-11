@@ -233,7 +233,9 @@ driftAway, warp, blackHole, random; dissolve by default), with seed 1 like the M
 model key or `WIDTHxHEIGHT`; `--smooth`, `--phone-pixel N`, `--zoom`, `--shift` and `--speed` as
 on the Mac); `--live` adds the loop as `<name>.mp4` and `<name> preview.mp4`, the loop three
 times. `cargo test --lib -- --ignored movie` writes a loop and decodes it back to check it.
-`--benchmark` reports GPU time per frame from timestamp queries; keep it under about 2 ms.
+`--benchmark` reports GPU time per frame from timestamp queries; keep it under about 2 ms. To tell
+whether a change made a scene faster or slower, compare it with `scripts/bench/ab.py` (interleaved
+runs and a noise check; see "Comparing performance" in `docs/DEVELOPMENT.md`), not two single runs.
 In a build made with `windows\scripts\dev.ps1 -DevShaders` (the `dev-shaders` feature, left out of
 releases), `DEEPFIELD_METAL=shaders` translates the Metal shaders at startup instead of using the
 copy built in, and `DEEPFIELD_SHADERS=render-wgpu\wgsl` reads the bindings from that folder (both
