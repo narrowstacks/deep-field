@@ -26,6 +26,7 @@ pub mod render;
 pub mod supervise;
 pub mod tray_menu;
 pub mod unclean_exit;
+pub mod update_check;
 
 /// The app's version (the repo's VERSION file).
 pub fn version() -> &'static str {

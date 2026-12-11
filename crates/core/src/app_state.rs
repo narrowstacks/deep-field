@@ -21,11 +21,27 @@ pub struct AppState {
     /// Troubleshooting's Draw Under Covering Windows (Windows): every screen keeps drawing under
     /// other windows, for a see-through overlay that would otherwise count as covering it.
     pub ignore_occlusion: bool,
+    /// Linux's Check for Updates Automatically: the daily look for a newer version (the Mac's
+    /// SUEnableAutomaticChecks, on by default there too; Windows keeps WinSparkle's own).
+    pub check_for_updates: bool,
+    /// When that check last ran, in Unix seconds, so once a day holds across restarts.
+    pub last_update_check: Option<u64>,
+    /// The newest version a check found, so a version is announced once and the tray offers it
+    /// again after a restart, also offline.
+    pub latest_version: Option<String>,
 }
 
 impl Default for AppState {
     fn default() -> AppState {
-        AppState { wallpaper_enabled: true, welcome_shown: false, verbose_logging: false, ignore_occlusion: false }
+        AppState {
+            wallpaper_enabled: true,
+            welcome_shown: false,
+            verbose_logging: false,
+            ignore_occlusion: false,
+            check_for_updates: true,
+            last_update_check: None,
+            latest_version: None,
+        }
     }
 }
 
@@ -146,5 +162,15 @@ mod tests {
         let text = serde_json::to_string(&on).unwrap();
         assert!(text.contains("\"ignoreOcclusion\":true"), "{text}");
         assert!(parse(Ok(text)).unwrap().ignore_occlusion);
+    }
+
+    #[test]
+    fn the_update_check_is_on_in_an_older_state_file() {
+        let old = r#"{"wallpaperEnabled": true, "welcomeShown": true}"#;
+        let s = parse(Ok(old.into())).unwrap();
+        assert!(s.check_for_updates);
+        assert_eq!((s.last_update_check, s.latest_version), (None, None));
+        let kept = AppState { check_for_updates: false, last_update_check: Some(5), latest_version: Some("1.0.0".into()), ..Default::default() };
+        assert_eq!(parse(Ok(serde_json::to_string(&kept).unwrap())).unwrap(), kept);
     }
 }

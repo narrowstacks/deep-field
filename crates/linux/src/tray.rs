@@ -12,6 +12,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::{CheckmarkItem, MenuItem, StandardItem, SubMenu};
 
+use deepfield_desktop::update_check;
 use deepfield_desktop::tray_menu::{self as model, Item, PresetsMenu, Problem, Problems, TrayAction, PRESET_REQUESTS};
 
 use crate::config::{SceneKind, WallpaperConfig};
@@ -35,6 +36,10 @@ struct Model {
     skip: bool,
     presets: PresetsMenu,
     tooltip: String,
+    /// Check for Updates Automatically
+    auto_update: bool,
+    /// A newer version a check found, offered as an item that opens its release page.
+    update: Option<String>,
 }
 
 struct LinuxTray {
@@ -139,6 +144,15 @@ impl ksni::Tray for LinuxTray {
                 check_item(Item::Verbose, m.verbose),
                 check_item(Item::IgnoreOcclusion, m.ignore_occlusion),
             ]),
+        ]);
+        // the Windows tray's Check for Updates, with the daily check's switch the Mac keeps in
+        // Sparkle's settings, and the newer version once one is out
+        if let Some(v) = &m.update {
+            menu.push(standard(&update_check::available_title(v), true, || TrayAction::OpenUpdate));
+        }
+        menu.extend([
+            item(Item::CheckForUpdates, true),
+            check(update_check::AUTO_TITLE, m.auto_update, || TrayAction::ToggleAutoUpdateCheck),
             MenuItem::Separator,
             item(Item::Quit, true),
         ]);
@@ -206,6 +220,8 @@ impl Tray {
             skip: false,
             presets: PresetsMenu::default(),
             tooltip: "Deep Field".into(),
+            auto_update: super::update::Updates::automatic(),
+            update: super::update::Updates::remembered(),
         };
         let tray = LinuxTray { model: model.clone(), actions: tx, wake, icons: icons() };
         let handle = match tray.assume_sni_available(true).spawn() {
@@ -256,6 +272,15 @@ impl Tray {
 
     pub fn update_ignore_occlusion(&self) {
         self.change(|m| m.ignore_occlusion = super::visibility::ignore_occlusion());
+    }
+
+    pub fn update_auto_update(&self, on: bool) {
+        self.change(|m| m.auto_update = on);
+    }
+
+    /// The newer version to offer, or None to take the item away.
+    pub fn update_available(&self, version: Option<String>) {
+        self.change(|m| m.update = version);
     }
 
     pub fn update_schedule(&self, s: &WallpaperSchedule) {

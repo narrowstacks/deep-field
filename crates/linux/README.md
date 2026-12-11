@@ -36,8 +36,12 @@ desktop stacks the window.
   ([#261](https://github.com/narrowstacks/deep-field/issues/261)), a periodic still on GNOME
   Wayland until then ([#287](https://github.com/narrowstacks/deep-field/issues/287)), and the
   overall plan ([#130](https://github.com/narrowstacks/deep-field/issues/130)).
-- **Updating itself**: there is no updater and no notice of a newer version
-  ([#280](https://github.com/narrowstacks/deep-field/issues/280)). Download the new archive.
+- **Updating itself**: there is no updater, so download the new archive. The tray says when one
+  is out: once a day (and from **Check for Updates...**) the wallpaper reads the newest stable
+  release's `appcast.xml`, and a newer version shows a notification and a **Version x.y.z is
+  available...** item that opens its release page. **Check for Updates Automatically** in the
+  tray menu turns the daily check off (kept as `checkForUpdates` in `app-state.json`). A failed
+  check, offline say, is only logged and tried again an hour later.
 - **Mac-only features**: the Live Photo half of the phone export (the loop saves as an MP4 and the
   still as a PNG), and Focus filters and Shortcuts actions.
 - **The lock screen still on most desktops.** Use Scene on Lock Screen sets the `picture-uri` of

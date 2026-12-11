@@ -31,6 +31,7 @@ use crate::transition::TransitionStyle;
 use super::control::{Request, Server};
 use super::screens::Screens;
 use super::tray::Tray;
+use super::update::Updates;
 use super::x11::Display;
 use super::{InstanceLock, WALLPAPER_LOCK};
 
@@ -65,6 +66,7 @@ pub fn run() -> Result<(), String> {
     quit_on_signals(wake.clone());
     let mut store = ConfigStore::load();
     let tray = Tray::start(&store.config, wake.clone());
+    let mut updates = Updates::new(wake.clone());
     tray.set_problem(Problem::LastRun, last_run_note(crashed_last_time, launched.elapsed()));
     if let Some(e) = &store.unreadable {
         tray.set_problem(Problem::Config, Some(&store.unreadable_note(e)));
@@ -178,12 +180,26 @@ pub fn run() -> Result<(), String> {
                     tray.update_ignore_occlusion();
                     last_cover_check = Instant::now() - COVER_CHECK;
                 }
+                TrayAction::CheckForUpdates => updates.check_now(),
+                TrayAction::ToggleAutoUpdateCheck => {
+                    let on = !Updates::automatic();
+                    Updates::set_automatic(on);
+                    tray.update_auto_update(on);
+                }
+                TrayAction::OpenUpdate => {
+                    if let Some(v) = Updates::remembered() {
+                        super::update::open_release(&v);
+                    }
+                }
                 // not in the Linux menu
-                TrayAction::CopyDiagnostics | TrayAction::CheckForUpdates => {}
+                TrayAction::CopyDiagnostics => {}
                 TrayAction::Quit => break 'run,
             }
             tray.update(&store.config, paused);
             tray.update_presets(&presets, &store.config);
+        }
+        if let Some(available) = updates.poll() {
+            tray.update_available(available);
         }
         if let Some(up) = control.pipe_change() {
             tray.set_problem(Problem::Pipe, (!up).then_some(deepfield_desktop::tray_menu::PIPE_NOTE));
@@ -246,6 +262,7 @@ pub fn run() -> Result<(), String> {
                 tray.update_presets(&presets, &store.config);
             }
             lock_screen.config_changed(&store.config);
+            updates.tick();
             if r.as_ref().is_some_and(|r| !lock_screen.tick(r, &store.config, screens.primary_size())) {
                 screens.gpu_failed();
             }

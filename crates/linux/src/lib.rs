@@ -30,6 +30,7 @@ pub mod lock_screen;
 pub mod schedule;
 pub mod screens;
 pub mod tray;
+mod update;
 pub mod visibility;
 pub mod wallpaper;
 pub mod x11;
