@@ -1,6 +1,6 @@
 //! The notification-area icon and its menu, the Windows stand-in for the macOS menu bar item.
-//! The menu's items, titles, check marks and actions are `deepfield_desktop::tray_menu`'s; this
-//! draws them with tray-icon.
+//! The menu is `deepfield_desktop::tray_menu::tree`, items, order, titles and checks; this
+//! translates it into tray-icon's menu, made again whenever it changes.
 //!
 //! The icon, its hidden window and the menu live on a thread of their own. An open menu runs a
 //! modal loop (`TrackPopupMenu`) on the thread that owns it, and on the wallpaper's thread that
@@ -14,12 +14,13 @@
 //! call would never act on it: then the tray's thread ends the process itself.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::menu::{CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentThreadId, SetEvent, INFINITE};
@@ -29,10 +30,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use deepfield_desktop::supervise::{panic_text, AfterPanic, Respawn};
-use deepfield_desktop::tray_menu::{self as model, Item, PresetsMenu, Problems, Shown, TrayCommand};
+use deepfield_desktop::tray_menu::{self as model, Features, MenuState, Node, Problems, Shown, TrayCommand, Updates};
 pub use deepfield_desktop::tray_menu::{customize_request_path, Problem, TrayAction};
 
-use crate::config::{SceneKind, WallpaperConfig};
+use crate::config::WallpaperConfig;
 
 /// How long quitting waits for the tray's thread to remove the icon.
 const QUIT_WAIT: Duration = Duration::from_secs(2);
@@ -347,7 +348,7 @@ fn run_tray(c: &WallpaperConfig, updates: bool, loop_thread: u32, wake: &Wake, c
         // a click toggles a check item on its own; the marks go back to what the loop said
         // until it says otherwise
         if clicked {
-            ui.restore_marks();
+            ui.rebuild();
         }
         // Reached only while the loop hasn't dropped its handle (that ends this thread above).
         // The icon goes first, so it doesn't linger in the notification area after the process.
@@ -368,29 +369,11 @@ fn run_tray(c: &WallpaperConfig, updates: bool, loop_thread: u32, wake: &Wake, c
 /// The icon and menu themselves, on the tray's thread.
 struct TrayUi {
     icon: TrayIcon,
-    scenes: Vec<(SceneKind, CheckMenuItem)>,
-    sizes: Vec<(i64, CheckMenuItem)>,
-    pause: MenuItem,
-    presets_menu: Submenu,
-    presets: Vec<(String, CheckMenuItem)>,
-    requests: Vec<(&'static str, MenuItem)>,
-    menu: Menu,
-    schedule: CheckMenuItem,
-    skip: MenuItem,
-    skip_shown: bool,
-    wallpaper: CheckMenuItem,
-    lock_screen: CheckMenuItem,
-    guide: MenuId,
-    customize: MenuId,
-    edit: MenuId,
-    show_logs: MenuId,
-    verbose: CheckMenuItem,
-    ignore_occlusion: CheckMenuItem,
-    copy_diagnostics: MenuId,
-    updates: Option<MenuId>,
-    quit: MenuId,
-    /// what it was last told to show
-    shown: Shown,
+    /// what the menu shows, as the loop last told it
+    state: MenuState,
+    features: Features,
+    /// what each clickable item of the menu now up does, by the id it was made with
+    actions: HashMap<MenuId, TrayAction>,
 }
 
 /// The app icon embedded as resource 1 (`assets/icon.rs`), at the system's small-icon size for
@@ -401,186 +384,92 @@ fn icon() -> Result<Icon, String> {
     Icon::from_resource(1, Some((n, n))).map_err(|e| e.to_string())
 }
 
+/// `tray_menu`'s tree as tray-icon's items, each clickable one made with its action's id and
+/// noted in `actions`.
+fn native(nodes: Vec<Node>, actions: &mut HashMap<MenuId, TrayAction>) -> Vec<Box<dyn IsMenuItem>> {
+    nodes
+        .into_iter()
+        .map(|n| -> Box<dyn IsMenuItem> {
+            match n {
+                Node::Separator => Box::new(PredefinedMenuItem::separator()),
+                Node::Submenu { title, children } => {
+                    let items = native(children, actions);
+                    let refs: Vec<&dyn IsMenuItem> = items.iter().map(|i| i.as_ref()).collect();
+                    let submenu = Submenu::new(title, true);
+                    let _ = submenu.append_items(&refs);
+                    Box::new(submenu)
+                }
+                Node::Entry(e) => {
+                    let id = match &e.action {
+                        Some(a) => MenuId::new(a.id()),
+                        // a note, which no click reaches; any id unlike an action's
+                        None => MenuId::new(format!("note:{}", e.title)),
+                    };
+                    if let Some(a) = e.action {
+                        actions.insert(id.clone(), a);
+                    }
+                    match e.checked {
+                        Some(checked) => Box::new(CheckMenuItem::with_id(id, e.title, e.enabled, checked, None)),
+                        None => Box::new(MenuItem::with_id(id, e.title, e.enabled, None)),
+                    }
+                }
+            }
+        })
+        .collect()
+}
+
 impl TrayUi {
     fn new(c: &WallpaperConfig, updates: bool) -> Result<TrayUi, String> {
-        let menu = Menu::new();
-        let scene_menu = Submenu::new("Scene", true);
-        let scenes: Vec<_> = model::scenes()
-            .into_iter()
-            .map(|s| (s, CheckMenuItem::new(s.title(), true, model::scene_checked(s, c), None)))
-            .collect();
-        for (_, item) in &scenes {
-            let _ = scene_menu.append(item);
-        }
-        let size_menu = Submenu::new("Pixel Size", true);
-        let sizes: Vec<_> = model::pixel_sizes()
-            .map(|(n, title)| (n, CheckMenuItem::new(title, true, model::pixel_size_checked(n, c), None)))
-            .collect();
-        for (_, item) in &sizes {
-            let _ = size_menu.append(item);
-        }
-        let presets_menu = Submenu::new("Presets", true);
-        let schedule = CheckMenuItem::new(Item::Schedule.title(), true, false, None);
-        let skip = MenuItem::new(Item::Skip.title(), true, None);
-        let wallpaper = CheckMenuItem::new(Item::ShowOnDesktop.title(), true, true, None);
-        let customize = MenuItem::new(Item::Customize.title(), true, None);
-        let pause = MenuItem::new(Item::Pause.title(), true, None);
-        let lock_screen = CheckMenuItem::new(Item::LockScreen.title(), true, c.lock_screen_still, None);
-        let guide = MenuItem::new(Item::Guide.title(), true, None);
-        let edit = MenuItem::new(Item::EditSettings.title(), true, None);
-        let troubleshooting = Submenu::new("Troubleshooting", true);
-        let show_logs = MenuItem::new(Item::ShowLogs.title(), true, None);
-        let verbose = CheckMenuItem::new(Item::Verbose.title(), true, crate::log::verbose(), None);
-        let ignore_occlusion =
-            CheckMenuItem::new(Item::IgnoreOcclusion.title(), true, crate::visibility::ignore_occlusion(), None);
-        let copy_diagnostics = MenuItem::new(Item::CopyDiagnostics.title(), true, None);
-        let _ = troubleshooting.append_items(&[&show_logs, &verbose, &ignore_occlusion, &copy_diagnostics]);
-        let check_updates = MenuItem::new(Item::CheckForUpdates.title(), true, None);
-        let quit = MenuItem::new(Item::Quit.title(), true, None);
-        // the Mac's order, with the scene and pixel size submenus it doesn't have after Customize
-        let _ = menu.append_items(&[&wallpaper, &pause, &customize, &PredefinedMenuItem::separator(), &scene_menu,
-                                    &presets_menu, &schedule, &size_menu,
-                                    &PredefinedMenuItem::separator(), &lock_screen,
-                                    &PredefinedMenuItem::separator(), &guide, &edit, &troubleshooting]);
-        if updates {
-            let _ = menu.append(&check_updates);
-        }
-        let _ = menu.append_items(&[&PredefinedMenuItem::separator(), &quit]);
+        let mut state = MenuState::new(c, crate::log::verbose(), crate::visibility::ignore_occlusion());
+        state.apply(&TrayCommand::presets(&crate::presets::PresetStore::load(), c));
+        let features = Features {
+            copy_diagnostics: true,
+            updates: if updates { Updates::Updater } else { Updates::None },
+        };
+        let mut actions = HashMap::new();
+        let menu = TrayUi::menu(&state, features, &mut actions);
         let icon = TrayIconBuilder::new()
-            .with_menu(Box::new(menu.clone()))
+            .with_menu(Box::new(menu))
             .with_tooltip("Deep Field")
             .with_icon(icon()?)
             .build()
             .map_err(|e| e.to_string())?;
-        let mut ui = TrayUi {
-            icon, scenes, sizes, presets_menu, presets: Vec::new(), requests: Vec::new(), menu, schedule, skip,
-            skip_shown: false, wallpaper, lock_screen, guide: guide.id().clone(),
-            customize: customize.id().clone(), edit: edit.id().clone(), show_logs: show_logs.id().clone(), verbose,
-            ignore_occlusion, copy_diagnostics: copy_diagnostics.id().clone(),
-            updates: updates.then(|| check_updates.id().clone()), quit: quit.id().clone(), pause,
-            shown: Shown::default(),
-        };
-        ui.apply(&TrayCommand::presets(&crate::presets::PresetStore::load(), c));
-        Ok(ui)
+        Ok(TrayUi { icon, state, features, actions })
+    }
+
+    fn menu(state: &MenuState, features: Features, actions: &mut HashMap<MenuId, TrayAction>) -> Menu {
+        let menu = Menu::new();
+        let items = native(model::tree(state, features), actions);
+        let refs: Vec<&dyn IsMenuItem> = items.iter().map(|i| i.as_ref()).collect();
+        let _ = menu.append_items(&refs);
+        menu
     }
 
     /// What a click on the item `id` does.
     fn action(&self, id: &MenuId) -> Option<TrayAction> {
-        if let Some((s, _)) = self.scenes.iter().find(|(_, i)| i.id() == id) {
-            return Some(TrayAction::Scene(*s));
-        }
-        if let Some((p, _)) = self.presets.iter().find(|(_, i)| i.id() == id) {
-            return Some(TrayAction::Preset(p.clone()));
-        }
-        if let Some((r, _)) = self.requests.iter().find(|(_, i)| i.id() == id) {
-            return Some(TrayAction::Request(r));
-        }
-        if let Some((n, _)) = self.sizes.iter().find(|(_, i)| i.id() == id) {
-            return Some(TrayAction::PixelSize(*n));
-        }
-        let fixed = [
-            (Some(self.wallpaper.id()), Item::ShowOnDesktop),
-            (Some(&self.customize), Item::Customize),
-            (Some(self.lock_screen.id()), Item::LockScreen),
-            (Some(&self.guide), Item::Guide),
-            (Some(self.schedule.id()), Item::Schedule),
-            (Some(self.skip.id()), Item::Skip),
-            (Some(self.pause.id()), Item::Pause),
-            (Some(&self.edit), Item::EditSettings),
-            (Some(&self.show_logs), Item::ShowLogs),
-            (Some(self.verbose.id()), Item::Verbose),
-            (Some(self.ignore_occlusion.id()), Item::IgnoreOcclusion),
-            (Some(&self.copy_diagnostics), Item::CopyDiagnostics),
-            (self.updates.as_ref(), Item::CheckForUpdates),
-            (Some(&self.quit), Item::Quit),
-        ];
-        fixed.into_iter().find(|(i, _)| *i == Some(id)).map(|(_, item)| item.action())
+        self.actions.get(id).cloned()
     }
 
     fn apply(&mut self, c: &TrayCommand) {
-        self.shown.record(c);
-        self.show(c);
-    }
-
-    /// The marks as last told, after a click changed one.
-    fn restore_marks(&mut self) {
-        let marks: Vec<TrayCommand> = self.shown.marks().cloned().collect();
-        for c in &marks {
-            self.show(c);
+        if let TrayCommand::Tooltip(t) = c {
+            let _ = self.icon.set_tooltip(Some(t));
+            return;
+        }
+        let before = self.state.clone();
+        self.state.apply(c);
+        if self.state != before {
+            self.rebuild();
         }
     }
 
-    fn show(&mut self, c: &TrayCommand) {
-        match c {
-            TrayCommand::Checks { scene, pixel_size, lock_screen, paused } => {
-                for (s, item) in &self.scenes {
-                    item.set_checked(s == scene);
-                }
-                for (n, item) in &self.sizes {
-                    item.set_checked(n == pixel_size);
-                }
-                self.lock_screen.set_checked(*lock_screen);
-                self.pause.set_text(model::pause_title(*paused));
-            }
-            TrayCommand::Desktop(on) => {
-                self.wallpaper.set_checked(*on);
-                self.pause.set_enabled(*on);
-            }
-            TrayCommand::Verbose(on) => self.verbose.set_checked(*on),
-            TrayCommand::IgnoreOcclusion(on) => self.ignore_occlusion.set_checked(*on),
-            TrayCommand::Schedule { enabled, title, skip } => {
-                self.schedule.set_checked(*enabled);
-                self.schedule.set_text(*title);
-                if *skip != self.skip_shown {
-                    if *skip {
-                        // just below the toggle: Show on Desktop, Pause, Customize, separator,
-                        // Scene, Presets, the toggle
-                        let _ = self.menu.insert(&self.skip, 7);
-                    } else {
-                        let _ = self.menu.remove(&self.skip);
-                    }
-                    self.skip_shown = *skip;
-                }
-            }
-            TrayCommand::Presets(p) => self.set_presets(p),
-            TrayCommand::CurrentPreset(current) => {
-                for (id, item) in &self.presets {
-                    item.set_checked(current.as_ref() == Some(id));
-                }
-            }
-            TrayCommand::Tooltip(t) => {
-                let _ = self.icon.set_tooltip(Some(t));
-            }
-        }
-    }
-
-    /// Rebuilds the Presets submenu as the Mac's menu bar has it: each preset, checked when it's
-    /// the current look, then saving, importing and exporting.
-    fn set_presets(&mut self, p: &PresetsMenu) {
-        while self.presets_menu.remove_at(0).is_some() {}
-        self.presets = p
-            .presets
-            .iter()
-            .map(|(id, name)| (id.clone(), CheckMenuItem::new(name, true, p.current.as_ref() == Some(id), None)))
-            .collect();
-        if self.presets.is_empty() {
-            let _ = self.presets_menu.append(&MenuItem::new(model::NO_PRESETS, false, None));
-        }
-        for (_, item) in &self.presets {
-            let _ = self.presets_menu.append(item);
-        }
-        // entries or a whole file this version can't read, which saving leaves alone
-        if let Some(problem) = &p.problem {
-            let _ = self.presets_menu.append(&MenuItem::new(problem, false, None));
-        }
-        let _ = self.presets_menu.append(&PredefinedMenuItem::separator());
-        self.requests = model::PRESET_REQUESTS
-            .into_iter()
-            .map(|(r, title)| (r, MenuItem::new(title, true, None)))
-            .collect();
-        for (_, item) in &self.requests {
-            let _ = self.presets_menu.append(item);
-        }
+    /// Makes the menu again from `state`. Commands are applied only while the menu is closed,
+    /// so it never changes under the pointer, and a few dozen items make in no time. It also
+    /// puts back a check that a click toggled on its own, until the loop says otherwise.
+    fn rebuild(&mut self) {
+        let mut actions = HashMap::new();
+        let menu = TrayUi::menu(&self.state, self.features, &mut actions);
+        self.icon.set_menu(Some(Box::new(menu)));
+        self.actions = actions;
     }
 }
 

@@ -1,7 +1,9 @@
 //! The tray menu without the tray: its items, what each does, their titles and when they're
 //! checked, the request file that opens the Customize window on one of its dialogs, and the
-//! commands that update a tray running on a thread of its own. The host draws it with its own
-//! tray library (tray-icon on Windows) and hands back a `TrayAction` for each click.
+//! commands that update a tray running on a thread of its own. `tree` lays the whole menu out as
+//! data (order, submenus, separators, titles, checks); the host only translates that into its
+//! tray library's menu (tray-icon on Windows, ksni on Linux) and hands back each clicked entry's
+//! `TrayAction`.
 
 use std::path::PathBuf;
 
@@ -10,6 +12,7 @@ use deepfield_core::presets::PresetStore;
 use deepfield_core::schedule::{Mode, WallpaperSchedule};
 use crate::recovery::Trouble;
 
+#[derive(Clone, Debug, PartialEq)]
 pub enum TrayAction {
     /// Show on Desktop: the scene behind the icons, or the desktop picture back
     ToggleWallpaper,
@@ -44,6 +47,14 @@ pub enum TrayAction {
     /// Linux: the newer version's release page, once a check found one
     OpenUpdate,
     Quit,
+}
+
+impl TrayAction {
+    /// A name for the entry that sends it, the same each time the menu is made, so a host can
+    /// tag its native items with it and map a click back without keeping the old items.
+    pub fn id(&self) -> String {
+        format!("{self:?}")
+    }
 }
 
 /// The menu's fixed items (the scenes, pixel sizes, presets and preset requests are lists).
@@ -119,14 +130,6 @@ pub fn pixel_sizes() -> impl Iterator<Item = (i64, String)> {
     PIXEL_SIZES.iter().map(|&n| (n, format!("{n} px")))
 }
 
-pub fn scene_checked(scene: SceneKind, c: &WallpaperConfig) -> bool {
-    scene == c.scene
-}
-
-pub fn pixel_size_checked(n: i64, c: &WallpaperConfig) -> bool {
-    n == c.pixel_size
-}
-
 pub fn pause_title(paused: bool) -> &'static str {
     if paused { "Resume Animation" } else { "Pause Animation" }
 }
@@ -167,6 +170,205 @@ pub fn customize_request_path() -> PathBuf {
 pub fn write_customize_request(request: &str) {
     let _ = std::fs::create_dir_all(deepfield_core::config_store::dir());
     let _ = std::fs::write(customize_request_path(), request);
+}
+
+/// What the menu shows: the loop's settings and state, as `TrayCommand`s report them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuState {
+    pub scene: SceneKind,
+    pub pixel_size: i64,
+    pub lock_screen: bool,
+    pub paused: bool,
+    /// Show on Desktop's check; Pause is greyed out without it
+    pub on_desktop: bool,
+    pub verbose: bool,
+    pub ignore_occlusion: bool,
+    pub schedule_on: bool,
+    pub schedule_title: &'static str,
+    pub skip: bool,
+    pub presets: PresetsMenu,
+    /// Linux's daily check for a newer version (`Updates::Checker`)
+    pub auto_update: bool,
+    /// a newer version the check found, offered as an item that opens its release page
+    pub update: Option<String>,
+}
+
+impl MenuState {
+    /// How the menu starts: the scene on the desktop and playing, the schedule off, no presets
+    /// until the loop sends them.
+    pub fn new(c: &WallpaperConfig, verbose: bool, ignore_occlusion: bool) -> MenuState {
+        MenuState {
+            scene: c.scene,
+            pixel_size: c.pixel_size,
+            lock_screen: c.lock_screen_still,
+            paused: false,
+            on_desktop: true,
+            verbose,
+            ignore_occlusion,
+            schedule_on: false,
+            schedule_title: Item::Schedule.title(),
+            skip: false,
+            presets: PresetsMenu::default(),
+            auto_update: false,
+            update: None,
+        }
+    }
+
+    /// Takes in what `c` reports. False for the tooltip, which isn't the menu's.
+    pub fn apply(&mut self, c: &TrayCommand) -> bool {
+        match c {
+            TrayCommand::Checks { scene, pixel_size, lock_screen, paused } => {
+                self.scene = *scene;
+                self.pixel_size = *pixel_size;
+                self.lock_screen = *lock_screen;
+                self.paused = *paused;
+            }
+            TrayCommand::Desktop(on) => self.on_desktop = *on,
+            TrayCommand::Verbose(on) => self.verbose = *on,
+            TrayCommand::IgnoreOcclusion(on) => self.ignore_occlusion = *on,
+            TrayCommand::Schedule { enabled, title, skip } => {
+                self.schedule_on = *enabled;
+                self.schedule_title = title;
+                self.skip = *skip;
+            }
+            TrayCommand::Presets(p) => self.presets = p.clone(),
+            TrayCommand::CurrentPreset(current) => self.presets.current = current.clone(),
+            TrayCommand::Tooltip(_) => return false,
+        }
+        true
+    }
+}
+
+/// What a host's tray offers for updates, which differs by platform and build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Updates {
+    /// nothing: a copy that can't update itself
+    None,
+    /// Check for Updates..., the updater's own (WinSparkle on Windows)
+    Updater,
+    /// Linux's own check (`update_check`): a newer version once found, Check for Updates..., and
+    /// the daily check's switch
+    Checker,
+}
+
+/// What the host's tray can do, which decides the items it shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Features {
+    /// Troubleshooting's Copy Diagnostics
+    pub copy_diagnostics: bool,
+    pub updates: Updates,
+}
+
+/// One entry of the menu: a clickable item, a note, a separator or a submenu.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Node {
+    Entry(Entry),
+    Separator,
+    Submenu { title: &'static str, children: Vec<Node> },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub title: String,
+    /// Some for a check item, with whether it's checked
+    pub checked: Option<bool>,
+    pub enabled: bool,
+    /// what a click does; None for a note (greyed out)
+    pub action: Option<TrayAction>,
+}
+
+impl Entry {
+    fn item(title: impl Into<String>, enabled: bool, action: TrayAction) -> Node {
+        Node::Entry(Entry { title: title.into(), checked: None, enabled, action: Some(action) })
+    }
+
+    fn check(title: impl Into<String>, checked: bool, action: TrayAction) -> Node {
+        Node::Entry(Entry { title: title.into(), checked: Some(checked), enabled: true, action: Some(action) })
+    }
+
+    fn note(title: impl Into<String>) -> Node {
+        Node::Entry(Entry { title: title.into(), checked: None, enabled: false, action: None })
+    }
+
+    fn fixed(i: Item) -> Node {
+        Entry::item(i.title(), true, i.action())
+    }
+
+    fn fixed_check(i: Item, checked: bool) -> Node {
+        Entry::check(i.title(), checked, i.action())
+    }
+}
+
+/// The Presets submenu as the Mac's menu bar has it: each preset, checked when it's the current
+/// look, then saving, importing and exporting.
+fn presets_submenu(p: &PresetsMenu) -> Vec<Node> {
+    let mut nodes: Vec<Node> = if p.presets.is_empty() {
+        vec![Entry::note(NO_PRESETS)]
+    } else {
+        p.presets
+            .iter()
+            .map(|(id, name)| Entry::check(name, p.current.as_ref() == Some(id), TrayAction::Preset(id.clone())))
+            .collect()
+    };
+    // entries or a whole file this version can't read, which saving leaves alone
+    if let Some(problem) = &p.problem {
+        nodes.push(Entry::note(problem));
+    }
+    nodes.push(Node::Separator);
+    nodes.extend(PRESET_REQUESTS.iter().map(|&(request, title)| Entry::item(title, true, TrayAction::Request(request))));
+    nodes
+}
+
+/// The whole menu: the Mac's order, with the Scene and Pixel Size submenus it doesn't have.
+pub fn tree(m: &MenuState, f: Features) -> Vec<Node> {
+    let scenes = scenes().into_iter().map(|s| Entry::check(s.title(), s == m.scene, TrayAction::Scene(s))).collect();
+    let sizes = pixel_sizes().map(|(n, title)| Entry::check(title, n == m.pixel_size, TrayAction::PixelSize(n))).collect();
+    let mut menu = vec![
+        Entry::fixed_check(Item::ShowOnDesktop, m.on_desktop),
+        // nothing to pause with the scene off the desktop (the Mac hides it; a tray item can
+        // only be greyed out)
+        Entry::item(pause_title(m.paused), m.on_desktop, TrayAction::TogglePause),
+        Entry::fixed(Item::Customize),
+        Node::Separator,
+        Node::Submenu { title: "Scene", children: scenes },
+        Node::Submenu { title: "Presets", children: presets_submenu(&m.presets) },
+        Entry::check(m.schedule_title, m.schedule_on, TrayAction::ToggleSchedule),
+    ];
+    if m.skip {
+        menu.push(Entry::fixed(Item::Skip));
+    }
+    let mut troubleshooting = vec![
+        Entry::fixed(Item::ShowLogs),
+        Entry::fixed_check(Item::Verbose, m.verbose),
+        Entry::fixed_check(Item::IgnoreOcclusion, m.ignore_occlusion),
+    ];
+    if f.copy_diagnostics {
+        troubleshooting.push(Entry::fixed(Item::CopyDiagnostics));
+    }
+    menu.extend([
+        Node::Submenu { title: "Pixel Size", children: sizes },
+        Node::Separator,
+        Entry::fixed_check(Item::LockScreen, m.lock_screen),
+        Node::Separator,
+        Entry::fixed(Item::Guide),
+        Entry::fixed(Item::EditSettings),
+        Node::Submenu { title: "Troubleshooting", children: troubleshooting },
+    ]);
+    match f.updates {
+        Updates::None => {}
+        Updates::Updater => menu.push(Entry::fixed(Item::CheckForUpdates)),
+        // Check for Updates with the daily check's switch, which the Mac keeps in Sparkle's
+        // settings, and the newer version once one is out
+        Updates::Checker => {
+            if let Some(v) = &m.update {
+                menu.push(Entry::item(crate::update_check::available_title(v), true, TrayAction::OpenUpdate));
+            }
+            menu.push(Entry::fixed(Item::CheckForUpdates));
+            menu.push(Entry::check(crate::update_check::AUTO_TITLE, m.auto_update, TrayAction::ToggleAutoUpdateCheck));
+        }
+    }
+    menu.extend([Node::Separator, Entry::fixed(Item::Quit)]);
+    menu
 }
 
 /// What the icon's tooltip can report, each until it clears, in the order shown: the most
@@ -289,12 +491,6 @@ impl TrayCommand {
             TrayCommand::Tooltip(_) => 7,
         }
     }
-
-    /// It sets check marks (or the titles beside them), which a click on a check item changes
-    /// on its own.
-    fn marks(&self) -> bool {
-        !matches!(self, TrayCommand::Presets(_) | TrayCommand::Tooltip(_))
-    }
 }
 
 const KINDS: usize = 8;
@@ -310,8 +506,8 @@ pub fn coalesce(commands: Vec<TrayCommand>) -> Vec<TrayCommand> {
 }
 
 /// The latest command of each kind: on the loop's side what the tray was last told, so a command
-/// that changes nothing isn't sent (some are made every second); on the tray's side what it shows,
-/// to put the marks back after a click toggles one.
+/// that changes nothing isn't sent (some are made every second), and what a tray made again is
+/// sent.
 #[derive(Default)]
 pub struct Shown([Option<TrayCommand>; KINDS]);
 
@@ -328,11 +524,6 @@ impl Shown {
         }
         *slot = Some(c.clone());
         true
-    }
-
-    /// The latest commands that set check marks, to apply again after a click.
-    pub fn marks(&self) -> impl Iterator<Item = &TrayCommand> {
-        self.0.iter().flatten().filter(|c| c.marks())
     }
 
     /// The latest command of each kind, in an order that applies cleanly (a Presets submenu
@@ -542,16 +733,137 @@ mod tests {
         assert!(shown.record(&TrayCommand::CurrentPreset(None)));
     }
 
+    /// The menu's shape in short: `-` a separator, `[x]`/`[ ]` a check item, `(off)` greyed out,
+    /// a submenu's title with its entries indented beneath.
+    fn outline(nodes: &[Node], depth: usize, out: &mut Vec<String>) {
+        let pad = "  ".repeat(depth);
+        for n in nodes {
+            match n {
+                Node::Separator => out.push(format!("{pad}-")),
+                Node::Submenu { title, children } => {
+                    out.push(format!("{pad}{title} >"));
+                    outline(children, depth + 1, out);
+                }
+                Node::Entry(e) => {
+                    let check = match e.checked { Some(true) => "[x] ", Some(false) => "[ ] ", None => "" };
+                    let off = if e.enabled { "" } else { " (off)" };
+                    out.push(format!("{pad}{check}{}{off}", e.title));
+                }
+            }
+        }
+    }
+
+    /// The outline without the Scene and Pixel Size lists, which follow `SceneKind` and
+    /// `PIXEL_SIZES`.
+    fn shape(m: &MenuState, f: Features) -> Vec<String> {
+        let mut out = Vec::new();
+        outline(&tree(m, f), 0, &mut out);
+        let mut skipping = false;
+        out.retain(|l| {
+            if l == "Scene >" || l == "Pixel Size >" {
+                skipping = true;
+                return true;
+            }
+            if skipping && l.starts_with("  ") {
+                return false;
+            }
+            skipping = false;
+            true
+        });
+        out
+    }
+
+    fn state() -> MenuState {
+        MenuState::new(&WallpaperConfig::default(), false, false)
+    }
+
     #[test]
-    fn a_click_puts_back_the_marks_the_tray_was_told() {
-        let mut shown = Shown::default();
-        shown.record(&TrayCommand::CurrentPreset(Some("a".into())));
-        shown.record(&TrayCommand::Presets(preset_menu(Some("b"))));
-        shown.record(&TrayCommand::Tooltip("Deep Field".into()));
-        shown.record(&TrayCommand::Verbose(true));
-        let marks: Vec<_> = shown.marks().cloned().collect();
-        // the rebuild's current preset, not the older check; no rebuild or tooltip again
-        assert_eq!(marks, vec![TrayCommand::Verbose(true), TrayCommand::CurrentPreset(Some("b".into()))]);
+    fn the_windows_menu_has_the_macs_order() {
+        let f = Features { copy_diagnostics: true, updates: Updates::Updater };
+        assert_eq!(shape(&state(), f), [
+            "[x] Show on Desktop", "Pause Animation", "Customize...", "-",
+            "Scene >", "Presets >", "  No saved presets yet (off)", "  -",
+            "  Save Current Settings as Preset...", "  Import Preset...", "  Export Current Settings...",
+            "[ ] Change on Schedule", "Pixel Size >", "-", "[ ] Use Scene on Lock Screen", "-",
+            "Welcome Guide...", "Edit Settings File...", "Troubleshooting >", "  Show Logs",
+            "  [ ] Verbose Logging", "  [ ] Draw Under Covering Windows", "  Copy Diagnostics",
+            "Check for Updates...", "-", "Quit Deep Field",
+        ]);
+        // a copy that can't update itself has no Check for Updates
+        let f = Features { updates: Updates::None, ..f };
+        assert!(!shape(&state(), f).iter().any(|l| l.contains("Updates")));
+    }
+
+    #[test]
+    fn the_linux_menu_adds_its_update_check() {
+        let mut m = state();
+        m.auto_update = true;
+        m.update = Some("9.9.9".into());
+        let f = Features { copy_diagnostics: false, updates: Updates::Checker };
+        let lines = shape(&m, f);
+        let at = lines.iter().position(|l| l == "  [ ] Draw Under Covering Windows").unwrap();
+        assert_eq!(lines[at + 1..], [
+            crate::update_check::available_title("9.9.9"), "Check for Updates...".into(),
+            "[x] Check for Updates Automatically".into(), "-".into(), "Quit Deep Field".into(),
+        ]);
+        m.update = None;
+        assert!(!shape(&m, f).contains(&crate::update_check::available_title("9.9.9")));
+    }
+
+    #[test]
+    fn the_menu_follows_its_state() {
+        let mut m = state();
+        let f = Features { copy_diagnostics: true, updates: Updates::None };
+        m.apply(&TrayCommand::Desktop(false));
+        m.apply(&TrayCommand::Checks { scene: m.scene, pixel_size: m.pixel_size, lock_screen: true, paused: true });
+        m.apply(&TrayCommand::Schedule { enabled: true, title: "Change on Schedule", skip: true });
+        m.apply(&TrayCommand::Presets(PresetsMenu { problem: Some("odd entry".into()), ..preset_menu(Some("a")) }));
+        m.apply(&TrayCommand::CurrentPreset(Some("b".into())));
+        assert!(!m.apply(&TrayCommand::Tooltip("Deep Field: x".into())));
+        let lines = shape(&m, f);
+        assert_eq!(lines[..13], [
+            "[ ] Show on Desktop", "Resume Animation (off)", "Customize...", "-", "Scene >", "Presets >",
+            "  [ ] Dusk", "  [x] Storm", "  odd entry (off)", "  -", "  Save Current Settings as Preset...",
+            "  Import Preset...", "  Export Current Settings...",
+        ]);
+        assert_eq!(lines[13..17], ["[x] Change on Schedule", "Next in Schedule", "Pixel Size >", "-"]);
+        assert!(lines.contains(&"[x] Use Scene on Lock Screen".to_string()));
+    }
+
+    #[test]
+    fn every_click_has_its_own_id_and_the_lists_their_checks() {
+        let mut m = state();
+        m.presets = preset_menu(None);
+        m.skip = true;
+        m.update = Some("9.9.9".into());
+        let mut ids = Vec::new();
+        let mut checked = Vec::new();
+        fn walk(nodes: &[Node], ids: &mut Vec<String>, checked: &mut Vec<TrayAction>) {
+            for n in nodes {
+                match n {
+                    Node::Submenu { children, .. } => walk(children, ids, checked),
+                    Node::Entry(Entry { action: Some(a), checked: c, .. }) => {
+                        ids.push(a.id());
+                        if *c == Some(true) {
+                            checked.push(a.clone());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for updates in [Updates::Updater, Updates::Checker] {
+            walk(&tree(&m, Features { copy_diagnostics: true, updates }), &mut ids, &mut checked);
+            let n = ids.len();
+            ids.sort();
+            ids.dedup();
+            assert_eq!(ids.len(), n, "{ids:?}");
+            ids.clear();
+        }
+        let c = WallpaperConfig::default();
+        assert!(checked.contains(&TrayAction::Scene(c.scene)));
+        assert!(checked.contains(&TrayAction::PixelSize(c.pixel_size)));
+        assert_eq!(TrayAction::Preset("a".into()).id(), TrayAction::Preset("a".into()).id());
     }
 
     #[test]
