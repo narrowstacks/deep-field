@@ -12,6 +12,7 @@
 #[macro_use]
 extern crate deepfield_core;
 
+pub mod appcast;
 pub mod control;
 pub mod frame_loop;
 pub mod host;
