@@ -21,6 +21,39 @@ fn config_out(c: &WallpaperConfig) -> *mut c_char {
     out(serde_json::to_string(c).ok())
 }
 
+/// The message `id` in the app's language (`deepfield_core::text`), filled in from `args_json`, a
+/// JSON object of strings and numbers (NULL for none); NULL if the arguments don't read. An id the
+/// files don't have answers itself, as it does in Rust.
+///
+/// # Safety
+/// `id` and `args_json` are NULL or NUL-terminated strings that live for the call.
+#[no_mangle]
+pub unsafe extern "C" fn df_text(id: *const c_char, args_json: *const c_char) -> *mut c_char {
+    guard("df_text", || out(text(id, args_json)))
+}
+
+/// `df_text`'s answer, or None for a NULL id or arguments that don't read.
+unsafe fn text(id: *const c_char, args_json: *const c_char) -> Option<String> {
+    let id = arg(id)?;
+    if args_json.is_null() {
+        return Some(deepfield_core::text::text(id).to_string());
+    }
+    let args: serde_json::Map<String, serde_json::Value> = serde_json::from_str(arg(args_json)?).ok()?;
+    let mut list: Vec<(&str, deepfield_core::text::Arg)> = Vec::new();
+    for (name, value) in &args {
+        let v = match value {
+            serde_json::Value::String(s) => deepfield_core::text::Arg::from(s),
+            serde_json::Value::Number(n) => match n.as_i64() {
+                Some(i) => deepfield_core::text::Arg::from(i),
+                None => deepfield_core::text::Arg::from(n.as_f64()?),
+            },
+            _ => return None,
+        };
+        list.push((name, v));
+    }
+    Some(deepfield_core::text::format(id, &list))
+}
+
 /// The whole catalog as JSON (`deepfield_core::catalog::json`).
 #[no_mangle]
 pub extern "C" fn df_ui_catalog() -> *mut c_char {
@@ -210,6 +243,21 @@ mod tests {
 
     fn json_of(s: *mut c_char) -> Value {
         serde_json::from_str(&text(s).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn text_fills_in_arguments_and_refuses_bad_ones() {
+        let plain = CString::new("customize-reset").unwrap();
+        assert_eq!(text(unsafe { df_text(plain.as_ptr(), std::ptr::null()) }).unwrap(), "Reset");
+        let id = CString::new("tray-pixels").unwrap();
+        let args = CString::new(r#"{"size": 4}"#).unwrap();
+        assert_eq!(text(unsafe { df_text(id.as_ptr(), args.as_ptr()) }).unwrap(), "4 px");
+        let named = CString::new("customize-reset-scene").unwrap();
+        let args = CString::new(r#"{"scene": "Pulsar"}"#).unwrap();
+        assert_eq!(text(unsafe { df_text(named.as_ptr(), args.as_ptr()) }).unwrap(), "Reset Pulsar");
+        let bad = CString::new("[1]").unwrap();
+        assert!(text(unsafe { df_text(id.as_ptr(), bad.as_ptr()) }).is_none());
+        assert!(text(unsafe { df_text(std::ptr::null(), std::ptr::null()) }).is_none());
     }
 
     #[test]

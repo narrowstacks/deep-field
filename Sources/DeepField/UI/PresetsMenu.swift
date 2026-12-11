@@ -21,7 +21,7 @@ struct PresetsMenu: View {
     private func presetsMenuContent(_ currentPreset: UserPreset?) -> some View {
         Menu {
             if presets.presets.isEmpty {
-                Text("No saved presets yet")
+                Text(tr("tray-no-presets"))
             } else {
                 ForEach(presets.presets) { preset in
                     Button { presets.apply(preset) } label: {
@@ -36,40 +36,40 @@ struct PresetsMenu: View {
             // entries or a whole list that didn't load, which saving leaves as they are, or a failed save
             if let note = presets.note { Text(note) }
             Divider()
-            Button("Save Current Settings as Preset…") { presets.promptToSave() }
-            Button("Import Preset…") { presets.promptToImport() }
-            Menu("Export") {
-                Button("Current Settings…") { presets.promptToExport(nil) }
+            Button(tr("preset-save-current")) { presets.promptToSave() }
+            Button(tr("preset-import")) { presets.promptToImport() }
+            Menu(tr("preset-export")) {
+                Button(tr("preset-export-current")) { presets.promptToExport(nil) }
                 if !presets.presets.isEmpty {
                     Divider()
-                    ForEach(presets.presets) { p in Button("\(p.name)…") { presets.promptToExport(p) } }
+                    ForEach(presets.presets) { p in Button(tr("preset-named-item", ["name": p.name])) { presets.promptToExport(p) } }
                 }
             }
             if !presets.presets.isEmpty {
-                Menu("Rename") {
-                    ForEach(presets.presets) { p in Button("\(p.name)…") { presets.promptToRename(p) } }
+                Menu(tr("preset-rename")) {
+                    ForEach(presets.presets) { p in Button(tr("preset-named-item", ["name": p.name])) { presets.promptToRename(p) } }
                 }
-                Menu("Include Live Earth's Place") {
+                Menu(tr("preset-include-place-menu")) {
                     ForEach(presets.presets) { p in
                         Toggle(p.name, isOn: Binding(get: { p.includesPlace },
                                                      set: { presets.setIncludesPlace($0, for: p) }))
                     }
                 }
-                Menu("Delete") {
-                    ForEach(presets.presets) { p in Button("\(p.name)…") { presets.confirmDelete(p) } }
+                Menu(tr("preset-delete")) {
+                    ForEach(presets.presets) { p in Button(tr("preset-named-item", ["name": p.name])) { presets.confirmDelete(p) } }
                 }
             }
         } label: {
-            Label(currentPreset?.name ?? "Presets", systemImage: "square.stack")
+            Label(currentPreset?.name ?? tr("tray-presets"), systemImage: "square.stack")
                 .lineLimit(1)
                 .truncationMode(.tail)
                 // on the label, since on the menu its icon's name is read instead
-                .accessibilityLabel("Presets")
+                .accessibilityLabel(tr("tray-presets"))
         }
         .menuStyle(.borderlessButton)
         .accessibilityValue(currentPreset?.name ?? "")
         // on the menu, since the label's don't reach it. Voice Control goes by the shown name first.
-        .accessibilityInputLabels(currentPreset.map { [$0.name, "Presets"] } ?? ["Presets"])
-        .help("Save, apply, import and export your customizations")
+        .accessibilityInputLabels(currentPreset.map { [$0.name, tr("tray-presets")] } ?? [tr("tray-presets")])
+        .help(tr("preset-menu.help"))
     }
 }

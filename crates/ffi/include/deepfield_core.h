@@ -374,6 +374,10 @@ char *df_scene_switches(const DFConfig *config, const char *scenes);
 // The settings windows' words and named choices (crates/ffi/src/catalog.rs). Configs come in as handles
 // and go out as JSON.
 
+/// The message `id` from the core's Fluent files, in the app's language, filled in from
+/// `args_json`, a JSON object of strings and numbers (NULL for none). NULL if the arguments don't
+/// read; an id the files don't have comes back as itself.
+char *df_text(const char *id, const char *args_json);
 /// Option titles, scene blurbs and notes, detections, air presets, tweaks, transitions and sliders, as JSON.
 char *df_ui_catalog(void);
 /// The note under the scene's own controls, as JSON {"note": text or null}.

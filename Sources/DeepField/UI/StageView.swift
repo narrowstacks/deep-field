@@ -17,7 +17,7 @@ extension View {
     /// One image to VoiceOver: the renderer draws into a layer, which says nothing about itself.
     func livePreviewElement(of scene: SceneKind) -> some View {
         accessibilityElement()
-            .accessibilityLabel("Live preview of \(scene.title)")
+            .accessibilityLabel(tr("customize-preview-label", ["scene": scene.title]))
             .accessibilityAddTraits(.isImage)
     }
 }
@@ -121,11 +121,11 @@ struct StageView: View {
 
     /// The preview's resolution, plus the frame rate when Low Power Mode or heat caps it.
     private var captionText: String {
-        var text = "\(Int(reference.width)) × \(Int(reference.height))"
+        var text = tr("phone-size", ["width": Int(reference.width), "height": Int(reference.height)])
         let fps = Int(Settings.effectiveFPS)
         if fps < store.config.fps {
-            let reason = ProcessInfo.processInfo.isLowPowerModeEnabled && fps == 12 ? "Low Power Mode" : "Thermal limit"
-            text += "  ·  \(reason): \(fps) fps"
+            let reason = ProcessInfo.processInfo.isLowPowerModeEnabled && fps == 12 ? tr("mac-stage-view-low-power-mode") : tr("mac-stage-view-thermal-limit")
+            text += "  ·  " + tr("mac-preview-capped", ["reason": reason, "fps": fps])
         }
         return text
     }
@@ -143,15 +143,15 @@ struct StageView: View {
             .lineLimit(1)
             .truncationMode(.tail)
             Spacer(minLength: 8)
-            Picker("Preview scale", selection: $actualPixels) {
-                Text("Fit").tag(false)
+            Picker(tr("customize-preview-scale"), selection: $actualPixels) {
+                Text(tr("customize-preview-fit")).tag(false)
                 Text("1:1").tag(true)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .controlSize(.small)
             .frame(width: 96)
-            .help("1:1 shows the middle of the screen at true pixel size")
+            .help(tr("mac-stage-view-1-1-shows-the-middle"))
         }
         .frame(height: 30)
     }

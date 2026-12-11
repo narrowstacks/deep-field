@@ -65,94 +65,94 @@ struct SceneColors: View {
     }
 
     @ViewBuilder private var diskRows: some View {
-        ColorRow("Receding side", store.color(palette: \.receding))
-        ColorRow("Approaching side", store.color(palette: \.approaching))
-        ColorRow("Hot core", store.color(palette: \.core))
+        ColorRow(tr("control-palette-receding"), store.color(palette: \.receding))
+        ColorRow(tr("control-palette-approaching"), store.color(palette: \.approaching))
+        ColorRow(tr("control-palette-core"), store.color(palette: \.core))
     }
 
     @ViewBuilder private var sceneRows: some View {
         switch scene {
         case .blackHole:
             diskRows
-            ColorRow("Photon ring", store.color(palette: \.ring))
+            ColorRow(tr("control-palette-ring"), store.color(palette: \.ring))
         case .tidalDisruption:
-            Picker("Disk colors", selection: $store.config.tdeDiskColors) {
+            Picker(tr("control-tdeDiskColors"), selection: $store.config.tdeDiskColors) {
                 ForEach(TDEDiskColors.allCases) { Text($0.title).tag($0) }
             }
             if store.config.tdeDiskColors == .palette { diskRows }
-            ColorRow("Photon ring", store.color(palette: \.ring))
-            if store.config.tdeJets { ColorRow("Jet color", store.color(\.tdeJetColor)) }
+            ColorRow(tr("control-palette-ring"), store.color(palette: \.ring))
+            if store.config.tdeJets { ColorRow(tr("control-tdeJetColor"), store.color(\.tdeJetColor)) }
         case .wormhole:
-            ColorRow("Rim", store.color(palette: \.ring))
-            ColorRow("Other universe glow", store.color(palette: \.farA))
-            ColorRow("Other universe wisps", store.color(palette: \.farB))
+            ColorRow(tr("control-palette-ring.wormhole"), store.color(palette: \.ring))
+            ColorRow(tr("control-palette-farA"), store.color(palette: \.farA))
+            ColorRow(tr("control-palette-farB"), store.color(palette: \.farB))
         case .galaxy:
-            ColorRow("Old stars", store.color(palette: \.galaxyCore))
-            ColorRow("Young stars", store.color(palette: \.galaxyArms))
-            ColorRow("Star-forming nebulae", store.color(palette: \.galaxyNebula))
-            ColorRow("Dust", store.color(palette: \.galaxyDust))
+            ColorRow(tr("control-palette-galaxyCore"), store.color(palette: \.galaxyCore))
+            ColorRow(tr("control-palette-galaxyArms"), store.color(palette: \.galaxyArms))
+            ColorRow(tr("control-palette-galaxyNebula"), store.color(palette: \.galaxyNebula))
+            ColorRow(tr("control-palette-galaxyDust"), store.color(palette: \.galaxyDust))
         case .pulsar:
             let c = store.config
-            if c.pulsarBeams != .none { ColorRow("Beams", store.color(\.pulsarBeamColor)) }
-            if c.pulsarFieldLines { ColorRow("Magnetic field", store.color(\.pulsarFieldColor)) }
-            if c.pulsarRing { ColorRow("Dust ring", store.color(\.pulsarRingColor)) }
-            if c.pulsarNebula { ColorRow("Wind nebula", store.color(\.pulsarNebulaColor)) }
+            if c.pulsarBeams != .none { ColorRow(tr("control-pulsarBeamColor"), store.color(\.pulsarBeamColor)) }
+            if c.pulsarFieldLines { ColorRow(tr("control-pulsarFieldColor"), store.color(\.pulsarFieldColor)) }
+            if c.pulsarRing { ColorRow(tr("control-pulsarRingColor"), store.color(\.pulsarRingColor)) }
+            if c.pulsarNebula { ColorRow(tr("control-pulsarNebulaColor"), store.color(\.pulsarNebulaColor)) }
         case .gasGiant:
-            ColorRow("Light zones", store.color(\.gasZone))
-            ColorRow("Dark belts", store.color(\.gasBelt))
-            ColorRow("Great spot", store.color(\.gasStorm))
+            ColorRow(tr("control-gasZone"), store.color(\.gasZone))
+            ColorRow(tr("control-gasBelt"), store.color(\.gasBelt))
+            ColorRow(tr("control-gasStorm"), store.color(\.gasStorm))
         case .protoplanetaryDisk:
-            ColorRow("Dust rings", store.color(\.protoDustColor))
-            ColorRow("Lit surface", store.color(\.protoGasColor))
-            ColorRow("Star", store.color(\.protoStarColor))
-            if store.config.protoJets { ColorRow("Jets", store.color(\.protoJetColor)) }
+            ColorRow(tr("control-protoDustColor"), store.color(\.protoDustColor))
+            ColorRow(tr("control-protoGasColor"), store.color(\.protoGasColor))
+            ColorRow(tr("control-protoStarColor"), store.color(\.protoStarColor))
+            if store.config.protoJets { ColorRow(tr("control-protoJetColor"), store.color(\.protoJetColor)) }
         case .blackHoleMerger:
-            ColorRow("Photon rings", store.color(\.bbhRingColor))
+            ColorRow(tr("control-bbhRingColor"), store.color(\.bbhRingColor))
             if store.config.bbhModel != .stellar {
                 let gas = store.config.bbhModel != .intermediate
-                ColorRow(gas ? "Gas, hot" : "Blue stars", store.color(\.bbhHot))
-                ColorRow(gas ? "Gas, cool" : "Red giants", store.color(\.bbhCool))
+                ColorRow(gas ? tr("control-bbhHot") : tr("control-bbhHot.stars"), store.color(\.bbhHot))
+                ColorRow(gas ? tr("control-bbhCool") : tr("control-bbhCool.stars"), store.color(\.bbhCool))
             }
         case .neutronMerger:
-            ColorRow("Stars", store.color(\.mergerStarColor))
-            ColorRow("Kilonova, hot", store.color(\.mergerHot))
-            ColorRow("Kilonova, cooled", store.color(\.mergerCool))
+            ColorRow(tr("control-mergerStarColor"), store.color(\.mergerStarColor))
+            ColorRow(tr("control-mergerHot"), store.color(\.mergerHot))
+            ColorRow(tr("control-mergerCool"), store.color(\.mergerCool))
         case .dysonSwarm:
-            ColorRow("Panels", store.color(\.dysonPanelA))
-            ColorRow("Panels, second finish", store.color(\.dysonPanelB))
-            ColorRow("Waste heat", store.color(\.dysonHeat))
+            ColorRow(tr("control-dysonPanelA"), store.color(\.dysonPanelA))
+            ColorRow(tr("control-dysonPanelB"), store.color(\.dysonPanelB))
+            ColorRow(tr("control-dysonHeat"), store.color(\.dysonHeat))
         case .roguePlanet:
-            ColorRow("Aurora (low)", store.color(\.rogueAuroraLow))
-            ColorRow("Aurora tops", store.color(\.rogueAuroraHigh))
-            ColorRow("Rift glow", store.color(\.rogueRiftColor))
+            ColorRow(tr("control-rogueAuroraLow"), store.color(\.rogueAuroraLow))
+            ColorRow(tr("control-rogueAuroraHigh"), store.color(\.rogueAuroraHigh))
+            ColorRow(tr("control-rogueRiftColor"), store.color(\.rogueRiftColor))
         case .eclipse:
-            ColorRow("Corona", store.color(\.eclipseCoronaColor))
-            ColorRow("Prominences", store.color(\.eclipseProminenceColor))
-            if store.config.eclipseLandscape { ColorRow("Ground", store.color(\.eclipseGroundColor)) }
-            if store.config.eclipseSkyBody != .none { ColorRow("Sky body", store.color(\.eclipsePlanetColor)) }
+            ColorRow(tr("control-eclipseCoronaColor"), store.color(\.eclipseCoronaColor))
+            ColorRow(tr("control-eclipseProminenceColor"), store.color(\.eclipseProminenceColor))
+            if store.config.eclipseLandscape { ColorRow(tr("control-eclipseGroundColor"), store.color(\.eclipseGroundColor)) }
+            if store.config.eclipseSkyBody != .none { ColorRow(tr("control-eclipsePlanetColor"), store.color(\.eclipsePlanetColor)) }
         case .auroraOrbit:
-            ColorRow("Aurora (oxygen, low)", store.color(\.auroraGreen))
-            ColorRow("Aurora tops (oxygen, high)", store.color(\.auroraRed))
-            ColorRow("Lower fringe (nitrogen)", store.color(\.auroraFringe))
-            ColorRow("City lights", store.color(\.auroraCityColor))
+            ColorRow(tr("control-auroraGreen"), store.color(\.auroraGreen))
+            ColorRow(tr("control-auroraRed"), store.color(\.auroraRed))
+            ColorRow(tr("control-auroraFringe"), store.color(\.auroraFringe))
+            ColorRow(tr("control-auroraCityColor"), store.color(\.auroraCityColor))
         case .ringedPlanet:
-            ColorRow("Light bands", store.color(\.ringedBandLight))
-            ColorRow("Dark bands", store.color(\.ringedBandDark))
-            if store.config.ringedRingStyle != .none { ColorRow("Rings", store.color(\.ringedRingColor)) }
+            ColorRow(tr("control-ringedBandLight"), store.color(\.ringedBandLight))
+            ColorRow(tr("control-ringedBandDark"), store.color(\.ringedBandDark))
+            if store.config.ringedRingStyle != .none { ColorRow(tr("control-ringedRingColor"), store.color(\.ringedRingColor)) }
         case .planetaryNebula:
-            ColorRow("Inner glow (oxygen)", store.color(\.planetaryInnerColor))
-            ColorRow("Rim (hydrogen)", store.color(\.planetaryRimColor))
-            if store.config.planetaryHalo { ColorRow("Halo", store.color(\.planetaryHaloColor)) }
+            ColorRow(tr("control-planetaryInnerColor"), store.color(\.planetaryInnerColor))
+            ColorRow(tr("control-planetaryRimColor"), store.color(\.planetaryRimColor))
+            if store.config.planetaryHalo { ColorRow(tr("control-planetaryHaloColor"), store.color(\.planetaryHaloColor)) }
         case .comet:
-            ColorRow("Ion tail", store.color(\.cometIonColor))
-            ColorRow("Dust tail", store.color(\.cometDustColor))
+            ColorRow(tr("control-cometIonColor"), store.color(\.cometIonColor))
+            ColorRow(tr("control-cometDustColor"), store.color(\.cometDustColor))
         case .nebula:
-            ColorRow("Hydrogen (Hα)", store.color(\.nebulaHa))
-            ColorRow("Oxygen (OIII)", store.color(\.nebulaOIII))
-            ColorRow("Sulfur (SII)", store.color(\.nebulaSII))
+            ColorRow(tr("control-nebulaHa"), store.color(\.nebulaHa))
+            ColorRow(tr("control-nebulaOIII"), store.color(\.nebulaOIII))
+            ColorRow(tr("control-nebulaSII"), store.color(\.nebulaSII))
         case .quasar:
-            ColorRow("Jets", store.color(\.quasarJetColor))
-            ColorRow("Radio lobes", store.color(\.quasarLobeColor))
+            ColorRow(tr("control-quasarJetColor"), store.color(\.quasarJetColor))
+            ColorRow(tr("control-quasarLobeColor"), store.color(\.quasarLobeColor))
         case .binary, .trinary, .stellarSurface, .liveEarth:
             EmptyView()
         }
@@ -208,8 +208,8 @@ struct SwatchGrid: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(item.name) colors")
-                .accessibilityInputLabels([item.name, "\(item.name) colors"])   // the shown name first, for Voice Control
+                .accessibilityLabel(tr("customize-swatch-label", ["name": item.name]))
+                .accessibilityInputLabels([item.name, tr("customize-swatch-label", ["name": item.name])])   // the shown name first, for Voice Control
                 .accessibilityAddTraits(item.selected ? [.isSelected] : [])
             }
         }
@@ -221,10 +221,10 @@ struct SkyColors: View {
     @ObservedObject var store: ConfigStore
 
     var body: some View {
-        ColorRow("Nebula", store.color(palette: \.nebulaA))
-        ColorRow("Nebula wisps", store.color(palette: \.nebulaB))
-        ColorRow("Galaxies", store.color(palette: \.galaxy))
-        ColorRow("Warm stars", store.color(palette: \.starWarm))
-        ColorRow("Cool stars", store.color(palette: \.starCool))
+        ColorRow(tr("control-palette-nebulaA"), store.color(palette: \.nebulaA))
+        ColorRow(tr("control-palette-nebulaB"), store.color(palette: \.nebulaB))
+        ColorRow(tr("control-palette-galaxy"), store.color(palette: \.galaxy))
+        ColorRow(tr("control-palette-starWarm"), store.color(palette: \.starWarm))
+        ColorRow(tr("control-palette-starCool"), store.color(palette: \.starCool))
     }
 }

@@ -12,8 +12,8 @@ struct SystemTab: View {
     private var rates: [Int] { FrameRate.choices(displays: displayRates, current: store.config.fps) }
 
     private var ratePicker: some View {
-        Picker("Frame rate", selection: $store.config.fps) {
-            ForEach(rates, id: \.self) { Text("\($0) fps").tag($0) }
+        Picker(tr("customize-frame-rate"), selection: $store.config.fps) {
+            ForEach(rates, id: \.self) { Text(tr("customize-fps", ["fps": $0])).tag($0) }
         }
     }
 
@@ -22,14 +22,12 @@ struct SystemTab: View {
     private var reduceMotionNote: String {
         let now: String
         switch (systemReduceMotion || RenderFlags.reduceMotion, store.config.reduceMotion) {
-        case (false, _): now = "It's off now, so the wallpaper moves as usual."
-        case (true, .calm): now = "It's on now, so the wallpaper is calmed."
-        case (true, .still): now = "It's on now, so the wallpaper holds a still."
-        case (true, .ignore): now = "It's on now, and the wallpaper moves as usual."
+        case (false, _): now = tr("customize-reduce-motion-off")
+        case (true, .calm): now = tr("customize-reduce-motion-calm")
+        case (true, .still): now = tr("customize-reduce-motion-still")
+        case (true, .ignore): now = tr("customize-reduce-motion-ignore")
         }
-        return now + " The system asks apps to reduce motion with Reduce motion (System Settings > Accessibility > Display)."
-            + " Calm slows the scene to a quarter speed, turns off flashes such as supernovae, flares and lightning, and"
-            + " twinkles, and schedule changes dissolve."
+        return now + " " + tr("customize-reduce-motion-note", ["setting": tr("mac-reduce-motion-setting")])
     }
 
     var body: some View {
@@ -47,55 +45,55 @@ struct SystemTab: View {
                     displayRates = NSScreen.screens.map(\.maximumFramesPerSecond)
                 }
             } header: {
-                GroupHeader(title: "Performance")
+                GroupHeader(title: tr("customize-performance"))
             } footer: {
-                GroupFooter("Rendering pauses when the desktop is covered or the display sleeps. Low Power Mode limits it to 12 fps. Higher rates use more power.")
-                    .help("Larger pixels and lower frame rates use less power.")
+                GroupFooter(tr("mac-system-tab-rendering-pauses-when-the-desktop"))
+                    .help(tr("mac-system-tab-larger-pixels-and-lower-frame"))
             }
             Section {
-                Picker("When Reduce Motion is on", selection: $store.config.reduceMotion) {
+                Picker(tr("customize-reduce-motion-picker"), selection: $store.config.reduceMotion) {
                     ForEach(ReduceMotion.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
             } header: {
-                GroupHeader(title: "Reduce Motion")
+                GroupHeader(title: tr("mac-system-tab-reduce-motion"))
             } footer: {
                 GroupFooter(reduceMotionNote)
             }
             Section {
-                Toggle("Use a still of this scene for the lock screen", isOn: $store.config.lockScreenStill)
+                Toggle(tr("customize-lock-screen"), isOn: $store.config.lockScreenStill)
                 if store.config.lockScreenStill {
-                    Picker("Style", selection: $store.config.lockScreenSmooth) {
-                        Text("Dithered").tag(false)
-                        Text("Smooth").tag(true)
+                    Picker(tr("phone-style"), selection: $store.config.lockScreenSmooth) {
+                        Text(tr("phone-dithered")).tag(false)
+                        Text(tr("phone-smooth")).tag(true)
                     }
                     .pickerStyle(.segmented)
-                    .help("Dithered like the wallpaper, or smooth full color")
+                    .help(tr("mac-system-tab-dithered-like-the-wallpaper-or"))
                     LabeledContent {
-                        Button("Set Now") { lockScreen.setNow() }.disabled(lockScreen.busy)
+                        Button(tr("customize-lock-screen-set-now")) { lockScreen.setNow() }.disabled(lockScreen.busy)
                     } label: {
-                        Text(lockScreen.busy ? "Rendering…" : lockScreen.status).foregroundStyle(.secondary)
+                        Text(lockScreen.busy ? tr("mac-system-tab-rendering") : lockScreen.status).foregroundStyle(.secondary)
                     }
                 } else if !lockScreen.status.isEmpty {
                     Text(lockScreen.status).foregroundStyle(.secondary)
                 }
             } header: {
-                GroupHeader(title: "Lock Screen")
+                GroupHeader(title: tr("mac-system-tab-lock-screen"))
             } footer: {
-                GroupFooter("The lock and login screens show the desktop picture, not the animation. Turning this off puts your own picture back.")
+                GroupFooter(tr("mac-system-tab-the-lock-and-login-screens"))
             }
             Section {
-                Toggle("Show in the Dock while customizing", isOn: $dockWhileCustomizing)
+                Toggle(tr("mac-system-tab-show-in-the-dock-while"), isOn: $dockWhileCustomizing)
                     .onChange(of: dockWhileCustomizing) { _, _ in CustomizeWindowController.shared.updateDockIcon() }
             } header: {
-                GroupHeader(title: "Dock")
+                GroupHeader(title: tr("mac-system-tab-dock"))
             } footer: {
-                GroupFooter("Deep Field lives in the menu bar. With this on, it also shows in the Dock and the app switcher, with its own menus, while this window is open.")
+                GroupFooter(tr("mac-system-tab-deep-field-lives-in-the"))
             }
             Section {
-                Button("Reset All Settings…", role: .destructive) { confirmReset = true }
-                    .confirmationDialog("Reset every setting to its default?", isPresented: $confirmReset) {
-                        Button("Reset", role: .destructive) { store.config = WallpaperConfig() }
+                Button(tr("mac-system-tab-reset-all-settings"), role: .destructive) { confirmReset = true }
+                    .confirmationDialog(tr("mac-system-tab-reset-every-setting-to-its"), isPresented: $confirmReset) {
+                        Button(tr("customize-reset"), role: .destructive) { store.config = WallpaperConfig() }
                     }
             }
         }

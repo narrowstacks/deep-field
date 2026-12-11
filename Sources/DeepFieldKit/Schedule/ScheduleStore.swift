@@ -67,13 +67,13 @@ package final class ScheduleStore: ObservableObject {
                 current = schedule
                 if let n = found?.unread, n > 0 {
                     Log.warning("\(n) saved schedule entr\(n == 1 ? "y" : "ies") can't be read by this version; kept as \(n == 1 ? "it is" : "they are")")
-                    loadNote = "\(n) schedule entr\(n == 1 ? "y" : "ies") can't be read by this version; kept as \(n == 1 ? "it is" : "they are")"
+                    loadNote = tr("mac-schedule-unread", ["count": n])
                 }
             } else {
                 rejected = "the app couldn't decode the schedule the core read"
                 Log.error("BUG: the saved schedule read in the core, but the app couldn't decode all of what the core made of it. The next schedule change keeps the saved one in \(keptFile.path)")
                 current = schedule ?? WallpaperSchedule()
-                loadNote = "Your saved schedule didn't fully load; your next schedule change keeps a copy of it"
+                loadNote = tr("mac-schedule-store-your-saved-schedule-didn-t")
             }
         case .missing:
             current = WallpaperSchedule()
@@ -82,7 +82,7 @@ package final class ScheduleStore: ObservableObject {
             if found == nil { rejected = "the core couldn't read the schedule" }
             Log.error("the saved schedule doesn't load (\(found?.reason ?? "the core couldn't read it")); the next schedule change keeps it in \(keptFile.path)")
             current = WallpaperSchedule()
-            loadNote = "Your saved schedule didn't load; your next schedule change keeps a copy of it"
+            loadNote = tr("mac-schedule-store-your-saved-schedule-didn-t-2")
         }
     }
 
@@ -104,8 +104,8 @@ package final class ScheduleStore: ObservableObject {
             if keep, let stored {
                 keptCopy = SavedCore.keepCopy(stored, of: "schedule", defaults: defaults, key: keptKey, file: keptFile)
                 // without the file the copy is only in the side key, which the log names
-                loadNote = keptCopy.map { "Your earlier schedule didn't load; a copy is in \($0.lastPathComponent)" }
-                    ?? "Your earlier schedule didn't load; a copy is kept (see Show Logs)"
+                loadNote = keptCopy.map { tr("mac-kept-copy-schedule", ["file": $0.lastPathComponent]) }
+                    ?? tr("mac-schedule-store-your-earlier-schedule-didn-t")
             }
             defaults.set(data, forKey: key)
             rejected = nil
@@ -113,7 +113,7 @@ package final class ScheduleStore: ObservableObject {
             return true
         case .refused(let why):
             Log.error("couldn't save the schedule: \(why)")
-            saveProblem = "Couldn't save the schedule (\(why))"
+            saveProblem = tr("mac-save-failed-schedule", ["why": why])
             // the controls go back to what's stored, with the note
             objectWillChange.send()
             return false

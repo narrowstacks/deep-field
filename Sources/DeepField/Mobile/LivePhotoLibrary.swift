@@ -10,8 +10,8 @@ enum LivePhotoLibrary {
         case denied, failed(String)
         var errorDescription: String? {
             switch self {
-            case .denied: "Deep Field isn't allowed to add to Photos. Allow it in System Settings > Privacy & Security > Photos."
-            case .failed(let s): "Photos didn't take it: \(s)"
+            case .denied: tr("mac-live-photo-library-deep-field-isn-t-allowed")
+            case .failed(let s): tr("mac-photos-failed", ["error": s])
             }
         }
     }
@@ -27,7 +27,7 @@ enum LivePhotoLibrary {
                 request.addResource(with: .photo, fileURL: files.still, options: nil)
                 request.addResource(with: .pairedVideo, fileURL: files.movie, options: nil)
             }, completionHandler: { ok, error in
-                finish(ok ? nil : SaveError.failed(error?.localizedDescription ?? "unknown error"))
+                finish(ok ? nil : SaveError.failed(error?.localizedDescription ?? tr("mac-live-photo-library-unknown-error")))
             })
         }
     }

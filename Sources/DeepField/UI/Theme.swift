@@ -63,7 +63,7 @@ struct CollapsibleHeader: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
-        .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+        .accessibilityValue(collapsed ? tr("mac-theme-collapsed") : tr("mac-theme-expanded"))
     }
 }
 
