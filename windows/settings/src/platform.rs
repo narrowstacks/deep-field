@@ -27,7 +27,7 @@ pub mod fonts {
 pub mod fonts {
     pub const UI: &str = "Noto Sans";
     pub const MONO: &str = "Noto Sans Mono";
-    pub const SYMBOLS: &str = "Noto Sans Symbols 2";
+    pub const SYMBOLS: &str = "Noto Sans Symbols2";
 }
 
 /// The user's locale's weekday names, for the schedule's day buttons: (shortest, full) for each
@@ -335,8 +335,199 @@ mod imp {
     }
 }
 
-/// Off Windows: no wallpaper process to talk to, no login item, and the generic answers.
-#[cfg(not(windows))]
+/// Linux: the wallpaper over its socket, the autostart entry, the displays from X11, and the
+/// desktop's own helpers (xdg-open, zenity) for opening files and the Save dialog.
+#[cfg(target_os = "linux")]
+mod imp {
+    use super::*;
+    use deepfield::linux;
+
+    /// What the wallpaper reports about finding this computer's location (not done on Linux yet).
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct LocationState {
+        pub updating: bool,
+        pub problem: Option<String>,
+    }
+
+    impl LocationState {
+        pub fn load() -> LocationState {
+            LocationState::default()
+        }
+    }
+
+    /// Holds a lock file for the life of the process. When another copy already holds it, brings
+    /// that copy's window forward and returns false.
+    pub fn claim_single_instance() -> bool {
+        static LOCK: OnceLock<linux::InstanceLock> = OnceLock::new();
+        match linux::InstanceLock::claim(linux::SETTINGS_LOCK) {
+            Some(lock) => {
+                let _ = LOCK.set(lock);
+                true
+            }
+            None => {
+                linux::x11::activate_titled(&[WINDOW_TITLE, WELCOME_TITLE]);
+                false
+            }
+        }
+    }
+
+    pub fn dark_title_bar() {}
+
+    /// Asked of the window manager, at most a few times a second, since it is a round trip to it.
+    pub fn is_minimized() -> bool {
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+        static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, hidden)) = *last {
+            if at.elapsed() < Duration::from_millis(250) {
+                return hidden;
+            }
+        }
+        let hidden = linux::x11::titled_hidden(&[WINDOW_TITLE, WELCOME_TITLE]);
+        *last = Some((Instant::now(), hidden));
+        hidden
+    }
+
+    pub fn screen_size() -> (u32, u32) {
+        linux::x11::primary_size().unwrap_or((2560, 1440))
+    }
+
+    pub fn error_box(msg: &str) {
+        linux::error_box(msg);
+    }
+
+    pub fn window_owner(_window: &gpui_kit::Window) -> isize {
+        0
+    }
+
+    /// zenity's Save dialog (or kdialog's), which asks before replacing a file.
+    pub fn show_save_dialog(_owner: isize, dir: &Path, suggested: &str, label: &str, ext: &str)
+                            -> Result<Option<PathBuf>, String> {
+        let start = dir.join(suggested);
+        let zenity = std::process::Command::new("zenity")
+            .args(["--file-selection", "--save", "--confirm-overwrite", "--title=Save"])
+            .arg(format!("--filename={}", start.display()))
+            .arg(format!("--file-filter={label} | *.{ext}"))
+            .output();
+        let out = match zenity {
+            Ok(out) => out,
+            Err(_) => std::process::Command::new("kdialog")
+                .args(["--getsavefilename"])
+                .arg(&start)
+                .arg(format!("*.{ext}|{label}"))
+                .output()
+                .map_err(|_| "there's no Save dialog on this system: install zenity or kdialog".to_string())?,
+        };
+        // both exit 1 when cancelled
+        if !out.status.success() {
+            return Ok(None);
+        }
+        let picked = String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_string();
+        if picked.is_empty() {
+            return Ok(None);
+        }
+        let mut path = PathBuf::from(picked);
+        if path.extension().is_none() {
+            path.set_extension(ext);
+        }
+        Ok(Some(path))
+    }
+
+    pub fn open(path: &Path) {
+        linux::open(path);
+    }
+
+    pub fn reveal(path: &Path) {
+        linux::reveal(path);
+    }
+
+    pub fn edit_text(path: &Path) {
+        linux::open(path);
+    }
+
+    /// An XDG user folder (`xdg-user-dir`), else the usual name under HOME.
+    fn user_dir(key: &str, fallback: &str) -> PathBuf {
+        let asked = std::process::Command::new("xdg-user-dir").arg(key).output().ok()
+            .filter(|o| o.status.success())
+            .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
+            .filter(|p| p.is_absolute());
+        asked.unwrap_or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(fallback)).unwrap_or_default())
+    }
+
+    pub fn documents_dir() -> PathBuf {
+        user_dir("DOCUMENTS", "Documents")
+    }
+
+    pub fn pictures_dir() -> PathBuf {
+        user_dir("PICTURES", "Pictures")
+    }
+
+    pub(super) fn weekday_name(_i: usize) -> (Option<String>, Option<String>) {
+        (None, None)
+    }
+
+    /// The locale's first day of the week, as glibc's `locale first_weekday` gives it: counted
+    /// from 1 = Sunday (its usual week-1stday), as the schedule counts too.
+    pub(super) fn first_weekday() -> i64 {
+        std::process::Command::new("locale").arg("first_weekday").output().ok()
+            .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<i64>().ok())
+            .filter(|d| (1..=7).contains(d))
+            .unwrap_or(1)
+    }
+
+    pub fn lock_screen_date() -> String {
+        chrono::Local::now().format("%A, %B %-d").to_string()
+    }
+
+    pub fn customize_request_path() -> PathBuf {
+        linux::customize_request_path()
+    }
+
+    pub fn location_request_path() -> PathBuf {
+        deepfield::config_store::dir().join("location-request")
+    }
+
+    pub fn wallpaper_running() -> bool {
+        linux::wallpaper_running()
+    }
+
+    pub fn start_wallpaper() -> Result<(), String> {
+        linux::start_wallpaper()
+    }
+
+    pub fn login_item() -> Option<String> {
+        linux::login_item()
+    }
+
+    pub fn set_login_item(on: bool) -> Result<(), String> {
+        linux::set_login_item(on)
+    }
+
+    pub fn display_rates() -> Vec<i64> {
+        linux::x11::display_rates()
+    }
+
+    pub fn frame_rate_choices(displays: &[i64], current: i64) -> Vec<i64> {
+        linux::frame_rate_choices(displays, current)
+    }
+
+    pub fn monitor_aspects() -> Vec<f64> {
+        let a = linux::x11::monitor_aspects();
+        if a.is_empty() { vec![16.0 / 9.0] } else { a }
+    }
+
+    pub fn send_to_wallpaper(req: Request) -> Sending {
+        linux::control::send_in_background(req, linux::control::PATCH_DEADLINE)
+    }
+
+    pub fn write_movie(_r: &Renderer, _plan: &Plan, _path: &Path, _progress: impl FnMut(f64)) -> Result<(), String> {
+        Err("saving the loop as a movie isn't on Linux yet".into())
+    }
+}
+
+/// Elsewhere: no wallpaper process to talk to, no login item, and the generic answers.
+#[cfg(not(any(windows, target_os = "linux")))]
 mod imp {
     use super::*;
 

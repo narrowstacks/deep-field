@@ -56,11 +56,14 @@ no console). `deepfield launch` starts the wallpaper and returns once it answers
 no arguments lists the commands. For a build to hand out, use `cargo build --profile dist` (thin
 LTO; plain release builds skip it to stay quick).
 
-The same workspace also builds on macOS and Linux, without the wallpaper, tray, commands or other
-Win32 calls: `cargo build --release` and `cargo test --workspace --lib` there give the scene logic,
-the renderer (Metal on a Mac, Vulkan on Linux) and the developer flags, so
+The same workspace also builds on macOS, without the wallpaper, tray, commands or other Win32
+calls: `cargo build --release` and `cargo test --workspace --lib` there give the scene logic, the
+renderer (Metal) and the developer flags, so
 `./target/release/deepfield --snapshot out.png --defaults --scene galaxy` on a Mac renders the
-same frame as the Mac app's `--snapshot`. CI builds it on Linux for every pull request.
+same frame as the Mac app's `--snapshot`. On Linux it also builds an early X11 shell
+(`src/linux/`): the wallpaper in a desktop-type window per display under the desktop icons, a
+StatusNotifierItem tray icon, the control socket in `$XDG_RUNTIME_DIR/DeepField`, and
+`deepfield launch`, `quit`, `status` and `customize`. CI builds it on Linux for every pull request.
 
 A tray icon appears in the notification area: take the scene off the desktop and put it back
 (Show on Desktop), pause, pick a scene, preset or pixel size, turn the schedule on or skip ahead,

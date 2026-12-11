@@ -38,6 +38,10 @@ pub use deepfield_desktop::control as control_wire;
 pub mod crash;
 #[cfg(windows)]
 pub mod desktop_picture;
+/// The Linux shell: the wallpaper's desktop windows, the tray icon, and the socket the command
+/// line and the Customize window reach it through.
+#[cfg(target_os = "linux")]
+pub mod linux;
 #[cfg(windows)]
 pub mod location;
 pub mod lock_screen;
@@ -158,14 +162,96 @@ pub fn run_cli(args: &[String]) -> i32 {
     cli::run(args)
 }
 
-/// Off Windows only the developer flags build (the commands drive the Windows wallpaper).
-#[cfg(not(windows))]
+/// Off Windows and Linux only the developer flags build.
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn run_cli(args: &[String]) -> i32 {
     if args.is_empty() || args.iter().any(|a| a == "help" || a == "--help") {
         eprint!("{DEV_USAGE}");
         return 0;
     }
     run_dev(args)
+}
+
+#[cfg(target_os = "linux")]
+const LINUX_USAGE: &str = "\
+Deep Field for Linux
+
+  deepfield launch      start the wallpaper (and its tray icon)
+  deepfield quit        stop the running wallpaper
+  deepfield status      whether it runs, and whether it's paused
+  deepfield customize   open the Customize window
+  deepfield help dev    the developer flags (--snapshot, --benchmark and the rest)
+";
+
+/// On Linux the commands that drive the wallpaper so far, and the developer flags.
+#[cfg(target_os = "linux")]
+pub fn run_cli(args: &[String]) -> i32 {
+    match args.first().map(String::as_str) {
+        None | Some("help" | "--help" | "-h") if args.get(1).is_some_and(|a| a == "dev") => {
+            eprint!("{DEV_USAGE}");
+            0
+        }
+        None | Some("help" | "--help" | "-h") => {
+            eprint!("{LINUX_USAGE}");
+            0
+        }
+        Some("launch") => {
+            if linux::wallpaper_running() {
+                println!("Deep Field is already running");
+                return 0;
+            }
+            match linux::start_wallpaper() {
+                Ok(()) => {
+                    // up once its socket answers, a moment after it starts
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                    while std::time::Instant::now() < deadline {
+                        if linux::control::send(&linux::control::Request::Status).is_some() {
+                            println!("Deep Field is running");
+                            return 0;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                    eprintln!("deepfield: the wallpaper started but doesn't answer yet; see its log");
+                    1
+                }
+                Err(e) => {
+                    eprintln!("deepfield: {e}");
+                    1
+                }
+            }
+        }
+        Some("quit") | Some("--quit") => {
+            if linux::wallpaper::quit_running() {
+                println!("Deep Field quit");
+            } else {
+                println!("Deep Field isn't running");
+            }
+            0
+        }
+        Some("status") => match linux::control::send(&linux::control::Request::Status) {
+            Some(Ok(v)) => {
+                println!("running{}{}", if v["paused"] == true { ", paused" } else { "" },
+                         if v["onDesktop"] == false { ", not on the desktop" } else { "" });
+                0
+            }
+            Some(Err(e)) => {
+                eprintln!("deepfield: {e}");
+                1
+            }
+            None => {
+                println!("not running");
+                0
+            }
+        },
+        Some("customize") => match linux::start_customize() {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("deepfield: {e}");
+                1
+            }
+        },
+        Some(_) => run_dev(args),
+    }
 }
 
 /// The developer flags (`--snapshot`, `--benchmark` and the rest); returns the exit code.
@@ -251,10 +337,22 @@ pub fn error_box_aside(msg: &str) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn run_wallpaper() -> i32 {
-    eprintln!("deepfield-wallpaper: the live wallpaper runs on Windows only");
+    eprintln!("deepfield-wallpaper: the live wallpaper runs on Windows and Linux only");
     1
+}
+
+/// The live wallpaper on Linux; an error shows in a dialog, since it may have no terminal.
+#[cfg(target_os = "linux")]
+pub fn run_wallpaper() -> i32 {
+    start_log("wallpaper");
+    if let Err(e) = linux::wallpaper::run() {
+        log_error!("{e}");
+        linux::error_box(&e);
+        return 1;
+    }
+    0
 }
 
 /// The wallpaper stopped on a panic nothing caught: the desktop picture comes back if a frame was
@@ -273,8 +371,16 @@ pub fn wallpaper_crashed(what: &str) {
     error_box_and_go(&format!("Deep Field stopped after an internal error{back}.\n\n{what}{at}"));
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn wallpaper_crashed(_what: &str) {}
+
+/// The wallpaper stopped on a panic nothing caught: a message says where the log is. Its windows
+/// go with the process, and the desktop's own background shows again.
+#[cfg(target_os = "linux")]
+pub fn wallpaper_crashed(what: &str) {
+    let at = log::path().map_or_else(String::new, |p| format!("\n\nThe log, for a bug report, is {}", p.display()));
+    linux::error_box(&format!("Deep Field stopped after an internal error.\n\n{what}{at}"));
+}
 
 #[cfg(windows)]
 pub fn error_box(msg: &str) {
