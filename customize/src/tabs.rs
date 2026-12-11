@@ -176,31 +176,39 @@ fn collapsible(title: &'static str, collapsed: bool, flag: fn(&mut Settings) -> 
             });
         }
     };
-    div()
-        .id(SharedString::from(format!("fold-{title}")))
-        .role(Role::Button)
-        .aria_label(title)
-        .aria_expanded(!collapsed)
-        .on_a11y_action(AccessibleAction::Expand, set(false))
-        .on_a11y_action(AccessibleAction::Collapse, set(true))
-        .flex()
-        .items_center()
-        .gap(px(4.0))
-        .cursor_pointer()
-        .child(
-            div()
-                .w(px(10.0))
-                .text_size(px(9.0))
-                .text_color(theme::secondary())
-                .child(if collapsed { "\u{25b6}" } else { "\u{25bc}" }),
-        )
-        .child(caps_header(title))
-        .on_click(cx.listener(move |this: &mut Settings, _: &ClickEvent, _, cx| {
-            let f = flag(this);
-            *f = !*f;
-            cx.notify();
-        }))
-        .into_any_element()
+    let toggle = cx.listener(move |this: &mut Settings, _: &ClickEvent, _, cx| {
+        let f = flag(this);
+        *f = !*f;
+        cx.notify();
+    });
+    let (expand, collapse) = (set(false), set(true));
+    // a Tab stop that Space and Enter fold, as GPUI clicks a focused element on those keys
+    WithWindow::new(move |window, cx| {
+        let handle = tab_stop(format!("fold-{title}"), window, cx);
+        let header = div()
+            .id(SharedString::from(format!("fold-{title}")))
+            .role(Role::Button)
+            .aria_label(title)
+            .aria_expanded(!collapsed)
+            .on_a11y_action(AccessibleAction::Expand, expand)
+            .on_a11y_action(AccessibleAction::Collapse, collapse)
+            .track_focus(&handle)
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .cursor_pointer()
+            .child(
+                div()
+                    .w(px(10.0))
+                    .text_size(px(9.0))
+                    .text_color(theme::secondary())
+                    .child(if collapsed { "\u{25b6}" } else { "\u{25bc}" }),
+            )
+            .child(caps_header(title))
+            .on_click(toggle);
+        focus_ring(header, &handle, 3.0, 0.0, 2.0, window).into_any_element()
+    })
+    .into_any_element()
 }
 
 fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Context<Settings>) -> Rows {

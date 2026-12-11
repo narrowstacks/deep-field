@@ -70,11 +70,11 @@ and the Customize UI. `SceneKind::shader_index`
 - A scene can add or subtract glow with `SceneKind::extra_bloom` (`core/src/config.rs`, which holds the
   scene traits both apps read).
 - Add the scene to `SCENES` in `Design/Brand/media.py` (a moment that shows it well) and a gallery
-  cell to the README; the media script stops if a listed scene is missing.
+  cell to `docs/gallery.md`; the media script stops if a listed scene is missing.
 
 ## README media
 
-Every image and loop in the README is rendered by `Design/Brand/media.py` (see
+Every image and loop in the README and `docs/gallery.md` is rendered by `Design/Brand/media.py` (see
 `Design/Brand/README.md`). When a scene's look or behavior changes substantially (new elements,
 colors, models, or a different default look), update its entries there, rerun the parts that
 show it, and commit the new media with the change. Check the output by eye before committing.

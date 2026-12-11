@@ -2,6 +2,7 @@
 //! section picker and that section's controls) on the right, as in CustomizeView.swift.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -919,68 +920,90 @@ impl Settings {
     pub fn render_gallery(&mut self, columns: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let (w, h) = self.thumb_size();
         let selected = self.store.config.scene;
-        let scenes = Self::scenes();
+        let scenes: Vec<_> = Self::scenes().into_iter().map(|kind| (kind, self.thumbs.get(&kind).cloned())).collect();
         let count = scenes.len();
-        // a list of options to a screen reader, each named for its scene (SceneGallery.swift) and
-        // described by the blurb its tooltip shows
-        let cells = scenes.into_iter().enumerate().map(|(i, kind)| {
-            let is_sel = kind == selected;
-            let image = self.thumbs.get(&kind).cloned();
+        let picked = scenes.iter().position(|(kind, _)| *kind == selected);
+        let select = Rc::new(cx.listener(|this: &mut Settings, kind: &SceneKind, _, cx| this.select_scene(*kind, cx)));
+        crate::controls::WithWindow::new(move |window, cx| {
+            let kinds: Vec<SceneKind> = scenes.iter().map(|(kind, _)| *kind).collect();
+            let pick = select.clone();
+            let mut keys = crate::controls::KeyGroup::new("scene-list", count, picked, window, cx,
+                                                          Rc::new(move |i, window, cx| pick(&kinds[i], window, cx)));
+            // the arrow keys move through the grid as it's drawn, and stop at its edges, as in a list
+            keys.columns = columns;
+            keys.wrap = false;
+            // a list of options to a screen reader, each named for its scene (SceneGallery.swift)
+            // and described by the blurb its tooltip shows
+            let cells = scenes.into_iter().enumerate().map(|(i, (kind, image))| {
+                let is_sel = kind == selected;
+                let select = select.clone();
+                let handle = keys.handle(i);
+                let cell = div()
+                    .id(SharedString::from(format!("scene-{}", kind.raw())))
+                    .role(Role::ListBoxOption)
+                    .aria_label(kind.title())
+                    .aria_description(kind.blurb())
+                    .aria_selected(is_sel)
+                    .aria_position_in_set(i + 1)
+                    .aria_size_of_set(count)
+                    .w(px(w))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .cursor_pointer()
+                    .child(crate::controls::focus_ring(
+                        div()
+                            .w(px(w))
+                            .h(px(h))
+                            .bg(gpui_kit::black())
+                            .overflow_hidden()
+                            .when_some(image, |d, i| d.child(img(i).w(px(w)).h(px(h))))
+                            .when(is_sel, |d| d.border_2().border_color(theme::accent()))
+                            .when(!is_sel, |d| {
+                                d.border_1().border_color(theme::white(0.14)).group_hover("thumb", |s| s.border_color(theme::white(0.4)))
+                            }),
+                        // a second ring inside the thumbnail's border, 2 px in, which the
+                        // gallery's scroll view can't clip and which reads apart from the
+                        // picked scene's border
+                        &handle,
+                        0.0,
+                        if is_sel { 2.0 } else { 1.0 },
+                        -6.0,
+                        window,
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_color(if is_sel { theme::text() } else { theme::secondary() })
+                            .when(is_sel, |d| d.font_weight(FontWeight::MEDIUM))
+                            .child(kind.title()),
+                    )
+                    .group("thumb")
+                    .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(kind.blurb()).build(window, cx))
+                    .on_click(move |_, window, cx| select(&kind, window, cx));
+                keys.focusable(cell, i)
+            });
+            let cells: Vec<_> = cells.collect();
+            let mut rows = Vec::new();
+            let mut it = cells.into_iter().peekable();
+            while it.peek().is_some() {
+                let row: Vec<_> = it.by_ref().take(columns).collect();
+                rows.push(div().flex().gap(px(10.0)).children(row));
+            }
             div()
-                .id(SharedString::from(format!("scene-{}", kind.raw())))
-                .role(Role::ListBoxOption)
-                .aria_label(kind.title())
-                .aria_description(kind.blurb())
-                .aria_selected(is_sel)
-                .aria_position_in_set(i + 1)
-                .aria_size_of_set(count)
-                .w(px(w))
+                .id("scene-list")
+                .role(Role::ListBox)
+                .aria_label("Scenes")
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
-                .cursor_pointer()
-                .child(
-                    div()
-                        .w(px(w))
-                        .h(px(h))
-                        .bg(gpui_kit::black())
-                        .overflow_hidden()
-                        .when_some(image, |d, i| d.child(img(i).w(px(w)).h(px(h))))
-                        .when(is_sel, |d| d.border_2().border_color(theme::accent()))
-                        .when(!is_sel, |d| {
-                            d.border_1().border_color(theme::white(0.14)).group_hover("thumb", |s| s.border_color(theme::white(0.4)))
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .text_color(if is_sel { theme::text() } else { theme::secondary() })
-                        .when(is_sel, |d| d.font_weight(FontWeight::MEDIUM))
-                        .child(kind.title()),
-                )
-                .group("thumb")
-                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(kind.blurb()).build(window, cx))
-                .on_click(cx.listener(move |this: &mut Settings, _: &ClickEvent, _, cx| this.select_scene(kind, cx)))
-        });
-        let cells: Vec<_> = cells.collect();
-        let mut rows = Vec::new();
-        let mut it = cells.into_iter().peekable();
-        while it.peek().is_some() {
-            let row: Vec<_> = it.by_ref().take(columns).collect();
-            rows.push(div().flex().gap(px(10.0)).children(row));
-        }
-        div()
-            .id("scene-list")
-            .role(Role::ListBox)
-            .aria_label("Scenes")
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .py(px(2.0))
-            .children(rows)
+                .gap(px(10.0))
+                .py(px(2.0))
+                .children(rows)
+                .into_any_element()
+        })
     }
 
     fn render_inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
