@@ -299,7 +299,9 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Build and test
+        # the Linux host links the system's libxcb (x11rb's XCB connection, which wgpu draws through)
         run: |
+          sudo apt-get update -q && sudo apt-get install -yq libxcb1-dev
           cargo build --release --locked
           cargo test --release --locked --workspace --lib
 
@@ -310,7 +312,7 @@ jobs:
       - name: Render a frame
         # no GPU on hosted runners: Mesa's lavapipe is a software Vulkan driver
         run: |
-          sudo apt-get update -q && sudo apt-get install -yq mesa-vulkan-drivers
+          sudo apt-get install -yq mesa-vulkan-drivers
           ./target/release/deepfield --snapshot "$RUNNER_TEMP/frame.png" --scene blackHole --size 640x360 --defaults
           test -s "$RUNNER_TEMP/frame.png"
 
