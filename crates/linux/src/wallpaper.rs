@@ -1,7 +1,8 @@
 //! The live wallpaper's loop on Linux, after Windows' `wallpaper::run`: the X events, the tray,
-//! the command line's socket, the settings files, the schedule and the frames. What each screen
-//! draws and when, transitions, pacing and the pause policy are `deepfield_desktop::frame_loop`'s;
-//! the windows are `super::screens`'s.
+//! the command line's socket, the settings files, the schedule and the frames. What a tray click,
+//! a request or a settings file changing does is `deepfield_desktop::wallpaper_loop`'s, and this
+//! carries out its effects; what each screen draws and when, transitions, pacing and the pause
+//! policy are `deepfield_desktop::frame_loop`'s; the windows are `super::screens`'s.
 //!
 //! The loop waits in `poll` on the X connection and a wake socket (the tray, the command line),
 //! with the next frame's time as the timeout.
@@ -13,22 +14,19 @@ use x11rb::protocol::Event;
 
 use deepfield_desktop::frame_loop::{
     desktop_clock, frame_interval, gpu_name, idle_wait, make_renderer, next_frame, software_note,
-    start_transition, FrameGaps, PausedLook, ScheduleRun, COVER_CHECK, IDLE_TICK,
+    start_transition, FrameGaps, PausedLook, COVER_CHECK, IDLE_TICK,
 };
 use deepfield_desktop::supervise::{bug_note, last_run_note};
 use deepfield_desktop::tray_menu::{Problem, TrayAction};
 use deepfield_desktop::unclean_exit;
+use deepfield_desktop::wallpaper_loop::{Effect, Event as Step, WallpaperLoop, REPLY_GRACE};
 
-use crate::config::WallpaperConfig;
-use crate::config_store::{ConfigStore, PatchError};
 use crate::events::EventSchedule;
-use crate::presets::PresetStore;
 use crate::renderer::Renderer;
-use crate::schedule::{self, ScheduleState, ScheduleStore, SystemCalendar};
+use crate::schedule::SystemCalendar;
 use deepfield_core::motion::Motion;
-use crate::transition::TransitionStyle;
 
-use super::control::{Request, Server};
+use super::control::{Reply, Request, Server};
 use super::screens::Screens;
 use super::tray::Tray;
 use super::update::Updates;
@@ -59,32 +57,28 @@ pub fn run() -> Result<(), String> {
             log_error!("couldn't save the app state: {e}");
         }
     }
-    let mut on_desktop = crate::app_state::AppState::load().wallpaper_enabled;
+    let on_desktop = crate::app_state::AppState::load().wallpaper_enabled;
     let mut app_state = crate::app_state::Watcher::new();
     let display = Rc::new(Display::connect()?);
     super::visibility::watch_lock();
     quit_on_signals(wake.clone());
-    let mut store = ConfigStore::load();
-    let tray = Tray::start(&store.config, wake.clone());
+    let mut lp = WallpaperLoop::load(on_desktop, SystemCalendar);
+    let tray = Tray::start(&lp.store.config, wake.clone());
     let mut updates = Updates::new(wake.clone());
     tray.set_problem(Problem::LastRun, last_run_note(crashed_last_time, launched.elapsed()));
-    if let Some(e) = &store.unreadable {
-        tray.set_problem(Problem::Config, Some(&store.unreadable_note(e)));
+    if let Some(e) = &lp.store.unreadable {
+        tray.set_problem(Problem::Config, Some(&lp.store.unreadable_note(e)));
     }
-    let mut presets = PresetStore::load();
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
     let events = EventSchedule::new(seed);
     let mut r: Option<Renderer> = None;
     let mut screens = Screens::new(display.clone());
-    tray.update_desktop(on_desktop);
-    tray.update(&store.config, false);
-    tray.update_presets(&presets, &store.config);
-    let mut lock_screen = crate::lock_screen::LockScreenStill::start(&store.config, super::lock_screen::GnomeLockScreen);
-    let mut schedules = ScheduleStore::load();
-    let mut sched_state = ScheduleState::load_from(&ScheduleState::path());
-    tray.update_schedule(schedules.schedule());
-    tray.set_problem(Problem::Schedule, schedules.problem().as_deref());
-    let mut paused = false;
+    tray.update_desktop(lp.on_desktop);
+    tray.update(&lp.store.config, false);
+    tray.update_presets(&lp.presets, &lp.store.config);
+    let mut lock_screen = crate::lock_screen::LockScreenStill::start(&lp.store.config, super::lock_screen::GnomeLockScreen);
+    tray.update_schedule(lp.schedules.schedule());
+    tray.set_problem(Problem::Schedule, lp.schedules.problem().as_deref());
     // the system's reduce motion setting, read again each idle tick, and how the screens last drew for it
     let mut shown_motion = Motion::FULL;
     let mut system_reduce_motion = crate::host::reduce_motion();
@@ -96,9 +90,19 @@ pub fn run() -> Result<(), String> {
     let mut desktop_was_hidden = false;
     let mut drawing = true;
     let mut woke_in_wait = false;
-    let mut paused_look = PausedLook::new(&store.config);
+    let mut paused_look = PausedLook::new(&lp.store.config);
     let (mut wakeups, mut frames, mut wakeup_log) = (0u32, 0u32, Instant::now());
     let mut frame_gaps = FrameGaps::default();
+    // the loop's decisions on an event, carried out on the tray, the screens and the renderer;
+    // true: quit
+    macro_rules! step {
+        ($event:expr, $reply:expr) => {{
+            let effects = lp.step($event);
+            Hands { tray: &tray, screens: &mut screens, r: r.as_ref(), updates: &mut updates,
+                    last_cover_check: &mut last_cover_check }
+                .carry_out(&lp, effects, $reply)
+        }};
+    }
 
     'run: loop {
         let mut woke = woke_in_wait;
@@ -122,81 +126,9 @@ pub fn run() -> Result<(), String> {
             woke = true;
         }
         while let Some(action) = tray.poll() {
-            match action {
-                TrayAction::ToggleWallpaper => {
-                    on_desktop = !on_desktop;
-                    log_info!("Show on Desktop {}", if on_desktop { "on" } else { "off" });
-                    crate::app_state::AppState::update(|s| s.set_on_desktop(on_desktop));
-                    screens.set_on_desktop(on_desktop);
-                    tray.update_desktop(on_desktop);
-                }
-                TrayAction::Customize => super::open_customize(),
-                TrayAction::Scene(s) => change_config(&tray, &mut store, |c| c.set_scene(s)),
-                TrayAction::ToggleLockScreen => change_config(&tray, &mut store, |c| c.lock_screen_still = !c.lock_screen_still),
-                TrayAction::PixelSize(n) => change_config(&tray, &mut store, |c| c.pixel_size = n),
-                TrayAction::Preset(id) => {
-                    if let Some(p) = presets.by_id(&id) {
-                        change_config(&tray, &mut store, |c| *c = p.applied(c));
-                    }
-                }
-                TrayAction::Request(req) => super::request_customize(req),
-                TrayAction::ToggleSchedule => {
-                    if schedules.schedule().entries.is_empty() {
-                        super::request_customize("show-schedule");
-                    } else {
-                        let mut s = schedules.schedule().clone();
-                        s.enabled = !s.enabled;
-                        if let Some(old) = schedules.set(s) {
-                            sched_state.schedule_changed(&old, schedules.schedule());
-                            run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, r.as_ref(),
-                                         ScheduleRun::Again, &tray, paused);
-                        }
-                    }
-                    tray.update_schedule(schedules.schedule());
-                }
-                TrayAction::SkipSchedule => {
-                    if let Some(s) = schedules.schedule().skipped(schedule::now(), &SystemCalendar) {
-                        if let Some(old) = schedules.set(s) {
-                            sched_state.schedule_changed(&old, schedules.schedule());
-                            run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, r.as_ref(),
-                                         ScheduleRun::Again, &tray, paused);
-                        }
-                    }
-                }
-                TrayAction::TogglePause => paused = !paused,
-                TrayAction::EditSettings => super::open(store.path()),
-                TrayAction::ShowLogs => match crate::log::path() {
-                    Some(p) => super::reveal(&p),
-                    None => super::error_box("Deep Field has no log file this run."),
-                },
-                TrayAction::ToggleVerbose => {
-                    let on = !crate::log::verbose();
-                    crate::log::set_verbose(on);
-                    crate::app_state::AppState::update(|s| s.verbose_logging = on);
-                    tray.update_verbose(on);
-                }
-                TrayAction::ToggleIgnoreOcclusion => {
-                    super::visibility::set_ignore_occlusion(!super::visibility::ignore_occlusion());
-                    tray.update_ignore_occlusion();
-                    last_cover_check = Instant::now() - COVER_CHECK;
-                }
-                TrayAction::CheckForUpdates => updates.check_now(),
-                TrayAction::ToggleAutoUpdateCheck => {
-                    let on = !Updates::automatic();
-                    Updates::set_automatic(on);
-                    tray.update_auto_update(on);
-                }
-                TrayAction::OpenUpdate => {
-                    if let Some(v) = Updates::remembered() {
-                        super::update::open_release(&v);
-                    }
-                }
-                // not in the Linux menu
-                TrayAction::CopyDiagnostics => {}
-                TrayAction::Quit => break 'run,
+            if step!(Step::Tray(action), None) {
+                break 'run;
             }
-            tray.update(&store.config, paused);
-            tray.update_presets(&presets, &store.config);
         }
         if let Some(available) = updates.poll() {
             tray.update_available(available);
@@ -205,93 +137,38 @@ pub fn run() -> Result<(), String> {
             tray.set_problem(Problem::Pipe, (!up).then_some(deepfield_desktop::tray_menu::PIPE_NOTE));
         }
         while let Some((request, reply)) = control.try_next() {
-            let answer = match request {
-                Request::Status => serde_json::json!({ "paused": paused, "onDesktop": on_desktop }),
-                Request::Config => serde_json::json!({ "config": store.config }),
-                Request::Patch { patch, fade, style } => {
-                    let before = store.config.clone();
-                    let result = store.patch(&patch);
-                    if !matches!(result, Err(PatchError::Rejected(_))) {
-                        report_save(&tray, &store, result.as_ref().map(|_| ()).map_err(|e| e.reason().to_string()));
-                    }
-                    match result {
-                        Ok(warnings) => {
-                            if let Some(r) = r.as_ref().filter(|_| fade > 0.0) {
-                                let style = TransitionStyle::from_raw(&style).unwrap_or(TransitionStyle::Dissolve);
-                                start_transition(screens.panes(), r, &before, store.config.scene, fade, style);
-                            }
-                            serde_json::json!({ "config": store.config, "warnings": warnings })
-                        }
-                        Err(e) => serde_json::json!({ "error": e.reason() }),
-                    }
-                }
-                Request::Pause { paused: p } => {
-                    paused = p;
-                    super::control::ok()
-                }
-                Request::Quit => {
-                    reply.send(super::control::ok());
-                    std::thread::sleep(Duration::from_millis(150));
-                    break 'run;
-                }
-            };
-            reply.send(answer);
-            tray.update(&store.config, paused);
-            tray.update_presets(&presets, &store.config);
+            if step!(Step::Request(request), Some(reply)) {
+                break 'run;
+            }
         }
         if last_config_check.elapsed() >= IDLE_TICK {
             last_config_check = Instant::now();
             system_reduce_motion = crate::host::reduce_motion();
-            match store.reload_if_changed() {
-                Ok(true) => {
-                    tray.set_problem(Problem::Config, store.kept_note().as_deref());
-                    tray.update(&store.config, paused);
-                    tray.update_presets(&presets, &store.config);
-                }
-                Ok(false) => {}
-                Err(e) => tray.set_problem(Problem::Config, Some(&store.unreadable_note(&e))),
-            }
-            if let Some(old) = schedules.reload_if_changed() {
-                sched_state.schedule_changed(&old, schedules.schedule());
-                tray.update_schedule(schedules.schedule());
-            }
-            tray.set_problem(Problem::Schedule, schedules.problem().as_deref());
-            run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, r.as_ref(), ScheduleRun::Again,
-                         &tray, paused);
-            if presets.reload_if_changed() {
-                tray.update_presets(&presets, &store.config);
-            }
-            lock_screen.config_changed(&store.config);
+            step!(Step::FilesTick, None);
+            lock_screen.config_changed(&lp.store.config);
             updates.tick();
-            if r.as_ref().is_some_and(|r| !lock_screen.tick(r, &store.config, screens.primary_size())) {
+            if r.as_ref().is_some_and(|r| !lock_screen.tick(r, &lp.store.config, screens.primary_size())) {
                 screens.gpu_failed();
             }
             // the welcome guide's Set as Wallpaper, or Show on Desktop in Customize
             if let Some(s) = app_state.poll() {
-                if s.wallpaper_enabled != on_desktop {
-                    on_desktop = s.wallpaper_enabled;
-                    screens.set_on_desktop(on_desktop);
-                    tray.update_desktop(on_desktop);
-                }
+                step!(Step::DesktopSetElsewhere(s.wallpaper_enabled), None);
             }
         }
 
-        let tick = screens.tick(Instant::now(), r.as_ref(), on_desktop, &store.config);
+        let tick = screens.tick(Instant::now(), r.as_ref(), lp.on_desktop, &lp.store.config);
         if tick.make_renderer {
-            match make_renderer(r.as_ref(), &store) {
+            match make_renderer(r.as_ref(), &lp.store) {
                 Ok(fresh) => {
                     let first = r.is_none();
                     let r = r.insert(fresh);
                     log_info!("drawing on {}", gpu_name(r));
                     tray.set_problem(Problem::Gpu, software_note(r));
-                    screens.renderer_made(r, on_desktop, first);
+                    screens.renderer_made(r, lp.on_desktop, first);
                     if first {
                         crate::demo::record_wallpaper_clock(r.elapsed());
-                        if crate::app_state::AppState::load().guide_due() {
-                            super::request_customize("welcome");
-                        }
-                        run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, Some(r),
-                                     ScheduleRun::FirstLook, &tray, paused);
+                        let guide_due = crate::app_state::AppState::load().guide_due();
+                        step!(Step::RendererStarted { guide_due }, None);
                     }
                 }
                 Err(e) => log_warn!("no GPU yet ({e}); trying again in {:?}", screens.renderer_delay()),
@@ -303,7 +180,7 @@ pub fn run() -> Result<(), String> {
         tray.set_problem(Problem::LastRun, last_run_note(crashed_last_time, launched.elapsed()));
         // reduced motion as the config meets it: the renderer's clock and calm follow it, and Show
         // a Still holds the frame as a pause does, without being the user's pause
-        let motion = Motion::effective(&store.config, system_reduce_motion);
+        let motion = Motion::effective(&lp.store.config, system_reduce_motion);
         if let Some(r) = &r {
             r.set_motion(motion);
         }
@@ -312,7 +189,7 @@ pub fn run() -> Result<(), String> {
             shown_motion = motion;
             screens.redraw();
         }
-        let held = paused || motion.still;
+        let held = lp.paused || motion.still;
 
         if woke && !drawing {
             next = Instant::now();
@@ -322,7 +199,7 @@ pub fn run() -> Result<(), String> {
             let hidden = super::visibility::desktop_hidden();
             if last_cover_check.elapsed() >= COVER_CHECK {
                 last_cover_check = Instant::now();
-                screens.cover_check(Instant::now(), on_desktop);
+                screens.cover_check(Instant::now(), lp.on_desktop);
                 if hidden != desktop_was_hidden {
                     log_debug!("{} drawing (screen locked: {hidden})", if hidden { "stop" } else { "resume" });
                 }
@@ -332,16 +209,16 @@ pub fn run() -> Result<(), String> {
             if let Some(r) = &r {
                 desktop_clock(|k| k.seen(r.elapsed(), shows, hidden));
             }
-            if paused_look.changed(held, &store.config) {
+            if paused_look.changed(held, &lp.store.config) {
                 screens.redraw();
             }
             let draw_on = r.as_ref().filter(|_| !hidden && screens.wants_frame(held));
             drawing = draw_on.is_some();
             if let Some(r) = draw_on {
-                next = next_frame(next, now, frame_interval(store.config.fps, fastest_display, r.software()));
+                next = next_frame(next, now, frame_interval(lp.store.config.fps, fastest_display, r.software()));
                 demos.poll(r.elapsed());
                 let demo = demos.demo(r.elapsed());
-                let pass = screens.draw_pass(r, &store, &events, r.elapsed(), &demo, held, None);
+                let pass = screens.draw_pass(r, &lp.store, &events, r.elapsed(), &demo, held, None);
                 frames += pass.frames;
                 if pass.frames > 0 {
                     frame_gaps.presented(Instant::now());
@@ -412,38 +289,94 @@ fn quit_on_signals(wake: super::Waker) {
     }
 }
 
-/// The wallpaper's own change to the settings (the tray menu), saved as a patch like everyone
-/// else's.
-fn change_config(tray: &Tray, store: &mut ConfigStore, f: impl FnOnce(&mut WallpaperConfig)) {
-    let mut new = store.config.clone();
-    f(&mut new);
-    let patch = deepfield_core::keys::patch_between(&store.config, &new);
-    if !patch.is_empty() {
-        let saved = store.patch(&patch).map(|_| ()).map_err(|e| e.reason().to_string());
-        report_save(tray, store, saved);
-    }
+/// What the loop's effects act on.
+struct Hands<'a> {
+    tray: &'a Tray,
+    screens: &'a mut Screens,
+    r: Option<&'a Renderer>,
+    updates: &'a mut Updates,
+    last_cover_check: &'a mut Instant,
 }
 
-fn report_save(tray: &Tray, store: &ConfigStore, saved: Result<(), String>) {
-    match saved {
-        Ok(()) => tray.set_problem(Problem::Config, store.kept_note().as_deref()),
-        Err(e) => tray.set_problem(Problem::Config, Some(&format!("couldn't save the settings: {e}"))),
+impl Hands<'_> {
+    /// Carries out `effects` (`wallpaper_loop::Effect`) in order, answering `reply` with the
+    /// step's reply. True: quit.
+    fn carry_out(&mut self, lp: &WallpaperLoop<SystemCalendar>, effects: Vec<Effect>, mut reply: Option<Reply>) -> bool {
+        let tray = self.tray;
+        for effect in effects {
+            match effect {
+                Effect::UpdateMenu => {
+                    tray.update(&lp.store.config, lp.paused);
+                    tray.update_presets(&lp.presets, &lp.store.config);
+                }
+                Effect::RebuildPresets => tray.update_presets(&lp.presets, &lp.store.config),
+                Effect::UpdateSchedule => tray.update_schedule(lp.schedules.schedule()),
+                Effect::Problem(kind, note) => tray.set_problem(kind, note.as_deref()),
+                Effect::SaveOnDesktop(on) => {
+                    crate::app_state::AppState::update(|s| s.set_on_desktop(on));
+                }
+                Effect::ShowOnDesktop(on) => {
+                    self.screens.set_on_desktop(on);
+                    tray.update_desktop(on);
+                }
+                Effect::Transition { from, to, seconds, style } => {
+                    if let Some(r) = self.r {
+                        start_transition(self.screens.panes(), r, &from, to, seconds, style);
+                    }
+                }
+                Effect::OpenCustomize => super::open_customize(),
+                Effect::RequestCustomize(req) => super::request_customize(req),
+                Effect::Host(action) => self.host(lp, action),
+                Effect::Reply(answer) => {
+                    if let Some(reply) = reply.take() {
+                        reply.send(answer);
+                    }
+                }
+                Effect::Quit { replied } => {
+                    if replied {
+                        std::thread::sleep(REPLY_GRACE);
+                    }
+                    return true;
+                }
+            }
+        }
+        false
     }
-}
 
-/// Runs the schedule now on the system's calendar (`frame_loop::run_schedule`; nothing before the
-/// first renderer, whose run cuts straight to the entry due), and shows the result on the tray: the
-/// look it switched to, or a settings save that failed.
-#[allow(clippy::too_many_arguments)]
-fn run_schedule(schedules: &ScheduleStore, state: &mut ScheduleState, store: &mut ConfigStore, presets: &PresetStore,
-                screens: &mut Screens, r: Option<&Renderer>, run: ScheduleRun, tray: &Tray, paused: bool) {
-    let saved = deepfield_desktop::frame_loop::run_schedule(schedules, state, store, presets, screens.panes(), r, run,
-                                                            &SystemCalendar);
-    if let Some(saved) = saved {
-        report_save(tray, store, saved);
+    /// The tray items that are Linux's own work.
+    fn host(&mut self, lp: &WallpaperLoop<SystemCalendar>, action: TrayAction) {
+        match action {
+            TrayAction::EditSettings => super::open(lp.store.path()),
+            TrayAction::ShowLogs => match crate::log::path() {
+                Some(p) => super::reveal(&p),
+                None => super::error_box("Deep Field has no log file this run."),
+            },
+            TrayAction::ToggleVerbose => {
+                let on = !crate::log::verbose();
+                crate::log::set_verbose(on);
+                crate::app_state::AppState::update(|s| s.verbose_logging = on);
+                self.tray.update_verbose(on);
+            }
+            TrayAction::ToggleIgnoreOcclusion => {
+                super::visibility::set_ignore_occlusion(!super::visibility::ignore_occlusion());
+                self.tray.update_ignore_occlusion();
+                *self.last_cover_check = Instant::now() - COVER_CHECK;
+            }
+            TrayAction::CheckForUpdates => self.updates.check_now(),
+            TrayAction::ToggleAutoUpdateCheck => {
+                let on = !Updates::automatic();
+                Updates::set_automatic(on);
+                self.tray.update_auto_update(on);
+            }
+            TrayAction::OpenUpdate => {
+                if let Some(v) = Updates::remembered() {
+                    super::update::open_release(&v);
+                }
+            }
+            // not in the Linux menu
+            _ => {}
+        }
     }
-    tray.update(&store.config, paused);
-    tray.update_presets(presets, &store.config);
 }
 
 /// `deepfield quit`: asks a running copy to stop. False when none is running.

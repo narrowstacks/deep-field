@@ -1,8 +1,8 @@
 //! The live wallpaper's frame loop without the windows: what each display's surface draws and
-//! when, the shared shader clock, transitions, frame pacing and the pause policy, the schedule
-//! runner, and making the renderer again after a GPU failure. The host owns the windows (one per
-//! display, `crates/windows/src/wallpaper.rs` on Windows), gives each a `Pane` over its `View`, and runs
-//! the loop around these pieces.
+//! when, the shared shader clock, transitions, frame pacing and the pause policy, the schedule's
+//! switch (run by `wallpaper_loop`), and making the renderer again after a GPU failure. The host
+//! owns the windows (one per display, `crates/windows/src/wallpaper.rs` on Windows), gives each a
+//! `Pane` over its `View`, and runs the loop around these pieces.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::{Duration, Instant};
@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use deepfield_core::config::{SceneKind, WallpaperConfig};
 use deepfield_core::config_store::ConfigStore;
 use deepfield_core::events::{DemoMap, EventSchedule};
-use deepfield_core::presets::{PresetStore, UserPreset};
+use deepfield_core::presets::UserPreset;
 use deepfield_core::scene_params::DesktopClock;
-use deepfield_core::schedule::{self, LocalCalendar, ScheduleState, ScheduleStore, Switch, WallpaperSchedule};
+use deepfield_core::schedule::{self, LocalCalendar, ScheduleState, Switch, WallpaperSchedule};
 use deepfield_core::transition::TransitionStyle;
 use deepfield_render::renderer::{Purpose, Renderer};
 use deepfield_render::view::{self, View};
@@ -508,31 +508,6 @@ pub fn schedule_switch(s: &WallpaperSchedule, state: &mut ScheduleState, config:
     }
     let fade = run == ScheduleRun::Again;
     schedule::evaluate(s, now, config, presets, state, fade, calendar).switch
-}
-
-/// Runs the schedule now on `calendar` (`schedule_switch`): switches with a transition on
-/// `panes` when an entry is due, and saves the slot for the Customize window's status line and
-/// the next launch. The config's save, if it switched.
-#[allow(clippy::too_many_arguments)]
-pub fn run_schedule<'a>(schedules: &ScheduleStore, state: &mut ScheduleState, store: &mut ConfigStore,
-                        presets: &PresetStore, panes: impl IntoIterator<Item = &'a mut Pane>, r: Option<&Renderer>,
-                        run: ScheduleRun, calendar: &impl LocalCalendar) -> Option<Result<(), String>> {
-    let before = state.clone();
-    let mut saved = None;
-    let switch = schedule_switch(schedules.schedule(), state, &store.config, presets.presets(), run, r.is_some(),
-                                 schedule::now(), calendar);
-    if let (Some(sw), Some(r)) = (switch, r) {
-        log_info!("schedule: switching to {}", sw.config.scene.raw());
-        start_transition(panes, r, &store.config, sw.config.scene, sw.seconds, sw.style);
-        let patch = deepfield_core::keys::patch_between(&store.config, &sw.config);
-        saved = Some(store.patch(&patch).map(|_| ()).map_err(|e| e.reason().to_string()));
-    }
-    if *state != before {
-        if let Err(e) = state.save_to(&ScheduleState::path()) {
-            log_warn!("couldn't save the schedule state: {e}");
-        }
-    }
-    saved
 }
 
 #[cfg(test)]

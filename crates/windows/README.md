@@ -276,8 +276,9 @@ code can be shared with a Linux port:
 - `crates/desktop/` (`deepfield-desktop`): the desktop shell without the platform, for
   Windows and the Linux port to share: the command line's requests to the running wallpaper and
   their framing over any transport, the frame loop's pieces (each display's pane over its view,
-  transitions, pacing and the pause policy) and the schedule runner, the lock screen still's state
-  (behind a `LockScreenImage` the platform supplies), the tray menu's items and actions, the
+  transitions, pacing and the pause policy), what the wallpaper's loop does about a tray click, a
+  request, a settings file changing or the schedule (`wallpaper_loop`, tested without a window),
+  the lock screen still's state (behind a `LockScreenImage` the platform supplies), the tray menu's items and actions, the
   `render` command's frames and encoders (behind an `Mp4Writer`), the location provider,
   finding the app's programs and editing a PATH, and `host::Host`: everything the command line and
   the Customize window ask of the platform, in one trait.

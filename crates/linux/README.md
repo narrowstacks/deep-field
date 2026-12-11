@@ -139,7 +139,9 @@ software one.
 - `src/x11.rs`: the X connection, the displays (RandR) and one desktop-type window per display, and
   the window list the occlusion check reads. `src/screens.rs` makes and recovers the windows.
 - `src/wallpaper.rs`: the loop, which waits on the X connection and a wake socket with the next
-  frame's time as the timeout. Pacing, transitions and the pause policy are `deepfield_desktop`'s.
+  frame's time as the timeout. What a tray click, a request or a settings file changing does is
+  `deepfield_desktop::wallpaper_loop`'s; pacing, transitions and the pause policy are
+  `deepfield_desktop`'s too.
 - `src/tray.rs`: the StatusNotifierItem (`ksni`); `src/control.rs`: the Unix socket the command line
   and the Customize window reach the wallpaper through.
 - `src/visibility.rs`, `src/lock_screen.rs`, `src/schedule.rs` (the system time zone and clock

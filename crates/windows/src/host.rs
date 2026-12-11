@@ -172,7 +172,7 @@ impl Host for Windows {
     }
 
     fn monitor_aspects(&self) -> Vec<f64> {
-        wallpaper::monitor_aspects()
+        crate::screens::monitor_aspects()
     }
 
     fn reduce_motion(&self) -> bool {
