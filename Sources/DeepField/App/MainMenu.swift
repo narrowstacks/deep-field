@@ -1,4 +1,5 @@
 import AppKit
+import DeepFieldKit
 
 /// The app's menu bar menus: the app menu, Edit and Window. They show only while Deep Field
 /// is in the Dock (Customize open with "Show in Dock" on), but they're installed from launch so

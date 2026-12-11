@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import DeepFieldKit
 
 /// The Customize window's colors and sizes, kept in one place so the rest of the UI uses names,
 /// not numbers. Colors are the system's own, in the dark appearance.

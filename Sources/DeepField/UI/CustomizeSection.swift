@@ -1,4 +1,5 @@
 import Foundation
+import DeepFieldKit
 
 /// The inspector's sections. The raw value is what `-captureTab N` selects.
 enum CustomizeSection: Int, CaseIterable, Identifiable {

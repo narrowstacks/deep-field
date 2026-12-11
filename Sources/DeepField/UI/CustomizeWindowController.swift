@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import DeepFieldKit
 
 /// The Customize window. It's built on demand and thrown away when closed, so its live preview
 /// (a full-resolution bake and a display link) doesn't linger for the rest of the day.
