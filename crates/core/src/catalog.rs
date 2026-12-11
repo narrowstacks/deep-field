@@ -16,6 +16,59 @@ use crate::tweaks;
 use crate::text::text;
 use crate::tr;
 
+/// A control's message id, `control-<key>` in `locales/en/controls.ftl`, from its saved key or
+/// its Rust field path (`dark_matter`, `palette.receding.`): each part camelCased, joined by dashes.
+fn control_id(field: &str) -> String {
+    let parts: Vec<String> = field.split('.').filter(|p| !p.is_empty()).map(|p| saved_key(&camel_case(p))).collect();
+    format!("control-{}", parts.join("-"))
+}
+
+/// The saved key a camelCased field name stands for: the same, but for the few keys whose case
+/// differs from their field's (`nebula_oiii` is saved as `nebulaOIII`).
+fn saved_key(camel: &str) -> String {
+    static KEYS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let keys = KEYS.get_or_init(|| {
+        let saved = serde_json::to_value(WallpaperConfig::default()).unwrap_or_default();
+        saved.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default()
+    });
+    keys.iter().find(|k| k.eq_ignore_ascii_case(camel)).cloned().unwrap_or_else(|| camel.to_string())
+}
+
+/// The label of the switch, menu or color that sets `field` (a saved key or Rust field path).
+pub fn control_title(field: &str) -> &'static str {
+    text(&control_id(field))
+}
+
+/// The control's attribute `attribute` (its `help`, or the label a scene gives it instead), if
+/// it has one.
+pub fn control_attr(field: &str, attribute: &str) -> Option<&'static str> {
+    crate::text::optional(&format!("{}.{attribute}", control_id(field)))
+}
+
+/// Every control's words by saved key (`palette.<name>` for a palette color): its title and each
+/// attribute, for the Mac.
+fn controls_json() -> Value {
+    let saved = serde_json::to_value(WallpaperConfig::default()).unwrap_or_default();
+    let mut keys: Vec<String> = saved.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+    if let Some(palette) = saved["palette"].as_object() {
+        keys.extend(palette.keys().map(|k| format!("palette.{k}")));
+    }
+    let mut out = Map::new();
+    for key in keys {
+        let id = control_id(&key);
+        if !crate::text::has(&id) {
+            continue;
+        }
+        let mut words = Map::new();
+        words.insert("title".into(), json!(text(&id)));
+        for a in crate::text::attributes(&id) {
+            words.insert(a.clone(), json!(text(&format!("{id}.{a}"))));
+        }
+        out.insert(key, Value::Object(words));
+    }
+    Value::Object(out)
+}
+
 /// An option's title, `option-<setting>-<saved value>` in `locales/en/options.ftl`.
 pub(crate) fn option_title(setting: &str, raw: &str) -> &'static str {
     text(&format!("option-{setting}-{raw}"))
@@ -340,6 +393,7 @@ pub fn json() -> Value {
         "tweaks": tweaks,
         "transitions": transitions,
         "sliders": sliders::json(),
+        "controls": controls_json(),
         "steppers": sliders::steppers_json(),
     })
 }
@@ -456,6 +510,35 @@ mod tests {
         let unused: Vec<String> =
             crate::text::ids("en").into_iter().filter(|id| !used.contains(id) && !elsewhere.contains(id)).collect();
         assert!(unused.is_empty(), "English messages nothing asks for: {unused:?}");
+    }
+
+    /// Each switch, menu and color the Windows Customize window labels through its `toggle!`,
+    /// `pick!`, `freq!` and `color!` macros has its words in controls.ftl, with any attribute
+    /// it names.
+    #[test]
+    fn the_customize_window_names_real_controls() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(root.join("crates/customize/src/tabs.rs")).unwrap();
+        let mut checked = 0;
+        for marker in ["toggle!(", "pick!(", "freq!(", "color!("] {
+            for (i, _) in text.match_indices(marker) {
+                let args: Vec<&str> = text[i + marker.len()..].split(')').next().unwrap().split(',').map(str::trim).collect();
+                if args[0].starts_with('$') {
+                    continue;
+                }
+                let skip = if marker == "color!(" { 3 } else { 2 };
+                let (attr, field) = match args[skip] {
+                    a if a.starts_with('"') => (Some(a.trim_matches('"')), args[skip + 1]),
+                    f => (args.get(skip + 1).and_then(|a| a.strip_prefix("help: \"")).map(|a| a.trim_end_matches('"')), f),
+                };
+                assert!(crate::text::has(&control_id(field)), "tabs.rs: {marker}...{field}) has no {} in controls.ftl", control_id(field));
+                if let Some(a) = attr {
+                    assert!(control_attr(field, a).is_some(), "tabs.rs: {field} has no .{a} in controls.ftl");
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 100, "found only {checked} controls in tabs.rs");
     }
 
     #[test]

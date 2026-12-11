@@ -17,6 +17,7 @@ once for every platform.
 | `scenes.ftl` | Scene names with their blurb, details and shared-settings note; the notes under a scene's controls; the merger detections; Live Earth's Time footer | `config.rs`, `catalog.rs` |
 | `sliders.ftl` | Slider titles and help (`slider-<id>`), and how a slider's value reads (`value-*`) | `sliders.rs` |
 | `schedule.ftl` | Schedule modes, transitions, interval and length names | `schedule.rs`, `transition.rs`, `catalog.rs` |
+| `controls.ftl` | Switch, menu and color labels with their help (`control-<saved key>`), for the settings both Customize windows show; also in the catalog JSON as `controls` | `catalog.rs` (`control_title`, `control_attr`), the Windows and Linux Customize window's `toggle!`, `pick!`, `freq!` and `color!` |
 | `desktop.ftl` | The Windows and Linux tray menu, the tray icon's tooltip notes, Linux's update notifications, the lock screen still's status | `crates/desktop` (`tray_menu.rs`, `supervise.rs`, `frame_loop.rs`, `update_check.rs`, `lock_screen.rs`), the hosts |
 
 Still in code: the Mac's SwiftUI views and menus, the Windows and Linux Customize window's own
@@ -40,6 +41,7 @@ changes an id. Ids are built from names the code already has:
 - `option-<setting>-<raw value>`: the raw value is the saved config's, so it never changes.
 - `scene-<kind>` with attributes `.blurb`, `.details` and `.shared-note`.
 - `slider-<id>` with `.help`; a dot in a slider id (`wormhole.photonRing`) is a dash.
+- `control-<saved key>` with `.help`, and an attribute for a label a scene shows instead (`control-palette-ring.wormhole = Rim`). A palette color is `control-palette-<name>`. The Customize window's macros take the Rust field and the core finds its saved key.
 - `tweak-<id>` with `.detail`; `transition-<style>` with `.help`.
 
 Optional text (a slider's help, a scene's details) is simply left out of the file where there is

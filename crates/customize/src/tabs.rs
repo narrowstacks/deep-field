@@ -5,6 +5,7 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use deepfield::catalog::{control_attr, control_title};
 use deepfield::config::*;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{Disableable, Sizable};
@@ -47,36 +48,41 @@ fn palette_swatches(c: &WallpaperConfig) -> Vec<Swatch> {
 }
 
 macro_rules! color {
-    ($s:ident, $w:ident, $cx:ident, $title:expr, $($field:ident).+) => {
-        $s.color_row(concat!($(stringify!($field), "."),+), $title, $s.config().$($field).+,
-                     |c, v| c.$($field).+ = v, $w, $cx)
+    ($s:ident, $w:ident, $cx:ident, $($field:ident).+) => {
+        $s.color_row(concat!($(stringify!($field), "."),+), control_title(concat!($(stringify!($field), "."),+)),
+                     $s.config().$($field).+, |c, v| c.$($field).+ = v, $w, $cx)
+    };
+    // the label the attribute names instead of the usual one (`controls.ftl`)
+    ($s:ident, $w:ident, $cx:ident, $label:literal, $($field:ident).+) => {
+        $s.color_row(concat!($(stringify!($field), "."),+),
+                     control_attr(concat!($(stringify!($field), "."),+), $label)
+                         .unwrap_or_else(|| control_title(concat!($(stringify!($field), "."),+))),
+                     $s.config().$($field).+, |c, v| c.$($field).+ = v, $w, $cx)
     };
 }
 
+// The labels and help of these come from the core (`control-<key>` in controls.ftl).
 macro_rules! toggle {
-    ($s:ident, $cx:ident, $title:expr, $field:ident) => {
-        $s.toggle_row(stringify!($field), $title, $s.config().$field, |c, v| c.$field = v, None, $cx)
+    ($s:ident, $cx:ident, $field:ident) => {
+        toggle!($s, $cx, $field, help: "help")
     };
-    ($s:ident, $cx:ident, $title:expr, $field:ident, $help:expr) => {
-        $s.toggle_row(stringify!($field), $title, $s.config().$field, |c, v| c.$field = v, Some($help), $cx)
+    ($s:ident, $cx:ident, $field:ident, help: $help:literal) => {
+        $s.toggle_row(stringify!($field), control_title(stringify!($field)), $s.config().$field, |c, v| c.$field = v,
+                      control_attr(stringify!($field), $help), $cx)
     };
 }
 
 macro_rules! pick {
-    ($s:ident, $cx:ident, $title:expr, $field:ident, $ty:ident, $name:expr) => {
-        $s.picker_row(stringify!($field), $title, $s.config().$field, $ty::ALL, $name, |c, v| c.$field = v, None, $cx)
-    };
-    ($s:ident, $cx:ident, $title:expr, $field:ident, $ty:ident, $name:expr, $help:expr) => {
-        $s.picker_row(stringify!($field), $title, $s.config().$field, $ty::ALL, $name, |c, v| c.$field = v, Some($help), $cx)
+    ($s:ident, $cx:ident, $field:ident, $ty:ident, $name:expr) => {
+        $s.picker_row(stringify!($field), control_title(stringify!($field)), $s.config().$field, $ty::ALL, $name,
+                      |c, v| c.$field = v, control_attr(stringify!($field), "help"), $cx)
     };
 }
 
 macro_rules! freq {
-    ($s:ident, $cx:ident, $title:expr, $field:ident) => {
-        $s.frequency_row(stringify!($field), $title, $s.config().$field, |c, v| c.$field = v, None, $cx)
-    };
-    ($s:ident, $cx:ident, $title:expr, $field:ident, $help:expr) => {
-        $s.frequency_row(stringify!($field), $title, $s.config().$field, |c, v| c.$field = v, Some($help), $cx)
+    ($s:ident, $cx:ident, $field:ident) => {
+        $s.frequency_row(stringify!($field), control_title(stringify!($field)), $s.config().$field, |c, v| c.$field = v,
+                         control_attr(stringify!($field), "help"), $cx)
     };
 }
 
@@ -242,26 +248,26 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             s.slider_row(slider!("tdeStarDistance", tde_star_distance), w, cx),
             s.slider_row(slider!("tdeStreamBrightness", tde_stream_brightness), w, cx),
             s.slider_row(slider!("diskSpeed", disk_speed), w, cx),
-            toggle!(s, cx, "Jets", tde_jets),
+            toggle!(s, cx, tde_jets),
         ],
         Pulsar => {
             let mut r = vec![
                 s.slider_row(slider!("pulsarPeriod", pulsar_period), w, cx),
                 s.slider_row(slider!("pulsarInclination", pulsar_inclination), w, cx),
                 s.slider_row(slider!("pulsarAxisTilt", pulsar_axis_tilt), w, cx),
-                pick!(s, cx, "Beams", pulsar_beams, PulsarBeams, PulsarBeams::title),
+                pick!(s, cx, pulsar_beams, PulsarBeams, PulsarBeams::title),
             ];
             s.push_slider(&mut r, slider!("pulsarBeamWidth", pulsar_beam_width), w, cx);
             s.push_slider(&mut r, slider!("pulsarBeamIntensity", pulsar_beam_intensity), w, cx);
             s.push_slider(&mut r, slider!("pulsarBeamTrail", pulsar_beam_trail), w, cx);
-            r.push(toggle!(s, cx, "Magnetic field", pulsar_field_lines));
+            r.push(toggle!(s, cx, pulsar_field_lines));
             if control_shows(c, "pulsarFieldStyle") {
-                r.push(pick!(s, cx, "Field style", pulsar_field_style, PulsarFieldStyle, PulsarFieldStyle::title));
+                r.push(pick!(s, cx, pulsar_field_style, PulsarFieldStyle, PulsarFieldStyle::title));
             }
             s.push_slider(&mut r, slider!("pulsarFieldIntensity", pulsar_field_intensity), w, cx);
-            r.push(toggle!(s, cx, "Dust ring", pulsar_ring));
+            r.push(toggle!(s, cx, pulsar_ring));
             s.push_slider(&mut r, slider!("pulsarRingIntensity", pulsar_ring_intensity), w, cx);
-            r.push(toggle!(s, cx, "Wind nebula", pulsar_nebula, "The torus and jets around the pulsar"));
+            r.push(toggle!(s, cx, pulsar_nebula));
             s.push_slider(&mut r, slider!("pulsarNebulaIntensity", pulsar_nebula_intensity), w, cx);
             r
         }
@@ -271,7 +277,7 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             s.slider_row(slider!("planetaryElongation", planetary_elongation), w, cx),
             s.slider_row(slider!("planetaryView", planetary_view), w, cx),
             s.slider_row(slider!("planetaryKnots", planetary_knots), w, cx),
-            toggle!(s, cx, "Halo", planetary_halo, "Faint older shells from earlier puffs, drifting outward"),
+            toggle!(s, cx, planetary_halo),
         ],
         RingedPlanet => vec![
             s.slider_row(slider!("ringedSize", ringed_size), w, cx),
@@ -294,15 +300,14 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
                 s.slider_row(slider!("earthMoonSize", earth_moon_size), w, cx),
                 s.slider_row(slider!("earthStars", earth_stars), w, cx),
                 s.slider_row(slider!("earthMilkyWay", earth_milky_way), w, cx),
-                toggle!(s, cx, "Planets", earth_planets, "Mercury to Neptune where they really are, at their real brightness"),
+                toggle!(s, cx, earth_planets),
             ];
             s.push_slider(&mut r, slider!("earthPlanetSize", earth_planet_size), w, cx);
             if control_shows(c, "earthPlanetLabels") {
-                r.push(toggle!(s, cx, "Label planets", earth_planet_labels));
+                r.push(toggle!(s, cx, earth_planet_labels));
             }
-            r.push(toggle!(s, cx, "Hide the sun at night", earth_hide_sun_at_night,
-                "While it's night at the chosen place the sun sits behind Earth; this hides its disk and glare but keeps its light"));
-            r.push(toggle!(s, cx, "Mark the place", earth_marker));
+            r.push(toggle!(s, cx, earth_hide_sun_at_night));
+            r.push(toggle!(s, cx, earth_marker));
             r
         }
         GasGiant => vec![
@@ -312,12 +317,11 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             s.slider_row(slider!("gasDistance", gas_distance), w, cx),
             s.slider_row(slider!("gasSun", gas_sun), w, cx),
             s.slider_row(slider!("gasTilt", gas_tilt), w, cx),
-            toggle!(s, cx, "Moon", gas_moon),
-            freq!(s, cx, "Lightning", gas_lightning),
+            toggle!(s, cx, gas_moon),
+            freq!(s, cx, gas_lightning),
         ],
         ProtoplanetaryDisk => vec![
-            pick!(s, cx, "Look", proto_look, ProtoDiskLook, ProtoDiskLook::title,
-                "Scattered light shows the disk's surface lit by the star; the ALMA glow shows the dust's own warmth at millimeter wavelengths, rings and gaps seen right through"),
+            pick!(s, cx, proto_look, ProtoDiskLook, ProtoDiskLook::title),
             s.slider_row(slider!("protoView", proto_view), w, cx),
             s.slider_row(slider!("protoSlant", proto_slant), w, cx),
             s.slider_row(slider!("protoSize", proto_size), w, cx),
@@ -326,7 +330,7 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             s.slider_row(slider!("protoGapWidth", proto_gap_width), w, cx),
             s.slider_row(slider!("protoFlaring", proto_flaring), w, cx),
             s.slider_row(slider!("protoOrbitSpeed", proto_orbit_speed), w, cx),
-            toggle!(s, cx, "Jets", proto_jets, "Thin jets from the star's poles, with knots of shocked gas moving outward"),
+            toggle!(s, cx, proto_jets),
         ],
         NeutronMerger => vec![
             s.slider_row(slider!("mergerCycleMinutes", merger_cycle_minutes), w, cx),
@@ -334,7 +338,7 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             s.slider_row(slider!("mergerGlow", merger_glow), w, cx),
             s.slider_row(slider!("mergerWaves", merger_waves), w, cx),
             s.slider_row(slider!("mergerView", merger_view), w, cx),
-            toggle!(s, cx, "Jet", merger_jet, "A short jet punching out along the orbit's axis just after the merger"),
+            toggle!(s, cx, merger_jet),
         ],
         BlackHoleMerger => {
             let current = Detection::ALL.iter().find(|d| d.matches(c)).map(|d| d.name).unwrap_or("Custom");
@@ -347,24 +351,19 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             }, cx);
             vec![
                 row("Detection", Some("Load the masses, spins and viewing angle of a merger LIGO, Virgo and KAGRA heard"), detection),
-                pick!(s, cx, "Black holes", bbh_model, BlackHoleMergerModel, BlackHoleMergerModel::title,
-                    "Stellar pairs merge in empty space, or in a quasar's gas disk where the kicked remnant sets off a flare. Intermediate ones sit in a dense star cluster. Supermassive ones, brought together by colliding galaxies, clear a hole in their gas disk and feed on streams from its edge"),
+                pick!(s, cx, bbh_model, BlackHoleMergerModel, BlackHoleMergerModel::title),
                 s.slider_row(slider!("bbhMassRatio", bbh_mass_ratio), w, cx),
                 s.slider_row(slider!("bbhSpin", bbh_spin), w, cx),
                 s.slider_row(slider!("bbhPrecession", bbh_precession), w, cx),
                 s.slider_row(slider!("bbhKick", bbh_kick), w, cx),
-                toggle!(s, cx, "Eccentric orbit", bbh_eccentric,
-                    "The pair stays eccentric to the end: the companion dives in, whirls round and swings back out, sending a burst of waves at each close pass"),
-                toggle!(s, cx, "Hierarchical chain", bbh_chain,
-                    "Each remnant becomes the heavy partner of the next merger, three times over, so it grows and each new companion is relatively smaller"),
+                toggle!(s, cx, bbh_eccentric),
+                toggle!(s, cx, bbh_chain),
                 s.slider_row(slider!("bbhSpeed", bbh_speed), w, cx),
                 s.slider_row(slider!("bbhCycleMinutes", bbh_cycle_minutes), w, cx),
                 s.slider_row(slider!("bbhRingdown", bbh_ringdown), w, cx),
                 s.slider_row(slider!("bbhLensing", bbh_lensing), w, cx),
-                toggle!(s, cx, "Background galaxy", bbh_galaxy,
-                    "A distant galaxy almost straight behind the pair, bent into a ring that breaks into arcs as they move"),
-                toggle!(s, cx, "Strain trace", bbh_trace,
-                    "The waves as a detector records them, drawn along the bottom: a rising chirp, the merger, the ringdown"),
+                toggle!(s, cx, bbh_galaxy),
+                toggle!(s, cx, bbh_trace),
                 s.slider_row(slider!("bbhWaves", bbh_waves), w, cx),
                 s.slider_row(slider!("bbhView", bbh_view), w, cx),
             ]
@@ -384,11 +383,10 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             s.slider_row(slider!("rogueAurora", rogue_aurora), w, cx),
             s.slider_row(slider!("rogueRift", rogue_rift), w, cx),
             s.slider_row(slider!("rogueMilkyWay", rogue_milky_way), w, cx),
-            toggle!(s, cx, "Moon", rogue_moon),
+            toggle!(s, cx, rogue_moon),
         ],
         Eclipse => {
-            let mut r = vec![pick!(s, cx, "Motion", eclipse_motion, EclipseMotion, EclipseMotion::title,
-                "Hold at totality parks the moon over the sun, so the corona, prominences and eruptions are always out")];
+            let mut r = vec![pick!(s, cx, eclipse_motion, EclipseMotion, EclipseMotion::title)];
             s.push_slider(&mut r, slider!("eclipseCycleMinutes", eclipse_cycle_minutes), w, cx);
             r.push(s.slider_row(slider!("eclipseCoronaSize", eclipse_corona_size), w, cx));
             r.push(s.slider_row(slider!("eclipseCoronaBrightness", eclipse_corona_brightness), w, cx));
@@ -412,7 +410,7 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             s.slider_row(slider!("quasarGalaxy", quasar_galaxy), w, cx),
         ],
         Galaxy => {
-            let mut r = vec![pick!(s, cx, "Type", galaxy_type, GalaxyType, GalaxyType::title)];
+            let mut r = vec![pick!(s, cx, galaxy_type, GalaxyType, GalaxyType::title)];
             if control_shows(c, "galaxyArms") {
                 r.push(s.stepper_row("galaxyArms", format!("Spiral arms: {}", c.galaxy_arms), c.galaxy_arms,
                     |c, v| c.galaxy_arms = v, None, cx));
@@ -421,11 +419,9 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             r.push(s.slider_row(slider!("galaxySize", galaxy_size), w, cx));
             r.push(s.slider_row(slider!("galaxyRotationMinutes", galaxy_rotation_minutes), w, cx));
             r.push(if c.dark_matter {
-                toggle!(s, cx, "Dark matter halo", dark_matter,
-                    "A flat rotation curve: stars at the edge orbit as fast as those near the middle, as observed in real galaxies. The unseen halo supplies the extra gravity.")
+                toggle!(s, cx, dark_matter)
             } else {
-                toggle!(s, cx, "Dark matter halo", dark_matter,
-                    "Visible mass only: orbital speed falls off like v \u{221d} 1/\u{221a}r, so the outer disk lags far behind. Real galaxies don't do this.")
+                toggle!(s, cx, dark_matter, help: "help-off")
             });
             r
         }
@@ -438,12 +434,11 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
     use SceneKind::*;
     match c.scene {
         RingedPlanet => {
-            let mut rings = vec![pick!(s, cx, "Style", ringed_ring_style, RingStyle, RingStyle::title)];
+            let mut rings = vec![pick!(s, cx, ringed_ring_style, RingStyle, RingStyle::title)];
             s.push_slider(&mut rings, slider!("ringedRingWidth", ringed_ring_width), w, cx);
             s.push_slider(&mut rings, slider!("ringedRingDensity", ringed_ring_density), w, cx);
             if control_shows(c, "ringedSpokes") {
-                rings.push(toggle!(s, cx, "Spokes", ringed_spokes,
-                    "Faint wisps of dust over the dense ring, turning with the planet's magnetic field"));
+                rings.push(toggle!(s, cx, ringed_spokes));
             }
             rings.push(s.slider_row(slider!("ringedTilt", ringed_tilt), w, cx));
             rings.push(s.slider_row(slider!("ringedRoll", ringed_roll), w, cx));
@@ -462,7 +457,7 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
                 s.slider_row(slider!("auroraCityLights", aurora_city_lights), w, cx),
                 s.slider_row(slider!("auroraClouds", aurora_clouds), w, cx),
                 s.slider_row(slider!("auroraMoonlight", aurora_moonlight), w, cx),
-                freq!(s, cx, "Lightning", aurora_lightning),
+                freq!(s, cx, aurora_lightning),
             ]),
             Group::titled("View").rows(vec![
                 s.slider_row(slider!("auroraAltitude", aurora_altitude), w, cx),
@@ -472,14 +467,14 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
             ]),
         ],
         LiveEarth => {
-            let mut live = vec![toggle!(s, cx, "Live clouds", earth_clouds)];
+            let mut live = vec![toggle!(s, cx, earth_clouds)];
             s.push_slider(&mut live, slider!("earthCloudAmount", earth_cloud_amount), w, cx);
-            live.push(toggle!(s, cx, "Aurora forecast", earth_aurora));
+            live.push(toggle!(s, cx, earth_aurora));
             s.push_slider(&mut live, slider!("earthAuroraBrightness", earth_aurora_brightness), w, cx);
             s.push_slider(&mut live, slider!("earthAuroraSpeed", earth_aurora_speed), w, cx);
             // LiveEarthSections.swift's Place: this PC's location, kept up to date by the
             // wallpaper, or a place set by hand
-            let mut place = vec![toggle!(s, cx, "Use this PC's location", home_from_device)];
+            let mut place = vec![toggle!(s, cx, home_from_device)];
             let location = s.location_state.clone();
             let running = s.wallpaper_running;
             if c.home_from_device {
@@ -534,16 +529,15 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
             ]
         }
         Eclipse => {
-            let mut ground = vec![toggle!(s, cx, "Landscape", eclipse_landscape)];
+            let mut ground = vec![toggle!(s, cx, eclipse_landscape)];
             if control_shows(c, "eclipseWorld") {
-                ground.push(pick!(s, cx, "Surface", eclipse_world, EclipseWorld, EclipseWorld::title));
+                ground.push(pick!(s, cx, eclipse_world, EclipseWorld, EclipseWorld::title));
             }
-            let mut sky = vec![pick!(s, cx, "Body", eclipse_sky_body, EclipseSkyBody, EclipseSkyBody::title)];
+            let mut sky = vec![pick!(s, cx, eclipse_sky_body, EclipseSkyBody, EclipseSkyBody::title)];
             s.push_slider(&mut sky, slider!("eclipsePlanetSize", eclipse_planet_size), w, cx);
             s.push_slider(&mut sky, slider!("eclipsePlanetX", eclipse_planet_x), w, cx);
             s.push_slider(&mut sky, slider!("eclipsePlanetY", eclipse_planet_y), w, cx);
-            let mut air = vec![toggle!(s, cx, "Atmosphere", eclipse_atmosphere,
-                "Off is an airless world with a black sky. With air the sky darkens as the sun goes, and at totality a sunset glow rings the horizon")];
+            let mut air = vec![toggle!(s, cx, eclipse_atmosphere)];
             if control_shows(c, "eclipseAir") {
                 let current = EclipseAirPreset::ALL.iter().find(|p| p.matches(c)).map(|p| p.name()).unwrap_or("Custom");
                 let mut options: Vec<(String, bool)> = EclipseAirPreset::ALL.iter().map(|p| (p.name().to_string(), p.name() == current)).collect();
@@ -554,7 +548,7 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
                     }
                 }, cx);
                 air.push(row("Composition", None, menu));
-                air.push(color!(s, w, cx, "Sky color", eclipse_air_color));
+                air.push(color!(s, w, cx, eclipse_air_color));
             }
             s.push_slider(&mut air, slider!("eclipseAirDensity", eclipse_air_density), w, cx);
             s.push_slider(&mut air, slider!("eclipseAirHaze", eclipse_air_haze), w, cx);
@@ -604,129 +598,129 @@ fn color_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
     }
     let disk = |s: &mut Settings, w: &mut Window, cx: &mut Context<Settings>| -> Rows {
         vec![
-            color!(s, w, cx, "Receding side", palette.receding),
-            color!(s, w, cx, "Approaching side", palette.approaching),
-            color!(s, w, cx, "Hot core", palette.core),
+            color!(s, w, cx, palette.receding),
+            color!(s, w, cx, palette.approaching),
+            color!(s, w, cx, palette.core),
         ]
     };
     match c.scene {
         BlackHole => {
             r.extend(disk(s, w, cx));
-            r.push(color!(s, w, cx, "Photon ring", palette.ring));
+            r.push(color!(s, w, cx, palette.ring));
         }
         TidalDisruption => {
-            r.push(pick!(s, cx, "Disk colors", tde_disk_colors, TdeDiskColors, TdeDiskColors::title));
+            r.push(pick!(s, cx, tde_disk_colors, TdeDiskColors, TdeDiskColors::title));
             if shows("palette.core") {
                 r.extend(disk(s, w, cx));
             }
-            r.push(color!(s, w, cx, "Photon ring", palette.ring));
+            r.push(color!(s, w, cx, palette.ring));
             if shows("tdeJetColor") {
-                r.push(color!(s, w, cx, "Jet color", tde_jet_color));
+                r.push(color!(s, w, cx, tde_jet_color));
             }
         }
         Wormhole => {
-            r.push(color!(s, w, cx, "Rim", palette.ring));
-            r.push(color!(s, w, cx, "Other universe glow", palette.far_a));
-            r.push(color!(s, w, cx, "Other universe wisps", palette.far_b));
+            r.push(color!(s, w, cx, "wormhole", palette.ring));
+            r.push(color!(s, w, cx, palette.far_a));
+            r.push(color!(s, w, cx, palette.far_b));
         }
         Galaxy => {
-            r.push(color!(s, w, cx, "Old stars", palette.galaxy_core));
-            r.push(color!(s, w, cx, "Young stars", palette.galaxy_arms));
-            r.push(color!(s, w, cx, "Star-forming nebulae", palette.galaxy_nebula));
-            r.push(color!(s, w, cx, "Dust", palette.galaxy_dust));
+            r.push(color!(s, w, cx, palette.galaxy_core));
+            r.push(color!(s, w, cx, palette.galaxy_arms));
+            r.push(color!(s, w, cx, palette.galaxy_nebula));
+            r.push(color!(s, w, cx, palette.galaxy_dust));
         }
         Pulsar => {
             if shows("pulsarBeamColor") {
-                r.push(color!(s, w, cx, "Beams", pulsar_beam_color));
+                r.push(color!(s, w, cx, pulsar_beam_color));
             }
             if shows("pulsarFieldColor") {
-                r.push(color!(s, w, cx, "Magnetic field", pulsar_field_color));
+                r.push(color!(s, w, cx, pulsar_field_color));
             }
             if shows("pulsarRingColor") {
-                r.push(color!(s, w, cx, "Dust ring", pulsar_ring_color));
+                r.push(color!(s, w, cx, pulsar_ring_color));
             }
             if shows("pulsarNebulaColor") {
-                r.push(color!(s, w, cx, "Wind nebula", pulsar_nebula_color));
+                r.push(color!(s, w, cx, pulsar_nebula_color));
             }
         }
         GasGiant => {
-            r.push(color!(s, w, cx, "Light zones", gas_zone));
-            r.push(color!(s, w, cx, "Dark belts", gas_belt));
-            r.push(color!(s, w, cx, "Great spot", gas_storm));
+            r.push(color!(s, w, cx, gas_zone));
+            r.push(color!(s, w, cx, gas_belt));
+            r.push(color!(s, w, cx, gas_storm));
         }
         ProtoplanetaryDisk => {
-            r.push(color!(s, w, cx, "Dust rings", proto_dust_color));
-            r.push(color!(s, w, cx, "Lit surface", proto_gas_color));
-            r.push(color!(s, w, cx, "Star", proto_star_color));
+            r.push(color!(s, w, cx, proto_dust_color));
+            r.push(color!(s, w, cx, proto_gas_color));
+            r.push(color!(s, w, cx, proto_star_color));
             if shows("protoJetColor") {
-                r.push(color!(s, w, cx, "Jets", proto_jet_color));
+                r.push(color!(s, w, cx, proto_jet_color));
             }
         }
         BlackHoleMerger => {
-            r.push(color!(s, w, cx, "Photon rings", bbh_ring_color));
+            r.push(color!(s, w, cx, bbh_ring_color));
             if shows("bbhHot") {
                 let gas = c.bbh_model != BlackHoleMergerModel::Intermediate;
-                r.push(color!(s, w, cx, if gas { "Gas, hot" } else { "Blue stars" }, bbh_hot));
-                r.push(color!(s, w, cx, if gas { "Gas, cool" } else { "Red giants" }, bbh_cool));
+                r.push(if gas { color!(s, w, cx, bbh_hot) } else { color!(s, w, cx, "stars", bbh_hot) });
+                r.push(if gas { color!(s, w, cx, bbh_cool) } else { color!(s, w, cx, "stars", bbh_cool) });
             }
         }
         NeutronMerger => {
-            r.push(color!(s, w, cx, "Stars", merger_star_color));
-            r.push(color!(s, w, cx, "Kilonova, hot", merger_hot));
-            r.push(color!(s, w, cx, "Kilonova, cooled", merger_cool));
+            r.push(color!(s, w, cx, merger_star_color));
+            r.push(color!(s, w, cx, merger_hot));
+            r.push(color!(s, w, cx, merger_cool));
         }
         DysonSwarm => {
-            r.push(color!(s, w, cx, "Panels", dyson_panel_a));
-            r.push(color!(s, w, cx, "Panels, second finish", dyson_panel_b));
-            r.push(color!(s, w, cx, "Waste heat", dyson_heat));
+            r.push(color!(s, w, cx, dyson_panel_a));
+            r.push(color!(s, w, cx, dyson_panel_b));
+            r.push(color!(s, w, cx, dyson_heat));
         }
         RoguePlanet => {
-            r.push(color!(s, w, cx, "Aurora (low)", rogue_aurora_low));
-            r.push(color!(s, w, cx, "Aurora tops", rogue_aurora_high));
-            r.push(color!(s, w, cx, "Rift glow", rogue_rift_color));
+            r.push(color!(s, w, cx, rogue_aurora_low));
+            r.push(color!(s, w, cx, rogue_aurora_high));
+            r.push(color!(s, w, cx, rogue_rift_color));
         }
         Eclipse => {
-            r.push(color!(s, w, cx, "Corona", eclipse_corona_color));
-            r.push(color!(s, w, cx, "Prominences", eclipse_prominence_color));
+            r.push(color!(s, w, cx, eclipse_corona_color));
+            r.push(color!(s, w, cx, eclipse_prominence_color));
             if shows("eclipseGroundColor") {
-                r.push(color!(s, w, cx, "Ground", eclipse_ground_color));
+                r.push(color!(s, w, cx, eclipse_ground_color));
             }
             if shows("eclipsePlanetColor") {
-                r.push(color!(s, w, cx, "Sky body", eclipse_planet_color));
+                r.push(color!(s, w, cx, eclipse_planet_color));
             }
         }
         AuroraOrbit => {
-            r.push(color!(s, w, cx, "Aurora (oxygen, low)", aurora_green));
-            r.push(color!(s, w, cx, "Aurora tops (oxygen, high)", aurora_red));
-            r.push(color!(s, w, cx, "Lower fringe (nitrogen)", aurora_fringe));
-            r.push(color!(s, w, cx, "City lights", aurora_city_color));
+            r.push(color!(s, w, cx, aurora_green));
+            r.push(color!(s, w, cx, aurora_red));
+            r.push(color!(s, w, cx, aurora_fringe));
+            r.push(color!(s, w, cx, aurora_city_color));
         }
         RingedPlanet => {
-            r.push(color!(s, w, cx, "Light bands", ringed_band_light));
-            r.push(color!(s, w, cx, "Dark bands", ringed_band_dark));
+            r.push(color!(s, w, cx, ringed_band_light));
+            r.push(color!(s, w, cx, ringed_band_dark));
             if shows("ringedRingColor") {
-                r.push(color!(s, w, cx, "Rings", ringed_ring_color));
+                r.push(color!(s, w, cx, ringed_ring_color));
             }
         }
         PlanetaryNebula => {
-            r.push(color!(s, w, cx, "Inner glow (oxygen)", planetary_inner_color));
-            r.push(color!(s, w, cx, "Rim (hydrogen)", planetary_rim_color));
+            r.push(color!(s, w, cx, planetary_inner_color));
+            r.push(color!(s, w, cx, planetary_rim_color));
             if shows("planetaryHaloColor") {
-                r.push(color!(s, w, cx, "Halo", planetary_halo_color));
+                r.push(color!(s, w, cx, planetary_halo_color));
             }
         }
         Comet => {
-            r.push(color!(s, w, cx, "Ion tail", comet_ion_color));
-            r.push(color!(s, w, cx, "Dust tail", comet_dust_color));
+            r.push(color!(s, w, cx, comet_ion_color));
+            r.push(color!(s, w, cx, comet_dust_color));
         }
         Nebula => {
-            r.push(color!(s, w, cx, "Hydrogen (H\u{3b1})", nebula_ha));
-            r.push(color!(s, w, cx, "Oxygen (OIII)", nebula_oiii));
-            r.push(color!(s, w, cx, "Sulfur (SII)", nebula_sii));
+            r.push(color!(s, w, cx, nebula_ha));
+            r.push(color!(s, w, cx, nebula_oiii));
+            r.push(color!(s, w, cx, nebula_sii));
         }
         Quasar => {
-            r.push(color!(s, w, cx, "Jets", quasar_jet_color));
-            r.push(color!(s, w, cx, "Radio lobes", quasar_lobe_color));
+            r.push(color!(s, w, cx, quasar_jet_color));
+            r.push(color!(s, w, cx, quasar_lobe_color));
         }
         Binary | Trinary | StellarSurface | LiveEarth => {}
     }
@@ -741,35 +735,34 @@ fn events_group(s: &mut Settings, c: &WallpaperConfig, cx: &mut Context<Settings
     let g = Group::titled("Events");
     let cycle = "The merger ends every cycle; set how often with Cycle length.";
     Some(match c.scene {
-        Comet => g.row(freq!(s, cx, "Outbursts and tail breaks", comet_events))
+        Comet => g.row(freq!(s, cx, comet_events))
             .row(s.demo_grid(&[("Outburst", COMET_OUTBURST), ("Tail Disconnection", TAIL_DISCONNECT)], cx)),
-        StellarSurface => g.row(freq!(s, cx, "Flares and eruptions", star_flares)).row(s.demo_grid(&[
+        StellarSurface => g.row(freq!(s, cx, star_flares)).row(s.demo_grid(&[
             ("Flare", STELLAR_FLARE), ("Surge", SURGE), ("Prominence Eruption", PROMINENCE_ERUPTION),
             ("Coronal Mass Ejection", CORONAL_EJECTION),
         ], cx)),
-        GasGiant => g.row(freq!(s, cx, "Comet impacts", gas_events)).row(s.demo_grid(&[("Comet Impact", COMET_IMPACT)], cx)),
-        ProtoplanetaryDisk => g.row(freq!(s, cx, "Accretion outbursts", proto_events))
+        GasGiant => g.row(freq!(s, cx, gas_events)).row(s.demo_grid(&[("Comet Impact", COMET_IMPACT)], cx)),
+        ProtoplanetaryDisk => g.row(freq!(s, cx, proto_events))
             .row(s.demo_grid(&[("Outburst", ACCRETION_OUTBURST)], cx)),
         BlackHoleMerger => g.row(s.demo_grid(&[("Merger", BLACK_HOLE_MERGER)], cx)).footer(cycle),
         NeutronMerger => g.row(s.demo_grid(&[("Merger", NEUTRON_MERGER)], cx)).footer(cycle),
-        DysonSwarm => g.row(freq!(s, cx, "Reorientation waves", dyson_events))
+        DysonSwarm => g.row(freq!(s, cx, dyson_events))
             .row(s.demo_grid(&[("Reorientation Wave", SWARM_WAVE)], cx)),
-        RoguePlanet => g.row(freq!(s, cx, "Star glints", rogue_events,
-            "A bright star passing behind the planet, its light bent round the limb by the thin atmosphere"))
+        RoguePlanet => g.row(freq!(s, cx, rogue_events))
             .row(s.demo_grid(&[("Star Glint", STAR_GLINT)], cx)),
-        Eclipse => g.row(freq!(s, cx, "Eruptions", eclipse_events)).row(s.demo_grid(&[("Eruption", ECLIPSE_ERUPTION)], cx))
+        Eclipse => g.row(freq!(s, cx, eclipse_events)).row(s.demo_grid(&[("Eruption", ECLIPSE_ERUPTION)], cx))
             .footer(if c.eclipse_motion == EclipseMotion::Cycle {
                 "Eruptions wait for totality, when the corona is out."
             } else {
                 "Held at totality, eruptions come every few minutes, with small jets in between."
             }),
-        AuroraOrbit => g.row(freq!(s, cx, "Substorms", aurora_events)).row(s.demo_grid(&[("Substorm", SUBSTORM)], cx)),
-        RingedPlanet => g.row(freq!(s, cx, "Great white storms", ringed_events))
+        AuroraOrbit => g.row(freq!(s, cx, aurora_events)).row(s.demo_grid(&[("Substorm", SUBSTORM)], cx)),
+        RingedPlanet => g.row(freq!(s, cx, ringed_events))
             .row(s.demo_grid(&[("White Storm", WHITE_STORM)], cx)),
-        PlanetaryNebula => g.row(freq!(s, cx, "Shell ejections", planetary_events))
+        PlanetaryNebula => g.row(freq!(s, cx, planetary_events))
             .row(s.demo_grid(&[("Shell Ejection", SHELL_EJECTION)], cx)),
-        Quasar => g.row(freq!(s, cx, "Flares", quasar_events)).row(s.demo_grid(&[("Flare", QUASAR_FLARE)], cx)),
-        Wormhole => g.row(freq!(s, cx, "Wormhole events", wormhole_events)).row(s.demo_grid(&[
+        Quasar => g.row(freq!(s, cx, quasar_events)).row(s.demo_grid(&[("Flare", QUASAR_FLARE)], cx)),
+        Wormhole => g.row(freq!(s, cx, wormhole_events)).row(s.demo_grid(&[
             ("Infall", INFALL), ("Emergence", EMERGENCE), ("Rim Flare", THROAT_FLARE), ("Far-Side Supernova", FAR_SUPERNOVA),
         ], cx)),
         _ => return None,
@@ -785,7 +778,7 @@ fn planet_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut C
             "Shuffle",
             Rc::new(|s: &mut Settings, cx: &mut Context<Settings>| s.edit(cx, |c| c.planet_seed += 1)),
         )], cx),
-        toggle!(s, cx, "Rings on some giants", planet_rings),
+        toggle!(s, cx, planet_rings),
     ]
 }
 
@@ -824,21 +817,21 @@ pub fn sky_tab(s: &mut Settings, w: &mut Window, cx: &mut Context<Settings>) -> 
     let background = Group::titled("Background").rows(vec![
         s.slider_row(slider!("starDensity", star_density), w, cx),
         s.slider_row(slider!("nebula", nebula), w, cx),
-        toggle!(s, cx, "Distant galaxies", galaxies),
-        toggle!(s, cx, "Milky Way band", milky_way, "A band of dense stars and dust across the sky"),
+        toggle!(s, cx, galaxies),
+        toggle!(s, cx, milky_way),
         s.buttons_row(seed_label, seed_buttons, cx),
     ]);
     let colors = Group::titled("Colors").rows(vec![
-        color!(s, w, cx, "Nebula", palette.nebula_a),
-        color!(s, w, cx, "Nebula wisps", palette.nebula_b),
-        color!(s, w, cx, "Galaxies", palette.galaxy),
-        color!(s, w, cx, "Warm stars", palette.star_warm),
-        color!(s, w, cx, "Cool stars", palette.star_cool),
+        color!(s, w, cx, palette.nebula_a),
+        color!(s, w, cx, palette.nebula_b),
+        color!(s, w, cx, palette.galaxy),
+        color!(s, w, cx, palette.star_warm),
+        color!(s, w, cx, palette.star_cool),
     ]);
-    let mut events = vec![freq!(s, cx, "Twinkling stars", twinkles)];
+    let mut events = vec![freq!(s, cx, twinkles)];
     s.push_slider(&mut events, slider!("twinkleBrightness", twinkle_brightness), w, cx);
     s.push_slider(&mut events, slider!("twinkleSpeed", twinkle_speed), w, cx);
-    events.push(toggle!(s, cx, "Blinking stars", pulsars, "A few stars blink on a steady beat, like distant pulsars"));
+    events.push(toggle!(s, cx, pulsars));
     events.push(s.frequency_demo_row("supernovae", "Supernovae", c.supernovae, |c, v| c.supernovae = v,
                                      deepfield::events::SUPERNOVA, "Supernova", cx));
     events.push(s.frequency_demo_row("comets", "Comets", c.comets, |c, v| c.comets = v, deepfield::events::COMET, "Comet", cx));
@@ -930,7 +923,7 @@ pub fn image_tab(s: &mut Settings, w: &mut Window, cx: &mut Context<Settings>) -
         move |c, i| c.levels = lv[i],
         cx,
     );
-    let dither = pick!(s, cx, "Dither pattern", dither, DitherPattern, DitherPattern::title);
+    let dither = pick!(s, cx, dither, DitherPattern, DitherPattern::title);
     let pixels = Group::titled("Pixels").rows(vec![pixel, levels_row, dither]);
     vec![sep.into_element(), tone.into_element(), glow.into_element(), pixels.into_element()]
 }
