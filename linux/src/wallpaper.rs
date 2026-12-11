@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use x11rb::protocol::Event;
 
 use deepfield_desktop::frame_loop::{
-    desktop_clock, frame_interval, gpu_name, idle_wait, make_renderer, next_frame, schedule_changed, software_note,
+    desktop_clock, frame_interval, gpu_name, idle_wait, make_renderer, next_frame, software_note,
     start_transition, FrameGaps, PausedLook, ScheduleRun, COVER_CHECK, IDLE_TICK,
 };
 use deepfield_desktop::supervise::{bug_note, last_run_note};
@@ -141,7 +141,7 @@ pub fn run() -> Result<(), String> {
                         let mut s = schedules.schedule().clone();
                         s.enabled = !s.enabled;
                         if let Some(old) = schedules.set(s) {
-                            schedule_changed(&old, &schedules, &mut sched_state);
+                            sched_state.schedule_changed(&old, schedules.schedule());
                             run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, r.as_ref(),
                                          ScheduleRun::Again, &tray, paused);
                         }
@@ -151,7 +151,7 @@ pub fn run() -> Result<(), String> {
                 TrayAction::SkipSchedule => {
                     if let Some(s) = schedules.schedule().skipped(schedule::now(), &SystemCalendar) {
                         if let Some(old) = schedules.set(s) {
-                            schedule_changed(&old, &schedules, &mut sched_state);
+                            sched_state.schedule_changed(&old, schedules.schedule());
                             run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, r.as_ref(),
                                          ScheduleRun::Again, &tray, paused);
                         }
@@ -231,7 +231,7 @@ pub fn run() -> Result<(), String> {
                 Err(e) => tray.set_problem(Problem::Config, Some(&store.unreadable_note(&e))),
             }
             if let Some(old) = schedules.reload_if_changed() {
-                schedule_changed(&old, &schedules, &mut sched_state);
+                sched_state.schedule_changed(&old, schedules.schedule());
                 tray.update_schedule(schedules.schedule());
             }
             tray.set_problem(Problem::Schedule, schedules.problem().as_deref());

@@ -239,8 +239,12 @@ enum ScheduleCheck {
         d.removeObject(forKey: "scheduleLastLook")
         expect(memory.state == ScheduleState(lastSlot: slot.key), "a state without a look")
 
-        // turning the schedule on forgets the slot, so the current entry shows again
-        memory.forgetSlot()
+        // turning the schedule on forgets the slot (the core's rule), so the current entry shows again
+        var off = s
+        off.enabled = false
+        expect(memory.state.changed(from: s, to: off) == memory.state, "turning the schedule off forgets the slot")
+        memory.state = memory.state.changed(from: off, to: s)
+        expect(memory.state.lastSlot == nil, "turning the schedule on doesn't forget the slot")
         expect(s.evaluate(at: now, config: shown, presets: [], state: memory.state, fade: true, calendar: calendar)?.state.lastSlot == slot.key,
                "a forgotten slot isn't recorded again")
         return failures

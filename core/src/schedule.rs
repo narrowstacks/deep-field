@@ -496,6 +496,14 @@ impl ScheduleState {
         write_atomic(path, &text)
     }
 
+    /// Applies an edit from `old` to `new`: turning the schedule on forgets the last slot, so the
+    /// current entry shows now even if its slot was already shown before it was turned off.
+    pub fn schedule_changed(&mut self, old: &WallpaperSchedule, new: &WallpaperSchedule) {
+        if new.enabled && !old.enabled {
+            self.last_slot = None;
+        }
+    }
+
     /// The look left by the last switch, if it was this slot's (an older one is never compared).
     pub fn look_for(&self, slot: &str) -> Option<&WallpaperConfig> {
         self.last_look.as_ref().filter(|l| Some(&l.slot) == self.last_slot.as_ref() && l.slot == slot).map(|l| &l.config)
@@ -1584,6 +1592,35 @@ mod tests {
         assert!(e.switch.is_none());
         assert_eq!(state.last_slot, Some(s.slot(now + 60.0, &cal).unwrap().key));
         assert_eq!(state.look_for(state.last_slot.as_ref().unwrap()), Some(&galaxy));
+    }
+
+    #[test]
+    fn turning_the_schedule_on_shows_the_current_entry_again() {
+        let cal = FixedOffset(0.0);
+        let now = 1_000_000.0;
+        let mut galaxy = WallpaperConfig::default();
+        galaxy.set_scene(SceneKind::Galaxy);
+        let a = ScheduleEntry::new(ScheduleTarget::Scene { kind: SceneKind::Galaxy });
+        let on = WallpaperSchedule { enabled: true, entries: vec![a], anchor: now, ..Default::default() };
+        let off = WallpaperSchedule { enabled: false, ..on.clone() };
+        let mut state = ScheduleState::default();
+        evaluate(&on, now, &galaxy, &[], &mut state, true, &cal);
+        let shown = state.clone();
+        assert!(shown.last_slot.is_some());
+
+        // any other edit, turning it off included, keeps the slot, so it doesn't switch again
+        for (old, new) in [(&on, &on), (&on, &off), (&off, &off)] {
+            state.schedule_changed(old, new);
+            assert_eq!(state, shown);
+        }
+        // turning it on forgets the slot (the look stays, but is never compared without it)
+        state.schedule_changed(&off, &on);
+        assert_eq!(state, ScheduleState { last_slot: None, ..shown.clone() });
+        let mut comet = galaxy.clone();
+        comet.set_scene(SceneKind::Comet);
+        let e = evaluate(&on, now + 60.0, &comet, &[], &mut state, true, &cal);
+        assert_eq!(e.switch.map(|sw| sw.config.scene), Some(SceneKind::Galaxy));
+        assert_eq!(state.last_slot, shown.last_slot);
     }
 
     #[test]

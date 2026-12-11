@@ -38,7 +38,7 @@ use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CON
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use deepfield_desktop::frame_loop::{
-    desktop_clock, frame_interval, gpu_name, idle_wait, loop_sleep, make_renderer, next_frame, schedule_changed,
+    desktop_clock, frame_interval, gpu_name, idle_wait, loop_sleep, make_renderer, next_frame,
     software_note, start_transition, FrameGaps, PausedLook, ScheduleRun, COVER_CHECK, IDLE_TICK,
 };
 use deepfield_desktop::supervise::{bug_note, last_run_note};
@@ -496,7 +496,7 @@ pub fn run() -> Result<(), String> {
                         let mut s = schedules.schedule().clone();
                         s.enabled = !s.enabled;
                         if let Some(old) = schedules.set(s) {
-                            schedule_changed(&old, &schedules, &mut sched_state);
+                            sched_state.schedule_changed(&old, schedules.schedule());
                             run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, r.as_ref(),
                                          ScheduleRun::Again, &tray, paused);
                         }
@@ -506,7 +506,7 @@ pub fn run() -> Result<(), String> {
                 TrayAction::SkipSchedule => {
                     if let Some(s) = schedules.schedule().skipped(schedule::now(), &SystemCalendar) {
                         if let Some(old) = schedules.set(s) {
-                            schedule_changed(&old, &schedules, &mut sched_state);
+                            sched_state.schedule_changed(&old, schedules.schedule());
                             run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, r.as_ref(),
                                          ScheduleRun::Again, &tray, paused);
                         }
@@ -601,7 +601,7 @@ pub fn run() -> Result<(), String> {
             }
             // the schedule edited in the Customize window
             if let Some(old) = schedules.reload_if_changed() {
-                schedule_changed(&old, &schedules, &mut sched_state);
+                sched_state.schedule_changed(&old, schedules.schedule());
                 tray.update_schedule(schedules.schedule());
             }
             // a schedule.json that doesn't read, or the tray's own edit that couldn't be saved
