@@ -21,7 +21,8 @@
 #                                                      Azure Artifact Signing, authenticated with
 #                                                      AZURE_TENANT_ID, AZURE_CLIENT_ID and
 #                                                      AZURE_CLIENT_SECRET
-# Our three programs and the setup are signed; the DLLs keep their makers' signatures.
+# Our three programs and the setup are signed; the DLLs keep their makers' signatures. Each is
+# verified with `signtool verify /pa` right after, and a file that fails stops the build.
 
 [CmdletBinding()]
 param(
@@ -121,6 +122,7 @@ function Get-WinSparkle {
 
 function Invoke-Sign([string[]]$files) {
     $signtool = Join-Path (Find-SdkBin @('signtool.exe')) 'signtool.exe'
+    $signed = $true
     $common = @('sign', '/fd', 'SHA256', '/td', 'SHA256', '/d', 'Deep Field', '/du', 'https://github.com/narrowstacks/deep-field')
     if ($env:WINDOWS_SIGN_PFX_B64) {
         Step "Signing with the certificate: $($files | Split-Path -Leaf)"
@@ -145,7 +147,15 @@ function Invoke-Sign([string[]]$files) {
            CertificateProfileName = $env:AZURE_SIGNING_PROFILE } | ConvertTo-Json | Set-Content $metadata
         Invoke-Checked $signtool ($common + @('/tr', 'http://timestamp.acs.microsoft.com', '/dlib', $dlib.FullName, '/dmdf', $metadata) + $files)
     } else {
+        $signed = $false
         Write-Warning "Not signing $($files | Split-Path -Leaf): no certificate is set up (see the top of this script). SmartScreen will warn about unsigned builds."
+    }
+    if ($signed) {
+        # A skipped or broken signature must stop the release, not ship. /pa checks the Authenticode
+        # policy (the chain to a trusted root and, with the timestamp, a signature that outlives
+        # the short-lived certificates Azure issues); signtool exits non-zero if any file fails.
+        Step "Verifying the signatures: $($files | Split-Path -Leaf)"
+        foreach ($f in $files) { Invoke-Checked $signtool @('verify', '/pa', '/v', $f) }
     }
 }
 
