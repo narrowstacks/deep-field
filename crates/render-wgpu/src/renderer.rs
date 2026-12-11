@@ -464,7 +464,7 @@ impl Renderer {
             force_fallback_adapter: false,
             apply_limit_buckets: false,
         }))
-        .map_err(|_| if surface.is_some() { "no GPU adapter can present to the display" } else { "no GPU adapter found" })?;
+        .map_err(|_| Self::no_adapter(surface.is_some()))?;
         let info = adapter.get_info();
         Ok(Offer {
             device_type: info.device_type,
@@ -473,13 +473,39 @@ impl Renderer {
         })
     }
 
+    /// The error for an instance that gave no adapter: what every API does find, so a machine with
+    /// a GPU only through OpenGL is told it lacks a Vulkan driver, and the host's advice.
+    fn no_adapter(presenting: bool) -> String {
+        // a second instance on every API, since the one that failed may have had only Vulkan
+        let all = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::all(),
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let found: Vec<_> = pollster::block_on(all.enumerate_adapters(wgpu::Backends::all()))
+            .iter()
+            .map(|a| a.get_info())
+            .map(|i| crate::no_gpu::Found { name: i.name, backend: i.backend })
+            .collect();
+        crate::no_gpu::message(Self::backends(), &found, presenting, crate::no_gpu::hint())
+    }
+
+    /// The APIs to draw with: `WGPU_BACKEND`'s, else Direct3D 12 on Windows, else, for dev renders
+    /// on a Mac and Linux, the platform's own (Metal, or Vulkan with lavapipe standing in for a GPU).
+    fn backends() -> wgpu::Backends {
+        // named one by one (not `PRIMARY`, which lists every platform's) so the error can say which
+        wgpu::Backends::from_env().unwrap_or(if cfg!(windows) {
+            wgpu::Backends::DX12
+        } else if cfg!(target_vendor = "apple") {
+            wgpu::Backends::METAL
+        } else {
+            wgpu::Backends::VULKAN
+        })
+    }
+
     /// An instance on the platform's backends, with Direct3D 12 compiling through `compiler`, and
     /// the compiler it ended up with (None when Direct3D 12 isn't one of the backends).
     fn instance(compiler: wgpu::Dx12Compiler) -> (wgpu::Instance, Option<ShaderCompiler>) {
-        // Direct3D 12 on Windows; elsewhere (dev renders on a Mac, Linux CI) the platform's own
-        // API: Metal, or Vulkan with lavapipe standing in for a GPU
-        let backends = wgpu::Backends::from_env()
-            .unwrap_or(if cfg!(windows) { wgpu::Backends::DX12 } else { wgpu::Backends::PRIMARY });
+        let backends = Self::backends();
         let make = |compiler: wgpu::Dx12Compiler| {
             wgpu::Instance::new(wgpu::InstanceDescriptor {
                 backends,
