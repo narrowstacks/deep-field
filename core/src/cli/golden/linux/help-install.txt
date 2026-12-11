@@ -1,5 +1,7 @@
 Put `deepfield` on your PATH.
 
-deepfield install
+deepfield install [--dir FOLDER] [--remove]
 
-Not supported on Linux yet: the package puts `deepfield` on your PATH.
+Links ~/.local/bin/deepfield (or FOLDER/deepfield) to this copy, so terminals find `deepfield`
+once that folder is on your PATH, as most distributions put it. Run it again if you move this
+copy; --remove takes the link away.

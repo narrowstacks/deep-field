@@ -62,7 +62,7 @@ pub fn script(shell: &str, p: Platform) -> Option<String> {
         "powershell" => return Some(POWERSHELL.trim().to_string()),
         "zsh" => ZSH
             .replace("{names}", if win { "deepfield deepfield.exe" } else { "deepfield" })
-            .replace("{help}", if win { "dev " } else { "" })
+            .replace("{help}", if p != Platform::Mac { "dev " } else { "" })
             .replace("2>/dev/null", if win { "2>/dev/null | tr -d '\\r'" } else { "2>/dev/null" }),
         "bash" => BASH
             .replace("{names}", if win { "deepfield deepfield.exe" } else { "deepfield" })

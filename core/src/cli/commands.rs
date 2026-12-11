@@ -75,7 +75,7 @@ deepfield event NAME|ID
         c("schedule", "Schedule status, on, off, or skip to the next entry", "deepfield schedule [status|on|off|next] [--json]", true),
         // Windows calls them startup apps, and starts rather than launches them
         c("login", if mac { "Launch at login: status, on or off" } else { "Start at login: status, on or off" },
-          if linux { "deepfield login [status|on|off]\n\nNot supported on Linux yet." } else { "deepfield login [status|on|off]" }, true),
+          "deepfield login [status|on|off]", true),
         c("customize", "Open the Customize window", "deepfield customize [--section scene|sky|image|system|phone|schedule]", true),
         c("render", "Render an image, video, time-lapse, GIF or frames", &render_usage(p), false),
         c("launch", "Start Deep Field", "deepfield launch [--customize]", false),
@@ -88,9 +88,11 @@ Links /usr/local/bin/deepfield (or /opt/homebrew/bin, or ~/.local/bin, the first
 can write to) to this copy of the app. Run it again if you move the app.", false)
         } else if linux {
             c("install", "Put `deepfield` on your PATH", "\
-deepfield install
+deepfield install [--dir FOLDER] [--remove]
 
-Not supported on Linux yet: the package puts `deepfield` on your PATH.", false)
+Links ~/.local/bin/deepfield (or FOLDER/deepfield) to this copy, so terminals find `deepfield`
+once that folder is on your PATH, as most distributions put it. Run it again if you move this
+copy; --remove takes the link away.", false)
         } else {
             c("install", "Put `deepfield` on your PATH", "\
 deepfield install [--remove]
@@ -101,7 +103,7 @@ again if you move the folder; --remove takes it off. The installer does this for
         c("logs", "Print the log, for a bug report", &super::logs::usage(p), false),
         c("completion", "Print a shell completion script", &completions::usage(p), false),
         c("version", "Print the version", "deepfield version", false),
-        c("help", "Help for a command", if p != Platform::Windows { "deepfield help [COMMAND]" } else { "deepfield help [COMMAND|dev]" }, false),
+        c("help", "Help for a command", if mac { "deepfield help [COMMAND]" } else { "deepfield help [COMMAND|dev]" }, false),
     ];
     // Windows has a lock screen picture of its own, which the wallpaper replaces when asked
     if p == Platform::Windows {

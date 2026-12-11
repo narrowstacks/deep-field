@@ -47,9 +47,9 @@ pub fn resolve(path: &str, cwd: &Path, home: &Path, p: Platform) -> PathBuf {
 pub enum Platform {
     Mac,
     Windows,
-    /// Plain Unix paths, as on the Mac but without Foundation's path tidying. The Linux app isn't
-    /// built yet, so its help says what's unsupported; the formats are those the planned
-    /// `image` crate (stills) and system `ffmpeg` (video) can write.
+    /// Plain Unix paths, as on the Mac but without Foundation's path tidying. Its Customize
+    /// window is a program of its own, as on Windows; the system's `ffmpeg` writes its video and
+    /// the still formats past PNG.
     Linux,
 }
 
