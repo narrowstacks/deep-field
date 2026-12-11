@@ -445,8 +445,8 @@ notes go under `## [Unreleased]` as changes land. To ship:
    checks a section exists for `VERSION`). Commit and push `main`.
 2. Push an annotated tag: `git tag -a v0.2.0 -m "Deep Field 0.2.0" && git push origin v0.2.0`.
 
-The [Release workflow](../.github/workflows/release.yml) then builds a universal app on the
-self-hosted Mac runner, signs it with the Developer ID certificate, packages and notarizes the
+The [Release workflow](../.github/workflows/release.yml) then builds a universal app on a
+GitHub-hosted macOS runner, signs it with the Developer ID certificate, packages and notarizes the
 DMG, signs a Sparkle appcast, and publishes both to a GitHub release. Installed copies pick up
 the new version from `releases/latest/download/appcast.xml`. A tag with a suffix
 (`v0.2.0-beta.1`) becomes a prerelease, which the update feed skips. The GitHub release shows the
@@ -456,6 +456,11 @@ reduced to their text and code spans quoted (`scripts/release/plain-notes.sh`).
 For a full release, the workflow then pushes an empty `[deploy]` commit to
 narrowstacks/deep-field-website so the website rebuilds with it. If that step fails, push
 `chore: ship Deep Field 0.2.0 [deploy]` there by hand.
+
+Running the workflow by hand (Actions > Release > Run workflow, or `gh workflow run release.yml
+--ref BRANCH`) is a dry run of all of it: the signed and notarized DMG, both Windows installers,
+both Linux archives and the two appcasts, kept as workflow artifacts. It makes no release and
+leaves the website alone.
 
 [CI](../.github/workflows/ci.yml) builds every push and pull request on GitHub-hosted runners.
 

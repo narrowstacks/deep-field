@@ -1,16 +1,17 @@
 name: Release
 
 # Push a tag like v0.2.0 (matching VERSION and a CHANGELOG.md section) to build, sign,
-# notarize and publish. Runs on the self-hosted Mac runner, and only on tag pushes or by hand,
-# so pull request code never sees the signing secrets.
+# notarize and publish. Runs on GitHub-hosted runners, and only on tag pushes or by hand, so pull
+# request code never sees the signing secrets.
 #
 # Each release carries one universal (arm64 + x86_64) Mac app, a Windows installer for x64 and one
 # for arm64, and Linux builds for x86_64 and arm64.
 #
 # Running it by hand (Actions > Release > Run workflow, or `gh workflow run release.yml --ref
-# BRANCH`) is a dry run of the Windows and Linux halves: it builds the installers, their signed
-# appcast and the Linux archives for the VERSION on that branch and keeps them as workflow
-# artifacts, without making a release or building the Mac app.
+# BRANCH`) is a dry run of the whole release: it builds, signs and notarizes the Mac app, builds
+# the Windows installers and the Linux archives, writes both signed appcasts for the VERSION on
+# that branch (with the Unreleased notes), and keeps them all as workflow artifacts, without
+# making a release or deploying the website.
 on:
   push:
     tags: ['v*.*.*']
@@ -25,8 +26,9 @@ permissions:
 
 jobs:
   release:
-    if: github.event_name == 'push'
-    runs-on: [self-hosted, macOS, deep-field]
+    # the newest macOS image, as CI's mac job uses; build.sh needs its Xcode for the App Intents
+    # metadata
+    runs-on: macos-26
     outputs:
       version: ${{ steps.ver.outputs.version }}
     env:
@@ -34,19 +36,34 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # every commit, for the build number (the commit count)
           fetch-depth: 0
-          set-safe-directory: false
 
+      - name: Select the newest Xcode
+        run: |
+          XC=$(find /Applications -maxdepth 1 -name 'Xcode_*.app' | sort -V | tail -1)
+          if [[ -n "$XC" ]]; then sudo xcode-select -s "$XC"; fi
+          xcodebuild -version
+
+      - name: Packaging tools
+        run: brew install create-dmg
+
+      # A tag must match VERSION and have its CHANGELOG.md section. A dry run takes VERSION and,
+      # until that section exists, the Unreleased notes, so it runs before the version is set.
       - name: Version
         id: ver
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          if [[ "$VERSION" != "$(tr -d '[:space:]' < VERSION)" ]]; then
-            echo "error: tag $GITHUB_REF_NAME does not match VERSION ($(cat VERSION))" >&2; exit 1
-          fi
+          VERSION="$(tr -d '[:space:]' < VERSION)"
           NOTES="$RUNNER_TEMP/notes.md"
-          scripts/release/notes.sh "$VERSION" > "$NOTES"
-          [[ -s "$NOTES" ]] || { echo "error: no CHANGELOG.md section for $VERSION" >&2; exit 1; }
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "${GITHUB_REF_NAME#v}" == "$VERSION" ]] \
+              || { echo "error: tag $GITHUB_REF_NAME does not match VERSION ($VERSION)" >&2; exit 1; }
+            scripts/release/notes.sh "$VERSION" > "$NOTES"
+            [[ -s "$NOTES" ]] || { echo "error: no CHANGELOG.md section for $VERSION" >&2; exit 1; }
+          else
+            scripts/release/notes.sh "$VERSION" > "$NOTES"
+            [[ -s "$NOTES" ]] || scripts/release/notes.sh Unreleased > "$NOTES"
+          fi
           PRE=false; [[ "$VERSION" == *-* ]] && PRE=true
           {
             echo "version=$VERSION"
@@ -93,7 +110,7 @@ jobs:
         run: |
           for bin in build/DeepField.app/Contents/MacOS/DeepField \
                      build/DeepField.app/Contents/Frameworks/Sparkle.framework/Sparkle; do
-            lipo -verify_arch arm64 x86_64 "$bin" || { echo "error: $bin is not arm64 + x86_64 ($(lipo -archs "$bin"))" >&2; exit 1; }
+            lipo "$bin" -verify_arch arm64 x86_64 || { echo "error: $bin is not arm64 + x86_64 ($(lipo -archs "$bin"))" >&2; exit 1; }
           done
 
       - name: Package DMG
@@ -118,7 +135,18 @@ jobs:
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: scripts/release/appcast.sh
 
+      - name: Keep the dry run's app and appcast
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: mac
+          path: |
+            build/release/DeepField.dmg
+            build/release/appcast.xml
+          if-no-files-found: error
+
       - name: Publish GitHub release
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -132,7 +160,7 @@ jobs:
       # [deploy] marker in the commit subject. An empty commit with that marker on its main
       # rebuilds it with this release. Made through the API, so nothing is cloned.
       - name: Deploy the website
-        if: steps.ver.outputs.prerelease == 'false'
+        if: github.event_name == 'push' && steps.ver.outputs.prerelease == 'false'
         env:
           GH_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}
           REPO: narrowstacks/deep-field-website
@@ -146,15 +174,15 @@ jobs:
           gh api -X PATCH "repos/$REPO/git/refs/heads/main" -f sha="$NEW" >/dev/null
           echo "Pushed $NEW to $REPO main"
 
-      # The self-hosted runner persists between jobs, so remove everything secret we wrote.
+      # A hosted runner is thrown away after the job, but remove everything secret we wrote anyway,
+      # in case a later step (or a cache) would see it.
       - name: Scrub signing material
         if: always()
         run: |
           security delete-keychain "$RUNNER_TEMP/build.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/cert.p12"
 
-  # The Windows installers, built on a GitHub-hosted Windows runner (the Mac runner can't build
-  # for Windows), one per architecture. Both build on x64: the arm64 programs are cross-compiled,
+  # The Windows installers, built on a GitHub-hosted Windows runner, one per architecture. Both build on x64: the arm64 programs are cross-compiled,
   # so signing (Azure Artifact Signing's client is x64 only) and Inno Setup run as they always
   # have. Signed when the certificate or Azure Artifact Signing secrets are set, and unsigned
   # otherwise; handed to windows-publish as artifacts.
@@ -290,22 +318,19 @@ jobs:
   # job, so a Windows failure never holds up the Mac release.
   windows-publish:
     needs: [release, windows]
-    # a dry run skips the release job, so don't wait on its success then
+    # a dry run makes no release, so the Mac job's failure doesn't stop the Windows appcast then
     if: >-
       always() && needs.windows.result == 'success' &&
       (needs.release.result == 'success' || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, macOS, deep-field]
+    # macOS for Sparkle's sign_update, the same tool and key as the Mac's appcast
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
-        with:
-          set-safe-directory: false
-          # keeps .build from the release job, where Sparkle's sign_update is
-          clean: false
 
-      # the runner keeps its checkout between runs; an older version's installer left here
-      # would be uploaded with this one
-      - name: Clear the last run's Windows files
-        run: rm -rf build/release-windows
+      - name: Select the newest Xcode
+        run: |
+          XC=$(find /Applications -maxdepth 1 -name 'Xcode_*.app' | sort -V | tail -1)
+          if [[ -n "$XC" ]]; then sudo xcode-select -s "$XC"; fi
 
       - uses: actions/download-artifact@v8
         with:
@@ -315,11 +340,12 @@ jobs:
 
       - name: Appcast
         env:
-          # empty on a dry run, where the script reads VERSION
+          # empty if the Mac job failed on a dry run, where the script reads VERSION
           MARKETING_VERSION: ${{ needs.release.outputs.version }}
           SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
         run: |
-          [[ -x .build/artifacts/sparkle/Sparkle/bin/sign_update ]] || swift package resolve
+          # resolving the packages downloads Sparkle's release, which has sign_update
+          swift package resolve
           scripts/release/appcast-windows.sh
 
       - name: Keep the dry run's appcast
