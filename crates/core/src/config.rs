@@ -585,7 +585,9 @@ macro_rules! saved_key {
 
 /// Declares the config struct and its Default from one list, so each default is written once,
 /// and the settings table's fields (`settings::FieldDef`) from the same list. A field saved under
-/// a key other than its camelCase name gives it as `field as "key"`.
+/// a key other than its camelCase name gives it as `field as "key"`. The list also writes the Mac's
+/// `WallpaperConfig` stored properties, doc comments and `//` section lines included: run
+/// scripts/generate-config-fields.py after changing it, and keep each field on one line.
 macro_rules! config_struct {
     ($($(#[$m:meta])* $field:ident $(as $key:literal)? : $ty:ty = $def:expr),* $(,)?) => {
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -657,7 +659,8 @@ config_struct! {
     brightness: f64 = 1.15,
     palette: PaletteConfig = PaletteConfig::gargantua(),
 
-    // Image, applied to the scene's light before tone mapping and dithering
+    // Image, applied to the scene's light before tone mapping and dithering. The defaults are
+    // neutral apart from a light bloom.
     contrast: f64 = 1.0,
     black_point: f64 = 0.0,
     /// highlight rolloff: compresses the brightest light
@@ -670,13 +673,19 @@ config_struct! {
     /// tone-mapped brightness where the glow starts
     bloom_threshold: f64 = 0.5,
 
+    /// Image settings for scenes that keep their own, by scene raw value. The flat fields above
+    /// always hold the active scene's values, so the renderer never looks here.
     scene_image: BTreeMap<String, ImageSettings> = BTreeMap::new(),
+    /// The shared image settings, parked here while the active scene uses its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     shared_image: Option<ImageSettings> = None,
 
+    /// Set a still of the scene as the desktop picture, so the lock and login screens match.
     lock_screen_still: bool = false,
+    /// Render that still in smooth full color instead of the wallpaper's dithered pixel look.
     lock_screen_smooth: bool = false,
-    /// What the wallpaper does while the system's reduce motion setting is on (`motion::effective`).
+    /// What the wallpaper does while the system's Reduce motion setting is on (the core's
+    /// `motion::effective`).
     reduce_motion: ReduceMotion = ReduceMotion::Calm,
 
     // Camera
@@ -689,6 +698,8 @@ config_struct! {
     /// The tilt of every scene without one in `scene_tilt`. A save without this key is from when
     /// all scenes shared `tilt`, and loads with it as this.
     shared_tilt: f64 = DEFAULT_TILT,
+    /// Portrait phone framing (mobile export only). Never set on the saved config, and an empty one
+    /// isn't saved, so the saved format is unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
     phone_framing: Option<PhoneFraming> = None,
 
@@ -711,17 +722,22 @@ config_struct! {
     galaxy_type: GalaxyType = GalaxyType::Spiral,
     #[serde(deserialize_with = "whole")]
     galaxy_arms: i64 = 2,
+    /// spiral arm pitch angle, degrees
     galaxy_pitch: f64 = 14.0,
+    /// viewing angle above the disk, degrees
     galaxy_view: f64 = 32.0,
+    /// orbital period at the visible edge (with dark matter)
     galaxy_rotation_minutes: f64 = 6.0,
     dark_matter: bool = true,
     galaxy_size: f64 = 1.0,
 
-    // Star meets black hole
+    // Star meets black hole (tidal disruption)
+    /// unused since the scene became a steady stream; kept so the key stays stable
     tde_cycle_minutes: f64 = 4.0,
     tde_star: StarType = StarType::BlueGiant,
     tde_view: f64 = 14.0,
     tde_star_size: f64 = 1.0,
+    /// from the hole, Schwarzschild radii
     tde_star_distance: f64 = 20.0,
     tde_stream_brightness: f64 = 1.0,
     tde_disk_colors: TdeDiskColors = TdeDiskColors::Palette,
@@ -729,16 +745,22 @@ config_struct! {
     tde_jet_color: Rgb = Tuned::TdeJet.color(),
 
     // Pulsar
+    /// seconds per rotation
     pulsar_period: f64 = 3.0,
+    /// magnetic axis vs spin axis, degrees
     pulsar_inclination: f64 = 52.0,
+    /// spin axis leaning toward you, degrees
     pulsar_axis_tilt: f64 = 25.0,
+    /// degrees
     pulsar_beam_width: f64 = 7.0,
     pulsar_beam_color: Rgb = Tuned::PulsarBeam.color(),
     pulsar_nebula_color: Rgb = Tuned::PulsarNebula.color(),
     pulsar_nebula: bool = true,
+    /// the magnetic field on/off, drawn in `pulsar_field_style`
     pulsar_field_lines: bool = true,
     pulsar_beams: PulsarBeams = PulsarBeams::Both,
     pulsar_field_style: PulsarFieldStyle = PulsarFieldStyle::Lines,
+    /// dust ring in the spin plane
     pulsar_ring: bool = false,
     pulsar_field_color: Rgb = Tuned::PulsarField.color(),
     pulsar_ring_color: Rgb = Tuned::PulsarRing.color(),
@@ -746,6 +768,7 @@ config_struct! {
     pulsar_field_intensity: f64 = 1.0,
     pulsar_ring_intensity: f64 = 1.0,
     pulsar_nebula_intensity: f64 = 1.0,
+    /// how far the beams wind back behind the rotation
     pulsar_beam_trail: f64 = 1.0,
 
     // Nebula
@@ -753,13 +776,18 @@ config_struct! {
     #[serde(deserialize_with = "whole")]
     nebula_seed: i64 = 1,
     nebula_flow: f64 = 1.0,
+    /// hydrogen alpha
     nebula_ha: Rgb = rgb(1.0, 0.22, 0.35),
+    /// doubly ionized oxygen
     nebula_oiii as "nebulaOIII": Rgb = rgb(0.15, 0.85, 0.9),
+    /// ionized sulfur
     nebula_sii as "nebulaSII": Rgb = rgb(1.0, 0.65, 0.2),
 
     // Planetary nebula
     planetary_size: f64 = 1.0,
+    /// the barrel's length over its width
     planetary_elongation: f64 = 1.4,
+    /// angle between its axis and our line of sight, degrees
     planetary_view: f64 = 28.0,
     planetary_knots: f64 = 1.0,
     planetary_halo: bool = true,
@@ -770,14 +798,22 @@ config_struct! {
 
     // Ringed planet
     ringed_size: f64 = 1.0,
+    /// how far open the rings are to us, degrees
     ringed_tilt: f64 = 16.0,
+    /// the ring plane's slant across the screen, degrees
     ringed_roll: f64 = -14.0,
+    /// angle between the sun and us, seen from the planet, degrees
     ringed_sun: f64 = 60.0,
+    /// the sun above the ring plane, degrees; below it (the default) we see the rings' unlit side,
+    /// and their shadow falls across the planet
     ringed_sun_height: f64 = -10.0,
+    /// band scale: below 1 broader, above 1 finer
     ringed_bands: f64 = 1.0,
     ringed_turbulence: f64 = 1.0,
+    /// how fast the bands drift and shear
     ringed_wind: f64 = 1.0,
     ringed_ring_style: RingStyle = RingStyle::Classic,
+    /// stretches the rings outward from their inner edge
     ringed_ring_width: f64 = 1.0,
     ringed_ring_density: f64 = 1.0,
     ringed_spokes: bool = true,
@@ -792,8 +828,11 @@ config_struct! {
 
     // Aurora from orbit
     aurora_brightness: f64 = 1.0,
+    /// how fast the curtains ripple and drift; 1 is the 0.4.5 pace
     aurora_activity: f64 = 0.6,
+    /// the magnetic pole, degrees of arc ahead of the point below us
     aurora_distance: f64 = 33.0,
+    /// the auroral oval's radius, degrees of arc
     aurora_oval_size: f64 = 20.0,
     aurora_green: Rgb = Tuned::AuroraGreen.color(),
     aurora_red: Rgb = Tuned::AuroraRed.color(),
@@ -803,38 +842,57 @@ config_struct! {
     aurora_clouds: f64 = 1.0,
     aurora_moonlight: f64 = 0.35,
     aurora_lightning: Frequency = Frequency::Normal,
+    /// km
     aurora_altitude: f64 = 640.0,
+    /// where the top of the limb sits on screen, -1 bottom to 1 top
     aurora_horizon: f64 = 0.25,
+    /// the ground sliding by below, relative to a calm default
     aurora_drift: f64 = 1.0,
     aurora_sunrise: f64 = 0.5,
     aurora_events: Frequency = Frequency::Normal,
 
     // Live Earth
+    /// the camera from Earth's center, Earth radii
     earth_distance: f64 = 4.2,
+    /// where Earth's center sits, in screen half-widths
     earth_center_x: f64 = 0.0,
+    /// and half-heights
     earth_center_y: f64 = 0.0,
+    /// the latest cloud map (fetched, cached for offline)
     earth_clouds: bool = true,
     earth_cloud_amount: f64 = 1.0,
+    /// NOAA's aurora forecast (fetched, cached for offline)
     earth_aurora: bool = true,
     earth_aurora_brightness: f64 = 1.0,
+    /// how fast the curtains ripple and drift; 1 is the 0.4.5 pace
     earth_aurora_speed: f64 = 0.5,
     earth_city_lights: f64 = 1.0,
     earth_moonlight: f64 = 1.0,
+    /// 1 is true size
     earth_moon_size: f64 = 3.0,
     earth_atmosphere: f64 = 1.0,
+    /// the real night sky behind Earth
     earth_stars: f64 = 1.0,
     earth_milky_way: f64 = 1.0,
+    /// the real planets where they are
     earth_planets: bool = true,
+    /// times their true size; 1 shows them as points of light
     earth_planet_size: f64 = 1.0,
     earth_planet_labels: bool = false,
+    /// don't draw the sun's disk and glare while it's night below
     earth_hide_sun_at_night: bool = true,
+    /// a small ring round the chosen place
     earth_marker: bool = false,
+    /// hold the view at `earth_frozen_time` instead of now
     earth_freeze_time: bool = false,
     /// seconds since 1970 (2026-06-21 00:00 UTC)
     earth_frozen_time: f64 = 1_782_000_000.0,
 
+    // The place Live Earth keeps in view. Not part of the scene's Reset: it's where you are,
+    // not a look.
     home_latitude: f64 = 40.0,
     home_longitude: f64 = -30.0,
+    /// follow this Mac's location
     home_from_device: bool = false,
 
     // Gas giant storms
@@ -859,12 +917,16 @@ config_struct! {
     gas_events: Frequency = Frequency::Normal,
 
     // Protoplanetary disk
+    /// angle between the disk's axis and our line of sight, degrees
     proto_view: f64 = 52.0,
+    /// the disk's long axis slant across the screen, degrees
     proto_slant: f64 = -22.0,
     proto_size: f64 = 1.0,
+    /// gaps carved by forming planets, one planet in each
     #[serde(deserialize_with = "whole")]
     proto_gaps: i64 = 5,
     proto_gap_width: f64 = 1.0,
+    /// how fast the disk thickens outward
     proto_flaring: f64 = 1.0,
     proto_orbit_speed: f64 = 1.0,
     proto_jets: bool = true,
@@ -876,31 +938,47 @@ config_struct! {
     proto_events: Frequency = Frequency::Normal,
 
     // Neutron star merger
+    /// one inspiral, merger and kilonova, then a fresh binary
     merger_cycle_minutes: f64 = 4.0,
+    /// angle between the orbit axis and our line of sight, degrees
     merger_view: f64 = 62.0,
     merger_brightness: f64 = 1.0,
     merger_glow: f64 = 1.0,
+    /// how strongly the gravitational waves ripple the sky
     merger_waves: f64 = 1.0,
     merger_jet: bool = true,
     merger_star_color: Rgb = Tuned::MergerStar.color(),
     merger_hot: Rgb = Tuned::MergerHot.color(),
     merger_cool: Rgb = Tuned::MergerCool.color(),
 
-    // Black hole merger
+    // Black hole merger (the defaults are GW150914; see `Detection` in crates/core/src/catalog.rs)
     bbh_model: BlackHoleMergerModel = BlackHoleMergerModel::Stellar,
+    /// lighter over heavier
     bbh_mass_ratio: f64 = 0.86,
+    /// the remnant's spin, 0 to 1
     bbh_spin: f64 = 0.69,
+    /// how far tilted spins make the orbit wobble
     bbh_precession: f64 = 0.15,
+    /// angle between the orbit axis and our line of sight, degrees
     bbh_view: f64 = 30.0,
     bbh_cycle_minutes: f64 = 4.0,
+    /// the scene's own speed, the cycle included
     bbh_speed: f64 = 1.0,
+    /// how many times slower the last moments and ringdown play
     bbh_ringdown: f64 = 3.0,
+    /// how strongly the gravitational waves ripple the sky
     bbh_waves: f64 = 1.0,
+    /// how strongly each hole bends the light behind it
     bbh_lensing: f64 = 1.0,
+    /// a galaxy far behind the pair, lensed into a ring
     bbh_galaxy: bool = true,
+    /// plunge on an eccentric orbit instead of rounding out
     bbh_eccentric: bool = false,
+    /// scales the remnant's recoil
     bbh_kick: f64 = 1.0,
+    /// each remnant becomes the heavy partner of the next merger
     bbh_chain: bool = false,
+    /// the strain signal drawn along the bottom
     bbh_trace: bool = false,
     bbh_ring_color: Rgb = Tuned::BbhRing.color(),
     bbh_hot: Rgb = Tuned::BbhHot.color(),
@@ -908,6 +986,7 @@ config_struct! {
 
     // Dyson swarm
     dyson_star: StarType = StarType::OrangeDwarf,
+    /// 0 a few sparse rings, 1 nearly closed
     dyson_density: f64 = 0.45,
     #[serde(deserialize_with = "whole")]
     dyson_rings: i64 = 12,
@@ -919,13 +998,18 @@ config_struct! {
     dyson_events: Frequency = Frequency::Normal,
 
     // Rogue planet
+    /// planet radius, relative to the default framing
     rogue_size: f64 = 1.0,
+    /// where the planet's center sits, in screen half-widths
     rogue_center_x: f64 = 0.3,
+    /// and half-heights
     rogue_center_y: f64 = -0.12,
+    /// how fast it turns
     rogue_spin: f64 = 1.0,
     rogue_aurora: f64 = 1.0,
     rogue_aurora_low: Rgb = Tuned::RogueAuroraLow.color(),
     rogue_aurora_high: Rgb = Tuned::RogueAuroraHigh.color(),
+    /// geothermal glow in the rifts
     rogue_rift: f64 = 1.0,
     rogue_rift_color: Rgb = Tuned::RogueRift.color(),
     rogue_milky_way: f64 = 1.0,
@@ -933,6 +1017,7 @@ config_struct! {
     rogue_events: Frequency = Frequency::Normal,
 
     // Eclipse
+    /// one full pass of the occluder across the sun
     eclipse_cycle_minutes: f64 = 4.0,
     eclipse_corona_size: f64 = 1.0,
     eclipse_corona_brightness: f64 = 1.0,
@@ -942,9 +1027,12 @@ config_struct! {
     eclipse_world: EclipseWorld = EclipseWorld::Rock,
     eclipse_sky_body: EclipseSkyBody = EclipseSkyBody::TealGiant,
     eclipse_planet_size: f64 = 1.0,
+    /// the body's center, in screen half-widths
     eclipse_planet_x: f64 = -0.6,
+    /// and half-heights
     eclipse_planet_y: f64 = -0.18,
     eclipse_atmosphere: bool = false,
+    /// the sky's scattering color
     eclipse_air_color: Rgb = rgb(0.36, 0.6, 1.0),
     eclipse_air_density: f64 = 1.0,
     eclipse_air_haze: f64 = 0.15,
@@ -967,16 +1055,22 @@ config_struct! {
     star_spots: f64 = 1.0,
     star_flares: Frequency = Frequency::Normal,
     star_rotation: f64 = 1.0,
+    /// 1 = the limb close-up; about 0.45 shows the whole disk
     star_zoom: f64 = 1.0,
+    /// disk center, fraction of the half screen width
     star_center_x: f64 = -0.15,
+    /// top of the disk, fraction of the half screen height
     star_limb_y: f64 = 0.12,
 
     // Quasar
+    /// angle between the jet axis and our line of sight, degrees
     quasar_view: f64 = 66.0,
+    /// the jets' direction on screen, degrees above horizontal
     quasar_jet_angle: f64 = 12.0,
     quasar_jet_length: f64 = 1.0,
     quasar_jet_brightness: f64 = 1.0,
     quasar_knot_speed: f64 = 1.0,
+    /// host galaxy brightness; 0 hides it
     quasar_galaxy: f64 = 1.0,
     quasar_jet_color: Rgb = Tuned::QuasarJet.color(),
     quasar_lobe_color: Rgb = Tuned::QuasarLobe.color(),

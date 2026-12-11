@@ -50,8 +50,9 @@ jobs:
           {
             # the Rust workspace; shaders/ is read by crates/render-wgpu/build.rs
             echo "rust=$(any '^(crates|shaders|scripts/bench)/|^(Cargo\.(toml|lock)|VERSION|rust-toolchain\.toml|clippy\.toml|rustfmt\.toml)$|^\.cargo/|^\.github/workflows/ci\.yml$')"
-            # the translator and the generated layouts (generate_layouts.py writes into the Swift and the core)
-            echo "shaders=$(any '^(shaders|crates/render-wgpu|crates/msl2wgsl)/|^Sources/DeepFieldKit/Rendering/GPULayouts\.swift$|^crates/core/src/gpu_types\.rs$|^\.github/workflows/ci\.yml$')"
+            # the translator and the generated files (generate_layouts.py writes the layouts into the
+            # Swift and the core; generate-config-fields.py writes the core's config fields into the Swift)
+            echo "shaders=$(any '^(shaders|crates/render-wgpu|crates/msl2wgsl)/|^Sources/DeepFieldKit/Rendering/GPULayouts\.swift$|^crates/core/src/gpu_types\.rs$|^crates/core/src/config\.rs$|^Sources/DeepFieldKit/Config/WallpaperConfig\.swift$|^scripts/generate-config-fields\.py$|^\.github/workflows/ci\.yml$')"
             # the shared Swift library and what it compiles against (the core's C header)
             echo "kit=$(any '^Sources/DeepFieldKit/|^Package\.(swift|resolved)$|^crates/ffi/include/|^\.github/workflows/ci\.yml$')"
             # the mac job's parity checks need both apps: anything but docs and the website
@@ -252,6 +253,7 @@ jobs:
     if: needs.changes.outputs.shaders == 'true'
     # The Windows port's WGSL is translated from the Metal shaders; check every module still
     # translates and validates, so a Metal change can't break the Windows build unnoticed.
+    # It also checks the files generated from one list for both apps (layouts, config fields).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -263,6 +265,10 @@ jobs:
       - name: The buffer layouts match their definition
         # shaders/gpu_layouts.def is written into the Metal, Swift and Rust by generate_layouts.py
         run: python3 shaders/generate_layouts.py --check
+
+      - name: The Mac's config fields match the core's
+        # crates/core/src/config.rs's config_struct! is written into WallpaperConfig.swift by generate-config-fields.py
+        run: python3 scripts/generate-config-fields.py --check
 
       - name: Translate the Metal shaders to WGSL and validate them
         working-directory: crates/msl2wgsl
