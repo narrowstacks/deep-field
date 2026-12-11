@@ -121,8 +121,8 @@ impl LocalCalendar for SystemCalendar {
         let time = win::time(&st);
         match self.local_day(t) - self.local_day(now) {
             0 => time,
-            1 => format!("Tomorrow, {time}"),
-            _ => format!("{}, {time}", win::date(&st)),
+            1 => deepfield_core::tr!("schedule-tomorrow", time = &time),
+            _ => deepfield_core::tr!("schedule-date-time", date = &win::date(&st), time = &time),
         }
     }
 }

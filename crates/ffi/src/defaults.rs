@@ -24,7 +24,7 @@ pub extern "C" fn df_palette_presets() -> *mut c_char {
     guard("df_palette_presets", || {
         let list: Vec<Value> = PaletteConfig::presets()
             .into_iter()
-            .map(|(name, palette)| json!({ "name": name, "palette": palette }))
+            .map(|(name, palette)| json!({ "name": name, "title": deepfield_core::color_presets::palette_title(name), "palette": palette }))
             .collect();
         out(serde_json::to_string(&list).ok())
     })
