@@ -26,56 +26,56 @@ struct LiveEarthSections: View {
 
     var body: some View {
         Section {
-            Toggle("Use this Mac's location", isOn: $store.config.homeFromDevice)
+            Toggle(tr("mac-live-earth-sections-use-this-mac-s-location"), isOn: $store.config.homeFromDevice)
             if store.config.homeFromDevice {
-                LabeledContent("Location") {
+                LabeledContent(tr("customize-location")) {
                     HStack {
                         Text(Self.coordinates(store.config.homeLatitude, store.config.homeLongitude))
                             .monospacedDigit().foregroundStyle(.secondary)
                         if location.updating { ProgressView().controlSize(.small) }
-                        Button("Update") { location.request() }.disabled(location.updating)
+                        Button(tr("customize-location-update")) { location.request() }.disabled(location.updating)
                     }
                 }
             } else {
-                LabeledContent("Latitude") {
-                    DegreesField(title: "Latitude", value: $store.config.homeLatitude, kept: WallpaperConfig.keptLatitude)
-                        .help("Degrees, north positive (-90 to 90)")
+                LabeledContent(tr("mac-live-earth-sections-latitude")) {
+                    DegreesField(title: tr("mac-live-earth-sections-latitude"), value: $store.config.homeLatitude, kept: WallpaperConfig.keptLatitude)
+                        .help(tr("mac-live-earth-sections-degrees-north-positive-90-to"))
                 }
-                LabeledContent("Longitude") {
-                    DegreesField(title: "Longitude", value: $store.config.homeLongitude, kept: WallpaperConfig.keptLongitude)
-                        .help("Degrees, east positive (-180 to 180)")
+                LabeledContent(tr("mac-live-earth-sections-longitude")) {
+                    DegreesField(title: tr("mac-live-earth-sections-longitude"), value: $store.config.homeLongitude, kept: WallpaperConfig.keptLongitude)
+                        .help(tr("mac-live-earth-sections-degrees-east-positive-180-to"))
                 }
             }
         } header: {
-            GroupHeader(title: "Place")
+            GroupHeader(title: tr("customize-place"))
         } footer: {
-            GroupFooter(location.problem ?? "This place stays in the middle of Earth's disk, with north up.")
+            GroupFooter(location.problem ?? tr("customize-location-note"))
         }
 
         Section {
-            Toggle("Freeze time", isOn: freezeTime)
+            Toggle(tr("customize-freeze-time"), isOn: freezeTime)
             if store.config.earthFreezeTime {
-                DatePicker("Moment", selection: frozenDate, displayedComponents: [.date, .hourAndMinute])
+                DatePicker(tr("customize-moment"), selection: frozenDate, displayedComponents: [.date, .hourAndMinute])
                 LabeledContent("") {
-                    Button("Now") { store.config.earthFrozenTime = Date().timeIntervalSince1970.rounded() }
-                        .accessibilityLabel("Set Moment to Now")
-                        .accessibilityInputLabels(["Now", "Set Moment to Now"])   // the shown word first, for Voice Control
+                    Button(tr("customize-now")) { store.config.earthFrozenTime = Date().timeIntervalSince1970.rounded() }
+                        .accessibilityLabel(tr("customize-now.label"))
+                        .accessibilityInputLabels([tr("customize-now"), tr("customize-now.label")])   // the shown word first, for Voice Control
                 }
             }
         } header: {
-            GroupHeader(title: "Time")
+            GroupHeader(title: tr("customize-time"))
         } footer: {
             TimelineView(.periodic(from: .now, by: 60)) { _ in GroupFooter(Self.skyNote(store.config)) }
         }
 
         Section {
-            Toggle("Live clouds", isOn: $store.config.earthClouds)
+            Toggle(tr("control-earthClouds"), isOn: $store.config.earthClouds)
             SliderRow("earthCloudAmount", value: $store.config.earthCloudAmount)
-            Toggle("Aurora forecast", isOn: $store.config.earthAurora)
+            Toggle(tr("control-earthAurora"), isOn: $store.config.earthAurora)
             SliderRow("earthAuroraBrightness", value: $store.config.earthAuroraBrightness)
             SliderRow("earthAuroraSpeed", value: $store.config.earthAuroraSpeed)
         } header: {
-            GroupHeader(title: "Live data")
+            GroupHeader(title: tr("customize-live-data"))
         } footer: {
             TimelineView(.periodic(from: .now, by: 60)) { _ in GroupFooter(Self.feedNote(store.config)) }
         }
@@ -84,7 +84,7 @@ struct LiveEarthSections: View {
             SliderRow("earthCityLights", value: $store.config.earthCityLights)
             SliderRow("earthMoonlight", value: $store.config.earthMoonlight)
         } header: {
-            GroupHeader(title: "Night side")
+            GroupHeader(title: tr("customize-night-side"))
         }
     }
 
@@ -96,22 +96,23 @@ struct LiveEarthSections: View {
     static func skyNote(_ c: WallpaperConfig) -> String {
         let date = LiveEarthClock.date(c)
         let (sunUp, moonLit) = Core.sky(latitude: c.homeLatitude, longitude: c.homeLongitude, at: date)
-        let place = sunUp > 0 ? "The sun is \(Int(sunUp.rounded()))° up at the place"
-            : sunUp > -18 ? "Twilight at the place" : "Night at the place"
+        let place = sunUp > 0 ? tr("sky-note-sun-up", ["degrees": Int(sunUp.rounded())])
+            : sunUp > -18 ? tr("sky-note-twilight") : tr("sky-note-night")
         let moon = Int((moonLit * 100).rounded())
-        let when = c.earthFreezeTime ? "Frozen" : "Live"
-        return "\(when). \(place); the Moon is \(moon)% lit."
+        let when = c.earthFreezeTime ? tr("sky-note-frozen") : tr("sky-note-live")
+        return tr("sky-note", ["when": when, "place": place, "moon": moon])
     }
 
     static func feedNote(_ c: WallpaperConfig) -> String {
         var parts: [String] = []
-        for (feed, on, name) in [(LiveEarthFeeds.Feed.clouds, c.earthClouds, "Clouds"), (.aurora, c.earthAurora, "Aurora forecast")] where on {
+        for (feed, on, name) in [(LiveEarthFeeds.Feed.clouds, c.earthClouds, tr("mac-live-earth-sections-clouds")), (.aurora, c.earthAurora, tr("mac-live-earth-sections-aurora-forecast"))] where on {
             let s = LiveEarthFeeds.shared.status(feed)
-            var text = s.fetched.map { "\(name) from \(Self.ago($0))" } ?? "\(name): the built-in map until the first download"
-            if s.failed { text += " (offline, using the saved map)" }
+            var text = s.fetched.map { tr("mac-feed-fetched", ["name": name, "ago": Self.ago($0)]) }
+                ?? tr("mac-feed-built-in", ["name": name])
+            if s.failed { text = tr("mac-feed-offline", ["note": text]) }
             parts.append(text)
         }
-        return parts.isEmpty ? "Clouds from geostationary weather satellites; aurora from NOAA's OVATION forecast." : parts.joined(separator: ". ") + "."
+        return parts.isEmpty ? tr("customize-live-data-note") : parts.joined(separator: ". ") + "."
     }
 
     private static func ago(_ date: Date) -> String {

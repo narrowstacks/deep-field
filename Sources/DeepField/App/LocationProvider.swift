@@ -53,7 +53,7 @@ final class LocationProvider: NSObject, ObservableObject, CLLocationManagerDeleg
             updating = true
             manager.requestWhenInUseAuthorization()   // the answer arrives in the delegate
         case .denied, .restricted:
-            problem = "Location access is off for Deep Field. Turn it on in System Settings > Privacy & Security > Location Services."
+            problem = tr("mac-location-provider-location-access-is-off-for")
         default:
             updating = true
             manager.requestLocation()
@@ -67,7 +67,7 @@ final class LocationProvider: NSObject, ObservableObject, CLLocationManagerDeleg
             case .notDetermined: break
             case .denied, .restricted:
                 self.updating = false
-                self.problem = "Location access is off for Deep Field. Turn it on in System Settings > Privacy & Security > Location Services."
+                self.problem = tr("mac-location-provider-location-access-is-off-for")
             default: manager.requestLocation()
             }
         }
@@ -93,7 +93,7 @@ final class LocationProvider: NSObject, ObservableObject, CLLocationManagerDeleg
         Task { @MainActor in
             guard self.updating else { return }
             self.updating = false
-            self.problem = "Couldn't find this Mac's location (\(error.localizedDescription))."
+            self.problem = tr("mac-location-failed", ["error": error.localizedDescription])
         }
     }
 }

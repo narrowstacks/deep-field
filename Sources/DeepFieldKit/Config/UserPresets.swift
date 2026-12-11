@@ -69,7 +69,7 @@ package final class PresetStore: ObservableObject {
     /// What to tell the user about the saved presets, for the Presets menus; nil when all is well.
     package var note: String? {
         let unusable = held.isEmpty ? nil
-            : "\(held.count) saved preset\(held.count == 1 ? "" : "s") couldn't be loaded; kept as \(held.count == 1 ? "it is" : "they are")"
+            : tr("mac-presets-held", ["count": held.count])
         let lines = [saveProblem, coreNote, unusable].compactMap { $0 }
         return lines.isEmpty ? nil : lines.joined(separator: ". ")
     }
@@ -89,13 +89,13 @@ package final class PresetStore: ObservableObject {
         guard let found = SavedCore.read(.presets, defaults.data(forKey: key), as: [String].self) else {
             // with nothing read, a save would drop every stored preset, so none is made
             unloaded = true
-            coreNote = "Your presets didn't load; preset changes aren't saved"
+            coreNote = tr("mac-user-presets-your-presets-didn-t-load")
             return
         }
         if found.state == .unreadable {
             // in the app's own words: the core's note gives the reason, which the log keeps
             Log.error("the saved presets don't load (\(found.reason ?? "")); the next preset change keeps them in \(keptFile.path)")
-            coreNote = "Your saved presets didn't load; your next preset change keeps a copy of them"
+            coreNote = tr("mac-user-presets-your-saved-presets-didn-t")
         } else if let n = found.note {
             Log.warning(n)
             coreNote = n
@@ -132,8 +132,8 @@ package final class PresetStore: ObservableObject {
         case .write(let data, let keep):
             if keep, let stored {
                 keptCopy = SavedCore.keepCopy(stored, of: "presets", defaults: defaults, key: keptKey, file: keptFile)
-                coreNote = keptCopy.map { "Your earlier presets didn't load; a copy is in \($0.lastPathComponent)" }
-                    ?? "Your earlier presets didn't load; a copy is kept (see Show Logs)"
+                coreNote = keptCopy.map { tr("mac-kept-copy-presets", ["file": $0.lastPathComponent]) }
+                    ?? tr("mac-user-presets-your-earlier-presets-didn-t")
             }
             defaults.set(data, forKey: key)
             saveProblem = nil
@@ -141,7 +141,7 @@ package final class PresetStore: ObservableObject {
             return true
         case .refused(let why):
             Log.error("couldn't save the presets: \(why)")
-            saveProblem = "Couldn't save presets (\(why))"
+            saveProblem = tr("mac-save-failed-presets", ["why": why])
             // the menus read the note as they open; this redraws Customize's
             objectWillChange.send()
             return false
@@ -155,7 +155,7 @@ package final class PresetStore: ObservableObject {
     @discardableResult
     package func saveCurrent(as name: String, includePlace: Bool? = nil) -> UserPreset? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        var preset = UserPreset(name: trimmed.isEmpty ? "Untitled" : trimmed, config: ConfigStore.shared.config,
+        var preset = UserPreset(name: trimmed.isEmpty ? tr("preset-untitled") : trimmed, config: ConfigStore.shared.config,
                                 includesPlace: includePlace ?? false)
         var list = presets
         if let i = list.firstIndex(where: { $0.name.caseInsensitiveCompare(preset.name) == .orderedSame }) {

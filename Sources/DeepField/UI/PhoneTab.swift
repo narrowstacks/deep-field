@@ -47,7 +47,7 @@ struct PhoneStage: View {
                 if let image = phone.preview {
                     Image(decorative: image, scale: 1).resizable().interpolation(.high)
                 } else if phone.previewFailed {
-                    Text("No preview").font(.caption).foregroundStyle(.secondary)
+                    Text(tr("mac-phone-tab-no-preview")).font(.caption).foregroundStyle(.secondary)
                 } else {
                     ProgressView()
                 }
@@ -57,7 +57,7 @@ struct PhoneStage: View {
             .clipShape(RoundedRectangle(cornerRadius: w * 0.12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: w * 0.12, style: .continuous).stroke(.secondary.opacity(0.5)))
             .livePreviewElement(of: store.config.scene)
-            Text("\(width) × \(height)" + (options.smooth ? ", smooth" : ""))
+            Text(tr(options.smooth ? "phone-size-smooth" : "phone-size", ["width": width, "height": height]))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -105,27 +105,27 @@ struct PhoneTab: View {
 
     private var deviceSection: some View {
         Section {
-            Picker("Model", selection: $phone.model) {
+            Picker(tr("phone-model"), selection: $phone.model) {
                 ForEach(PhoneModel.presets) { Text($0.name).tag($0.key) }
                 Divider()
-                Text("Custom size").tag("custom")
+                Text(tr("phone-custom-size")).tag("custom")
             }
             if phone.model == "custom" {
                 LabeledContent {
                     HStack {
                         // what Voice Control users say; only the row's title shows, so it names the first
-                        PixelsField(title: "Width in pixels", value: $phone.options.width)
-                            .accessibilityInputLabels(["Width", "Width in pixels", "Size in pixels"])
+                        PixelsField(title: tr("phone-width"), value: $phone.options.width)
+                            .accessibilityInputLabels([tr("mac-phone-tab-width"), tr("phone-width"), tr("phone-size-in-pixels")])
                         Text("×").accessibilityHidden(true)
-                        PixelsField(title: "Height in pixels", value: $phone.options.height)
-                            .accessibilityInputLabels(["Height", "Height in pixels"])
+                        PixelsField(title: tr("phone-height"), value: $phone.options.height)
+                            .accessibilityInputLabels([tr("mac-phone-tab-height"), tr("phone-height")])
                     }
                     .labelsHidden()
                 } label: {
-                    Text("Size in pixels").accessibilityHidden(true)   // each field says it
+                    Text(tr("phone-size-in-pixels")).accessibilityHidden(true)   // each field says it
                 }
             } else {
-                LabeledContent("Size in pixels", value: "\(phone.options.width) × \(phone.options.height)")
+                LabeledContent(tr("phone-size-in-pixels"), value: tr("phone-size", ["width": phone.options.width, "height": phone.options.height]))
             }
         } header: {
             GroupHeader(title: "iPhone")
@@ -134,31 +134,31 @@ struct PhoneTab: View {
 
     private var lookSection: some View {
         Section {
-            Picker("Style", selection: $phone.options.smooth) {
-                Text("Dithered").tag(false)
-                Text("Smooth").tag(true)
+            Picker(tr("phone-style"), selection: $phone.options.smooth) {
+                Text(tr("phone-dithered")).tag(false)
+                Text(tr("phone-smooth")).tag(true)
             }
             .pickerStyle(.segmented)
             if !phone.options.smooth {
-                Picker("Pixel size", selection: $phone.options.pixelSize) {
-                    Text("Auto (\(MobileOptions.autoPixelSize(desktop: store.config.pixelSize)) px)").tag(0)
-                    ForEach([2, 3, 4, 5, 6, 8], id: \.self) { Text("\($0) px").tag($0) }
+                Picker(tr("phone-pixel-size"), selection: $phone.options.pixelSize) {
+                    Text(tr("phone-pixel-auto", ["size": MobileOptions.autoPixelSize(desktop: store.config.pixelSize)])).tag(0)
+                    ForEach([2, 3, 4, 5, 6, 8], id: \.self) { Text(tr("tray-pixels", ["size": $0])).tag($0) }
                 }
             }
             SliderRow("framing.zoom", value: $phone.options.framing.zoom)
             // hidden where the real sky is drawn: it moves the camera's aim, which that scene doesn't use
             SliderRow("framing.shift", value: $phone.options.framing.shift)
             HStack {
-                Toggle("Show the Lock Screen clock", isOn: $showClock)
+                Toggle(tr("phone-clock"), isOn: $showClock)
                 Spacer()
                 let reset = phone.options.framing.reset(in: store.config.scene)
-                Button("Reset Framing") { phone.options.framing = reset }
+                Button(tr("phone-reset-framing")) { phone.options.framing = reset }
                     .disabled(phone.options.framing == reset)
             }
         } header: {
-            GroupHeader(title: "Look")
+            GroupHeader(title: tr("phone-look"))
         } footer: {
-            GroupFooter("Uses this scene's settings from the other sections. Events are left out.")
+            GroupFooter(tr("phone-look-note"))
         }
     }
 
@@ -166,32 +166,32 @@ struct PhoneTab: View {
         Section {
             LabeledContent {
                 HStack {
-                    Picker("Still format", selection: $phone.stillFormat) {
-                        Text("PNG").tag(MobileExport.StillFormat.png)
-                        Text("HEIC").tag(MobileExport.StillFormat.heic)
+                    Picker(tr("mac-phone-tab-still-format"), selection: $phone.stillFormat) {
+                        Text(tr("mac-phone-tab-png")).tag(MobileExport.StillFormat.png)
+                        Text(tr("mac-phone-tab-heic")).tag(MobileExport.StillFormat.heic)
                     }
                     .labelsHidden()
-                    .accessibilityInputLabels(["Still", "Still format", "Format"])   // the row's shown title first, for Voice Control
+                    .accessibilityInputLabels([tr("mac-phone-tab-still"), tr("mac-phone-tab-still-format"), tr("mac-phone-tab-format")])   // the row's shown title first, for Voice Control
                     .frame(width: 80)
-                    Button("Save Still…") { phone.saveStill() }
+                    Button(tr("mac-phone-tab-save-still")) { phone.saveStill() }
                 }
             } label: {
-                Text("Still").accessibilityHidden(true)   // both controls say it
+                Text(tr("mac-phone-tab-still")).accessibilityHidden(true)   // both controls say it
             }
-            Picker("Live Photo motion", selection: $phone.options.motionSpeed) {
+            Picker(tr("mac-phone-tab-live-photo-motion"), selection: $phone.options.motionSpeed) {
                 Text("1×").tag(1.0)
                 Text("2×").tag(2.0)
                 Text("4×").tag(4.0)
             }
-            .help("1× is the desktop's speed. Faster makes the motion show in a short loop.")
-            LabeledContent("Live Photo") {
+            .help(tr("phone-loop-motion.help"))
+            LabeledContent(tr("mac-phone-tab-live-photo")) {
                 HStack {
-                    Button("Save Files…") { phone.saveLivePhotoFiles() }
-                    Button("Add to Photos") { phone.addLivePhotoToPhotos() }
-                        .help("Reaches your iPhone through iCloud Photos. You can also AirDrop both files.")
+                    Button(tr("mac-phone-tab-save-files")) { phone.saveLivePhotoFiles() }
+                    Button(tr("mac-phone-tab-add-to-photos")) { phone.addLivePhotoToPhotos() }
+                        .help(tr("mac-phone-tab-reaches-your-iphone-through-icloud"))
                 }
             }
-            .help("Press and hold it in Photos to play it.")
+            .help(tr("mac-phone-tab-press-and-hold-it-in"))
             if phone.busy || !phone.status.isEmpty {
                 HStack {
                     if phone.busy {
@@ -201,10 +201,10 @@ struct PhoneTab: View {
                 }
             }
         } header: {
-            GroupHeader(title: "Export")
+            GroupHeader(title: tr("preset-export"))
         } footer: {
-            GroupFooter("The Live Photo is a 3-second loop paired with the still. iOS may show it as a still on the Lock Screen.")
-                .help("Orbits are held still in the loop. iOS 17 and later can play Live Photo wallpapers when the Lock Screen wakes, but often shows \"Motion not available\" for ones not taken with the Camera.")
+            GroupFooter(tr("mac-phone-tab-the-live-photo-is-a"))
+                .help(tr("mac-phone-tab-orbits-are-held-still-in"))
         }
         .disabled(phone.busy)
     }

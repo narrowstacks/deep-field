@@ -30,6 +30,7 @@ static LOCALES: &[(&str, &[(&str, &str)])] = &[(
         ("customize.ftl", include_str!("../locales/en/customize.ftl")),
         ("colors.ftl", include_str!("../locales/en/colors.ftl")),
         ("notes.ftl", include_str!("../locales/en/notes.ftl")),
+        ("mac.ftl", include_str!("../locales/en/mac.ftl")),
     ],
 )];
 
@@ -265,6 +266,7 @@ pub(crate) const ASKED_IN_SOURCE: &[(&str, &[&str])] = &[
     ("desktop.ftl", &["crates/desktop/src", "crates/windows/src", "crates/linux/src"]),
     ("customize.ftl", &["crates/customize/src"]),
     ("notes.ftl", &["crates/core/src", "crates/windows/src", "crates/linux/src"]),
+    ("mac.ftl", &["Sources"]),
 ];
 
 /// Every message id (and `message.attribute`) in a language's files (or only the file `only`),
@@ -347,7 +349,8 @@ mod tests {
             assert!(unused.is_empty(), "{file}: messages nothing in {dirs:?} asks for: {unused:?}");
             // and the other way: each literal id those folders hand to text or tr! exists
             let english = ids("en");
-            for marker in ["text(\"", "tr!(\""] {
+            // a bare tr is the Swift's lookup (DeepFieldKit/Core/Words.swift)
+            for marker in ["text(\"", "tr!(\"", "tr(\""] {
                 for (i, _) in source.match_indices(marker) {
                     // text( alone, not a function whose name ends in it
                     if source[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.') {

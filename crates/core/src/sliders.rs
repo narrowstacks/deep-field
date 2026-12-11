@@ -566,7 +566,7 @@ mod tests {
         // steppers take their range from here in both apps, not from a literal
         let (mut mac, mut windows) = (std::collections::HashSet::new(), std::collections::HashSet::new());
         for (path, text) in sources("Sources/DeepField/UI", "swift") {
-            for line in text.lines().filter(|l| l.contains("Stepper(\"")) {
+            for line in text.lines().filter(|l| l.contains("Stepper(")) {
                 let key = ids(line, ".stepper(\"");
                 assert!(key.len() == 1, "{path}: a Stepper without UICatalog.shared.stepper: {line}");
                 mac.insert(key[0].clone());

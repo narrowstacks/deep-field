@@ -1,4 +1,5 @@
 import Foundation
+import DeepFieldKit
 
 /// The inspector's sections. The raw value is what `-captureTab N` selects.
 enum CustomizeSection: Int, CaseIterable, Identifiable {
@@ -7,12 +8,12 @@ enum CustomizeSection: Int, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .scene: "Scene"
-        case .sky: "Sky"
-        case .image: "Image"
-        case .system: "System"
-        case .phone: "Phone"
-        case .schedule: "Schedule"
+        case .scene: tr("section-scene")
+        case .sky: tr("section-sky")
+        case .image: tr("section-image")
+        case .system: tr("section-system")
+        case .phone: tr("section-phone")
+        case .schedule: tr("section-schedule")
         }
     }
 }

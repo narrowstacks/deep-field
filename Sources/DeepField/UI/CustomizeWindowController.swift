@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import DeepFieldKit
 
 /// The Customize window. It's built on demand and thrown away when closed, so its live preview
 /// (a full-resolution bake and a display link) doesn't linger for the rest of the day.
@@ -19,7 +20,7 @@ final class CustomizeWindowController {
             let thumbnails = SceneThumbnails()
             let w = NSWindow(contentViewController: NSHostingController(
                 rootView: CustomizeView(thumbnails: thumbnails, initialSection: section)))
-            w.title = "Customize Deep Field"
+            w.title = tr("mac-customize-window-controller-customize-deep-field")
             // resizable: a taller window shows more of the gallery, a wider one a wider inspector
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             w.setContentSize(Theme.windowSize)

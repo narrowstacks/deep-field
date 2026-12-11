@@ -6,8 +6,8 @@ every other language translates it and falls back to it for any message it doesn
 
 The Rust core builds the files in (`include_str!` in `crates/core/src/text.rs`) and is the only
 thing that reads them. The Windows and Linux apps call it directly, and the Mac gets the same
-words through the C interface (the catalog JSON `UICatalog.swift` reads), so a string is written
-once for every platform.
+words through the C interface (the catalog JSON `UICatalog.swift` reads, and `df_text` for one
+message at a time), so a string is written once for every platform.
 
 ## What's moved so far
 
@@ -21,15 +21,19 @@ once for every platform.
 | `customize.ftl` | The Windows and Linux Customize window's own words: section names (`section-*`), group titles, buttons, footers, dialogs and flashes (`customize-*`), the Schedule section (`schedule-*`), the preset menu and its dialogs (`preset-*`), the Phone section (`phone-*`), the welcome guide (`welcome-*`), Show Me buttons' event names (`event-*`) and weekday names for when the system has none (`day-*`) | `crates/customize` |
 | `colors.ftl` | Named color looks (`color-<scene>-<name>`, `color-palette-<name>`). The English name stays the key the command line's `--preset` and the Mac's apply call match; `ColorPreset::title` and `palette_title` give the name a person reads, also in the C interface's JSON as `title` | `color_presets.rs`, the Customize window's swatches |
 | `notes.ftl` | The Schedule section's status line and its "Tomorrow" times, and why a Show Me event can't show now | `schedule.rs`, `system_calendar.rs`, `sky_cover.rs`, the Windows calendar |
+| `mac.ftl` | The Mac app's own words: its menus, the Customize window's SwiftUI views and alerts, the lock screen still's status, the phone export and the saved-settings notes (`mac-*`). The Mac also reuses ids from the other files where the English is the same | `Sources` (Swift's `tr`) |
 | `desktop.ftl` | The Windows and Linux tray menu, the tray icon's tooltip notes, Linux's update notifications, the lock screen still's status | `crates/desktop` (`tray_menu.rs`, `supervise.rs`, `frame_loop.rs`, `update_check.rs`, `lock_screen.rs`), the hosts |
 
-Still in code: the Mac's SwiftUI views and menus, the hosts' own dialogs and notifications (`crates/windows`,
+Still in code: the hosts' own dialogs and notifications (`crates/windows`,
 `crates/linux`), and the names of background workers in the tooltip's bug note ("the lock screen
 still"). Those move in later changes, into new files in the same folder. The Customize window's
 titles (`CUSTOMIZE_TITLES` in `crates/desktop/src/host.rs`) stay English on purpose for now: the
 tray finds the window by its title from another process, so a translated title needs both
 processes to agree on the language first. The command line's output and messages
 (`crates/desktop/src/control.rs`, `crates/app/src/cli`) are out of scope, like the dev flags.
+
+On the Mac, the app menu's "Deep Field", the diagnostics Copy Diagnostics writes, log lines and
+the dev and command line output stay English, like the command line elsewhere.
 
 App Intents text in `Sources/DeepField/App/FocusFilter.swift` stays as literals: Apple's build
 step reads it from the compiled code, not at run time. Localizing it means an Xcode String
@@ -86,7 +90,7 @@ passed as strings; whole counts are passed as numbers so a translation can choos
   (`catalog::tests::every_message_is_used`), since it builds their ids from saved names. A file
   other crates read is listed in `ASKED_IN_SOURCE` (`text.rs`) with the folders that read it:
   those folders must write each id out whole (`text("tray-quit")`, never `format!("tray-{}")`),
-  and the test finds every id there and every `text("...")` or `tr!("...")` they ask for in the
+  and the test finds every id there and every `text("...")`, `tr!("...")` or Swift `tr("...")` they ask for in the
   files;
 - a translation has only ids English has.
 
@@ -102,3 +106,14 @@ passed as strings; whole counts are passed as numbers so a translation can choos
 
 Number formats (the decimal point in `12.5 km`) still follow English in every language; Fluent's
 `NUMBER()` function or the platform's formatter can take that over when it matters.
+
+## Using a message in Swift
+
+```swift
+tr("customize-reset")                              // a message with no arguments
+tr("customize-reset-scene", ["scene": scene.title]) // with arguments; an Int picks a plural form
+```
+
+`tr` (`Sources/DeepFieldKit/Core/Words.swift`) calls `df_text` and keeps each plain answer for the
+life of the process. Write the id out whole, as in Rust, so the core's test finds it; a missing id
+logs and shows the id.

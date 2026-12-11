@@ -27,7 +27,7 @@ struct CustomizeView: View {
                 .background(Theme.stageBackground)
             Divider()
             VStack(alignment: .trailing, spacing: 12) {
-                Picker("Section", selection: $section) {
+                Picker(tr("customize-section"), selection: $section) {
                     ForEach(CustomizeSection.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
@@ -62,9 +62,9 @@ struct CustomizeView: View {
                 Button(s.title) { section = s }
                     .keyboardShortcut(KeyEquivalent(Character("\(s.rawValue + 1)")), modifiers: .command)
             }
-            Button("Previous scene") { stepScene(-1) }.keyboardShortcut("[", modifiers: .command)
-            Button("Next scene") { stepScene(1) }.keyboardShortcut("]", modifiers: .command)
-            Button("Close") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w", modifiers: .command)
+            Button(tr("mac-customize-view-previous-scene")) { stepScene(-1) }.keyboardShortcut("[", modifiers: .command)
+            Button(tr("mac-customize-view-next-scene")) { stepScene(1) }.keyboardShortcut("]", modifiers: .command)
+            Button(tr("mac-customize-view-close")) { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut("w", modifiers: .command)
         }
         .frame(width: 0, height: 0)
         .opacity(0)

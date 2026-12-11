@@ -92,8 +92,8 @@ struct FrequencyRow: View {
                 Spacer()
                 if let demo {
                     // Voice Control goes by the shown words first; the event tells the buttons apart
-                    DemoButton(title: "Show Me", action: demo).accessibilityLabel("Show Me, \(title)")
-                        .accessibilityInputLabels(["Show Me", "Show Me \(title)"])
+                    DemoButton(title: tr("customize-show-me"), action: demo).accessibilityLabel(tr("customize-show-me-for", ["title": title]))
+                        .accessibilityInputLabels([tr("customize-show-me"), tr("mac-show-me-input", ["title": title])])
                 }
             }
             Picker(title, selection: $value) {
@@ -123,16 +123,16 @@ struct DemoGrid: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Show me").foregroundStyle(.secondary).accessibilityHidden(true)   // each button says it
+            Text(tr("customize-show-me-heading")).foregroundStyle(.secondary).accessibilityHidden(true)   // each button says it
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
                       alignment: .leading, spacing: 6) {
                 ForEach(demos, id: \.1.id) { title, kind in
                     DemoButton(title: title) {
                         store.demo(kind)
-                        StageStatus.shared.flash(title.prefix(1) + title.dropFirst().lowercased() + " started")
+                        StageStatus.shared.flash(tr("customize-demo-started", ["name": String(title.prefix(1)) + title.dropFirst().lowercased()]))
                     }
-                        .accessibilityLabel("Show Me, \(title)")
-                        .accessibilityInputLabels([title, "Show Me \(title)"])   // the shown title first, for Voice Control
+                        .accessibilityLabel(tr("customize-show-me-for", ["title": title]))
+                        .accessibilityInputLabels([title, tr("mac-show-me-input", ["title": title])])   // the shown title first, for Voice Control
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }

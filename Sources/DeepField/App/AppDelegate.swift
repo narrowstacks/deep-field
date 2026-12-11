@@ -148,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         wallpaperItem.target = self
         menu.addItem(wallpaperItem)
         menu.addItem(pauseItem)
-        let customize = NSMenuItem(title: "Customize…", action: #selector(showCustomize), keyEquivalent: ",")
+        let customize = NSMenuItem(title: tr("mac-app-delegate-customize"), action: #selector(showCustomize), keyEquivalent: ",")
         customize.target = self
         menu.addItem(customize)
         presetsItem.submenu = NSMenu()
@@ -163,30 +163,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         loginItem.target = self
         menu.addItem(loginItem)
         menu.addItem(.separator())
-        let guide = NSMenuItem(title: "Welcome Guide…", action: #selector(showWelcome), keyEquivalent: "")
+        let guide = NSMenuItem(title: tr("mac-app-delegate-welcome-guide"), action: #selector(showWelcome), keyEquivalent: "")
         guide.target = self
         menu.addItem(guide)
-        let about = NSMenuItem(title: "About Deep Field", action: #selector(showAbout), keyEquivalent: "")
+        let about = NSMenuItem(title: tr("mac-app-delegate-about-deep-field"), action: #selector(showAbout), keyEquivalent: "")
         about.target = self
         menu.addItem(about)
         if Updater.isAvailable {
-            let update = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+            let update = NSMenuItem(title: tr("mac-app-delegate-check-for-updates"), action: #selector(checkForUpdates), keyEquivalent: "")
             update.target = self
             menu.addItem(update)
         }
         let troubleshooting = NSMenu()
-        for (title, action) in [("Show Logs", #selector(showLogs)), ("Verbose Logging", #selector(toggleVerbose)),
-                                ("Copy Diagnostics", #selector(copyDiagnostics))] {
+        for (title, action) in [(tr("tray-show-logs"), #selector(showLogs)), (tr("tray-verbose"), #selector(toggleVerbose)),
+                                (tr("tray-copy-diagnostics"), #selector(copyDiagnostics))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
             troubleshooting.addItem(item)
         }
         verboseItem = troubleshooting.items[1]
-        let troubleshootingItem = NSMenuItem(title: "Troubleshooting", action: nil, keyEquivalent: "")
+        let troubleshootingItem = NSMenuItem(title: tr("tray-troubleshooting"), action: nil, keyEquivalent: "")
         troubleshootingItem.submenu = troubleshooting
         menu.addItem(troubleshootingItem)
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quit Deep Field", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: tr("tray-quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
     }
 
@@ -194,7 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         NSApp.unhide(nil)
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(options: [
-            .credits: NSAttributedString(string: "Animated, pixel-dithered space wallpapers.\ngithub.com/narrowstacks/deep-field",
+            .credits: NSAttributedString(string: tr("mac-about-credits") + "\ngithub.com/narrowstacks/deep-field",
                                          attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
                                                       .foregroundColor: NSColor.secondaryLabelColor]),
         ])
@@ -203,13 +203,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     @objc func checkForUpdates() { Updater.checkForUpdates() }
 
     private let settingsNoteItem = NSMenuItem(title: "", action: #selector(showKeptSettings), keyEquivalent: "")
-    private let presetsItem = NSMenuItem(title: "Presets", action: nil, keyEquivalent: "")
-    private let wallpaperItem = NSMenuItem(title: "Show on Desktop", action: #selector(toggleWallpaper), keyEquivalent: "")
-    private let pauseItem = NSMenuItem(title: "Pause Animation", action: #selector(togglePause), keyEquivalent: "")
-    private let scheduleItem = NSMenuItem(title: "Change on Schedule", action: #selector(toggleSchedule), keyEquivalent: "")
-    private let skipItem = NSMenuItem(title: "Next in Schedule", action: #selector(skipSchedule), keyEquivalent: "")
-    private let lockScreenItem = NSMenuItem(title: "Use Scene on Lock Screen", action: #selector(toggleLockScreen), keyEquivalent: "")
-    private let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
+    private let presetsItem = NSMenuItem(title: tr("tray-presets"), action: nil, keyEquivalent: "")
+    private let wallpaperItem = NSMenuItem(title: tr("tray-show-on-desktop"), action: #selector(toggleWallpaper), keyEquivalent: "")
+    private let pauseItem = NSMenuItem(title: tr("tray-pause"), action: #selector(togglePause), keyEquivalent: "")
+    private let scheduleItem = NSMenuItem(title: tr("tray-schedule"), action: #selector(toggleSchedule), keyEquivalent: "")
+    private let skipItem = NSMenuItem(title: tr("tray-skip"), action: #selector(skipSchedule), keyEquivalent: "")
+    private let lockScreenItem = NSMenuItem(title: tr("tray-lock-screen"), action: #selector(toggleLockScreen), keyEquivalent: "")
+    private let loginItem = NSMenuItem(title: tr("mac-app-delegate-launch-at-login"), action: #selector(toggleLogin), keyEquivalent: "")
     private var verboseItem: NSMenuItem?
 
     /// Refreshed on every open, since the login item can also be changed in System Settings.
@@ -218,16 +218,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let store = ConfigStore.shared
         settingsNoteItem.title = store.note ?? ""
         settingsNoteItem.isHidden = store.note == nil
-        settingsNoteItem.toolTip = store.keptCopy == nil ? nil : "Show the copy in Finder"
+        settingsNoteItem.toolTip = store.keptCopy == nil ? nil : tr("mac-app-delegate-show-the-copy-in-finder")
         wallpaperItem.state = Settings.wallpaperEnabled ? .on : .off
-        pauseItem.title = userPaused ? "Resume Animation" : "Pause Animation"
+        pauseItem.title = userPaused ? tr("tray-resume") : tr("tray-pause")
         pauseItem.isHidden = !Settings.wallpaperEnabled
         lockScreenItem.state = ConfigStore.shared.config.lockScreenStill ? .on : .off
         verboseItem?.state = Log.verbose ? .on : .off
         let schedule = ScheduleStore.shared.schedule
         scheduleItem.state = schedule.enabled ? .on : .off
         // with nothing scheduled yet, the item opens Customize to set it up
-        scheduleItem.title = schedule.entries.isEmpty ? "Set Up Schedule…" : "Change on Schedule"
+        scheduleItem.title = schedule.entries.isEmpty ? tr("mac-app-delegate-set-up-schedule") : tr("tray-schedule")
         // the Schedule section says it in full; here, for someone who only uses the menu
         scheduleItem.toolTip = ScheduleStore.shared.note
         skipItem.isHidden = !(schedule.enabled && schedule.mode == .rotate && schedule.entries.count > 1)
@@ -246,7 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let store = PresetStore.shared
         let current = store.current
         if store.presets.isEmpty {
-            let empty = NSMenuItem(title: "No saved presets yet", action: nil, keyEquivalent: "")
+            let empty = NSMenuItem(title: tr("tray-no-presets"), action: nil, keyEquivalent: "")
             empty.isEnabled = false
             sub.addItem(empty)
         }
@@ -264,9 +264,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             sub.addItem(line)
         }
         sub.addItem(.separator())
-        for (title, action) in [("Save Current Settings as Preset…", #selector(savePreset)),
-                                ("Import Preset…", #selector(importPreset)),
-                                ("Export Current Settings…", #selector(exportPreset))] {
+        for (title, action) in [(tr("preset-save-current"), #selector(savePreset)),
+                                (tr("preset-import"), #selector(importPreset)),
+                                (tr("mac-app-delegate-export-current-settings"), #selector(exportPreset))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
             sub.addItem(item)

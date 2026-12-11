@@ -89,8 +89,8 @@ extension MobileExport {
         case render, writer(String)
         var errorDescription: String? {
             switch self {
-            case .render: "Rendering failed."
-            case .writer(let s): "Couldn't write the movie: \(s)"
+            case .render: tr("mac-mobile-export-rendering-failed")
+            case .writer(let s): tr("mac-movie-write-failed", ["error": s])
             }
         }
     }

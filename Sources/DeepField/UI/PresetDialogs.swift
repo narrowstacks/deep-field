@@ -7,10 +7,10 @@ extension PresetStore {
     /// Asks for a name, then saves the current settings under it. Asks again before replacing one.
     func promptToSave() {
         let alert = NSAlert()
-        alert.messageText = "Save Preset"
-        alert.informativeText = "Save the current scene and its look under a name. Frame rate and lock screen settings aren't included."
+        alert.messageText = tr("preset-save-title")
+        alert.informativeText = tr("preset-save-note")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        field.placeholderString = "Preset name"
+        field.placeholderString = tr("preset-name")
         field.stringValue = unusedName(ConfigStore.shared.config.scene.title)
         let place = Self.placeCheckbox
         field.frame.origin.y = 28
@@ -18,13 +18,13 @@ extension PresetStore {
         box.addSubview(field)
         box.addSubview(place)
         alert.accessoryView = box
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: tr("preset-save"))
+        alert.addButton(withTitle: tr("customize-cancel"))
         alert.window.initialFirstResponder = field
         NSApp.activate(ignoringOtherApps: true)
         while alert.runModal() == .alertFirstButtonReturn {
             let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            let final = name.isEmpty ? unusedName("Untitled") : name
+            let final = name.isEmpty ? unusedName(tr("preset-untitled")) : name
             if let existing = named(final), !confirmReplace(existing) { continue }
             saveCurrent(as: final, includePlace: place.state == .on)
             return
@@ -33,19 +33,19 @@ extension PresetStore {
 
     /// Off to start with, since the place can be this Mac's location.
     private static var placeCheckbox: NSButton {
-        let box = NSButton(checkboxWithTitle: "Include Live Earth's place", target: nil, action: nil)
+        let box = NSButton(checkboxWithTitle: tr("preset-include-place"), target: nil, action: nil)
         box.frame = NSRect(x: 0, y: 0, width: 260, height: 20)
-        box.toolTip = "The latitude and longitude Live Earth is centered on, which can be where you are"
+        box.toolTip = tr("preset-include-place.help")
         return box
     }
 
     private func confirmReplace(_ preset: UserPreset) -> Bool {
         let alert = NSAlert()
-        alert.messageText = "Replace \u{201C}\(preset.name)\u{201D}?"
-        alert.informativeText = "A preset with this name already exists. Replacing it can't be undone."
+        alert.messageText = tr("preset-replace-title", ["name": preset.name])
+        alert.informativeText = tr("preset-replace-note")
         // Cancel is the default button, so pressing Return twice never replaces a preset
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Replace").hasDestructiveAction = true
+        alert.addButton(withTitle: tr("customize-cancel"))
+        alert.addButton(withTitle: tr("preset-replace")).hasDestructiveAction = true
         return alert.runModal() == .alertSecondButtonReturn
     }
 
@@ -53,7 +53,7 @@ extension PresetStore {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [Self.fileType, .json]
         panel.allowsMultipleSelection = true
-        panel.message = "Choose Deep Field preset files to add."
+        panel.message = tr("preset-import-prompt")
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK else { return }
         var failed: [String] = []
@@ -64,8 +64,8 @@ extension PresetStore {
         if panel.urls.count == 1, let last { apply(last) }
         if !failed.isEmpty {
             let alert = NSAlert()
-            alert.messageText = "Couldn't import \(failed.joined(separator: ", "))"
-            alert.informativeText = "That file isn't a Deep Field preset."
+            alert.messageText = tr("mac-import-failed", ["files": failed.joined(separator: ", ")])
+            alert.informativeText = tr("mac-preset-dialogs-that-file-isn-t-a")
             alert.runModal()
         }
     }
@@ -76,7 +76,7 @@ extension PresetStore {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [Self.fileType]
         panel.nameFieldStringValue = "\(p.name).\(Self.fileExtension)"
-        panel.message = "Anyone with Deep Field can import this file."
+        panel.message = tr("preset-export-note")
         let place = Self.placeCheckbox
         place.setFrameOrigin(NSPoint(x: 20, y: 10))
         let box = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 40))
@@ -94,10 +94,10 @@ extension PresetStore {
 
     func confirmDelete(_ preset: UserPreset) {
         let alert = NSAlert()
-        alert.messageText = "Delete \u{201C}\(preset.name)\u{201D}?"
-        alert.informativeText = "Your current settings stay as they are."
-        alert.addButton(withTitle: "Delete")
-        alert.addButton(withTitle: "Cancel")
+        alert.messageText = tr("preset-delete-title", ["name": preset.name])
+        alert.informativeText = tr("preset-delete-note")
+        alert.addButton(withTitle: tr("preset-delete"))
+        alert.addButton(withTitle: tr("customize-cancel"))
         alert.buttons.first?.hasDestructiveAction = true
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertFirstButtonReturn { delete(preset) }
@@ -105,20 +105,20 @@ extension PresetStore {
 
     func promptToRename(_ preset: UserPreset) {
         let alert = NSAlert()
-        alert.messageText = "Rename Preset"
+        alert.messageText = tr("preset-rename-title")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         field.stringValue = preset.name
         alert.accessoryView = field
-        alert.addButton(withTitle: "Rename")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: tr("preset-rename"))
+        alert.addButton(withTitle: tr("customize-cancel"))
         alert.window.initialFirstResponder = field
         NSApp.activate(ignoringOtherApps: true)
         while alert.runModal() == .alertFirstButtonReturn {
             if rename(preset, to: field.stringValue) { return }
             let problem = NSAlert()
-            problem.messageText = "That name can't be used"
+            problem.messageText = tr("mac-preset-dialogs-that-name-can-t-be")
             problem.informativeText = named(field.stringValue) == nil
-                ? "Enter a name for the preset." : "Another preset already has that name."
+                ? tr("preset-name-empty") : tr("preset-name-taken")
             problem.runModal()
         }
     }

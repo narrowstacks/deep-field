@@ -36,7 +36,7 @@ struct WelcomeView: View {
         HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 WelcomePreview(store: store, reference: thumbnails.reference, box: Self.previewBox)
-                Text("Live preview of \(store.config.scene.title), as it will look on your desktop")
+                Text(tr("welcome-preview-caption", ["scene": store.config.scene.title]))
                     .font(.caption).foregroundStyle(.secondary)
             }
             .padding(24)
@@ -72,13 +72,13 @@ struct WelcomeView: View {
 
     private var hello: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Welcome to Deep Field").font(.title.weight(.semibold))
-            Text("Deep Field puts a moving space scene behind your windows: black holes, galaxies, auroras, ringed planets and more, drawn as dithered pixel art.")
+            Text(tr("welcome-title")).font(.title.weight(.semibold))
+            Text(tr("welcome-intro"))
             Text(onDesktop
-                 ? "Take a minute to pick a scene and try a few looks. Changes show on your desktop as you make them."
-                 : "Your desktop stays as it is for now. Take a minute to pick a scene and try a few looks, and set it as your wallpaper at the end if you like it.")
+                 ? tr("welcome-intro-on-desktop")
+                 : tr("welcome-intro-not-on-desktop"))
                 .foregroundStyle(.secondary)
-            Label("Afterwards, Deep Field lives in the menu bar.", systemImage: "circle.circle")
+            Label(tr("mac-welcome-view-afterwards-deep-field-lives-in"), systemImage: "circle.circle")
                 .foregroundStyle(.secondary)
                 .padding(.top, 4)
         }
@@ -87,7 +87,7 @@ struct WelcomeView: View {
 
     private var scenePicker: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Pick a scene").font(.title2.weight(.semibold))
+            Text(tr("welcome-pick")).font(.title2.weight(.semibold))
             Text(store.config.scene.blurb).font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 36, alignment: .topLeading)
@@ -101,8 +101,8 @@ struct WelcomeView: View {
     private var tweaks: some View {
         let state = Tweak.state(store.config, base: base)
         return VStack(alignment: .leading, spacing: 10) {
-            Text("Try a few looks").font(.title2.weight(.semibold))
-            Text("Click to turn each one on or off and watch the preview. There are many more settings in Customize.")
+            Text(tr("welcome-looks")).font(.title2.weight(.semibold))
+            Text(tr("welcome-looks-note"))
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView {
@@ -117,7 +117,7 @@ struct WelcomeView: View {
                 }
                 .padding(.vertical, 2)
             }
-            Button("Undo All") {
+            Button(tr("welcome-undo-all")) {
                 store.config = Tweak.undoingAll(store.config, to: base)
             }
             .disabled(!state.canUndo)
@@ -126,15 +126,15 @@ struct WelcomeView: View {
 
     private var finishStep: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Ready when you are").font(.title2.weight(.semibold))
+            Text(tr("welcome-ready")).font(.title2.weight(.semibold))
             Text(onDesktop
-                 ? "\(store.config.scene.title) is on every display. You can change anything later from the menu bar icon, under Customize."
-                 : "Set as Wallpaper puts \(store.config.scene.title) on every display. You can change anything later from the menu bar icon, under Customize.")
+                 ? tr("mac-welcome-ready-on-desktop", ["scene": store.config.scene.title])
+                 : tr("mac-welcome-ready-not-on-desktop", ["scene": store.config.scene.title]))
                 .fixedSize(horizontal: false, vertical: true)
-            Toggle("Open Deep Field when you log in", isOn: $launchAtLogin)
-            Toggle("Show a still of this scene on the lock screen", isOn: Binding(
+            Toggle(tr("mac-welcome-view-open-deep-field-when-you"), isOn: $launchAtLogin)
+            Toggle(tr("welcome-lock-screen"), isOn: Binding(
                 get: { lockScreenChoice ?? store.config.lockScreenStill }, set: { lockScreenChoice = $0 }))
-            Text("The lock screen can't animate, so it shows a still. Your own picture comes back if you turn this off.")
+            Text(tr("welcome-lock-screen.help"))
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -152,24 +152,24 @@ struct WelcomeView: View {
         }
         .animation(.easeOut(duration: 0.2), value: step)
         .accessibilityElement()
-        .accessibilityLabel("Step \(step.rawValue + 1) of \(Step.allCases.count)")
+        .accessibilityLabel(tr("welcome-step", ["step": step.rawValue + 1, "steps": Step.allCases.count]))
         .accessibilityAddTraits(.isStaticText)
     }
 
     private var navigation: some View {
         HStack {
             if step == .finish && !onDesktop {
-                Button("Not Now") { done(false) }
-                    .help("Close the guide without changing your desktop. Turn it on later from the menu bar icon.")
+                Button(tr("welcome-not-now")) { done(false) }
+                    .help(tr("mac-welcome-view-close-the-guide-without-changing"))
             } else if step != .hello {
-                Button("Back") { move(-1) }
+                Button(tr("welcome-back")) { move(-1) }
             }
             Spacer()
             if step == .finish {
-                Button(onDesktop ? "Done" : "Set as Wallpaper") { done(true) }
+                Button(onDesktop ? tr("welcome-done") : tr("customize-set-as-wallpaper")) { done(true) }
                     .keyboardShortcut(.defaultAction)
             } else {
-                Button(step == .hello ? "Get Started" : "Continue") { move(1) }
+                Button(step == .hello ? tr("welcome-get-started") : tr("welcome-continue")) { move(1) }
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -306,7 +306,7 @@ final class WelcomeWindowController {
             let thumbnails = SceneThumbnails()
             let view = WelcomeView(thumbnails: thumbnails, startAt: step) { [weak self] setWallpaper in self?.finish(setWallpaper) }
             let w = NSWindow(contentViewController: NSHostingController(rootView: view))
-            w.title = "Welcome to Deep Field"
+            w.title = tr("welcome-title")
             w.styleMask = [.titled, .closable, .miniaturizable]
             w.appearance = NSAppearance(named: .darkAqua)
             w.isReleasedWhenClosed = false

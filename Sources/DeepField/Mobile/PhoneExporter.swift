@@ -45,7 +45,7 @@ final class PhoneExporter: ObservableObject {
         return p
     }
 
-    private static let noPlan = "Couldn't plan the export: the core couldn't read the settings."
+    private static let noPlan = tr("mac-phone-exporter-couldn-t-plan-the-export")
 
     /// The plan, or nil with the error note up (unless an export is running and owns the status).
     private func planOrNote() -> MobileExport.Plan? {
@@ -111,10 +111,10 @@ final class PhoneExporter: ObservableObject {
         panel.allowedContentTypes = [format == .png ? .png : .heic]
         panel.nameFieldStringValue = plan.baseName + (format == .png ? ".png" : ".heic")
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        run("Rendering the still…") { _ in
+        run(tr("mac-phone-exporter-rendering-the-still")) { _ in
             guard let image = MobileExport.renderStill(plan) else { throw MobileExport.ExportError.render }
             try MobileExport.writeStill(image, to: url, format: format)
-            return ("Saved \(url.lastPathComponent).", url)
+            return (tr("phone-saved", ["file": url.lastPathComponent]), url)
         }
     }
 
@@ -125,13 +125,13 @@ final class PhoneExporter: ObservableObject {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.prompt = "Save Here"
-        panel.message = "Choose a folder for the Live Photo's still (HEIC) and movie (MOV)."
+        panel.prompt = tr("mac-phone-exporter-save-here")
+        panel.message = tr("mac-phone-exporter-choose-a-folder-for-the")
         guard panel.runModal() == .OK, let folder = panel.url else { return }
-        run("Rendering the Live Photo…") { progress in
+        run(tr("mac-phone-exporter-rendering-the-live-photo")) { progress in
             let files = try MobileExport.writeLivePhoto(plan, folder: folder, baseName: plan.baseName,
                                                         progress: progress)
-            return ("Saved \(files.still.lastPathComponent) and \(files.movie.lastPathComponent). Send both together.", files.still)
+            return (tr("mac-saved-pair", ["still": files.still.lastPathComponent, "movie": files.movie.lastPathComponent]), files.still)
         }
     }
 
@@ -141,17 +141,17 @@ final class PhoneExporter: ObservableObject {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Deep Field \(UUID().uuidString)")
         busy = true
         progress = 0
-        status = "Rendering the Live Photo…"
+        status = tr("mac-phone-exporter-rendering-the-live-photo")
         queue.async {
             do {
                 let files = try MobileExport.writeLivePhoto(plan, folder: folder, baseName: plan.baseName) { p in
                     DispatchQueue.main.async { self.progress = p }
                 }
                 DispatchQueue.main.async {
-                    self.status = "Adding to Photos…"
+                    self.status = tr("mac-phone-exporter-adding-to-photos")
                     LivePhotoLibrary.save(files) { error in
                         try? FileManager.default.removeItem(at: folder)
-                        self.finish(error.map { $0.localizedDescription } ?? "Added to Photos. With iCloud Photos on, it shows up on your iPhone shortly.")
+                        self.finish(error.map { $0.localizedDescription } ?? tr("mac-phone-exporter-added-to-photos-with-icloud"))
                     }
                 }
             } catch {

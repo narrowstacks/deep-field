@@ -27,61 +27,61 @@ struct SceneTab: View {
                     SliderRow("throat", value: $store.config.throat)
                     SliderRow("wormhole.photonRing", value: $store.config.photonRing)
                 case .binary:
-                    StarPicker(title: "Star A", star: $store.config.binaryStars[0])
-                    StarPicker(title: "Star B", star: $store.config.binaryStars[1])
+                    StarPicker(title: tr("customize-star-a"), star: $store.config.binaryStars[0])
+                    StarPicker(title: tr("customize-star-b"), star: $store.config.binaryStars[1])
                     SliderRow("starSeparation", value: $store.config.starSeparation)
                     SliderRow("starOrbitMinutes", value: $store.config.starOrbitMinutes)
                 case .trinary:
-                    StarPicker(title: "Inner star A", star: $store.config.trinaryStars[0])
-                    StarPicker(title: "Inner star B", star: $store.config.trinaryStars[1])
-                    StarPicker(title: "Outer star", star: $store.config.trinaryStars[2])
+                    StarPicker(title: tr("customize-inner-star-a"), star: $store.config.trinaryStars[0])
+                    StarPicker(title: tr("customize-inner-star-b"), star: $store.config.trinaryStars[1])
+                    StarPicker(title: tr("customize-outer-star"), star: $store.config.trinaryStars[2])
                     SliderRow("starSeparation", value: $store.config.starSeparation)
                     SliderRow("trinary.starOrbitMinutes", value: $store.config.starOrbitMinutes)
                 case .tidalDisruption:
-                    StarPicker(title: "Star", star: $store.config.tdeStar)
+                    StarPicker(title: tr("customize-star"), star: $store.config.tdeStar)
                     SliderRow("tdeStarSize", value: $store.config.tdeStarSize)
                     SliderRow("tdeStarDistance", value: $store.config.tdeStarDistance)
                     SliderRow("tdeStreamBrightness", value: $store.config.tdeStreamBrightness)
                     SliderRow("diskSpeed", value: $store.config.diskSpeed)
-                    Toggle("Jets", isOn: $store.config.tdeJets)
+                    Toggle(tr("control-tdeJets"), isOn: $store.config.tdeJets)
                 case .pulsar:
                     SliderRow("pulsarPeriod", value: $store.config.pulsarPeriod)
                     SliderRow("pulsarInclination", value: $store.config.pulsarInclination)
                     SliderRow("pulsarAxisTilt", value: $store.config.pulsarAxisTilt)
-                    Picker("Beams", selection: $store.config.pulsarBeams) {
+                    Picker(tr("control-pulsarBeams"), selection: $store.config.pulsarBeams) {
                         ForEach(PulsarBeams.allCases) { Text($0.title).tag($0) }
                     }
                     SliderRow("pulsarBeamWidth", value: $store.config.pulsarBeamWidth)
                     SliderRow("pulsarBeamIntensity", value: $store.config.pulsarBeamIntensity)
                     SliderRow("pulsarBeamTrail", value: $store.config.pulsarBeamTrail)
-                    Toggle("Magnetic field", isOn: $store.config.pulsarFieldLines)
+                    Toggle(tr("control-pulsarFieldLines"), isOn: $store.config.pulsarFieldLines)
                     if store.config.pulsarFieldLines {
-                        Picker("Field style", selection: $store.config.pulsarFieldStyle) {
+                        Picker(tr("control-pulsarFieldStyle"), selection: $store.config.pulsarFieldStyle) {
                             ForEach(PulsarFieldStyle.allCases) { Text($0.title).tag($0) }
                         }
                     }
                     SliderRow("pulsarFieldIntensity", value: $store.config.pulsarFieldIntensity)
-                    Toggle("Dust ring", isOn: $store.config.pulsarRing)
+                    Toggle(tr("control-pulsarRing"), isOn: $store.config.pulsarRing)
                     SliderRow("pulsarRingIntensity", value: $store.config.pulsarRingIntensity)
-                    Toggle("Wind nebula", isOn: $store.config.pulsarNebula)
-                        .help("The torus and jets around the pulsar")
+                    Toggle(tr("control-pulsarNebula"), isOn: $store.config.pulsarNebula)
+                        .help(tr("control-pulsarNebula.help"))
                     SliderRow("pulsarNebulaIntensity", value: $store.config.pulsarNebulaIntensity)
                 case .nebula:
-                    Picker("Type", selection: $store.config.nebulaType) {
+                    Picker(tr("mac-scene-tab-type"), selection: $store.config.nebulaType) {
                         ForEach(NebulaType.allCases) { Text($0.title).tag($0) }
                     }
                     LabeledContent {
                         HStack {
                             TextField(value: $store.config.nebulaSeed, format: .number) {
-                                Text("Seed").accessibilityHidden(true)
+                                Text(tr("mac-scene-tab-seed")).accessibilityHidden(true)
                             }
                             .frame(width: 80)
-                            .accessibilityLabel("Shape seed")
-                            .accessibilityInputLabels(["Shape seed", "Seed"])   // "Seed" shows when it's empty
-                            Button("New Shape") { store.config.nebulaSeed = Int.random(in: 1...99_999) }
+                            .accessibilityLabel(tr("mac-scene-tab-shape-seed"))
+                            .accessibilityInputLabels([tr("mac-scene-tab-shape-seed"), tr("mac-scene-tab-seed")])   // "Seed" shows when it's empty
+                            Button(tr("mac-scene-tab-new-shape")) { store.config.nebulaSeed = Int.random(in: 1...99_999) }
                         }
                     } label: {
-                        Text("Shape seed").accessibilityHidden(true)   // the field says it
+                        Text(tr("mac-scene-tab-shape-seed")).accessibilityHidden(true)   // the field says it
                     }
                     SliderRow("nebulaFlow", value: $store.config.nebulaFlow)
                 case .planetaryNebula:
@@ -89,8 +89,8 @@ struct SceneTab: View {
                     SliderRow("planetaryElongation", value: $store.config.planetaryElongation)
                     SliderRow("planetaryView", value: $store.config.planetaryView)
                     SliderRow("planetaryKnots", value: $store.config.planetaryKnots)
-                    Toggle("Halo", isOn: $store.config.planetaryHalo)
-                        .help("Faint older shells from earlier puffs, drifting outward")
+                    Toggle(tr("control-planetaryHalo"), isOn: $store.config.planetaryHalo)
+                        .help(tr("control-planetaryHalo.help"))
                 case .ringedPlanet:
                     SliderRow("ringedSize", value: $store.config.ringedSize)
                     SliderRow("ringedBands", value: $store.config.ringedBands)
@@ -109,15 +109,15 @@ struct SceneTab: View {
                     SliderRow("earthMoonSize", value: $store.config.earthMoonSize)
                     SliderRow("earthStars", value: $store.config.earthStars)
                     SliderRow("earthMilkyWay", value: $store.config.earthMilkyWay)
-                    Toggle("Planets", isOn: $store.config.earthPlanets)
-                        .help("Mercury to Neptune where they really are, at their real brightness")
+                    Toggle(tr("control-earthPlanets"), isOn: $store.config.earthPlanets)
+                        .help(tr("control-earthPlanets.help"))
                     SliderRow("earthPlanetSize", value: $store.config.earthPlanetSize)
                     if store.config.earthPlanets {
-                        Toggle("Label planets", isOn: $store.config.earthPlanetLabels)
+                        Toggle(tr("control-earthPlanetLabels"), isOn: $store.config.earthPlanetLabels)
                     }
-                    Toggle("Hide the sun at night", isOn: $store.config.earthHideSunAtNight)
-                        .help("While it's night at the chosen place the sun sits behind Earth; this hides its disk and glare but keeps its light")
-                    Toggle("Mark the place", isOn: $store.config.earthMarker)
+                    Toggle(tr("control-earthHideSunAtNight"), isOn: $store.config.earthHideSunAtNight)
+                        .help(tr("control-earthHideSunAtNight.help"))
+                    Toggle(tr("control-earthMarker"), isOn: $store.config.earthMarker)
                 case .gasGiant:
                     SliderRow("gasWind", value: $store.config.gasWind)
                     SliderRow("gasTurbulence", value: $store.config.gasTurbulence)
@@ -125,64 +125,64 @@ struct SceneTab: View {
                     SliderRow("gasDistance", value: $store.config.gasDistance)
                     SliderRow("gasSun", value: $store.config.gasSun)
                     SliderRow("gasTilt", value: $store.config.gasTilt)
-                    Toggle("Moon", isOn: $store.config.gasMoon)
-                    FrequencyRow(title: "Lightning", value: $store.config.gasLightning)
+                    Toggle(tr("control-gasMoon"), isOn: $store.config.gasMoon)
+                    FrequencyRow(title: tr("control-gasLightning"), value: $store.config.gasLightning)
                 case .protoplanetaryDisk:
-                    Picker("Look", selection: $store.config.protoLook) {
+                    Picker(tr("control-protoLook"), selection: $store.config.protoLook) {
                         ForEach(ProtoDiskLook.allCases) { Text($0.title).tag($0) }
                     }
-                    .help("Scattered light shows the disk's surface lit by the star; the ALMA glow shows the dust's own warmth at millimeter wavelengths, rings and gaps seen right through")
+                    .help(tr("control-protoLook.help"))
                     SliderRow("protoView", value: $store.config.protoView)
                     SliderRow("protoSlant", value: $store.config.protoSlant)
                     SliderRow("protoSize", value: $store.config.protoSize)
-                    Stepper("Gaps: \(store.config.protoGaps)", value: $store.config.protoGaps, in: UICatalog.shared.stepper("protoGaps"))
-                        .help("Each gap is cleared by a forming planet orbiting inside it")
+                    Stepper(tr("customize-gaps", ["count": store.config.protoGaps]), value: $store.config.protoGaps, in: UICatalog.shared.stepper("protoGaps"))
+                        .help(tr("customize-gaps.help"))
                     SliderRow("protoGapWidth", value: $store.config.protoGapWidth)
                     SliderRow("protoFlaring", value: $store.config.protoFlaring)
                     SliderRow("protoOrbitSpeed", value: $store.config.protoOrbitSpeed)
-                    Toggle("Jets", isOn: $store.config.protoJets)
-                        .help("Thin jets from the star's poles, with knots of shocked gas moving outward")
+                    Toggle(tr("control-protoJets"), isOn: $store.config.protoJets)
+                        .help(tr("control-protoJets.help"))
                 case .neutronMerger:
                     SliderRow("mergerCycleMinutes", value: $store.config.mergerCycleMinutes)
                     SliderRow("mergerBrightness", value: $store.config.mergerBrightness)
                     SliderRow("mergerGlow", value: $store.config.mergerGlow)
                     SliderRow("mergerWaves", value: $store.config.mergerWaves)
                     SliderRow("mergerView", value: $store.config.mergerView)
-                    Toggle("Jet", isOn: $store.config.mergerJet)
-                        .help("A short jet punching out along the orbit's axis just after the merger")
+                    Toggle(tr("control-mergerJet"), isOn: $store.config.mergerJet)
+                        .help(tr("control-mergerJet.help"))
                 case .blackHoleMerger:
-                    Picker("Detection", selection: bbhDetection) {
+                    Picker(tr("customize-detection"), selection: bbhDetection) {
                         ForEach(UICatalog.shared.detections, id: \.name) { Text($0.name).tag($0.name) }
                         // listed only while current: it has nothing to apply, so choosing it would snap back
-                        if bbhDetection.wrappedValue == "Custom" { Text("Custom").tag("Custom") }
+                        if bbhDetection.wrappedValue == tr("customize-custom") { Text(tr("customize-custom")).tag(tr("customize-custom")) }
                     }
-                    .help("Load the masses, spins and viewing angle of a merger LIGO, Virgo and KAGRA heard")
-                    Picker("Black holes", selection: $store.config.bbhModel) {
+                    .help(tr("customize-detection.help"))
+                    Picker(tr("control-bbhModel"), selection: $store.config.bbhModel) {
                         ForEach(BlackHoleMergerModel.allCases) { Text($0.title).tag($0) }
                     }
-                    .help("Stellar pairs merge in empty space, or in a quasar's gas disk where the kicked remnant sets off a flare. Intermediate ones sit in a dense star cluster. Supermassive ones, brought together by colliding galaxies, clear a hole in their gas disk and feed on streams from its edge")
+                    .help(tr("control-bbhModel.help"))
                     SliderRow("bbhMassRatio", value: $store.config.bbhMassRatio)
                     SliderRow("bbhSpin", value: $store.config.bbhSpin)
                     SliderRow("bbhPrecession", value: $store.config.bbhPrecession)
                     SliderRow("bbhKick", value: $store.config.bbhKick)
-                    Toggle("Eccentric orbit", isOn: $store.config.bbhEccentric)
-                        .help("The pair stays eccentric to the end: the companion dives in, whirls round and swings back out, sending a burst of waves at each close pass")
-                    Toggle("Hierarchical chain", isOn: $store.config.bbhChain)
-                        .help("Each remnant becomes the heavy partner of the next merger, three times over, so it grows and each new companion is relatively smaller")
+                    Toggle(tr("control-bbhEccentric"), isOn: $store.config.bbhEccentric)
+                        .help(tr("control-bbhEccentric.help"))
+                    Toggle(tr("control-bbhChain"), isOn: $store.config.bbhChain)
+                        .help(tr("control-bbhChain.help"))
                     SliderRow("bbhSpeed", value: $store.config.bbhSpeed)
                     SliderRow("bbhCycleMinutes", value: $store.config.bbhCycleMinutes)
                     SliderRow("bbhRingdown", value: $store.config.bbhRingdown)
                     SliderRow("bbhLensing", value: $store.config.bbhLensing)
-                    Toggle("Background galaxy", isOn: $store.config.bbhGalaxy)
-                        .help("A distant galaxy almost straight behind the pair, bent into a ring that breaks into arcs as they move")
-                    Toggle("Strain trace", isOn: $store.config.bbhTrace)
-                        .help("The waves as a detector records them, drawn along the bottom: a rising chirp, the merger, the ringdown")
+                    Toggle(tr("control-bbhGalaxy"), isOn: $store.config.bbhGalaxy)
+                        .help(tr("control-bbhGalaxy.help"))
+                    Toggle(tr("control-bbhTrace"), isOn: $store.config.bbhTrace)
+                        .help(tr("control-bbhTrace.help"))
                     SliderRow("bbhWaves", value: $store.config.bbhWaves)
                     SliderRow("bbhView", value: $store.config.bbhView)
                 case .dysonSwarm:
-                    StarPicker(title: "Star", star: $store.config.dysonStar)
+                    StarPicker(title: tr("customize-star"), star: $store.config.dysonStar)
                     SliderRow("dysonDensity", value: $store.config.dysonDensity)
-                    Stepper("Rings: \(store.config.dysonRings)", value: $store.config.dysonRings, in: UICatalog.shared.stepper("dysonRings"))
+                    Stepper(tr("customize-dyson-rings", ["count": store.config.dysonRings]), value: $store.config.dysonRings, in: UICatalog.shared.stepper("dysonRings"))
                     SliderRow("dysonOrbitSpeed", value: $store.config.dysonOrbitSpeed)
                     SliderRow("dysonGlint", value: $store.config.dysonGlint)
                 case .roguePlanet:
@@ -193,12 +193,12 @@ struct SceneTab: View {
                     SliderRow("rogueAurora", value: $store.config.rogueAurora)
                     SliderRow("rogueRift", value: $store.config.rogueRift)
                     SliderRow("rogueMilkyWay", value: $store.config.rogueMilkyWay)
-                    Toggle("Moon", isOn: $store.config.rogueMoon)
+                    Toggle(tr("control-rogueMoon"), isOn: $store.config.rogueMoon)
                 case .eclipse:
-                    Picker("Motion", selection: $store.config.eclipseMotion) {
+                    Picker(tr("control-eclipseMotion"), selection: $store.config.eclipseMotion) {
                         ForEach(EclipseMotion.allCases) { Text($0.title).tag($0) }
                     }
-                    .help("Hold at totality parks the moon over the sun, so the corona, prominences and eruptions are always out")
+                    .help(tr("control-eclipseMotion.help"))
                     SliderRow("eclipseCycleMinutes", value: $store.config.eclipseCycleMinutes)
                     SliderRow("eclipseCoronaSize", value: $store.config.eclipseCoronaSize)
                     SliderRow("eclipseCoronaBrightness", value: $store.config.eclipseCoronaBrightness)
@@ -207,7 +207,7 @@ struct SceneTab: View {
                     SliderRow("cometTailLength", value: $store.config.cometTailLength)
                     SliderRow("cometActivity", value: $store.config.cometActivity)
                 case .stellarSurface:
-                    StarPicker(title: "Star", star: $store.config.closeStar)
+                    StarPicker(title: tr("customize-star"), star: $store.config.closeStar)
                     SliderRow("starSpots", value: $store.config.starSpots)
                     SliderRow("starRotation", value: $store.config.starRotation)
                 case .quasar:
@@ -217,19 +217,19 @@ struct SceneTab: View {
                     SliderRow("quasarKnotSpeed", value: $store.config.quasarKnotSpeed)
                     SliderRow("quasarGalaxy", value: $store.config.quasarGalaxy)
                 case .galaxy:
-                    Picker("Type", selection: $store.config.galaxyType) {
+                    Picker(tr("control-galaxyType"), selection: $store.config.galaxyType) {
                         ForEach(GalaxyType.allCases) { Text($0.title).tag($0) }
                     }
                     if store.config.galaxyType == .spiral || store.config.galaxyType == .barred {
-                        Stepper("Spiral arms: \(store.config.galaxyArms)", value: $store.config.galaxyArms, in: UICatalog.shared.stepper("galaxyArms"))
+                        Stepper(tr("customize-spiral-arms", ["count": store.config.galaxyArms]), value: $store.config.galaxyArms, in: UICatalog.shared.stepper("galaxyArms"))
                     }
                     SliderRow("galaxyPitch", value: $store.config.galaxyPitch)
                     SliderRow("galaxySize", value: $store.config.galaxySize)
                     SliderRow("galaxyRotationMinutes", value: $store.config.galaxyRotationMinutes)
-                    Toggle("Dark matter halo", isOn: $store.config.darkMatter)
+                    Toggle(tr("control-darkMatter"), isOn: $store.config.darkMatter)
                         .help(store.config.darkMatter
-                              ? "A flat rotation curve: stars at the edge orbit as fast as those near the middle, as observed in real galaxies. The unseen halo supplies the extra gravity."
-                              : "Visible mass only: orbital speed falls off like v ∝ 1/√r, so the outer disk lags far behind. Real galaxies don't do this.")
+                              ? tr("control-darkMatter.help")
+                              : tr("control-darkMatter.help-off"))
                 }
             } header: {
                 // the scene itself heads its first group
@@ -237,12 +237,12 @@ struct SceneTab: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(scene.title).font(.title3.weight(.semibold)).foregroundStyle(.primary)
                         Spacer()
-                        Button("Reset") { store.config = store.config.resettingScene(scene) }
+                        Button(tr("customize-reset")) { store.config = store.config.resettingScene(scene) }
                             .controlSize(.small)
                             .disabled(!store.config.isCustomized(scene))
-                            .accessibilityLabel("Reset \(scene.title)")
-                            .accessibilityInputLabels(["Reset", "Reset \(scene.title)"])   // the shown word first, for Voice Control
-                            .help("Puts this scene's settings and colors back to their defaults" + (scene.sharedNote.map { ". \($0)" } ?? ""))
+                            .accessibilityLabel(tr("customize-reset-scene", ["scene": scene.title]))
+                            .accessibilityInputLabels([tr("customize-reset"), tr("customize-reset-scene", ["scene": scene.title])])   // the shown word first, for Voice Control
+                            .help(scene.sharedNote.map { tr("customize-reset-scene-help-shared", ["note": $0]) } ?? tr("customize-reset-scene-help"))
                     }
                     Text(scene.blurb).font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -262,22 +262,22 @@ struct SceneTab: View {
                     SliderRow("starZoom", value: $store.config.starZoom)
                     SliderRow("starCenterX", value: $store.config.starCenterX)
                     SliderRow("starLimbY", value: $store.config.starLimbY)
-                    LabeledContent("Framing") {
+                    LabeledContent(tr("customize-framing")) {
                         HStack {
-                            Button("Whole Star") { frameStar(zoom: 0.45, x: 0, top: 0.8) }
-                            Button("Limb") { frameStar(zoom: 1, x: -0.15, top: 0.12) }
-                            Button("Close-Up") { frameStar(zoom: 3, x: -0.1, top: -0.2) }
+                            Button(tr("customize-framing-whole-star")) { frameStar(zoom: 0.45, x: 0, top: 0.8) }
+                            Button(tr("customize-framing-limb")) { frameStar(zoom: 1, x: -0.15, top: 0.12) }
+                            Button(tr("customize-framing-close-up")) { frameStar(zoom: 3, x: -0.1, top: -0.2) }
                         }
                     }
                 } header: {
-                    GroupHeader(title: "Framing")
+                    GroupHeader(title: tr("customize-framing"))
                 }
             }
             if SceneColors.hasContent(store.config) {
                 Section {
                     SceneColors(store: store)
                 } header: {
-                    GroupHeader(title: "Colors")
+                    GroupHeader(title: tr("customize-colors"))
                 }
             }
             events
@@ -285,7 +285,7 @@ struct SceneTab: View {
                 Section {
                     if !planetsCollapsed { PlanetsGroup(store: store) }
                 } header: {
-                    CollapsibleHeader(title: "Planets", collapsed: $planetsCollapsed)
+                    CollapsibleHeader(title: tr("customize-planets"), collapsed: $planetsCollapsed)
                 } footer: {
                     if !planetsCollapsed { GroupFooter(PlanetsGroup.footer) }
                 }
@@ -295,7 +295,7 @@ struct SceneTab: View {
                 Section {
                     if !cameraCollapsed { camera }
                 } header: {
-                    CollapsibleHeader(title: "Camera", collapsed: $cameraCollapsed)
+                    CollapsibleHeader(title: tr("customize-camera"), collapsed: $cameraCollapsed)
                 }
             }
         }
@@ -322,115 +322,115 @@ struct SceneTab: View {
         switch scene {
         case .comet:
             Section {
-                FrequencyRow(title: "Outbursts and tail breaks", value: $store.config.cometEvents)
-                DemoGrid(store: store, demos: [("Outburst", EventSchedule.cometOutburst),
-                                               ("Tail Disconnection", EventSchedule.tailDisconnect)])
+                FrequencyRow(title: tr("control-cometEvents"), value: $store.config.cometEvents)
+                DemoGrid(store: store, demos: [(tr("event-outburst"), EventSchedule.cometOutburst),
+                                               (tr("event-tail-disconnection"), EventSchedule.tailDisconnect)])
             } header: {
-                GroupHeader(title: "Events")
+                GroupHeader(title: tr("customize-events"))
             }
         case .stellarSurface:
             Section {
-                FrequencyRow(title: "Flares and eruptions", value: $store.config.starFlares)
-                DemoGrid(store: store, demos: [("Flare", EventSchedule.stellarFlare),
-                                               ("Surge", EventSchedule.surge),
-                                               ("Prominence Eruption", EventSchedule.prominenceEruption),
-                                               ("Coronal Mass Ejection", EventSchedule.coronalEjection)])
+                FrequencyRow(title: tr("control-starFlares"), value: $store.config.starFlares)
+                DemoGrid(store: store, demos: [(tr("event-flare"), EventSchedule.stellarFlare),
+                                               (tr("event-surge"), EventSchedule.surge),
+                                               (tr("event-prominence-eruption"), EventSchedule.prominenceEruption),
+                                               (tr("event-coronal-mass-ejection"), EventSchedule.coronalEjection)])
             } header: {
-                GroupHeader(title: "Events")
+                GroupHeader(title: tr("customize-events"))
             }
         case .gasGiant:
             Section {
-                FrequencyRow(title: "Comet impacts", value: $store.config.gasEvents)
-                DemoGrid(store: store, demos: [("Comet Impact", EventSchedule.cometImpact)])
+                FrequencyRow(title: tr("control-gasEvents"), value: $store.config.gasEvents)
+                DemoGrid(store: store, demos: [(tr("event-comet-impact"), EventSchedule.cometImpact)])
             } header: {
-                GroupHeader(title: "Events")
+                GroupHeader(title: tr("customize-events"))
             }
         case .protoplanetaryDisk:
             Section {
-                FrequencyRow(title: "Accretion outbursts", value: $store.config.protoEvents)
-                DemoGrid(store: store, demos: [("Outburst", EventSchedule.accretionOutburst)])
+                FrequencyRow(title: tr("control-protoEvents"), value: $store.config.protoEvents)
+                DemoGrid(store: store, demos: [(tr("event-outburst"), EventSchedule.accretionOutburst)])
             } header: {
-                GroupHeader(title: "Events")
+                GroupHeader(title: tr("customize-events"))
             }
         case .blackHoleMerger:
             Section {
-                DemoGrid(store: store, demos: [("Merger", EventSchedule.blackHoleMerger)])
+                DemoGrid(store: store, demos: [(tr("event-merger"), EventSchedule.blackHoleMerger)])
             } header: {
-                GroupHeader(title: "Events")
+                GroupHeader(title: tr("customize-events"))
             } footer: {
-                GroupFooter("The merger ends every cycle; set how often with Cycle length.")
+                GroupFooter(tr("customize-merger-cycle-note"))
             }
         case .neutronMerger:
             Section {
-                DemoGrid(store: store, demos: [("Merger", EventSchedule.neutronMerger)])
+                DemoGrid(store: store, demos: [(tr("event-merger"), EventSchedule.neutronMerger)])
             } header: {
-                GroupHeader(title: "Events")
+                GroupHeader(title: tr("customize-events"))
             } footer: {
-                GroupFooter("The merger ends every cycle; set how often with Cycle length.")
+                GroupFooter(tr("customize-merger-cycle-note"))
             }
         case .dysonSwarm:
             Section {
-                FrequencyRow(title: "Reorientation waves", value: $store.config.dysonEvents)
-                DemoGrid(store: store, demos: [("Reorientation Wave", EventSchedule.swarmWave)])
+                FrequencyRow(title: tr("control-dysonEvents"), value: $store.config.dysonEvents)
+                DemoGrid(store: store, demos: [(tr("event-reorientation-wave"), EventSchedule.swarmWave)])
             } header: {
-                GroupHeader(title: "Events")
+                GroupHeader(title: tr("customize-events"))
             }
         case .roguePlanet:
             Section {
-                FrequencyRow(title: "Star glints", value: $store.config.rogueEvents)
-                    .help("A bright star passing behind the planet, its light bent round the limb by the thin atmosphere")
-                DemoGrid(store: store, demos: [("Star Glint", EventSchedule.starGlint)])
+                FrequencyRow(title: tr("control-rogueEvents"), value: $store.config.rogueEvents)
+                    .help(tr("control-rogueEvents.help"))
+                DemoGrid(store: store, demos: [(tr("event-star-glint"), EventSchedule.starGlint)])
             } header: {
-                GroupHeader(title: "Events")
+                GroupHeader(title: tr("customize-events"))
             }
         case .eclipse:
             Section {
-                FrequencyRow(title: "Eruptions", value: $store.config.eclipseEvents)
-                DemoGrid(store: store, demos: [("Eruption", EventSchedule.eclipseEruption)])
+                FrequencyRow(title: tr("control-eclipseEvents"), value: $store.config.eclipseEvents)
+                DemoGrid(store: store, demos: [(tr("event-eruption"), EventSchedule.eclipseEruption)])
             } header: {
-                GroupHeader(title: "Events")
+                GroupHeader(title: tr("customize-events"))
             } footer: {
                 GroupFooter(store.config.eclipseMotion == .cycle
-                            ? "Eruptions wait for totality, when the corona is out."
-                            : "Held at totality, eruptions come every few minutes, with small jets in between.")
+                            ? tr("customize-eclipse-cycle-note")
+                            : tr("customize-eclipse-held-note"))
             }
         case .auroraOrbit:
             Section {
-                FrequencyRow(title: "Substorms", value: $store.config.auroraEvents)
-                DemoGrid(store: store, demos: [("Substorm", EventSchedule.substorm)])
+                FrequencyRow(title: tr("control-auroraEvents"), value: $store.config.auroraEvents)
+                DemoGrid(store: store, demos: [(tr("event-substorm"), EventSchedule.substorm)])
             } header: {
-                GroupHeader(title: "Events")
+                GroupHeader(title: tr("customize-events"))
             }
         case .ringedPlanet:
             Section {
-                FrequencyRow(title: "Great white storms", value: $store.config.ringedEvents)
-                DemoGrid(store: store, demos: [("White Storm", EventSchedule.whiteStorm)])
+                FrequencyRow(title: tr("control-ringedEvents"), value: $store.config.ringedEvents)
+                DemoGrid(store: store, demos: [(tr("event-white-storm"), EventSchedule.whiteStorm)])
             } header: {
-                GroupHeader(title: "Events")
+                GroupHeader(title: tr("customize-events"))
             }
         case .planetaryNebula:
             Section {
-                FrequencyRow(title: "Shell ejections", value: $store.config.planetaryEvents)
-                DemoGrid(store: store, demos: [("Shell Ejection", EventSchedule.shellEjection)])
+                FrequencyRow(title: tr("control-planetaryEvents"), value: $store.config.planetaryEvents)
+                DemoGrid(store: store, demos: [(tr("event-shell-ejection"), EventSchedule.shellEjection)])
             } header: {
-                GroupHeader(title: "Events")
+                GroupHeader(title: tr("customize-events"))
             }
         case .quasar:
             Section {
-                FrequencyRow(title: "Flares", value: $store.config.quasarEvents)
-                DemoGrid(store: store, demos: [("Flare", EventSchedule.quasarFlare)])
+                FrequencyRow(title: tr("control-quasarEvents"), value: $store.config.quasarEvents)
+                DemoGrid(store: store, demos: [(tr("event-flare"), EventSchedule.quasarFlare)])
             } header: {
-                GroupHeader(title: "Events")
+                GroupHeader(title: tr("customize-events"))
             }
         case .wormhole:
             Section {
-                FrequencyRow(title: "Wormhole events", value: $store.config.wormholeEvents)
-                DemoGrid(store: store, demos: [("Infall", EventSchedule.infall),
-                                               ("Emergence", EventSchedule.emergence),
-                                               ("Rim Flare", EventSchedule.throatFlare),
-                                               ("Far-Side Supernova", EventSchedule.farSupernova)])
+                FrequencyRow(title: tr("control-wormholeEvents"), value: $store.config.wormholeEvents)
+                DemoGrid(store: store, demos: [(tr("event-infall"), EventSchedule.infall),
+                                               (tr("event-emergence"), EventSchedule.emergence),
+                                               (tr("event-rim-flare"), EventSchedule.throatFlare),
+                                               (tr("event-far-side-supernova"), EventSchedule.farSupernova)])
             } header: {
-                GroupHeader(title: "Events")
+                GroupHeader(title: tr("customize-events"))
             }
         default:
             EmptyView()
@@ -443,9 +443,9 @@ struct SceneTab: View {
             SliderRow("auroraCityLights", value: $store.config.auroraCityLights)
             SliderRow("auroraClouds", value: $store.config.auroraClouds)
             SliderRow("auroraMoonlight", value: $store.config.auroraMoonlight)
-            FrequencyRow(title: "Lightning", value: $store.config.auroraLightning)
+            FrequencyRow(title: tr("control-auroraLightning"), value: $store.config.auroraLightning)
         } header: {
-            GroupHeader(title: "Earth")
+            GroupHeader(title: tr("customize-earth"))
         }
         Section {
             SliderRow("auroraAltitude", value: $store.config.auroraAltitude)
@@ -453,55 +453,55 @@ struct SceneTab: View {
             SliderRow("auroraDrift", value: $store.config.auroraDrift)
             SliderRow("auroraSunrise", value: $store.config.auroraSunrise)
         } header: {
-            GroupHeader(title: "View")
+            GroupHeader(title: tr("customize-view"))
         }
     }
 
     /// The eclipse scene's ground, sky body and air.
     @ViewBuilder private var eclipseSections: some View {
         Section {
-            Toggle("Landscape", isOn: $store.config.eclipseLandscape)
+            Toggle(tr("control-eclipseLandscape"), isOn: $store.config.eclipseLandscape)
             if store.config.eclipseLandscape {
-                Picker("Surface", selection: $store.config.eclipseWorld) {
+                Picker(tr("control-eclipseWorld"), selection: $store.config.eclipseWorld) {
                     ForEach(EclipseWorld.allCases) { Text($0.title).tag($0) }
                 }
             }
         } header: {
-            GroupHeader(title: "Ground")
+            GroupHeader(title: tr("customize-ground"))
         }
         Section {
-            Picker("Body", selection: $store.config.eclipseSkyBody) {
+            Picker(tr("control-eclipseSkyBody"), selection: $store.config.eclipseSkyBody) {
                 ForEach(EclipseSkyBody.allCases) { Text($0.title).tag($0) }
             }
             SliderRow("eclipsePlanetSize", value: $store.config.eclipsePlanetSize)
             SliderRow("eclipsePlanetX", value: $store.config.eclipsePlanetX)
             SliderRow("eclipsePlanetY", value: $store.config.eclipsePlanetY)
         } header: {
-            GroupHeader(title: "In the sky")
+            GroupHeader(title: tr("customize-in-the-sky"))
         }
         Section {
-            Toggle("Atmosphere", isOn: $store.config.eclipseAtmosphere)
-                .help("Off is an airless world with a black sky. With air the sky darkens as the sun goes, and at totality a sunset glow rings the horizon")
+            Toggle(tr("control-eclipseAtmosphere"), isOn: $store.config.eclipseAtmosphere)
+                .help(tr("control-eclipseAtmosphere.help"))
             if store.config.eclipseAtmosphere {
-                Picker("Composition", selection: airPreset) {
+                Picker(tr("customize-composition"), selection: airPreset) {
                     ForEach(UICatalog.shared.airPresets, id: \.name) { Text($0.name).tag($0.name) }
                     // listed only while current, as for Detection
-                    if airPreset.wrappedValue == "Custom" { Text("Custom").tag("Custom") }
+                    if airPreset.wrappedValue == tr("customize-custom") { Text(tr("customize-custom")).tag(tr("customize-custom")) }
                 }
-                ColorRow("Sky color", store.color(\.eclipseAirColor))
+                ColorRow(tr("control-eclipseAirColor"), store.color(\.eclipseAirColor))
             }
             SliderRow("eclipseAirDensity", value: $store.config.eclipseAirDensity)
             SliderRow("eclipseAirHaze", value: $store.config.eclipseAirHaze)
             SliderRow("eclipseClouds", value: $store.config.eclipseClouds)
         } header: {
-            GroupHeader(title: "Air")
+            GroupHeader(title: tr("customize-air"))
         }
     }
 
     /// The black hole merger's detection, by name; editing anything after picking one makes it Custom.
     private var bbhDetection: Binding<String> {
         Binding(
-            get: { UICatalog.namedChoice("detection", in: store.config) ?? "Custom" },
+            get: { UICatalog.namedChoice("detection", in: store.config) ?? tr("customize-custom") },
             set: { store.config = UICatalog.applyingNamedChoice("detection", $0, to: store.config) }
         )
     }
@@ -509,7 +509,7 @@ struct SceneTab: View {
     /// The air composition, by preset name; editing anything after picking one makes it Custom.
     private var airPreset: Binding<String> {
         Binding(
-            get: { UICatalog.namedChoice("air", in: store.config) ?? "Custom" },
+            get: { UICatalog.namedChoice("air", in: store.config) ?? tr("customize-custom") },
             set: { store.config = UICatalog.applyingNamedChoice("air", $0, to: store.config) }
         )
     }
@@ -517,32 +517,32 @@ struct SceneTab: View {
     /// The ringed planet's rings, lighting and moons, each in its own group.
     @ViewBuilder private var ringedSections: some View {
         Section {
-            Picker("Style", selection: $store.config.ringedRingStyle) {
+            Picker(tr("control-ringedRingStyle"), selection: $store.config.ringedRingStyle) {
                 ForEach(RingStyle.allCases) { Text($0.title).tag($0) }
             }
             SliderRow("ringedRingWidth", value: $store.config.ringedRingWidth)
             SliderRow("ringedRingDensity", value: $store.config.ringedRingDensity)
             if store.config.ringedRingStyle != .none && store.config.ringedRingStyle != .narrow {
-                Toggle("Spokes", isOn: $store.config.ringedSpokes)
-                    .help("Faint wisps of dust over the dense ring, turning with the planet's magnetic field")
+                Toggle(tr("control-ringedSpokes"), isOn: $store.config.ringedSpokes)
+                    .help(tr("control-ringedSpokes.help"))
             }
             SliderRow("ringedTilt", value: $store.config.ringedTilt)
             SliderRow("ringedRoll", value: $store.config.ringedRoll)
         } header: {
-            GroupHeader(title: "Rings")
+            GroupHeader(title: tr("customize-rings"))
         }
         Section {
             SliderRow("ringedSun", value: $store.config.ringedSun)
             SliderRow("ringedSunHeight", value: $store.config.ringedSunHeight)
         } header: {
-            GroupHeader(title: "Lighting")
+            GroupHeader(title: tr("customize-lighting"))
         }
         Section {
-            Stepper("Moons: \(store.config.ringedMoonCount)", value: $store.config.ringedMoonCount, in: UICatalog.shared.stepper("ringedMoonCount"))
+            Stepper(tr("customize-moons-count", ["count": store.config.ringedMoonCount]), value: $store.config.ringedMoonCount, in: UICatalog.shared.stepper("ringedMoonCount"))
             SliderRow("ringedMoonSize", value: $store.config.ringedMoonSize)
             SliderRow("ringedMoonSpeed", value: $store.config.ringedMoonSpeed)
         } header: {
-            GroupHeader(title: "Moons")
+            GroupHeader(title: tr("customize-moons"))
         }
     }
 

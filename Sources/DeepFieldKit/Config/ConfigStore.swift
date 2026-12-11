@@ -78,7 +78,7 @@ package final class ConfigStore: ObservableObject {
         // a saved scene the app doesn't list comes back as Black Hole (the core's `ConfigJson`)
         let found = SavedCore.read(.config, d.data(forKey: key), as: String?.self)
         // the next save keeps a copy (`save`), and the note then says where
-        let lost = "Your saved settings didn't load; showing the defaults"
+        let lost = tr("mac-config-store-your-saved-settings-didn-t")
         switch found?.state {
         case .read:
             if let text = found?.value ?? nil, let c = decode(Data(text.utf8)) {
@@ -134,15 +134,15 @@ package final class ConfigStore: ObservableObject {
             if keep, let stored {
                 keptCopy = SavedCore.keepCopy(stored, of: "settings", defaults: defaults, key: keptKey, file: keptFile)
                 // without the file the copy is only in the side key, which the log names
-                loadNote = keptCopy.map { "Your earlier settings didn't load; a copy is in \($0.lastPathComponent)" }
-                    ?? "Your earlier settings didn't load; a copy is kept (see Show Logs)"
+                loadNote = keptCopy.map { tr("mac-kept-copy-settings", ["file": $0.lastPathComponent]) }
+                    ?? tr("mac-config-store-your-earlier-settings-didn-t")
             }
             defaults.set(data, forKey: key)
             rejected = nil
             saveProblem = nil
         case .refused(let why):
             Log.error("couldn't save the settings: \(why)")
-            saveProblem = "Couldn't save your settings (\(why))"
+            saveProblem = tr("mac-save-failed-settings", ["why": why])
         }
     }
 

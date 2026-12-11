@@ -1,4 +1,5 @@
 import AppKit
+import DeepFieldKit
 
 /// The app's menu bar menus: the app menu, Edit and Window. They show only while Deep Field
 /// is in the Dock (Customize open with "Show in Dock" on), but they're installed from launch so
@@ -9,46 +10,46 @@ enum MainMenu {
         let name = "Deep Field"
 
         let app = NSMenu(title: name)
-        app.addItem(item("About \(name)", #selector(AppDelegate.showAbout), target: target))
+        app.addItem(item(tr("mac-menu-about", ["app": name]), #selector(AppDelegate.showAbout), target: target))
         if Updater.isAvailable {
-            app.addItem(item("Check for Updates…", #selector(AppDelegate.checkForUpdates), target: target))
+            app.addItem(item(tr("mac-app-delegate-check-for-updates"), #selector(AppDelegate.checkForUpdates), target: target))
         }
         app.addItem(.separator())
-        app.addItem(item("Customize…", #selector(AppDelegate.showCustomize), ",", target: target))
+        app.addItem(item(tr("mac-app-delegate-customize"), #selector(AppDelegate.showCustomize), ",", target: target))
         app.addItem(.separator())
-        let services = NSMenu(title: "Services")
-        let servicesItem = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
+        let services = NSMenu(title: tr("mac-main-menu-services"))
+        let servicesItem = NSMenuItem(title: tr("mac-main-menu-services"), action: nil, keyEquivalent: "")
         servicesItem.submenu = services
         NSApp.servicesMenu = services
         app.addItem(servicesItem)
         app.addItem(.separator())
-        app.addItem(item("Hide \(name)", #selector(NSApplication.hide(_:)), "h"))
-        let others = item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h")
+        app.addItem(item(tr("mac-menu-hide", ["app": name]), #selector(NSApplication.hide(_:)), "h"))
+        let others = item(tr("mac-main-menu-hide-others"), #selector(NSApplication.hideOtherApplications(_:)), "h")
         others.keyEquivalentModifierMask = [.command, .option]
         app.addItem(others)
-        app.addItem(item("Show All", #selector(NSApplication.unhideAllApplications(_:))))
+        app.addItem(item(tr("mac-main-menu-show-all"), #selector(NSApplication.unhideAllApplications(_:))))
         app.addItem(.separator())
-        app.addItem(item("Quit \(name)", #selector(NSApplication.terminate(_:)), "q"))
+        app.addItem(item(tr("mac-menu-quit", ["app": name]), #selector(NSApplication.terminate(_:)), "q"))
         add(app, to: main)
 
-        let edit = NSMenu(title: "Edit")
-        edit.addItem(item("Undo", Selector(("undo:")), "z"))
-        let redo = item("Redo", Selector(("redo:")), "z")
+        let edit = NSMenu(title: tr("mac-main-menu-edit"))
+        edit.addItem(item(tr("mac-main-menu-undo"), Selector(("undo:")), "z"))
+        let redo = item(tr("mac-main-menu-redo"), Selector(("redo:")), "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         edit.addItem(redo)
         edit.addItem(.separator())
-        edit.addItem(item("Cut", #selector(NSText.cut(_:)), "x"))
-        edit.addItem(item("Copy", #selector(NSText.copy(_:)), "c"))
-        edit.addItem(item("Paste", #selector(NSText.paste(_:)), "v"))
-        edit.addItem(item("Select All", #selector(NSText.selectAll(_:)), "a"))
+        edit.addItem(item(tr("mac-main-menu-cut"), #selector(NSText.cut(_:)), "x"))
+        edit.addItem(item(tr("mac-main-menu-copy"), #selector(NSText.copy(_:)), "c"))
+        edit.addItem(item(tr("mac-main-menu-paste"), #selector(NSText.paste(_:)), "v"))
+        edit.addItem(item(tr("mac-main-menu-select-all"), #selector(NSText.selectAll(_:)), "a"))
         add(edit, to: main)
 
-        let window = NSMenu(title: "Window")
-        window.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
-        window.addItem(item("Zoom", #selector(NSWindow.performZoom(_:))))
-        window.addItem(item("Close", #selector(NSWindow.performClose(_:)), "w"))
+        let window = NSMenu(title: tr("mac-main-menu-window"))
+        window.addItem(item(tr("mac-main-menu-minimize"), #selector(NSWindow.performMiniaturize(_:)), "m"))
+        window.addItem(item(tr("mac-main-menu-zoom"), #selector(NSWindow.performZoom(_:))))
+        window.addItem(item(tr("mac-main-menu-close"), #selector(NSWindow.performClose(_:)), "w"))
         window.addItem(.separator())
-        window.addItem(item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))))
+        window.addItem(item(tr("mac-main-menu-bring-all-to-front"), #selector(NSApplication.arrangeInFront(_:))))
         NSApp.windowsMenu = window
         add(window, to: main)
         return main

@@ -97,7 +97,7 @@ final class LockScreenStill: ObservableObject {
     /// What the still depends on (from the core, `crates/core/src/still.rs`): equal looks need no new still.
     static func look(_ c: WallpaperConfig) -> WallpaperConfig { StillCore.lockLook(c) }
 
-    private static let leftAlone = "Not updated: you chose another desktop picture. Use Set now to replace it."
+    private static let leftAlone = tr("mac-lock-screen-still-not-updated-you-chose-another")
 
     private struct Target { let key: String; let width: Int; let height: Int }
 
@@ -136,13 +136,14 @@ final class LockScreenStill: ObservableObject {
         /// clause: their reason when they share one, else just that they differ.
         var summary: String {
             let when = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .short)
-            var s = "Set on \(set) display\(set == 1 ? "" : "s") at \(when)."
+            var s = tr("mac-lock-set-on", ["count": set, "time": when])
             let r = reasons
             if !r.isEmpty {
-                s += " Couldn't update \(failures.count)" + (r.count == 1 ? ": " + Self.sentence(r[0].why) : " for different reasons.")
+                s += " " + (r.count == 1 ? tr("mac-lock-not-updated-one", ["count": failures.count, "reason": Self.sentence(r[0].why)])
+                                         : tr("mac-lock-not-updated-mixed", ["count": failures.count]))
             }
-            if disconnected > 0 { s += " Skipped \(disconnected) that \(disconnected == 1 ? "was" : "were") disconnected." }
-            if kept > 0 { s += " Left \(kept) with a picture you chose." }
+            if disconnected > 0 { s += " " + tr("mac-lock-skipped", ["count": disconnected]) }
+            if kept > 0 { s += " " + tr("mac-lock-left", ["count": kept]) }
             return s
         }
 
@@ -169,7 +170,7 @@ final class LockScreenStill: ObservableObject {
         if targets.isEmpty {
             // the new generation dropped any render in flight, so nothing else will end it
             busy = false
-            status = tally.kept > 0 ? Self.leftAlone : "Not updated: no display is available."
+            status = tally.kept > 0 ? Self.leftAlone : tr("mac-lock-screen-still-not-updated-no-display-is")
             return
         }
         busy = true
@@ -194,7 +195,7 @@ final class LockScreenStill: ObservableObject {
         // logged by CoreCall; this display fails like any other and the rest still get theirs
         guard let plan = StillCore.lockPlan(c, width: t.width, height: t.height) else {
             let why = "the core couldn't plan it"
-            let status = "Couldn't make the still: \(why)"
+            let status = tr("lock-screen-make-failed", ["error": why])
             if self.status.isEmpty { self.status = status }
             var tally = tally
             tally.add(.failed(status: status, why: why))
@@ -225,7 +226,7 @@ final class LockScreenStill: ObservableObject {
                                       (CFAbsoluteTimeGetCurrent() - t0) * 1000))
                     let outcome: Outcome
                     if let error {
-                        self.status = "Couldn't make the still: \(error)"
+                        self.status = tr("lock-screen-make-failed", ["error": error])
                         outcome = .failed(status: self.status, why: error)
                     } else {
                         outcome = self.apply(url, to: t.key, force: force)
@@ -250,7 +251,7 @@ final class LockScreenStill: ObservableObject {
     /// Sets our still on the display `key`, first remembering the picture it replaces.
     private func apply(_ url: URL, to key: String, force: Bool) -> Outcome {
         guard let screen = Self.screen(for: key) else {
-            if status.isEmpty { status = "Not updated: the display was disconnected." }   // keeps an earlier failure
+            if status.isEmpty { status = tr("mac-lock-screen-still-not-updated-the-display-was") }   // keeps an earlier failure
             return .disconnected
         }
         let ws = NSWorkspace.shared
@@ -270,7 +271,7 @@ final class LockScreenStill: ObservableObject {
             try ws.setDesktopImageURL(url, for: screen, options: Self.stillOptions)
         } catch {
             if recorded { originals[key] = nil; saveOriginals(originals) }
-            status = "Couldn't set the desktop picture: \(error.localizedDescription)"
+            status = tr("mac-lock-set-failed", ["error": error.localizedDescription])
             return .failed(status: status, why: error.localizedDescription)
         }
         var current = defaults.dictionary(forKey: currentKey) as? [String: String] ?? [:]
@@ -303,7 +304,7 @@ final class LockScreenStill: ObservableObject {
                     if target == original.url {
                         restored += 1
                     } else {
-                        problems.append("\(screen.localizedName): the original picture is gone; set the macOS default")
+                        problems.append(tr("mac-lock-original-gone-default", ["display": screen.localizedName]))
                     }
                 } catch {
                     problems.append("\(screen.localizedName): \(error.localizedDescription)")
@@ -323,11 +324,11 @@ final class LockScreenStill: ObservableObject {
         // not only when the record is dropped, keeps the line up for as long as the still shows.
         for key in current.keys.sorted() where originals[key] == nil {
             guard let screen = Self.screen(for: key), isOurs(ws.desktopImageURL(for: screen)) else { continue }
-            problems.append("\(screen.localizedName): the original picture is gone; the still stays")
+            problems.append(tr("mac-lock-original-gone-kept", ["display": screen.localizedName]))
         }
         // empty when nothing was put back or went wrong, so an earlier status doesn't look current
         var lines = problems.map { $0.hasSuffix(".") ? $0 : $0 + "." }   // a system error may end with its own
-        if restored > 0 { lines.insert("Restored your desktop picture\(restored == 1 ? "" : "s").", at: 0) }
+        if restored > 0 { lines.insert(tr("mac-lock-restored", ["count": restored]), at: 0) }
         status = lines.joined(separator: " ")
     }
 

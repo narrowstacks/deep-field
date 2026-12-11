@@ -16,31 +16,31 @@ struct ScheduleTab: View {
         let schedule = schedules.schedule
         Form {
             Section {
-                Toggle("Change the wallpaper on a schedule", isOn: s.enabled)
-                Picker("Mode", selection: s.mode) {
+                Toggle(tr("schedule-enabled"), isOn: s.enabled)
+                Picker(tr("mac-schedule-tab-mode"), selection: s.mode) {
                     ForEach(WallpaperSchedule.Mode.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 if schedule.mode == .rotate {
-                    Picker("Every", selection: s.intervalMinutes) {
+                    Picker(tr("schedule-every"), selection: s.intervalMinutes) {
                         ForEach(WallpaperSchedule.intervals.including(schedule.intervalMinutes), id: \.self) { Text(Self.interval($0)).tag($0) }
                     }
-                    Toggle("Shuffle", isOn: s.shuffle)
-                        .help("A new order each time round, never showing the same look twice in a row")
+                    Toggle(tr("customize-shuffle"), isOn: s.shuffle)
+                        .help(tr("schedule-shuffle.help"))
                 }
-                Picker("Transition", selection: s.transition) {
+                Picker(tr("schedule-transition"), selection: s.transition) {
                     ForEach(TransitionStyle.allCases) { style in
                         if style == .random { Divider() }
                         Text(style.title).tag(style)
                     }
                 }
                 .help(schedule.transition.help)
-                Picker("Length", selection: s.fadeSeconds) {
+                Picker(tr("schedule-length"), selection: s.fadeSeconds) {
                     ForEach(WallpaperSchedule.fades.including(schedule.fadeSeconds), id: \.self) { Text(Self.length($0)).tag($0) }
                 }
-                .help("How long each switch takes")
+                .help(tr("schedule-length.help"))
             } header: {
-                GroupHeader(title: "Schedule")
+                GroupHeader(title: tr("section-schedule"))
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     GroupFooter(scheduler.status)
@@ -48,7 +48,7 @@ struct ScheduleTab: View {
                     if let note = schedules.note {
                         GroupFooter(note)
                         if let file = schedules.keptCopy {
-                            Button("Show Copy in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                            Button(tr("mac-schedule-tab-show-copy-in-finder")) { NSWorkspace.shared.activateFileViewerSelecting([file]) }
                         }
                     }
                 }
@@ -56,8 +56,8 @@ struct ScheduleTab: View {
 
             Section {
                 if schedule.entries.isEmpty {
-                    Text(schedule.mode == .rotate ? "Add presets or scenes to rotate through."
-                                                  : "Add presets or scenes and the times they start.")
+                    Text(schedule.mode == .rotate ? tr("schedule-empty-rotate")
+                                                  : tr("schedule-empty-timed"))
                         .foregroundStyle(.secondary)
                 }
                 ForEach(s.entries) { $entry in
@@ -70,16 +70,16 @@ struct ScheduleTab: View {
                     addMenu
                     Spacer()
                     if schedule.mode == .rotate && schedule.enabled && schedule.entries.count > 1 {
-                        Button("Next Now") { Scheduler.shared.skip() }
-                            .help("Moves on to the next look and starts the interval over")
+                        Button(tr("schedule-next-now")) { Scheduler.shared.skip() }
+                            .help(tr("schedule-next-now.help"))
                     }
                 }
             } header: {
-                GroupHeader(title: schedule.mode == .rotate ? "Rotation" : "Times")
+                GroupHeader(title: schedule.mode == .rotate ? tr("schedule-rotation") : tr("schedule-times"))
             } footer: {
                 GroupFooter(schedule.mode == .rotate
-                    ? "Presets bring their whole look; a scene keeps your current settings. Changes you make by hand stay until the next switch."
-                    : "Each one holds until the next starts, overnight too. A Focus filter takes precedence while it's on.")
+                    ? tr("schedule-rotation-note")
+                    : tr("mac-schedule-tab-each-one-holds-until-the"))
             }
         }
         .formStyle(.grouped)
@@ -87,12 +87,12 @@ struct ScheduleTab: View {
     }
 
     private var addMenu: some View {
-        Menu("Add") {
-            Section("Presets") {
-                if presets.presets.isEmpty { Text("No saved presets yet") }
+        Menu(tr("schedule-add")) {
+            Section(tr("tray-presets")) {
+                if presets.presets.isEmpty { Text(tr("tray-no-presets")) }
                 ForEach(presets.presets) { p in Button(p.name) { add(.preset(p.id)) } }
             }
-            Section("Scenes") {
+            Section(tr("customize-scenes")) {
                 ForEach(SceneKind.listed) { k in Button(k.title) { add(.scene(k)) } }
             }
         }
@@ -113,14 +113,14 @@ struct ScheduleTab: View {
 
     static func interval(_ minutes: Double) -> String {
         switch minutes {
-        case 60: "Hour"
-        case 1440: "Day"
-        case 120... where minutes.truncatingRemainder(dividingBy: 60) == 0: "\(ConfigKeys.number(minutes / 60)) hours"
-        default: "\(ConfigKeys.number(minutes)) min"
+        case 60: tr("interval-hour")
+        case 1440: tr("interval-day")
+        case 120... where minutes.truncatingRemainder(dividingBy: 60) == 0: tr("interval-hours", ["count": minutes / 60])
+        default: tr("interval-minutes", ["count": minutes])
         }
     }
 
-    static func length(_ seconds: Double) -> String { seconds == 0 ? "Instant" : "\(ConfigKeys.number(seconds)) s" }
+    static func length(_ seconds: Double) -> String { seconds == 0 ? tr("length-instant") : tr("length-seconds", ["count": seconds]) }
 }
 
 private struct EntryRow: View {
@@ -137,27 +137,27 @@ private struct EntryRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 if mode == .timed {
-                    DatePicker("Entry \(number) starts", selection: time, displayedComponents: .hourAndMinute)
+                    DatePicker(tr("mac-entry-starts", ["number": number]), selection: time, displayedComponents: .hourAndMinute)
                         .labelsHidden()
                         .fixedSize()
                 }
-                Picker("Entry \(number) shows", selection: $entry.target) {
+                Picker(tr("mac-entry-shows", ["number": number]), selection: $entry.target) {
                     if !presets.contains(where: { .preset($0.id) == entry.target }), case .preset = entry.target {
-                        Text("Deleted preset").tag(entry.target)
+                        Text(tr("schedule-deleted-preset")).tag(entry.target)
                     }
-                    Section("Presets") {
+                    Section(tr("tray-presets")) {
                         ForEach(presets) { Text($0.name).tag(ScheduleTarget.preset($0.id)) }
                     }
-                    Section("Scenes") {
+                    Section(tr("customize-scenes")) {
                         ForEach(SceneKind.listed) { Text($0.title).tag(ScheduleTarget.scene($0)) }
                     }
                 }
                 .labelsHidden()
                 Menu {
-                    if mode == .rotate { Button("Move Up", action: moveUp).disabled(!canMoveUp) }
-                    Button("Remove", role: .destructive, action: delete)
+                    if mode == .rotate { Button(tr("schedule-move-up"), action: moveUp).disabled(!canMoveUp) }
+                    Button(tr("schedule-remove"), role: .destructive, action: delete)
                 } label: {
-                    Image(systemName: "ellipsis.circle").accessibilityLabel("Entry \(number) options")
+                    Image(systemName: "ellipsis.circle").accessibilityLabel(tr("mac-entry-options", ["number": number]))
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
@@ -187,7 +187,7 @@ private struct EntryRow: View {
                 let on = entry.weekdays.contains(day)
                 let name: String = cal.weekdaySymbols[day - 1]
                 // Voice Control: the day as said, the letter shown, then the entry to tell rows apart
-                let spoken: [String] = [name, symbols[day - 1], "Entry \(number) \(name)"]
+                let spoken: [String] = [name, symbols[day - 1], tr("mac-entry-day-spoken", ["number": number, "day": name])]
                 Button(symbols[day - 1]) {
                     if on { if entry.weekdays.count > 1 { entry.weekdays.remove(day) } } else { entry.weekdays.insert(day) }
                 }
@@ -196,7 +196,7 @@ private struct EntryRow: View {
                 .tint(on ? .accentColor : nil)
                 .opacity(on ? 1 : 0.45)
                 .help(name)
-                .accessibilityLabel("Entry \(number), \(name)")
+                .accessibilityLabel(tr("mac-entry-day", ["number": number, "day": name]))
                 .accessibilityHint("")   // the tooltip would repeat the day
                 .accessibilityInputLabels(spoken)
                 .accessibilityAddTraits(on ? [.isSelected] : [])

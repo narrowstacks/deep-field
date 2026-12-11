@@ -11,7 +11,7 @@ struct SkyTab: View {
         Form {
             if scene.drawsRealSky {
                 Section {
-                    Text("\(scene.title) draws the real sky, so the shared sky settings and events don't apply to it. Its own Stars and Milky Way are under Scene.")
+                    Text(tr("customize-real-sky-note", ["scene": scene.title]))
                         .foregroundStyle(.secondary)
                 }
             } else {
@@ -28,7 +28,7 @@ struct SkyTab: View {
             StageStatus.shared.flash(reason)
         } else {
             store.demo(kind)
-            StageStatus.shared.flash("\(name) started")
+            StageStatus.shared.flash(tr("customize-demo-started", ["name": name]))
         }
     }
 
@@ -36,48 +36,48 @@ struct SkyTab: View {
         Section {
             SliderRow("starDensity", value: $store.config.starDensity)
             SliderRow("nebula", value: $store.config.nebula)
-            Toggle("Distant galaxies", isOn: $store.config.galaxies)
-            Toggle("Milky Way band", isOn: $store.config.milkyWay)
-                .help("A band of dense stars and dust across the sky")
-            LabeledContent("Star field") {
+            Toggle(tr("control-galaxies"), isOn: $store.config.galaxies)
+            Toggle(tr("control-milkyWay"), isOn: $store.config.milkyWay)
+                .help(tr("control-milkyWay.help"))
+            LabeledContent(tr("mac-sky-tab-star-field")) {
                 HStack {
-                    TextField("Seed", value: $store.config.skySeed, format: .number.grouping(.never))
+                    TextField(tr("mac-scene-tab-seed"), value: $store.config.skySeed, format: .number.grouping(.never))
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .multilineTextAlignment(.trailing)
                         .frame(width: 80)
                         .fixedSize(horizontal: true, vertical: false)
-                        .help("Each number is a different arrangement of stars, nebulae and galaxies. 0 is the original sky.")
-                    Button("Randomize") { store.config.skySeed = Int.random(in: 1...999_999) }
+                        .help(tr("mac-sky-tab-each-number-is-a-different"))
+                    Button(tr("customize-randomize")) { store.config.skySeed = Int.random(in: 1...999_999) }
                     if store.config.skySeed != 0 {
-                        Button("Original") { store.config.skySeed = 0 }
+                        Button(tr("customize-original")) { store.config.skySeed = 0 }
                     }
                 }
             }
         } header: {
-            GroupHeader(title: "Background")
+            GroupHeader(title: tr("customize-background"))
         }
         Section {
             SkyColors(store: store)
         } header: {
-            GroupHeader(title: "Colors")
+            GroupHeader(title: tr("customize-colors"))
         }
         Section {
-            FrequencyRow(title: "Twinkling stars", value: $store.config.twinkles)
+            FrequencyRow(title: tr("control-twinkles"), value: $store.config.twinkles)
             SliderRow("twinkleBrightness", value: $store.config.twinkleBrightness)
             SliderRow("twinkleSpeed", value: $store.config.twinkleSpeed)
-            Toggle("Blinking stars", isOn: $store.config.pulsars)
-                .help("A few stars blink on a steady beat, like distant pulsars")
-            FrequencyRow(title: "Supernovae", value: $store.config.supernovae) {
-                showMe(EventSchedule.supernova, "Supernova")
+            Toggle(tr("control-pulsars"), isOn: $store.config.pulsars)
+                .help(tr("control-pulsars.help"))
+            FrequencyRow(title: tr("customize-supernovae"), value: $store.config.supernovae) {
+                showMe(EventSchedule.supernova, tr("event-supernova"))
             }
-            FrequencyRow(title: "Comets", value: $store.config.comets) {
-                showMe(EventSchedule.comet, "Comet")
+            FrequencyRow(title: tr("customize-comets"), value: $store.config.comets) {
+                showMe(EventSchedule.comet, tr("event-comet"))
             }
         } header: {
-            GroupHeader(title: "Events")
+            GroupHeader(title: tr("customize-events"))
         } footer: {
-            GroupFooter("At Normal, a supernova goes off about every 6 minutes and a comet passes about every 9. Each plays out over two to three minutes.")
+            GroupFooter(tr("customize-sky-events-note"))
         }
     }
 }
