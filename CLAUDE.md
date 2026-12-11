@@ -60,7 +60,7 @@ Copy the shape of an existing one, for example the Gas Giant Storms commit (`git
 render recipe (`crates/core/src/render_recipe.rs`: the fragment function, plus the bake kernel and slots
 if it doesn't bake flat; both renderers read it) and that fragment in the translator's `MODULES`
 (`crates/msl2wgsl/src/lib.rs`; a render-wgpu test checks the two match), `SceneParams` builder (`crates/core/src/scenes/<name>.rs`), config fields on both sides, event `Kind` (in
-`crates/core/src/events.rs`, its id in `DeepFieldKit/Scenes/Events.swift`), color presets (`crates/core/src/color_presets.rs`),
+`crates/core/src/events.rs`, and, if the app names it, a `Kind(named:)` with its `NAMED` key in `DeepFieldKit/Scenes/Events.swift`), color presets (`crates/core/src/color_presets.rs`),
 and the Customize UI. `SceneKind::shader_index`
 (`crates/core/src/config.rs`) and event ids must be unique; check the existing ones.
 
