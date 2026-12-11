@@ -30,12 +30,20 @@ guide again.
 ### Windows
 
 An early Windows 10 and 11 version is in the same release: download
-**DeepField-*version*-Windows-x64.exe** and run it. It installs for your account alone, without an administrator prompt, and updates itself.
+**DeepField-*version*-Windows-x64.exe** (or **-Windows-arm64.exe** for a Windows on Arm PC) and run it. It installs for your account alone, without an administrator prompt, and updates itself.
 The installer isn't signed yet, so Windows SmartScreen may warn that it's from an unknown
 publisher; choose **More info**, then **Run anyway**. Every scene runs, on every monitor, with
 the Customize window, presets, the schedule and the `deepfield` command line, from the tray icon
 instead of the menu bar. Focus filters, Shortcuts and Live Photos stay Mac-only.
 [`windows/README.md`](windows/README.md) covers what differs and how to build it.
+
+### Linux
+
+An early X11 version is in the release too: download
+**DeepField-*version*-Linux-x86_64.tar.gz** (or **-Linux-arm64.tar.gz**), unpack it anywhere and
+run `./deepfield-wallpaper`. `./deepfield install` puts the `deepfield` command on your PATH and
+`./deepfield login on` starts it when you sign in. It needs a Vulkan driver, and shows its tray
+icon in KDE, most panels, and GNOME with the AppIndicator extension. It doesn't update itself yet.
 
 ## Scenes
 

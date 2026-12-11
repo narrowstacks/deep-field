@@ -219,6 +219,72 @@ jobs:
           path: windows/dist/DeepField-*-Windows-${{ matrix.arch }}.exe
           if-no-files-found: error
 
+  # The Linux archives, one per architecture, each built natively on a GitHub-hosted runner of
+  # that architecture. Ubuntu 22.04, so the programs ask for glibc 2.35 or newer and run on the
+  # distributions of the last few years, not only the newest.
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version
+        if: github.event_name == 'push'
+        run: |
+          [[ "${GITHUB_REF_NAME#v}" == "$(tr -d '[:space:]' < VERSION)" ]] \
+            || { echo "error: tag $GITHUB_REF_NAME does not match VERSION" >&2; exit 1; }
+
+      # the libraries the Customize window (GPUI) links: XCB and xkbcommon for its X11 windows and
+      # keyboard maps; the rest it opens at run time
+      - name: Build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-${{ matrix.arch }}
+          workspaces: |
+            .
+            customize
+
+      - name: Build and package
+        run: scripts/release/linux.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: build/release-linux/DeepField-*-Linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+  # Adds the Linux archives to the release the Mac job made. Its own job, like windows-publish,
+  # so a Linux failure never holds up the Mac or Windows release; on a dry run the archives stay
+  # workflow artifacts.
+  linux-publish:
+    needs: [release, linux]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: linux-*
+          merge-multiple: true
+          path: release-linux
+
+      - name: Add to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" release-linux/DeepField-*-Linux-*.tar.gz --clobber --repo "$GITHUB_REPOSITORY"
+
   # Signs the installers for WinSparkle with the same EdDSA key and sign_update as the Mac's
   # appcast, then adds it and its appcast to the release the Mac job made. Separate from that
   # job, so a Windows failure never holds up the Mac release.
