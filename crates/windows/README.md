@@ -100,7 +100,7 @@ sections beside it. It's built with [GPUI](https://www.gpui.rs) through
 out of the wallpaper's build:
 
 ```powershell
-cd customize
+cd crates/customize
 cargo build --release
 .\target\release\deepfield-settings.exe
 ```
