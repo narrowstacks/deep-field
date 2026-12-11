@@ -4,6 +4,8 @@
 //! clock. Other desktops have no setting for it that a program can write, so there the still is
 //! made but not shown.
 
+pub use deepfield_desktop::lock_screen::*;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -12,7 +14,7 @@ const KEY: &str = "picture-uri";
 
 pub struct GnomeLockScreen;
 
-impl deepfield_desktop::lock_screen::LockScreenImage for GnomeLockScreen {
+impl LockScreenImage for GnomeLockScreen {
     fn current_image(&self) -> Result<Vec<u8>, String> {
         let path = current_path()?;
         std::fs::read(&path).map_err(|e| format!("couldn't read the lock screen picture {}: {e}", path.display()))

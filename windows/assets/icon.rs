@@ -1,4 +1,4 @@
-// Shared by windows/build.rs and customize/build.rs.
+// Shared by app/build.rs and customize/build.rs.
 
 use std::path::Path;
 

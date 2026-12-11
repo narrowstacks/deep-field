@@ -1,5 +1,5 @@
 //! The schedule (`deepfield_core::schedule`), plus the system calendar it runs on here: Windows'
-//! own time zone and the user's time and date formats (off Windows, the system zone and locale).
+//! own time zone and the user's time and date formats.
 
 pub use deepfield_core::schedule::*;
 
@@ -7,28 +7,23 @@ pub use deepfield_core::schedule::*;
 pub struct SystemCalendar;
 
 /// FILETIME counts 100 ns ticks from 1601.
-#[cfg(any(windows, test))]
 const TICKS_TO_UNIX: f64 = 11_644_473_600.0;
 
 /// A moment (Swift reference seconds) as FILETIME ticks.
-#[cfg(any(windows, test))]
 fn ticks_from_reference(t: f64) -> u64 {
     ((t + REFERENCE_UNIX + TICKS_TO_UNIX) * 1e7) as u64
 }
 
 /// FILETIME ticks as a moment (Swift reference seconds).
-#[cfg(any(windows, test))]
 fn reference_from_ticks(ticks: u64) -> f64 {
     ticks as f64 / 1e7 - TICKS_TO_UNIX - REFERENCE_UNIX
 }
 
 /// A moment (Swift reference seconds) as a time of day in the user's own format, "9:41 PM".
-#[cfg(windows)]
 pub fn local_time_string(t: f64) -> String {
     win::local(t).map(|st| win::time(&st)).unwrap_or_default()
 }
 
-#[cfg(windows)]
 mod win {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
@@ -112,7 +107,6 @@ mod win {
     }
 }
 
-#[cfg(windows)]
 impl LocalCalendar for SystemCalendar {
     fn local_day(&self, t: f64) -> i64 {
         win::local_day_in(None, t).unwrap_or_else(|| FixedOffset(0.0).local_day(t))
@@ -135,44 +129,12 @@ impl LocalCalendar for SystemCalendar {
 
 
 /// `minute` after midnight in the user's own time format ("9:05 AM", "09:05").
-#[cfg(windows)]
 pub fn time_of_day(minute: i64) -> String {
     let st = windows::Win32::Foundation::SYSTEMTIME {
         wYear: 2001, wMonth: 1, wDay: 1, wHour: (minute / 60) as u16, wMinute: (minute % 60) as u16, ..Default::default()
     };
     let t = win::time(&st);
     if t.is_empty() { format!("{}:{:02}", minute / 60, minute % 60) } else { t }
-}
-
-// Off Windows the calendar is the system's time zone and the locale's 12 or 24-hour clock
-// (deepfield_core::system_calendar), the one a Linux shell uses too.
-
-#[cfg(not(windows))]
-use deepfield_core::system_calendar::ZonedCalendar;
-
-#[cfg(not(windows))]
-pub fn local_time_string(t: f64) -> String {
-    ZonedCalendar::system().local_time_string(t)
-}
-
-#[cfg(not(windows))]
-impl LocalCalendar for SystemCalendar {
-    fn local_day(&self, t: f64) -> i64 {
-        ZonedCalendar::system().local_day(t)
-    }
-
-    fn start(&self, day: i64, minute: i64) -> Option<f64> {
-        ZonedCalendar::system().start(day, minute)
-    }
-
-    fn describe(&self, t: f64, now: f64) -> String {
-        ZonedCalendar::system().describe(t, now)
-    }
-}
-
-#[cfg(not(windows))]
-pub fn time_of_day(minute: i64) -> String {
-    ZonedCalendar::system().time_of_day(minute)
 }
 
 #[cfg(test)]
@@ -193,7 +155,6 @@ mod tests {
     /// The system calendar against a fixed zone, US Pacific with the rules since 2007. The
     /// `SystemTimeToTzSpecificLocalTime` and `TzSpecificLocalTimeToSystemTime` calls take the zone
     /// as an argument, so the tests don't touch the process-wide one.
-    #[cfg(windows)]
     mod zone {
         use super::super::win;
         use super::super::{days_from_civil, REFERENCE_UNIX};

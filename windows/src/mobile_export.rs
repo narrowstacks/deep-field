@@ -1,6 +1,7 @@
 //! The phone export (`deepfield_render::mobile_export` plans and renders it, and
 //! `deepfield_desktop::mp4` makes its loop a movie), plus the MP4 writer, through Windows' Media
-//! Foundation.
+//! Foundation, which the `render` command and the Customize window's Save Loop reach through
+//! `Host::open_mp4`.
 
 pub use deepfield_render::mobile_export::*;
 
@@ -25,7 +26,6 @@ pub const NO_MEDIA_FOUNDATION: &str =
 
 /// Ok when every Media Foundation library loads (`loads` tries one by name). A delay-loaded
 /// library that's missing would otherwise end the program at its first call.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn check_media_foundation(loads: impl Fn(&str) -> bool) -> Result<(), String> {
     if MEDIA_FOUNDATION_DLLS.iter().all(|dll| loads(dll)) { Ok(()) } else { Err(NO_MEDIA_FOUNDATION.into()) }
 }
@@ -33,7 +33,6 @@ fn check_media_foundation(loads: impl Fn(&str) -> bool) -> Result<(), String> {
 /// A sentence for a Media Foundation (or file system) HRESULT a movie export commonly fails
 /// with, so the status says what to do rather than quoting the system's terse text. None for any
 /// other code, which keeps the system's own message.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn describe_hresult(code: i32) -> Option<&'static str> {
     // the codes are written as the unsigned values the SDK headers list
     Some(match code as u32 {
@@ -51,21 +50,6 @@ fn describe_hresult(code: i32) -> Option<&'static str> {
     })
 }
 
-/// Off Windows there's no MP4 writer yet: the dev flags that make movies say so.
-#[cfg(not(windows))]
-pub mod mp4 {
-    use std::path::Path;
-
-    pub use deepfield_desktop::mp4::Codec;
-    use deepfield_desktop::mp4::Mp4Writer;
-
-    pub fn open(_path: &Path, _width: u32, _height: u32, _fps: u32, _bit_rate: u32, _codec: Codec)
-                -> Result<Box<dyn Mp4Writer>, String> {
-        Err("writing MP4 needs Windows' Media Foundation".into())
-    }
-}
-
-#[cfg(windows)]
 pub mod mp4 {
     //! Media Foundation's sink writer: BGRA frames in, H.264 or HEVC in an MP4 out. The sink
     //! writer puts in the color conversion the encoder needs, and uses the GPU's encoder when it
@@ -253,7 +237,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod movie_tests {
     use super::*;
     use crate::config::{SceneKind, WallpaperConfig};
@@ -297,7 +281,7 @@ mod movie_tests {
                     buf.Lock(&mut data, None, Some(&mut len)).unwrap();
                     let bytes = std::slice::from_raw_parts(data, len as usize);
                     let padded = h.div_ceil(16) * 16;
-                    let rows = if len % padded == 0 && len / padded >= w * 4 { padded } else { h };
+                    let rows = if len.is_multiple_of(padded) && len / padded >= w * 4 { padded } else { h };
                     let pitch = (len / rows) as usize;
                     kept = vec![0u8; (w * h * 4) as usize];
                     for y in 0..h as usize {
@@ -335,8 +319,8 @@ mod movie_tests {
         let diff: f64 = frame.iter().zip(&still).map(|(a, b)| (*a as f64 - *b as f64).abs()).sum::<f64>()
             / frame.len() as f64;
         if let Ok(dir) = std::env::var("DEEPFIELD_MOVIE_DUMP") {
-            crate::capture::write_png(&format!("{dir}/decoded.png"), 360, 780, &frame).unwrap();
-            crate::capture::write_png(&format!("{dir}/still.png"), 360, 780, &still).unwrap();
+            deepfield_render::capture::write_png(&format!("{dir}/decoded.png"), 360, 780, &frame).unwrap();
+            deepfield_render::capture::write_png(&format!("{dir}/still.png"), 360, 780, &still).unwrap();
         }
         // compression blurs the dither a little; upside down or wrong channels would be far off
         assert!(diff < 12.0, "mean difference {diff}");

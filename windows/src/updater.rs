@@ -98,7 +98,7 @@ impl Updater {
                 }
                 let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
                 // its settings go under HKCU\Software\narrowstacks\Deep Field\WinSparkle
-                let (company, app, version) = (wide("narrowstacks"), wide("Deep Field"), wide(crate::cli::version()));
+                let (company, app, version) = (wide("narrowstacks"), wide("Deep Field"), wide(deepfield_desktop::version()));
                 set_details(company.as_ptr(), app.as_ptr(), version.as_ptr());
                 set_can_shutdown(can_shutdown);
                 set_shutdown(shutdown_requested);

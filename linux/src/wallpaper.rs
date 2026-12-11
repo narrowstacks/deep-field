@@ -43,7 +43,7 @@ pub fn run() -> Result<(), String> {
     let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let (running, last_run) = unclean_exit::Running::begin(
         unclean_exit::path(),
-        &format!("Deep Field {} started at {started} (Unix time), process {}", env!("DEEPFIELD_VERSION"), std::process::id()),
+        &format!("Deep Field {} started at {started} (Unix time), process {}", deepfield_desktop::version(), std::process::id()),
     );
     let crashed_last_time = last_run.as_ref().is_some_and(|l| l.crashed);
     if let Some(last) = &last_run {

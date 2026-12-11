@@ -139,7 +139,8 @@ function Invoke-Sign([string[]]$files) {
 
 if (-not $SkipBuild) {
     Step "Building deepfield and deepfield-wallpaper $Version"
-    Invoke-Checked cargo @('build', '--profile', 'dist') $windows
+    # the programs are the app crate's (app/), over the Windows host crate (windows/)
+    Invoke-Checked cargo @('build', '--profile', 'dist') (Join-Path $repo 'app')
     Step 'Building deepfield-settings'
     Invoke-Checked cargo @('build', '--profile', 'dist') (Join-Path $repo 'customize')
 }

@@ -23,7 +23,12 @@ dev command line; read it before touching rendering or adding a scene.
   it on the line that runs the binary, or render with `build/DeepField.app` instead.
 - Scene events fire even with `--no-events` (that flag only stops the shared sky events). Pick a
   calm time with `--list-events`, or force one with `--demo <id>:<start>`.
-- The Windows port (`windows/`) runs the same shaders, translated from the Metal to WGSL at build
+- The Windows and Linux apps are one app crate (`app/`: the command line, dev flags and entry
+  points) and the Customize window (`customize/`, its own workspace), over a host crate per
+  platform (`windows/`, `linux/`). They reach the platform only through
+  `deepfield_desktop::host::Host`; add what a new feature needs from the OS there, not a `cfg`.
+  Check the Windows host from Linux with `cargo check --target x86_64-pc-windows-gnu`.
+- The Windows and Linux ports run the same shaders, translated from the Metal to WGSL at build
   time, so write each shader once, in Metal, within the subset the translator takes (listed in
   `render-wgpu/wgsl/README.md`). `cargo run --features check -- --check` in `shaders/msl2wgsl`
   checks that a shader change translates and validates (CI runs it too). When a change alters the

@@ -441,19 +441,12 @@ dependencies = [
  "bytemuck",
  "deepfield-core",
  "deepfield-desktop",
+ "deepfield-linux",
  "deepfield-render",
+ "deepfield-windows",
  "embed-resource",
- "ksni",
- "libc",
- "png",
- "raw-window-handle",
- "serde",
  "serde_json",
- "tray-icon",
  "wgpu",
- "windows 0.58.0",
- "x11rb",
- "zbus",
 ]
 
 [[package]]
@@ -492,6 +485,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "deepfield-linux"
+version = "0.1.0"
+dependencies = [
+ "deepfield-core",
+ "deepfield-desktop",
+ "deepfield-render",
+ "ksni",
+ "libc",
+ "png",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "wgpu",
+ "x11rb",
+ "zbus",
+]
+
+[[package]]
 name = "deepfield-render"
 version = "0.1.0"
 dependencies = [
@@ -507,6 +518,22 @@ dependencies = [
  "serde_json",
  "ureq",
  "wgpu",
+]
+
+[[package]]
+name = "deepfield-windows"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "deepfield-core",
+ "deepfield-desktop",
+ "deepfield-render",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "tray-icon",
+ "wgpu",
+ "windows 0.58.0",
 ]
 
 [[package]]

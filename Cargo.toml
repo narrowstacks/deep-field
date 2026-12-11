@@ -6,7 +6,7 @@
 # own lockfiles: GPUI's dependency tree stays out of the wallpaper's, and the translator builds on
 # its own in CI. The Mac app is the Swift package beside this (Package.swift).
 [workspace]
-members = ["core", "render-wgpu", "desktop", "windows", "ffi"]
+members = ["core", "render-wgpu", "desktop", "app", "windows", "linux", "ffi"]
 exclude = ["customize", "shaders/msl2wgsl"]
 resolver = "2"
 

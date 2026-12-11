@@ -153,7 +153,7 @@ impl ksni::Tray for LinuxTray {
 
 /// The app icon at the sizes a panel picks from, as ARGB, from the PNGs inside the Windows icon.
 fn icons() -> Vec<ksni::Icon> {
-    const ICO: &[u8] = include_bytes!("../../assets/DeepField.ico");
+    const ICO: &[u8] = include_bytes!("../../windows/assets/DeepField.ico");
     let count = u16::from_le_bytes([ICO[4], ICO[5]]) as usize;
     (0..count)
         .filter_map(|i| {

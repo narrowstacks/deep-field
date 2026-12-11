@@ -312,7 +312,7 @@ impl Settings {
                     .w(px(28.0))
                     .flex()
                     .justify_center()
-                    .font_family(platform::fonts::SYMBOLS)
+                    .font_family(platform::fonts().symbols)
                     .text_size(px(18.0))
                     .text_color(tint)
                     .child(symbol(t.id)),

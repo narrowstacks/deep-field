@@ -1076,7 +1076,7 @@ impl Render for Settings {
             .size_full()
             .flex()
             .flex_row()
-            .font_family(platform::fonts::UI)
+            .font_family(platform::fonts().ui)
             .text_size(px(13.0))
             .text_color(theme::text())
             .bg(theme::stage_bg());

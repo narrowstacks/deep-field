@@ -270,13 +270,15 @@ The argument parser, the command table and help text, and the completion scripts
 (`core/src/cli/`, shared with the Windows command, the Mac calling it through `ffi/src/cli.rs`):
 `CLI.run` asks it first, and it prints help, the version, a completion script or an unknown
 command's message itself, or names the command for the app to run. Text that differs between the
-platforms (PowerShell, `install`, the formats `render` writes) is chosen there by `Platform`.
+platforms (PowerShell, `install`, the formats `render` writes) is chosen there by `Platform`
+(`Mac`, `Windows` or `Linux`).
 The verbs that read or change the wallpaper (all of them but `launch`, `render`, `install` and
 `logs`) are the core's too (`core/src/cli/service.rs`): their arguments, checks and every message.
 What only the app knows or can do (its live status and schedule, showing or saving a change,
 starting an event, pausing, the login item, opening Customize, quitting) it supplies through the
 `App` trait, which the Mac implements in `CLIService.swift` (requests crossing as JSON through a
-callback) and Windows in `windows/src/cli/service.rs`. `render`'s arguments become a plan in the core
+callback) and Windows and Linux in `app/src/cli/service.rs`, which asks the platform's host
+(`deepfield_desktop::host::Host`) for the rest. `render`'s arguments become a plan in the core
 (`core/src/cli/render.rs`); `RenderCommand` renders and encodes it. Golden files in
 `core/src/cli/golden/` pin every help text and completion script per platform.
 
@@ -312,9 +314,9 @@ Every line goes through `log::scrub`, which shows the home folder as `~` and hid
 `latitude`, `longitude` or Live Earth's place keys, but don't rely on it: never log a place or a
 whole config. `core/src/diagnostics.rs` makes Copy Diagnostics' text, its settings summary naming
 the changed settings without their values. The core's panics go to the log too: through the C
-interface's guard on the Mac (`ffi/src/guard.rs`), and through the panic hook in `windows/src/lib.rs`
-on Windows, where a panic nothing catches also puts the desktop picture back and shows a message
-with the log's path.
+interface's guard on the Mac (`ffi/src/guard.rs`), and through the panic hook in `app/src/lib.rs`
+on Windows and Linux, where a panic nothing catches also puts the desktop picture back (Windows)
+and shows a message with the log's path.
 
 ## Dev command line
 

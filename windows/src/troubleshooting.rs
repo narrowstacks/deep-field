@@ -48,7 +48,7 @@ pub fn copy_diagnostics(s: &State) {
     let dir = deepfield_core::config_store::try_log_dir().ok();
     let yes = |b: bool| if b { "yes" } else { "no" }.to_string();
     let report = Report {
-        app: format!("Deep Field {} for Windows", crate::cli::version()),
+        app: format!("Deep Field {} for Windows", deepfield_desktop::version()),
         system: system(),
         gpu: s.gpu.clone(),
         facts: vec![
