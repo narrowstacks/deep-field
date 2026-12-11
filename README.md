@@ -59,6 +59,8 @@ tar xzf DeepField-*-Linux-*.tar.gz && cd DeepField-*/
 ```
 
 The tray icon shows in KDE and most panels, and in GNOME with the AppIndicator extension.
+[`crates/linux/README.md`](crates/linux/README.md) covers what's supported, what isn't yet, where
+the settings and log live, and how to build from source.
 
 ## Make it yours
 
