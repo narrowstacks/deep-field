@@ -57,6 +57,10 @@ impl Host for Linux {
         (name == "install").then(|| install(args))
     }
 
+    fn no_gpu_hint(&self) -> Option<String> {
+        Some(NO_GPU_HINT.into())
+    }
+
     fn open(&self, path: &Path) {
         crate::open(path);
     }
@@ -271,4 +275,26 @@ pub(crate) fn reduce_motion() -> bool {
         .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "false");
     *last = Some((Instant::now(), on));
     on
+}
+
+/// Linux draws through Vulkan, so a machine without a Vulkan driver has no GPU for it. The OpenGL
+/// line is true because wgpu's `gles` feature is on (its default); OpenGL isn't tested, so it is
+/// offered as a last resort.
+const NO_GPU_HINT: &str = "Deep Field needs a Vulkan driver. Install Mesa's (the package \
+    mesa-vulkan-drivers on Debian, Ubuntu and Fedora; vulkan-radeon or vulkan-intel on Arch) or \
+    the NVIDIA proprietary driver; `vulkaninfo --summary` shows what Vulkan sees. Setting \
+    WGPU_BACKEND=gl tries OpenGL instead, which is unsupported and may draw wrongly or slowly. \
+    See https://github.com/narrowstacks/deep-field/blob/main/crates/linux/README.md";
+
+#[cfg(test)]
+mod no_gpu_tests {
+    use super::NO_GPU_HINT;
+
+    #[test]
+    fn the_hint_names_the_packages_and_the_docs() {
+        for want in ["mesa-vulkan-drivers", "vulkan-radeon", "vulkan-intel", "NVIDIA", "WGPU_BACKEND=gl", "crates/linux/README.md"] {
+            assert!(NO_GPU_HINT.contains(want), "{want}");
+        }
+        assert!(!NO_GPU_HINT.contains('\u{2014}'));
+    }
 }
