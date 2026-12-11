@@ -230,8 +230,8 @@ mod tests {
         // ERROR_DISK_FULL as an HRESULT (the signed value windows::core::Error carries)
         assert!(describe_hresult(0x8007_0070u32 as i32).unwrap().contains("disk is full"));
         assert!(describe_hresult(0xC00D_36B4u32 as i32).unwrap().contains("encoder"));
-        assert!(describe_hresult(0x8007_0005u32 as i32).unwrap().contains("denied"));
-        assert!(describe_hresult(0xC00D_3704u32 as i32).unwrap().contains("failed to start"));
+        assert!(describe_hresult(0x8007_0005u32 as i32).unwrap().contains("does not give access"));
+        assert!(describe_hresult(0xC00D_3704u32 as i32).unwrap().contains("did not start"));
         // MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED is not an encoder start failure
         assert_eq!(describe_hresult(0xC00D_3EA2u32 as i32), None);
         assert_eq!(describe_hresult(0x8000_4005u32 as i32), None);
