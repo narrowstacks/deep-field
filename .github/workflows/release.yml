@@ -4,10 +4,13 @@ name: Release
 # notarize and publish. Runs on the self-hosted Mac runner, and only on tag pushes or by hand,
 # so pull request code never sees the signing secrets.
 #
+# Each release carries one universal (arm64 + x86_64) Mac app, a Windows installer for x64 and one
+# for arm64, and Linux builds for x86_64 and arm64.
+#
 # Running it by hand (Actions > Release > Run workflow, or `gh workflow run release.yml --ref
-# BRANCH`) is a dry run of the Windows half: it builds the installer and its signed appcast for
-# the VERSION on that branch and keeps both as workflow artifacts, without making a release or
-# building the Mac app.
+# BRANCH`) is a dry run of the Windows and Linux halves: it builds the installers, their signed
+# appcast and the Linux archives for the VERSION on that branch and keeps them as workflow
+# artifacts, without making a release or building the Mac app.
 on:
   push:
     tags: ['v*.*.*']
@@ -86,6 +89,13 @@ jobs:
           UNIVERSAL: 1
         run: ./build.sh
 
+      - name: Both architectures are in the app
+        run: |
+          for bin in build/DeepField.app/Contents/MacOS/DeepField \
+                     build/DeepField.app/Contents/Frameworks/Sparkle.framework/Sparkle; do
+            lipo -verify_arch arm64 x86_64 "$bin" || { echo "error: $bin is not arm64 + x86_64 ($(lipo -archs "$bin"))" >&2; exit 1; }
+          done
+
       - name: Package DMG
         env:
           SIGNING_IDENTITY: ${{ steps.cert.outputs.identity }}
@@ -143,10 +153,17 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/build.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/cert.p12"
 
-  # The Windows installer, built on a GitHub-hosted Windows runner (the Mac runner can't build
-  # for Windows). Signed when the certificate or Azure Artifact Signing secrets are set, and
-  # unsigned otherwise; handed to windows-publish as an artifact.
+  # The Windows installers, built on a GitHub-hosted Windows runner (the Mac runner can't build
+  # for Windows), one per architecture. Both build on x64: the arm64 programs are cross-compiled,
+  # so signing (Azure Artifact Signing's client is x64 only) and Inno Setup run as they always
+  # have. Signed when the certificate or Azure Artifact Signing secrets are set, and unsigned
+  # otherwise; handed to windows-publish as artifacts.
   windows:
+    strategy:
+      # one architecture failing doesn't stop the other's build, but windows-publish needs both
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
     runs-on: windows-latest
     defaults:
       run:
@@ -161,9 +178,12 @@ jobs:
           if ($v -ne (Get-Content VERSION -Raw).Trim()) { throw "tag $env:GITHUB_REF_NAME does not match VERSION" }
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch == 'arm64' && 'aarch64-pc-windows-msvc' || 'x86_64-pc-windows-msvc' }}
 
       - uses: Swatinem/rust-cache@v2
         with:
+          key: ${{ matrix.arch }}
           workspaces: |
             .
             customize
@@ -191,15 +211,81 @@ jobs:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-        run: windows/scripts/package.ps1
+        run: windows/scripts/package.ps1 -Arch ${{ matrix.arch }}
 
       - uses: actions/upload-artifact@v7
         with:
-          name: windows-installer
-          path: windows/dist/DeepField-*-Windows-x64.exe
+          name: windows-installer-${{ matrix.arch }}
+          path: windows/dist/DeepField-*-Windows-${{ matrix.arch }}.exe
           if-no-files-found: error
 
-  # Signs the installer for WinSparkle with the same EdDSA key and sign_update as the Mac's
+  # The Linux archives, one per architecture, each built natively on a GitHub-hosted runner of
+  # that architecture. Ubuntu 22.04, so the programs ask for glibc 2.35 or newer and run on the
+  # distributions of the last few years, not only the newest.
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version
+        if: github.event_name == 'push'
+        run: |
+          [[ "${GITHUB_REF_NAME#v}" == "$(tr -d '[:space:]' < VERSION)" ]] \
+            || { echo "error: tag $GITHUB_REF_NAME does not match VERSION" >&2; exit 1; }
+
+      # the libraries the Customize window (GPUI) links: XCB and xkbcommon for its X11 windows and
+      # keyboard maps; the rest it opens at run time
+      - name: Build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-${{ matrix.arch }}
+          workspaces: |
+            .
+            customize
+
+      - name: Build and package
+        run: scripts/release/linux.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: build/release-linux/DeepField-*-Linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+  # Adds the Linux archives to the release the Mac job made. Its own job, like windows-publish,
+  # so a Linux failure never holds up the Mac or Windows release; on a dry run the archives stay
+  # workflow artifacts.
+  linux-publish:
+    needs: [release, linux]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: linux-*
+          merge-multiple: true
+          path: release-linux
+
+      - name: Add to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" release-linux/DeepField-*-Linux-*.tar.gz --clobber --repo "$GITHUB_REPOSITORY"
+
+  # Signs the installers for WinSparkle with the same EdDSA key and sign_update as the Mac's
   # appcast, then adds it and its appcast to the release the Mac job made. Separate from that
   # job, so a Windows failure never holds up the Mac release.
   windows-publish:
@@ -223,7 +309,8 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: windows-installer
+          pattern: windows-installer-*
+          merge-multiple: true
           path: build/release-windows
 
       - name: Appcast
@@ -248,5 +335,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "$GITHUB_REF_NAME" build/release-windows/DeepField-*-Windows-x64.exe \
+          gh release upload "$GITHUB_REF_NAME" build/release-windows/DeepField-*-Windows-*.exe \
             build/release-windows/appcast-windows.xml --clobber

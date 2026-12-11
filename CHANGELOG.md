@@ -5,6 +5,8 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 ## [Unreleased]
 
 - Deep Field now runs on Windows 10 and 11: every scene on every monitor, with Customize, presets, the schedule, the lock screen still, phone wallpapers and the same `deepfield` command line as the Mac. Download `DeepField-<version>-Windows-x64.exe` from the release; it updates itself.
+- Windows on Arm PCs get their own installer, `DeepField-<version>-Windows-arm64.exe`, which runs natively instead of emulated and updates itself the same way.
+- An early Linux version for X11, on x86_64 and arm64: `DeepField-<version>-Linux-x86_64.tar.gz` or `-Linux-arm64.tar.gz` in the release.
 - The Mac app now draws its scenes with the same core as the Windows app, so both look and behave the same.
 - Mac: settings or presets that can't be read are no longer lost: they are copied to `config.invalid.json` or `presets.invalid.json` in `~/Library/Application Support/DeepField` before your next change replaces them (a later copy gets a timestamped name instead of replacing the first), individual presets that can't be read are kept as they are, and the menu says so.
 - Mac: one schedule entry this version can't read (a scene from a newer version, say) no longer empties the whole schedule; it is kept as it is through your edits. A saved schedule that can't be read at all is copied to `schedule.invalid.json` before your next change replaces it, and the Schedule section says so. Settings saved when a Focus began that can't be put back are kept the same way, in `focus-settings.invalid.json`.

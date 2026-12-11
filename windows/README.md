@@ -24,7 +24,7 @@ connection or DNS filter means no fix. How the last request went is in `location
 
 ## Install
 
-Each release has `DeepField-<version>-Windows-x64.exe`, which installs for your account alone (no administrator
+Each release has `DeepField-<version>-Windows-x64.exe` and, for Windows on Arm, `-Windows-arm64.exe`; either installs for your account alone (no administrator
 prompt) into `%LOCALAPPDATA%\Programs\Deep Field`, adds a Start menu entry, and can start Deep
 Field when you sign in and put `deepfield` on your PATH. Installed copies update themselves with
 [WinSparkle](https://winsparkle.org): it checks once a day (it asks first), and the tray menu has
@@ -327,6 +327,13 @@ DPI so the dither pixels stay sharp, and the app icon for its corner. It then bu
 [Inno Setup](https://jrsoftware.org/isinfo.php) from `installer\DeepField.iss`, in its dark style
 with the scene dimmed into navy so the white text reads over it. It needs Inno Setup 7
 (`winget install JRSoftware.InnoSetup`).
+
+`-Arch arm64` makes `DeepField-<version>-Windows-arm64.exe` instead. It cross-compiles on an x64
+machine (with the MSVC ARM64 build tools and `rustup target add aarch64-pc-windows-msvc`), takes
+the arm64 DXC DLLs and WinSparkle, and renders the artwork and checks the version with a quick
+`deepfield.exe` built for the machine itself, since the arm64 programs can't run there. The
+release builds both; WinSparkle's feed lists the two installers, marked `windows-x64` and
+`windows-arm64`, and each copy takes the one for its own architecture.
 
 Signing: with `WINDOWS_SIGN_PFX_B64` and `WINDOWS_SIGN_PFX_PASSWORD` (a code signing
 certificate) or the `AZURE_SIGNING_*` and `AZURE_*` variables (Azure Artifact Signing; the top of
