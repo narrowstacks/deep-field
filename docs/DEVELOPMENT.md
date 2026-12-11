@@ -475,7 +475,7 @@ and `WEBSITE_DEPLOY_TOKEN` (pushes the website's deploy commit).
 The icon lives in `Design/Icons/AppIcon.png`, and `build.sh` turns it into `AppIcon.icns`. The
 scripts that generated it and the other candidate icons are in `Design/Icons/` (see its README).
 
-The wordmark, banner and every image and loop in the README are rendered by the app itself and
+The wordmark, banner and every image and loop in the README and `docs/gallery.md` are rendered by the app itself and
 regenerated with one script (needs Python 3 with numpy and Pillow, and ffmpeg):
 
 ```bash
