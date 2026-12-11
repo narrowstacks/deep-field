@@ -36,8 +36,13 @@ pub enum TrayAction {
     ToggleIgnoreOcclusion,
     /// Troubleshooting: version, system, GPU, settings and the recent log on the clipboard
     CopyDiagnostics,
-    /// the updater's check, in a copy that can update itself
+    /// the updater's check, in a copy that can update itself, or the newest version's check
+    /// where there is no updater (Linux: `update_check`)
     CheckForUpdates,
+    /// Linux: Check for Updates Automatically, the daily check on or off
+    ToggleAutoUpdateCheck,
+    /// Linux: the newer version's release page, once a check found one
+    OpenUpdate,
     Quit,
 }
 

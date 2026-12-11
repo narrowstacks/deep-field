@@ -554,6 +554,8 @@ pub fn run() -> Result<(), String> {
                         u.check_now();
                     }
                 }
+                // Linux's own update notice; WinSparkle has its own setting and window
+                TrayAction::ToggleAutoUpdateCheck | TrayAction::OpenUpdate => {}
                 TrayAction::Quit => break 'run,
             }
             tray.update(&store.config, paused);
