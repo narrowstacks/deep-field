@@ -30,7 +30,7 @@ fn preset_swatches(c: &WallpaperConfig) -> Vec<Swatch> {
         .map(|p| {
             let selected = p.matches(c);
             let colors = p.swatches();
-            let name = p.name;
+            let name = p.title();
             let p = Rc::new(p);
             Swatch { name, colors, selected, apply: Rc::new(move |c: &mut WallpaperConfig| p.apply(c)) }
         })
@@ -41,7 +41,7 @@ fn palette_swatches(c: &WallpaperConfig) -> Vec<Swatch> {
     palette_presets(&c.palette)
         .into_iter()
         .map(|(name, palette, colors)| Swatch {
-            name,
+            name: palette_title(name),
             colors,
             selected: c.palette == palette,
             apply: Rc::new(move |c: &mut WallpaperConfig| c.palette = palette),

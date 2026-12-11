@@ -21,6 +21,8 @@ use crate::customization::visible_settings;
 use crate::presets::{new_id, usable_id, UserPreset};
 use crate::saved::{Format, OnInvalid, Reload, SaveError, Saved, SavedFile, State, Storage, Unreadable};
 use crate::store::write_atomic;
+use crate::text::text;
+use crate::tr;
 use crate::transition::TransitionStyle;
 
 /// Times here count seconds from 2001-01-01 UTC, as Swift's `Date` encodes, so a schedule saved
@@ -60,7 +62,7 @@ impl ScheduleTarget {
     pub fn title(&self, presets: &[UserPreset]) -> String {
         match self {
             ScheduleTarget::Preset { id } => {
-                presets.iter().find(|p| is_preset(p, id)).map_or("Deleted preset".to_string(), |p| p.name.clone())
+                presets.iter().find(|p| is_preset(p, id)).map_or(text("schedule-deleted-preset").to_string(), |p| p.name.clone())
             }
             ScheduleTarget::Scene { kind } => kind.title().to_string(),
         }
@@ -441,10 +443,10 @@ impl LocalCalendar for FixedOffset {
         let time = format!("{}:{:02}", minute / 60, minute % 60);
         match self.local_day(t) - self.local_day(now) {
             0 => time,
-            1 => format!("Tomorrow, {time}"),
+            1 => tr!("schedule-tomorrow", time = &time),
             _ => {
                 let (y, m, d) = civil_from_days(self.local_day(t));
-                format!("{y}-{m:02}-{d:02}, {time}")
+                tr!("schedule-date-time", date = &format!("{y}-{m:02}-{d:02}"), time = &time)
             }
         }
     }
@@ -561,17 +563,18 @@ pub fn evaluate(s: &WallpaperSchedule, now: f64, config: &WallpaperConfig, prese
 pub fn status(s: &WallpaperSchedule, config: &WallpaperConfig, presets: &[UserPreset], state: &ScheduleState,
               focus_active: bool, now: f64, cal: &dyn LocalCalendar) -> String {
     if !s.enabled {
-        return "Off. Your wallpaper stays as you set it.".into();
+        return text("schedule-status-off").into();
     }
     let Some(slot) = s.slot(now, cal) else {
-        return if s.entries.is_empty() { "Nothing to show yet." } else { "Nothing has started yet." }.into();
+        return text(if s.entries.is_empty() { "schedule-status-empty" } else { "schedule-status-not-started" }).into();
     };
     if focus_active {
-        return "A Focus filter is choosing the wallpaper. The schedule resumes when it ends.".into();
+        return text("schedule-status-focus").into();
     }
     let mut text = showing(s, &slot, config, presets, state);
     if let Some(next) = slot.next {
-        text += &format!(" Next switch {}.", cal.describe(next, now));
+        text += " ";
+        text += &tr!("schedule-status-next", time = &cal.describe(next, now));
     }
     text
 }
@@ -586,17 +589,18 @@ fn showing(s: &WallpaperSchedule, slot: &Slot, config: &WallpaperConfig, presets
     let removed = !s.entries.iter().any(|e| e.id == slot.entry.id);
     let last = state.last_slot.as_ref() == Some(&slot.key);
     if removed && !last {
-        return "The scheduled look was removed before it could show.".into();
+        return text("schedule-status-removed").into();
     }
     if last && changed_by_hand(&slot.entry.target, config, presets, state.look_for(&slot.key)) {
-        return "Changed by hand since the last switch.".into();
+        return text("schedule-status-by-hand").into();
     }
     if let ScheduleTarget::Preset { id } = &slot.entry.target {
         if !presets.iter().any(|p| is_preset(p, id)) {
-            return "The scheduled preset was deleted, so the wallpaper stays as it is.".into();
+            return text("schedule-status-preset-deleted").into();
         }
     }
-    format!("Now: {}{}.", slot.entry.target.title(presets), if removed { " (removed from the schedule)" } else { "" })
+    let name = slot.entry.target.title(presets);
+    if removed { tr!("schedule-status-now-removed", name = &name) } else { tr!("schedule-status-now", name = &name) }
 }
 
 /// Compared with the look right after the switch: what the entry would apply now is no guide,

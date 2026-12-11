@@ -165,7 +165,7 @@ fn presets(scene: &str, config: &WallpaperConfig) -> Option<String> {
     let scene = SceneKind::from_raw(scene)?;
     let list: Vec<_> = color_presets(scene)
         .iter()
-        .map(|p| json!({ "name": p.name, "swatches": p.swatches(), "matches": p.matches(config) }))
+        .map(|p| json!({ "name": p.name, "title": p.title(), "swatches": p.swatches(), "matches": p.matches(config) }))
         .collect();
     serde_json::to_string(&list).ok()
 }

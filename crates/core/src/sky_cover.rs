@@ -11,6 +11,7 @@ use crate::events::{DemoMap, EventSchedule, Kind, COMET, SUPERNOVA};
 use crate::gpu_types::{SceneParamsGpu, V4};
 use crate::math::{mix, normalize, smoothstep, Rng};
 use crate::scene_params;
+use crate::text::text;
 
 pub const SCENES: [SceneKind; 6] = [
     SceneKind::AuroraOrbit, SceneKind::GasGiant, SceneKind::RoguePlanet,
@@ -283,12 +284,11 @@ pub fn hidden_reason(k: Kind, c: &WallpaperConfig, aspects: &[f64], t: f64) -> O
         return None;
     }
     let comet = k.id == COMET.id;
-    let name = if comet { "comet" } else { "supernova" };
     let skies: Vec<OpenSky> =
         aspects.iter().filter_map(|&a| OpenSky::new(c, &Camera::new(c, a), t, k.duration)).collect();
     let camera = skies.first()?.camera;
     if skies.iter().all(|s| s.spots().is_empty()) {
-        return Some(format!("No open sky for a {name} with these settings"));
+        return Some(text(if comet { "sky-hidden-comet-no-room" } else { "sky-hidden-supernova-no-room" }).into());
     }
     // it should show soon after the click: a supernova in its flash, a comet early in its pass
     let mut ages = vec![3.0, 6.0, 10.0, 15.0, 20.0, 25.0];
@@ -298,7 +298,7 @@ pub fn hidden_reason(k: Kind, c: &WallpaperConfig, aspects: &[f64], t: f64) -> O
     // the flash shows through more glow
     let enough = if comet { 0.1 } else { 0.02 };
     let dark = ages.iter().any(|age| SkyCover::new(c, &camera, t + age).map_or(1.0, |s| s.darkness()) > enough);
-    if dark { None } else { Some(format!("The sky is too bright for a {name} now")) }
+    if dark { None } else { Some(text(if comet { "sky-hidden-comet-too-bright" } else { "sky-hidden-supernova-too-bright" }).into()) }
 }
 
 #[cfg(test)]

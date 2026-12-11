@@ -28,6 +28,8 @@ static LOCALES: &[(&str, &[(&str, &str)])] = &[(
         ("controls.ftl", include_str!("../locales/en/controls.ftl")),
         ("desktop.ftl", include_str!("../locales/en/desktop.ftl")),
         ("customize.ftl", include_str!("../locales/en/customize.ftl")),
+        ("colors.ftl", include_str!("../locales/en/colors.ftl")),
+        ("notes.ftl", include_str!("../locales/en/notes.ftl")),
     ],
 )];
 
@@ -262,6 +264,7 @@ macro_rules! tr {
 pub(crate) const ASKED_IN_SOURCE: &[(&str, &[&str])] = &[
     ("desktop.ftl", &["crates/desktop/src", "crates/windows/src", "crates/linux/src"]),
     ("customize.ftl", &["crates/customize/src"]),
+    ("notes.ftl", &["crates/core/src", "crates/windows/src", "crates/linux/src"]),
 ];
 
 /// Every message id (and `message.attribute`) in a language's files (or only the file `only`),
@@ -342,7 +345,7 @@ mod tests {
             }
             let unused: Vec<String> = ids_in("en", Some(file)).into_iter().filter(|id| !source.contains(&format!("\"{id}\""))).collect();
             assert!(unused.is_empty(), "{file}: messages nothing in {dirs:?} asks for: {unused:?}");
-            // and the other way: each id those folders ask for by text("...") or tr!("...") exists
+            // and the other way: each literal id those folders hand to text or tr! exists
             let english = ids("en");
             for marker in ["text(\"", "tr!(\""] {
                 for (i, _) in source.match_indices(marker) {

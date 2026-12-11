@@ -499,6 +499,14 @@ mod tests {
             c.earth_freeze_time = freeze;
             live_earth_sky_note(&c, t);
         }
+        for &scene in SceneKind::ALL {
+            for p in crate::color_presets::color_presets(scene) {
+                p.title();
+            }
+        }
+        for (name, _, _) in crate::color_presets::palette_presets(&crate::palette::PaletteConfig::default()) {
+            crate::color_presets::palette_title(name);
+        }
         for s in sliders::SLIDERS {
             for v in [s.lo, s.hi, 0.0, 1.0, 1.5, 3.0, -1.0, 5.0] {
                 s.text(v);

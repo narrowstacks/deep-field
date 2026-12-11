@@ -10,6 +10,7 @@ use jiff::tz::TimeZone;
 use jiff::Timestamp;
 
 use crate::schedule::{civil_from_days, days_from_civil, LocalCalendar, REFERENCE_UNIX};
+use crate::tr;
 
 /// A time zone and a clock style. `system()` reads both from the environment each time it's
 /// called (`TZ`, else `/etc/localtime`; `LC_ALL`, `LC_TIME`, `LANG`), so a change of zone while
@@ -79,8 +80,8 @@ impl LocalCalendar for ZonedCalendar {
         let time = self.time_of_day(c.hour() as i64 * 60 + c.minute() as i64);
         match self.local_day(t) - self.local_day(now) {
             0 => time,
-            1 => format!("Tomorrow, {time}"),
-            _ => format!("{:04}-{:02}-{:02}, {time}", c.year(), c.month(), c.day()),
+            1 => tr!("schedule-tomorrow", time = &time),
+            _ => tr!("schedule-date-time", date = &format!("{:04}-{:02}-{:02}", c.year(), c.month(), c.day()), time = &time),
         }
     }
 }

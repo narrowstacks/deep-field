@@ -3,17 +3,25 @@
 
 use crate::config::*;
 use crate::palette::{rgb, PaletteConfig, Rgb};
+use crate::text::text;
 
 pub type ColorField = fn(&mut WallpaperConfig) -> &mut Rgb;
 
 /// A named color look for one scene: a value for each of its own colors (as picks).
 pub struct ColorPreset {
+    /// The English name, which the command line's `--preset` and the Mac's apply call match.
     pub name: &'static str,
+    /// Its message id, `color-<scene>-<name>`, for the name a person reads (`title`).
+    message: String,
     pub colors: Vec<(ColorField, Rgb)>,
     pub look: Option<ProtoDiskLook>,
 }
 
 impl ColorPreset {
+    /// The preset's name in the app's language.
+    pub fn title(&self) -> &'static str {
+        text(&self.message)
+    }
     pub fn swatches(&self) -> Vec<Rgb> {
         self.colors.iter().take(4).map(|(_, c)| *c).collect()
     }
@@ -41,6 +49,7 @@ fn list(fields: &[ColorField], entries: &[(&'static str, &[Rgb])], default_name:
         .enumerate()
         .map(|(i, (name, colors))| ColorPreset {
             name,
+            message: String::new(),
             colors: fields.iter().copied().zip(colors).collect(),
             look: looks.map(|l| l[i]),
         })
@@ -51,9 +60,26 @@ const fn c(r: f32, g: f32, b: f32) -> Rgb {
     rgb(r, g, b)
 }
 
+/// A preset name as it goes in a message id: "HL Tau" is `hl-tau`, "Cat's Eye" `cat-s-eye`.
+fn slug(name: &str) -> String {
+    name.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("-")
+}
+
 /// The scene's presets, its default look first; empty for scenes that use the palette presets or
 /// have no colors of their own.
 pub fn color_presets(scene: SceneKind) -> Vec<ColorPreset> {
+    scene_presets(scene)
+        .into_iter()
+        .map(|p| ColorPreset { message: format!("color-{}-{}", scene.raw(), slug(p.name)), ..p })
+        .collect()
+}
+
+/// A shared palette preset's name in the app's language, from its English name.
+pub fn palette_title(name: &str) -> &'static str {
+    text(&format!("color-palette-{}", slug(name)))
+}
+
+fn scene_presets(scene: SceneKind) -> Vec<ColorPreset> {
     use SceneKind::*;
     match scene {
         Galaxy => list(
