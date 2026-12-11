@@ -74,7 +74,7 @@ pattern). Save a look you like as a preset, switch presets from the icon, and sh
 
 - **Schedule** rotates through your presets and scenes, or switches at set times, with a
   transition of your choice.
-- **Phone** exports the current scene as an iPhone wallpaper, and **Use Scene on Lock Screen**
+- **Phone** exports the current scene as an iPhone wallpaper, and **Show Scene on Lock Screen**
   puts a still of it on the lock screen.
 - **Focus filters and Shortcuts** (Mac) switch presets or scenes when a Focus turns on, or from
   any automation.

@@ -83,7 +83,7 @@ mod tests {
     #[test]
     fn a_failed_save_shows_the_real_error_and_never_says_saved() {
         let t = save_failure_text("Access is denied. (os error 5)", Duration::from_millis(1));
-        assert_eq!(t, "Couldn't save the settings: Access is denied. (os error 5). Trying again in 1 second.");
+        assert_eq!(t, "Cannot save the settings: Access is denied. (os error 5). Deep Field tries again in 1 second.");
         assert!(!t.contains("Saved"));
         assert!(save_failure_text("x", Duration::from_secs(30)).ends_with("in 30 seconds."));
         assert!(save_failure_text("x", Duration::from_millis(1500)).ends_with("in 2 seconds."));
@@ -92,10 +92,10 @@ mod tests {
     #[test]
     fn a_save_failing_at_close_never_promises_a_retry_that_wont_come() {
         let gone = close_failure_text("C:\\cfg.json", "Deep Field is busy; try again", false);
-        assert_eq!(gone, "Your latest changes couldn't be saved to C:\\cfg.json: Deep Field is busy; try again.\n\n\
-                          They were lost when the window closed.");
+        assert_eq!(gone, "Cannot save your latest changes to C:\\cfg.json: Deep Field is busy; try again.\n\n\
+                          The changes are lost because the window closed.");
         let open = close_failure_text("C:\\cfg.json", "Access is denied", true);
-        assert!(open.ends_with("The window stays open and keeps trying."));
+        assert!(open.ends_with("The window stays open and continues to try."));
         for t in [gone, open] {
             assert!(!t.contains("in 1 second"), "{t}");
         }
@@ -104,7 +104,7 @@ mod tests {
     #[test]
     fn a_crash_says_where_the_log_is() {
         assert_eq!(crash_text("boom", Some("C:\\log.txt")),
-                   "Customize stopped after an internal error.\n\nboom\n\nThe log, for a bug report, is C:\\log.txt");
+                   "Customize stopped after an internal error.\n\nboom\n\nThe log for a bug report is C:\\log.txt");
         assert_eq!(crash_text("boom", None), "Customize stopped after an internal error.\n\nboom");
     }
 }

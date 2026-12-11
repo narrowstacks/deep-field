@@ -104,8 +104,8 @@ enum ScheduleCheck {
             let text = s.text(at: at)
             expect(text.hasPrefix(begins) && text.contains("Next switch"), "status, \(what): \(text)")
         }
-        let byHand = "Changed by hand since the last switch. Next switch "
-        statusCheck("scene", "Now: Galaxy. Next switch ") { _ in }
+        let byHand = "You changed the look after the last switch. Next switch: "
+        statusCheck("scene", "Now: Galaxy. Next switch: ") { _ in }
         statusCheck("another scene", byHand) { $0.config.scene = .comet }
         statusCheck("after a relaunch", "Now: Galaxy.") {
             var c = $0.config
@@ -234,7 +234,7 @@ enum ScheduleCheck {
         expect(again != nil && again?.switch == nil && again?.state == upgraded, "upgrading repeats the switch")
         let line = ScheduleStatus(schedule: s, config: byHand, presets: [], lastSlot: upgraded.lastSlot,
                                   lastLook: upgraded.lastLook?.config).text(at: now, calendar: calendar)
-        expect(line.hasPrefix("Changed by hand"), "upgrading forgets the look: \(line)")
+        expect(line.hasPrefix("You changed the look"), "upgrading forgets the look: \(line)")
         // a switch by a version before the look was kept: the slot alone
         d.removeObject(forKey: "scheduleLastLook")
         expect(memory.state == ScheduleState(lastSlot: slot.key), "a state without a look")

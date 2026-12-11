@@ -319,7 +319,7 @@ Both apps write one log for bug reports, kept by the core (`crates/core/src/log.
 in `config_store::try_log_dir()` (`~/Library/Logs/DeepField`, `%LOCALAPPDATA%\DeepField\Logs`,
 `$XDG_STATE_HOME/deepfield`), rotated once into `deepfield.1.log` at 1 MB. Rust code logs with
 `log_error!`, `log_warn!`, `log_info!` (a notable event, kept in the simple log) and `log_debug!`
-(Verbose Logging only); Swift with `Log.error`, `.warning`, `.event` and `.detail`
+(Detailed Logs only); Swift with `Log.error`, `.warning`, `.event` and `.detail`
 (`Support/Log.swift`, through `df_log`). A level that's off costs one atomic load. Each call site
 writes a burst of five lines and then one a minute, with a count of those skipped, so a message
 repeated every frame can't flood the file. Only the apps start the file (`log::start`,

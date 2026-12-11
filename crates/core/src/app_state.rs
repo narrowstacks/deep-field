@@ -16,9 +16,9 @@ pub struct AppState {
     /// Set when the guide finishes through one of its buttons, not as it opens: one that never
     /// opened (Customize failed to start) or was closed with the X comes back.
     pub welcome_shown: bool,
-    /// Troubleshooting's Verbose Logging: the log keeps detail too (`crate::log`).
+    /// Troubleshooting's Detailed Logs: the log keeps detail too (`crate::log`).
     pub verbose_logging: bool,
-    /// Troubleshooting's Draw Under Covering Windows (Windows): every screen keeps drawing under
+    /// Troubleshooting's Draw When Windows Cover the Desktop (Windows): every screen keeps drawing under
     /// other windows, for a see-through overlay that would otherwise count as covering it.
     pub ignore_occlusion: bool,
     /// Linux's Check for Updates Automatically: the daily look for a newer version (the Mac's

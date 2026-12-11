@@ -240,7 +240,7 @@ mod tests {
     fn the_bug_note_puts_the_scene_first_and_fits() {
         assert_eq!(bug_note(false, &[]), None);
         let all = bug_note(true, &[LOCK_SCREEN, PIPE]).unwrap();
-        assert!(all.starts_with("A bug stopped this scene; pick another; A bug stopped the lock screen still and"), "{all}");
+        assert!(all.starts_with("A bug stopped this scene (select another); A bug stopped the lock screen still and"), "{all}");
         // each alone leaves room in the tooltip after "Deep Field: "
         for note in [bug_note(true, &[]), bug_note(false, &[LOCK_SCREEN]), bug_note(false, &[PIPE]),
                      Some(last_run_note_text().to_string())] {

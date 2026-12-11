@@ -145,7 +145,7 @@ pub fn install_panic_hook() {
     }));
 }
 
-/// Starts this process's log file, with Verbose Logging as the tray menu last left it.
+/// Starts this process's log file, with Detailed Logs as the tray menu last left it.
 pub fn start_log(process: &str) {
     log::set_verbose(app_state::AppState::load().verbose_logging);
     match log::start(process, true) {

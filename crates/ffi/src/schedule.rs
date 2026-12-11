@@ -317,16 +317,16 @@ mod tests {
         ];
         let schedule = serde_json::to_string(&s).unwrap();
         let config = serde_json::to_string(&WallpaperConfig::default()).unwrap();
-        assert_eq!(line(&schedule, &config, "[]", None, None, false).as_deref(), Some("Now: Comet. Next switch 60."));
+        assert_eq!(line(&schedule, &config, "[]", None, None, false).as_deref(), Some("Now: Comet. Next switch: 60."));
         assert_eq!(line(&schedule, &config, "[]", None, None, true).as_deref(),
-                   Some("A Focus filter is choosing the wallpaper. The schedule resumes when it ends."));
+                   Some("A Focus filter selects the wallpaper now. The schedule starts again when the Focus filter stops."));
 
         // a change by hand since the last switch, against the look it left
         let key = s.slot(30.0, &FixedOffset(0.0)).unwrap().key;
         let mut changed = WallpaperConfig::default();
         changed.set_scene(SceneKind::Galaxy);
         let changed = serde_json::to_string(&changed).unwrap();
-        assert!(line(&schedule, &changed, "[]", Some(&key), Some(&config), false).unwrap().starts_with("Changed by hand"));
+        assert!(line(&schedule, &changed, "[]", Some(&key), Some(&config), false).unwrap().starts_with("You changed the look"));
         assert!(line(&schedule, &changed, "[]", Some("another"), Some(&config), false).unwrap().starts_with("Now: Comet."));
 
         // a preset that doesn't read is left out, and the others still count
@@ -334,7 +334,7 @@ mod tests {
         let presets = format!(r#"[{{"id": "bad", "name": "Broken", "config": {{"scene": "noSuchScene"}}}}, 7, {good}]"#);
         s.anchor = -60.0;
         let second = serde_json::to_string(&s).unwrap();
-        assert_eq!(line(&second, &config, &presets, None, None, false).as_deref(), Some("Now: Dusk. Next switch 60."));
+        assert_eq!(line(&second, &config, &presets, None, None, false).as_deref(), Some("Now: Dusk. Next switch: 60."));
 
         // what the app itself passes wrong is refused
         assert_eq!(line("{", &config, "[]", None, None, false), None);

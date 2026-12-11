@@ -337,7 +337,7 @@ mod tests {
         let mut c = WallpaperConfig::default();
         c.scene = SceneKind::Pulsar;
         let p = cfg(&c);
-        assert!(json_of(unsafe { df_scene_note(p.ptr()) })["note"].as_str().unwrap().starts_with("Slowed down"));
+        assert!(json_of(unsafe { df_scene_note(p.ptr()) })["note"].as_str().unwrap().starts_with("Real pulsars turn"));
         c.scene = SceneKind::Comet;
         let p = cfg(&c);
         assert!(json_of(unsafe { df_scene_note(p.ptr()) })["note"].is_null());

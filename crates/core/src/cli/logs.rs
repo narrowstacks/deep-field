@@ -14,14 +14,14 @@ const LINES: usize = 200;
 
 pub fn usage(p: Platform) -> String {
     let menu = match p {
-        Platform::Mac => "\nVerbose Logging is in the menu bar menu, under Troubleshooting.",
-        Platform::Windows | Platform::Linux => "\nVerbose Logging is in the tray menu, under Troubleshooting.",
+        Platform::Mac => "\nDetailed Logs is in the menu bar menu, under Troubleshooting.",
+        Platform::Windows | Platform::Linux => "\nDetailed Logs is in the tray menu, under Troubleshooting.",
     };
     format!("\
 deepfield logs [--verbose] [--follow] [--path] [--with-settings]
 
 Prints the last {LINES} lines of the log, to paste into a bug report. The log keeps errors,
-warnings and notable events; while Verbose Logging is on it also keeps detail, which
+warnings and notable events; while Detailed Logs is on it also keeps detail, which
 --verbose shows.{menu}
 
   --follow         keep printing lines as they're logged

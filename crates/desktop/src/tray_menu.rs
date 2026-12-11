@@ -29,15 +29,15 @@ pub enum TrayAction {
     /// the schedule's next entry now
     SkipSchedule,
     PixelSize(i64),
-    /// Use Scene on Lock Screen
+    /// Show Scene on Lock Screen
     ToggleLockScreen,
     TogglePause,
     EditSettings,
     /// Troubleshooting: the log folder in the file manager
     ShowLogs,
-    /// Troubleshooting's Verbose Logging
+    /// Troubleshooting's Detailed Logs
     ToggleVerbose,
-    /// Troubleshooting's Draw Under Covering Windows
+    /// Troubleshooting's Draw When Windows Cover the Desktop
     ToggleIgnoreOcclusion,
     /// Troubleshooting: version, system, GPU, settings and the recent log on the clipboard
     CopyDiagnostics,
@@ -443,7 +443,7 @@ pub fn no_gpu_note(gave_up: bool) -> String {
 /// latest of a kind matters (`coalesce`, `Shown`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum TrayCommand {
-    /// The Scene and Pixel Size checks, Use Scene on Lock Screen, and Pause's title.
+    /// The Scene and Pixel Size checks, Show Scene on Lock Screen, and Pause's title.
     Checks { scene: SceneKind, pixel_size: i64, lock_screen: bool, paused: bool },
     /// Show on Desktop's check, and whether Pause can be used.
     Desktop(bool),
@@ -605,7 +605,7 @@ mod tests {
         p[Problem::Config as usize] = Some("x".repeat(300));
         p[Problem::Wallpaper as usize] = Some(wallpaper_note(Trouble::NoScreens, false));
         let t = tooltip(&p);
-        assert!(t.starts_with("Deep Field: The wallpaper can't reach the desktop (Troubleshooting"), "{t}");
+        assert!(t.starts_with("Deep Field: The wallpaper cannot get to the desktop (Troubleshooting"), "{t}");
         assert_eq!(t.chars().count(), TOOLTIP_MAX);
         // every note leaves room after "Deep Field: " for where to look
         for note in [wallpaper_note(Trouble::GpuGaveUp, true), wallpaper_note(Trouble::NoScreens, true),
@@ -641,19 +641,19 @@ mod tests {
         let t = every(true);
         assert_eq!(t.chars().count(), TOOLTIP_MAX);
         assert!(t.starts_with(&format!("Deep Field: {}; A bug stopped", wallpaper_note(Trouble::NoScreens, false))), "{t}");
-        assert!(!t.contains("crashed last time"), "{t}");
+        assert!(!t.contains("internal error last time"), "{t}");
         // without it, this run's bugs first; a scene's bug and drawing in software both fit whole,
         // ahead of the old crash
         let t = every(false);
         let bug = bug_note(true, &[]).unwrap();
-        assert!(t.starts_with("Deep Field: A bug stopped this scene; pick another; A bug stopped the lock screen still"), "{t}");
+        assert!(t.starts_with("Deep Field: A bug stopped this scene (select another); A bug stopped the lock screen still"), "{t}");
         let mut p = Problems::default();
         p.set(Problem::LastRun, Some(last_run_note_text()));
         p.set(Problem::Pipe, Some(pipe_note()));
         p.set(Problem::Bug, Some(&bug));
         let t = p.set(Problem::Gpu, Some(software_note_text())).unwrap();
         assert!(t.starts_with(&format!("Deep Field: {bug}; {}", software_note_text())), "{t}");
-        assert!(!t.contains("crashed last time"), "{t}");
+        assert!(!t.contains("internal error last time"), "{t}");
         // alone, the crash note shows whole
         let mut p = Problems::default();
         assert_eq!(p.set(Problem::LastRun, Some(last_run_note_text())).unwrap(), format!("Deep Field: {}", last_run_note_text()));
@@ -788,11 +788,11 @@ mod tests {
         let f = Features { copy_diagnostics: true, updates: Updates::Updater };
         assert_eq!(shape(&state(), f), [
             "[x] Show on Desktop", "Pause Animation", "Customize...", "-",
-            "Scene >", "Presets >", "  No saved presets yet (off)", "  -",
+            "Scene >", "Presets >", "  No saved presets (off)", "  -",
             "  Save Current Settings as Preset...", "  Import Preset...", "  Export Current Settings...",
-            "[ ] Change on Schedule", "Pixel Size >", "-", "[ ] Use Scene on Lock Screen", "-",
+            "[ ] Change on Schedule", "Pixel Size >", "-", "[ ] Show Scene on Lock Screen", "-",
             "Welcome Guide...", "Edit Settings File...", "Troubleshooting >", "  Show Logs",
-            "  [ ] Verbose Logging", "  [ ] Draw Under Covering Windows", "  Copy Diagnostics",
+            "  [ ] Detailed Logs", "  [ ] Draw When Windows Cover the Desktop", "  Copy Diagnostics",
             "Check for Updates...", "-", "Quit Deep Field",
         ]);
         // a copy that can't update itself has no Check for Updates
@@ -807,7 +807,7 @@ mod tests {
         m.update = Some("9.9.9".into());
         let f = Features { copy_diagnostics: false, updates: Updates::Checker };
         let lines = shape(&m, f);
-        let at = lines.iter().position(|l| l == "  [ ] Draw Under Covering Windows").unwrap();
+        let at = lines.iter().position(|l| l == "  [ ] Draw When Windows Cover the Desktop").unwrap();
         assert_eq!(lines[at + 1..], [
             crate::update_check::available_title("9.9.9"), "Check for Updates...".into(),
             "[x] Check for Updates Automatically".into(), "-".into(), "Quit Deep Field".into(),
@@ -833,7 +833,7 @@ mod tests {
             "  Import Preset...", "  Export Current Settings...",
         ]);
         assert_eq!(lines[13..17], ["[x] Change on Schedule", "Next in Schedule", "Pixel Size >", "-"]);
-        assert!(lines.contains(&"[x] Use Scene on Lock Screen".to_string()));
+        assert!(lines.contains(&"[x] Show Scene on Lock Screen".to_string()));
     }
 
     #[test]

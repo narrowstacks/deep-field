@@ -1,4 +1,4 @@
-//! The tray menu's Troubleshooting: Show Logs, Verbose Logging and Copy Diagnostics (the
+//! The tray menu's Troubleshooting: Show Logs, Detailed Logs and Copy Diagnostics (the
 //! Mac's menu bar has the same three). The log itself is the core's (`deepfield_core::log`).
 
 use deepfield_core::config::WallpaperConfig;
@@ -26,7 +26,7 @@ pub fn show_logs() {
     }
 }
 
-/// Turns Verbose Logging on or off, for this run and the next.
+/// Turns Detailed Logs on or off, for this run and the next.
 pub fn set_verbose(on: bool) {
     log::set_verbose(on);
     crate::app_state::AppState::update(|s| s.verbose_logging = on);
