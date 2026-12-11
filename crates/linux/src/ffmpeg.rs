@@ -10,7 +10,6 @@ use std::thread::JoinHandle;
 
 use deepfield_desktop::mp4::{Codec, Mp4Writer};
 
-const MISSING: &str = "this needs ffmpeg, which wasn't found: install it with your package manager";
 
 /// ffmpeg's encoder for `codec`.
 fn encoder(codec: Codec) -> &'static str {
@@ -23,7 +22,7 @@ fn encoder(codec: Codec) -> &'static str {
 /// Whether ffmpeg is installed and has `name` among its encoders.
 fn has_encoder(name: &str) -> Result<bool, String> {
     let out = Command::new("ffmpeg").args(["-hide_banner", "-encoders"]).stdin(Stdio::null()).output()
-        .map_err(|_| MISSING.to_string())?;
+        .map_err(|_| deepfield_core::text::text("host-linux-no-ffmpeg").to_string())?;
     let list = String::from_utf8_lossy(&out.stdout);
     Ok(list.lines().any(|l| l.split_whitespace().nth(1) == Some(name)))
 }
@@ -40,7 +39,7 @@ fn spawn(path: &Path, width: u32, height: u32, fps: u32, output: &[String]) -> R
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|_| MISSING.to_string())?;
+        .map_err(|_| deepfield_core::text::text("host-linux-no-ffmpeg").to_string())?;
     let input = child.stdin.take();
     // read as it comes, so a chatty encoder never fills the pipe and stops
     let mut errors = child.stderr.take();
@@ -111,7 +110,7 @@ pub fn open_mp4(path: &Path, width: u32, height: u32, fps: u32, bit_rate: u32, c
                 -> Result<Box<dyn Mp4Writer>, String> {
     let name = encoder(codec);
     if !has_encoder(name)? {
-        return Err(format!("this ffmpeg has no {name} encoder; install a build that does"));
+        return Err(deepfield_core::tr!("host-linux-ffmpeg-no-encoder", encoder = name));
     }
     // 4:2:0, which every player takes, and the index at the front, so a browser can start it
     // before the whole file has loaded

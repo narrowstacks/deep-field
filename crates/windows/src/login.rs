@@ -122,7 +122,7 @@ pub fn login_item() -> Option<String> {
 /// Adds or removes the HKCU Run entry that starts the wallpaper at login.
 pub fn set_login_item(on: bool) -> Result<(), String> {
     if on {
-        let exe = wallpaper_exe().ok_or("deepfield-wallpaper.exe wasn't found next to this program")?;
+        let exe = wallpaper_exe().ok_or(deepfield_core::text::text("host-windows-wallpaper-missing"))?;
         return write_string(RUN_KEY, RUN_VALUE, &format!("\"{}\"", exe.display()), REG_SZ);
     }
     let key = open_key(RUN_KEY, KEY_SET_VALUE).ok_or("could not open the Run key")?;

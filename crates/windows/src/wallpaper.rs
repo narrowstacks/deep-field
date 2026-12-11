@@ -691,7 +691,7 @@ fn make_tray(c: &WallpaperConfig, updates: bool, loop_thread: u32, control: &cra
             Err(e) => {
                 backoff.failed(Instant::now());
                 if backoff.gave_up() {
-                    return Err(format!("The tray icon couldn't be made: {e}"));
+                    return Err(deepfield_core::tr!("host-windows-no-tray-icon", error = &e.to_string()));
                 }
                 log_warn!("no tray icon yet ({e}); trying again in {:?}", backoff.delay());
                 if !wait_for_tray(backoff.delay(), control) {

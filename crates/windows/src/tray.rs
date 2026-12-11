@@ -493,12 +493,9 @@ pub fn open_customize() {
 
 /// `open_customize` for the command line, which reports a failure instead of showing it.
 pub fn start_customize() -> Result<(), String> {
-    let exe = crate::login::sibling_exe("deepfield-settings.exe").ok_or(
-        "The Customize window (deepfield-settings.exe) wasn't found next to Deep Field. Build it with \
-         windows\\scripts\\dev.ps1, or edit the settings file from the tray menu.",
-    )?;
+    let exe = crate::login::sibling_exe("deepfield-settings.exe").ok_or(deepfield_core::text::text("host-windows-customize-missing"))?;
     warn_if_stale_dev_build(&exe);
-    crate::login::spawn_detached(&exe, &[]).map_err(|e| format!("Could not open {}: {e}", exe.display()))
+    crate::login::spawn_detached(&exe, &[]).map_err(|e| deepfield_core::tr!("host-couldnt-open", program = &exe.display().to_string(), error = &e.to_string()))
 }
 
 /// The two workspaces build separately, so a dev wallpaper can find a Customize window built

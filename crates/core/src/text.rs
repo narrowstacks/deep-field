@@ -31,6 +31,7 @@ static LOCALES: &[(&str, &[(&str, &str)])] = &[(
         ("colors.ftl", include_str!("../locales/en/colors.ftl")),
         ("notes.ftl", include_str!("../locales/en/notes.ftl")),
         ("mac.ftl", include_str!("../locales/en/mac.ftl")),
+        ("hosts.ftl", include_str!("../locales/en/hosts.ftl")),
     ],
 )];
 
@@ -267,6 +268,7 @@ pub(crate) const ASKED_IN_SOURCE: &[(&str, &[&str])] = &[
     ("customize.ftl", &["crates/customize/src"]),
     ("notes.ftl", &["crates/core/src", "crates/windows/src", "crates/linux/src"]),
     ("mac.ftl", &["Sources"]),
+    ("hosts.ftl", &["crates/windows/src", "crates/linux/src"]),
 ];
 
 /// Every message id (and `message.attribute`) in a language's files (or only the file `only`),

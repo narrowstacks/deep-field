@@ -22,11 +22,13 @@ message at a time), so a string is written once for every platform.
 | `colors.ftl` | Named color looks (`color-<scene>-<name>`, `color-palette-<name>`). The English name stays the key the command line's `--preset` and the Mac's apply call match; `ColorPreset::title` and `palette_title` give the name a person reads, also in the C interface's JSON as `title` | `color_presets.rs`, the Customize window's swatches |
 | `notes.ftl` | The Schedule section's status line and its "Tomorrow" times, and why a Show Me event can't show now | `schedule.rs`, `system_calendar.rs`, `sky_cover.rs`, the Windows calendar |
 | `mac.ftl` | The Mac app's own words: its menus, the Customize window's SwiftUI views and alerts, the lock screen still's status, the phone export and the saved-settings notes (`mac-*`). The Mac also reuses ids from the other files where the English is the same | `Sources` (Swift's `tr`) |
+| `hosts.ftl` | The Windows and Linux apps' own messages: the crash dialog, programs not found, location, movie export and ffmpeg errors, the lock screen setting, X11 and GPU hints, Linux's Open Release Page button (`host-*`, `host-windows-*`, `host-linux-*`) | `crates/windows`, `crates/linux` |
 | `desktop.ftl` | The Windows and Linux tray menu, the tray icon's tooltip notes, Linux's update notifications, the lock screen still's status | `crates/desktop` (`tray_menu.rs`, `supervise.rs`, `frame_loop.rs`, `update_check.rs`, `lock_screen.rs`), the hosts |
 
-Still in code: the hosts' own dialogs and notifications (`crates/windows`,
-`crates/linux`), and the names of background workers in the tooltip's bug note ("the lock screen
-still"). Those move in later changes, into new files in the same folder. The Customize window's
+Still in code: the names of background workers in the tooltip's bug note ("the lock screen
+still"), the "busy" answer the control connection sends, and the hosts' low-level reasons that
+only reach the log or wrap a system message (a registry or pipe failure, say). The Windows and
+Linux diagnostics Copy Diagnostics writes stay English, as on the Mac. The Customize window's
 titles (`CUSTOMIZE_TITLES` in `crates/desktop/src/host.rs`) stay English on purpose for now: the
 tray finds the window by its title from another process, so a translated title needs both
 processes to agree on the language first. The command line's output and messages

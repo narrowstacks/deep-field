@@ -21,31 +21,33 @@ pub fn write_movie(r: &Renderer, plan: &Plan, path: &Path, repeats: u32, progres
 const MEDIA_FOUNDATION_DLLS: [&str; 2] = ["mfplat.dll", "mfreadwrite.dll"];
 
 /// What saving a movie says on a Windows without Media Foundation.
-pub const NO_MEDIA_FOUNDATION: &str =
-    "MP4 video needs Windows' Media Feature Pack, which this edition of Windows leaves out (add it in Settings, under Optional features)";
+pub fn no_media_foundation() -> &'static str {
+    deepfield_core::text::text("host-windows-no-media-foundation")
+}
 
 /// Ok when every Media Foundation library loads (`loads` tries one by name). A delay-loaded
 /// library that's missing would otherwise end the program at its first call.
 fn check_media_foundation(loads: impl Fn(&str) -> bool) -> Result<(), String> {
-    if MEDIA_FOUNDATION_DLLS.iter().all(|dll| loads(dll)) { Ok(()) } else { Err(NO_MEDIA_FOUNDATION.into()) }
+    if MEDIA_FOUNDATION_DLLS.iter().all(|dll| loads(dll)) { Ok(()) } else { Err(no_media_foundation().into()) }
 }
 
 /// A sentence for a Media Foundation (or file system) HRESULT a movie export commonly fails
 /// with, so the status says what to do rather than quoting the system's terse text. None for any
 /// other code, which keeps the system's own message.
 fn describe_hresult(code: i32) -> Option<&'static str> {
+    use deepfield_core::text::text;
     // the codes are written as the unsigned values the SDK headers list
     Some(match code as u32 {
-        0x8007_0070 | 0x8007_0027 => "the disk is full; free some space or save to another drive",
-        0x8007_0005 => "Windows denied access to that folder; pick one you can write to",
-        0x8007_0013 => "that disk is write-protected",
-        0x8007_0020 | 0x8007_0021 => "another program is using that file; close it and try again",
-        0x8007_0002 | 0x8007_0003 => "that folder no longer exists",
-        0x8007_000E => "Windows ran out of memory encoding the video; try a smaller phone size",
-        0xC00D_36B4 | 0xC00D_6D60 => "this PC's video encoder doesn't accept that size; try another phone or a smaller size",
-        0xC00D_5212 => "this PC has no video encoder for MP4; the Media Feature Pack may be missing",
+        0x8007_0070 | 0x8007_0027 => text("host-windows-export-disk-full"),
+        0x8007_0005 => text("host-windows-export-access-denied"),
+        0x8007_0013 => text("host-windows-export-write-protected"),
+        0x8007_0020 | 0x8007_0021 => text("host-windows-export-file-in-use"),
+        0x8007_0002 | 0x8007_0003 => text("host-windows-export-folder-gone"),
+        0x8007_000E => text("host-windows-export-out-of-memory"),
+        0xC00D_36B4 | 0xC00D_6D60 => text("host-windows-export-size-refused"),
+        0xC00D_5212 => text("host-windows-export-no-encoder"),
         // MF_E_HW_MFT_FAILED_START_STREAMING
-        0xC00D_3704 => "the GPU's video encoder failed to start; update the graphics driver and try again",
+        0xC00D_3704 => text("host-windows-export-gpu-encoder-failed"),
         _ => return None,
     })
 }
@@ -140,7 +142,7 @@ pub mod mp4 {
                 out.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32).map_err(err)?;
                 out.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32).map_err(err)?;
                 let stream = sink.AddStream(&out).map_err(|e| match codec {
-                    Codec::Hevc => format!("no HEVC encoder ({}); install the HEVC Video Extensions or use h264", e.message()),
+                    Codec::Hevc => deepfield_core::tr!("host-windows-export-no-hevc", why = &e.message().to_string()),
                     Codec::H264 => err(e),
                 })?;
 
@@ -219,7 +221,7 @@ mod tests {
     fn media_foundation_check_needs_every_library() {
         assert_eq!(check_media_foundation(|_| true), Ok(()));
         for missing in MEDIA_FOUNDATION_DLLS {
-            assert_eq!(check_media_foundation(|dll| dll != missing), Err(NO_MEDIA_FOUNDATION.to_string()), "{missing}");
+            assert_eq!(check_media_foundation(|dll| dll != missing), Err(no_media_foundation().to_string()), "{missing}");
         }
     }
 

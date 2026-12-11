@@ -173,7 +173,7 @@ pub fn run() -> Result<(), String> {
                 }
                 Err(e) => {
                     log_warn!("no GPU yet ({e}); trying again in {:?}", screens.renderer_delay());
-                    tray.set_problem(Problem::Gpu, Some(&format!("{} (see the log)", deepfield_render::no_gpu::headline(&e))));
+                    tray.set_problem(Problem::Gpu, Some(&deepfield_core::tr!("host-linux-no-gpu-tray", headline = &deepfield_render::no_gpu::headline(&e).to_string())));
                 }
             }
         }
@@ -352,7 +352,7 @@ impl Hands<'_> {
             TrayAction::EditSettings => super::open(lp.store.path()),
             TrayAction::ShowLogs => match crate::log::path() {
                 Some(p) => super::reveal(&p),
-                None => super::error_box("Deep Field has no log file this run."),
+                None => super::error_box(deepfield_core::text::text("host-linux-no-log-file")),
             },
             TrayAction::ToggleVerbose => {
                 let on = !crate::log::verbose();

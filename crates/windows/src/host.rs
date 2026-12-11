@@ -54,8 +54,8 @@ impl Host for Windows {
     /// Starts deepfield-wallpaper.exe: beside this program in a packaged build, or in the
     /// workspace's target folder while developing.
     fn start_wallpaper(&self) -> Result<(), String> {
-        let exe = login::wallpaper_exe().ok_or("deepfield-wallpaper.exe wasn't found next to this program")?;
-        login::spawn_detached(&exe, &[]).map_err(|e| format!("couldn't start {}: {e}", exe.display()))
+        let exe = login::wallpaper_exe().ok_or(deepfield_core::text::text("host-windows-wallpaper-missing"))?;
+        login::spawn_detached(&exe, &[]).map_err(|e| deepfield_core::tr!("host-couldnt-start", program = &exe.display().to_string(), error = &e.to_string()))
     }
 
     fn start_customize(&self) -> Result<(), String> {
@@ -268,9 +268,8 @@ impl Host for Windows {
             wallpaper::restore_desktop();
         }
         app_state::release_wallpaper();
-        let back = if restored { " and put your desktop picture back" } else { "" };
-        crate::error_box_and_go(&format!("Deep Field stopped after an internal error{back}.\n\n{what}{}",
-                                         deepfield_desktop::host::log_note()));
+        let headline = if restored { deepfield_core::text::text("host-crashed-restored") } else { deepfield_core::text::text("host-crashed") };
+        crate::error_box_and_go(&format!("{headline}\n\n{what}{}", deepfield_desktop::host::log_note()));
     }
 }
 

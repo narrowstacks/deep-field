@@ -58,7 +58,7 @@ impl Host for Linux {
     }
 
     fn no_gpu_hint(&self) -> Option<String> {
-        Some(NO_GPU_HINT.into())
+        Some(no_gpu_hint())
     }
 
     fn open(&self, path: &Path) {
@@ -90,7 +90,7 @@ impl Host for Linux {
                 .arg(&start)
                 .arg(format!("*.{ext}|{label}"))
                 .output()
-                .map_err(|_| "there's no Save dialog on this system: install zenity or kdialog".to_string())?,
+                .map_err(|_| deepfield_core::text::text("host-linux-no-save-dialog").to_string())?,
         };
         // both exit 1 when cancelled
         if !out.status.success() {
@@ -197,7 +197,7 @@ impl Host for Linux {
 
     /// Its windows go with the process, and the desktop's own background shows again.
     fn wallpaper_crashed(&self, what: &str) {
-        crate::error_box(&format!("Deep Field stopped after an internal error.\n\n{what}{}", deepfield_desktop::host::log_note()));
+        crate::error_box(&format!("{}\n\n{what}{}", deepfield_core::text::text("host-crashed"), deepfield_desktop::host::log_note()));
     }
 }
 
@@ -280,21 +280,19 @@ pub(crate) fn reduce_motion() -> bool {
 /// Linux draws through Vulkan, so a machine without a Vulkan driver has no GPU for it. The OpenGL
 /// line is true because wgpu's `gles` feature is on (its default); OpenGL isn't tested, so it is
 /// offered as a last resort.
-const NO_GPU_HINT: &str = "Deep Field needs a Vulkan driver. Install Mesa's (the package \
-    mesa-vulkan-drivers on Debian, Ubuntu and Fedora; vulkan-radeon or vulkan-intel on Arch) or \
-    the NVIDIA proprietary driver; `vulkaninfo --summary` shows what Vulkan sees. Setting \
-    WGPU_BACKEND=gl tries OpenGL instead, which is unsupported and may draw wrongly or slowly. \
-    See https://github.com/narrowstacks/deep-field/blob/main/crates/linux/README.md";
+fn no_gpu_hint() -> String {
+    deepfield_core::tr!("host-linux-no-gpu", docs = "https://github.com/narrowstacks/deep-field/blob/main/crates/linux/README.md")
+}
 
 #[cfg(test)]
 mod no_gpu_tests {
-    use super::NO_GPU_HINT;
+    use super::no_gpu_hint;
 
     #[test]
     fn the_hint_names_the_packages_and_the_docs() {
         for want in ["mesa-vulkan-drivers", "vulkan-radeon", "vulkan-intel", "NVIDIA", "WGPU_BACKEND=gl", "crates/linux/README.md"] {
-            assert!(NO_GPU_HINT.contains(want), "{want}");
+            assert!(no_gpu_hint().contains(want), "{want}");
         }
-        assert!(!NO_GPU_HINT.contains('\u{2014}'));
+        assert!(!no_gpu_hint().contains('\u{2014}'));
     }
 }
