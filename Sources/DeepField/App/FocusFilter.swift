@@ -18,6 +18,8 @@ enum SceneChoice: String, AppEnum {
     var kind: SceneKind { SceneKind(rawValue: rawValue) ?? .blackHole }
 
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Scene"
+    // Literals rather than the core's titles (`kind.title`), since the App Intents metadata is
+    // extracted at build time and takes only constants; `--check-core` checks they match the core.
     static var caseDisplayRepresentations: [SceneChoice: DisplayRepresentation] = [
         .blackHole: "Black Hole",
         .tidalDisruption: "Star Meets Black Hole",

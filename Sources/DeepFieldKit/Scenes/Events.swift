@@ -17,37 +17,52 @@ package struct EventSchedule {
     }
 
     /// An event kind. Ids are stable: `--demo id:start` and the Customize window's "Show me"
-    /// buttons use them; the core holds each kind's timing.
+    /// buttons use them. The core holds each kind's id, name and timing (`df_event_kinds`), so
+    /// the kinds below are looked up there by name rather than numbered again here.
     package struct Kind: Hashable {
         package let id: UInt64
+
+        /// The core's kind with this name. One the core doesn't list (a misspelled name, or the
+        /// core failing to list them) gets id 0, which no event has, so it shows nothing; it's
+        /// logged, and `--check-core` fails on it.
+        init(named name: String) {
+            if let found = EventSchedule.named.first(where: { $0.name == name }) {
+                id = found.kind.id
+            } else {
+                Log.error("the core lists no event kind named \(name)")
+                id = 0
+            }
+        }
+
+        init(id: UInt64) { self.id = id }
     }
 
-    package static let supernova = Kind(id: 1)
-    package static let comet = Kind(id: 2)
+    package static let supernova = Kind(named: "supernova")
+    package static let comet = Kind(named: "comet")
     // wormhole scene
-    package static let farSupernova = Kind(id: 3)
-    package static let throatFlare = Kind(id: 4)
-    package static let infall = Kind(id: 5)
-    package static let emergence = Kind(id: 6)
+    package static let farSupernova = Kind(named: "farSupernova")
+    package static let throatFlare = Kind(named: "throatFlare")
+    package static let infall = Kind(named: "infall")
+    package static let emergence = Kind(named: "emergence")
     // comet scene
-    package static let cometOutburst = Kind(id: 7)
-    package static let tailDisconnect = Kind(id: 8)
+    package static let cometOutburst = Kind(named: "cometOutburst")
+    package static let tailDisconnect = Kind(named: "tailDisconnect")
     // star close-up scene
-    package static let stellarFlare = Kind(id: 9)
-    package static let coronalEjection = Kind(id: 10)
-    package static let prominenceEruption = Kind(id: 11)
-    package static let surge = Kind(id: 12)
-    package static let shellEjection = Kind(id: 13)       // planetary nebula
-    package static let whiteStorm = Kind(id: 14)          // ringed planet
-    package static let substorm = Kind(id: 15)            // aurora from orbit
-    package static let cometImpact = Kind(id: 17)         // gas giant storms (16 was the parked remnant's flare)
-    package static let accretionOutburst = Kind(id: 18)   // protoplanetary disk
-    package static let neutronMerger = Kind(id: 19)       // ends each of its scene's cycles, never scheduled
-    package static let quasarFlare = Kind(id: 20)
-    package static let swarmWave = Kind(id: 21)           // dyson swarm
-    package static let starGlint = Kind(id: 22)           // rogue planet
-    package static let eclipseEruption = Kind(id: 23)
-    package static let blackHoleMerger = Kind(id: 24)     // like the neutron star merger
+    package static let stellarFlare = Kind(named: "stellarFlare")
+    package static let coronalEjection = Kind(named: "coronalEjection")
+    package static let prominenceEruption = Kind(named: "prominenceEruption")
+    package static let surge = Kind(named: "surge")
+    package static let shellEjection = Kind(named: "shellEjection")             // planetary nebula
+    package static let whiteStorm = Kind(named: "whiteStorm")                   // ringed planet
+    package static let substorm = Kind(named: "substorm")                       // aurora from orbit
+    package static let cometImpact = Kind(named: "cometImpact")                 // gas giant storms
+    package static let accretionOutburst = Kind(named: "accretionOutburst")     // protoplanetary disk
+    package static let neutronMerger = Kind(named: "neutronMerger")             // ends each of its scene's cycles, never scheduled
+    package static let quasarFlare = Kind(named: "quasarFlare")
+    package static let swarmWave = Kind(named: "swarmWave")                     // dyson swarm
+    package static let starGlint = Kind(named: "starGlint")                     // rogue planet
+    package static let eclipseEruption = Kind(named: "eclipseEruption")
+    package static let blackHoleMerger = Kind(named: "blackHoleMerger")         // like the neutron star merger
 
     /// Every event kind by name, with the scene it belongs to (nil for the shared sky events), for
     /// the command line's `deepfield event`.

@@ -1,3 +1,4 @@
+import AppIntents
 import DeepFieldKit
 import Foundation
 import ImageIO
@@ -47,6 +48,7 @@ enum CoreCheck {
         failures += events()
         failures += liveEarthFeeds()
         failures += catalog()
+        failures += focusSceneTitles()
         // a scene without its render recipe would stop the renderer
         if Set(RenderRecipe.all.keys) != Set(SceneKind.allCases) {
             failures.append("render recipes: \(RenderRecipe.all.keys.map(\.rawValue).sorted())")
@@ -102,6 +104,26 @@ enum CoreCheck {
             || named.first(where: { $0.name == "cometImpact" })?.scene != .gasGiant {
             failures.append("event kinds: \(named.map(\.name))")
         }
+        // the kinds the app names (Events.swift) are looked up in the core by name, and a name
+        // it doesn't list would leave its Show Me button doing nothing
+        let byName: [(String, EventSchedule.Kind)] = [
+            ("supernova", EventSchedule.supernova), ("comet", EventSchedule.comet),
+            ("farSupernova", EventSchedule.farSupernova), ("throatFlare", EventSchedule.throatFlare),
+            ("infall", EventSchedule.infall), ("emergence", EventSchedule.emergence),
+            ("cometOutburst", EventSchedule.cometOutburst), ("tailDisconnect", EventSchedule.tailDisconnect),
+            ("stellarFlare", EventSchedule.stellarFlare), ("coronalEjection", EventSchedule.coronalEjection),
+            ("prominenceEruption", EventSchedule.prominenceEruption), ("surge", EventSchedule.surge),
+            ("shellEjection", EventSchedule.shellEjection), ("whiteStorm", EventSchedule.whiteStorm),
+            ("substorm", EventSchedule.substorm), ("cometImpact", EventSchedule.cometImpact),
+            ("accretionOutburst", EventSchedule.accretionOutburst), ("neutronMerger", EventSchedule.neutronMerger),
+            ("quasarFlare", EventSchedule.quasarFlare), ("swarmWave", EventSchedule.swarmWave),
+            ("starGlint", EventSchedule.starGlint), ("eclipseEruption", EventSchedule.eclipseEruption),
+            ("blackHoleMerger", EventSchedule.blackHoleMerger),
+        ]
+        for (name, k) in byName where k.id == 0 || named.first(where: { $0.kind == k })?.name != name {
+            failures.append("event kind \(name): the core has id \(k.id) as \(named.first(where: { $0.kind == k })?.name ?? "nothing")")
+        }
+        if Set(byName.map(\.1)).count != byName.count { failures.append("event kinds: two names share an id") }
         var c = WallpaperConfig()
         c.scene = .eclipse
         for (k, t, hidden) in [(EventSchedule.supernova, 354.0, false), (EventSchedule.supernova, 240, true),
@@ -241,6 +263,24 @@ enum CoreCheck {
         default:
             if "\(a)" != "\(b)" { failures.append("\(path): \(a) vs \(b)") }
         }
+    }
+
+    /// The Focus filter and Shortcuts scene names (FocusFilter.swift) stay literals, since the
+    /// App Intents metadata build.sh extracts takes only constants, so this keeps them matching the
+    /// catalog's titles and the listed scenes.
+    private static func focusSceneTitles() -> [String] {
+        var failures: [String] = []
+        let choices = SceneChoice.allCases.map(\.rawValue), listed = SceneKind.listed.map(\.rawValue)
+        if Set(choices) != Set(listed) || choices.count != listed.count {
+            failures.append("Focus filter scenes: \(choices) but the listed scenes are \(listed)")
+        }
+        for choice in SceneChoice.allCases {
+            let shown = SceneChoice.caseDisplayRepresentations[choice].map { String(localized: $0.title) }
+            if shown != choice.kind.title {
+                failures.append("Focus filter: \(choice.rawValue) is titled \(shown ?? "nothing"), the catalog says \(choice.kind.title)")
+            }
+        }
+        return failures
     }
 
     /// The settings' words (crates/core/src/catalog.rs): the catalog decodes, and every case of every
