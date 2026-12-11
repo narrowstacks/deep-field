@@ -33,6 +33,7 @@ pub use deepfield_desktop::control as control_wire;
 pub use deepfield_desktop::frame_loop::frame_rate_choices;
 pub use deepfield_desktop::host::{Fonts, Host, CUSTOMIZE_TITLE, WELCOME_TITLE};
 pub use deepfield_desktop::tray_menu::customize_request_path;
+use deepfield_desktop::supervise::panic_text;
 
 // MARK: the host
 
@@ -121,14 +122,6 @@ pub fn run_with_big_stack(f: fn() -> i32, crashed: fn(&str)) -> ! {
         }
     };
     std::process::exit(code);
-}
-
-fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
-    payload
-        .downcast_ref::<&str>()
-        .map(|s| s.to_string())
-        .or_else(|| payload.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "(no message)".into())
 }
 
 /// Logs each panic with the file and line it happened at, the rate limit keyed by that place, so

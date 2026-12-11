@@ -82,6 +82,11 @@ pub fn monitors() -> Vec<RECT> {
     rects
 }
 
+/// Each monitor's width over its height, for whether a sky event would show on any of them.
+pub fn monitor_aspects() -> Vec<f64> {
+    monitors().iter().map(|m| (m.right - m.left) as f64 / ((m.bottom - m.top).max(1)) as f64).collect()
+}
+
 /// A rectangle as a comparable value, for `plan_screens` and `check_placement`.
 type RectKey = (i32, i32, i32, i32);
 
