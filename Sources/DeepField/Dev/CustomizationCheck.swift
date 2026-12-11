@@ -202,15 +202,18 @@ enum CustomizationCheck {
         expect(framed.reset(in: .liveEarth) == shifted && shifted.reset(in: .liveEarth) == shifted, "Reset Framing changed a hidden Subject height")
         expect(framed.reset(in: .gasGiant) == PhoneFraming(), "Reset Framing left something set")
 
-        // the frame rates offered: the usual ones, each display's and the saved one, once each, in order
-        func rates(_ displays: [Int], _ saved: Int = 24) -> [Int] { FrameRate.choices(displays: displays, current: saved) }
-        expect(rates([60]) == [12, 24, 30, 60], "rates on a 60 Hz display")
-        expect(rates([120]) == [12, 24, 30, 60, 120], "rates on a 120 Hz display")
-        expect(rates([165]) == [12, 24, 30, 60, 165], "rates on a 165 Hz display")
-        expect(rates([165, 60, 120, 165]) == [12, 24, 30, 60, 120, 165], "rates on mixed displays")
-        expect(rates([60], 20) == [12, 20, 24, 30, 60], "a saved 20 fps isn't listed")
-        expect(rates([60], 165) == [12, 24, 30, 60, 165], "a saved 165 fps isn't listed without its display")
-        expect(rates([0]) == [12, 24, 30, 60] && rates([]) == [12, 24, 30, 60], "rates with no known display")
+        // the frame rates offered: from 10 up, those every display's rate is a multiple of, and the
+        // saved one, once each, in order (the same cases as frame_rate_choices' test)
+        func rates(_ displays: [Int], _ saved: Int = 30) -> [Int] { FrameRate.choices(displays: displays, current: saved) }
+        expect(rates([60]) == [10, 12, 15, 20, 30, 60], "rates on a 60 Hz display")
+        expect(rates([120]) == [10, 12, 15, 20, 24, 30, 40, 60, 120], "rates on a 120 Hz display")
+        expect(rates([144], 24) == [12, 16, 18, 24, 36, 48, 72, 144], "rates on a 144 Hz display")
+        expect(rates([165], 55) == [11, 15, 33, 55, 165], "rates on a 165 Hz display")
+        expect(rates([60, 120, 0]) == [10, 12, 15, 20, 30, 60], "rates on 60 and 120 Hz displays")
+        expect(rates([144, 60], 12) == [12], "rates on 144 and 60 Hz displays")
+        expect(rates([144, 165], 24) == rates([144], 24), "rates on displays with no common rate")
+        expect(rates([60], 24) == [10, 12, 15, 20, 24, 30, 60], "a saved 24 fps isn't listed")
+        expect(rates([]) == rates([60]) && rates([8], 8) == [8], "rates with no known or a slow display")
 
         // and saved rates hold up to the limit
         for (saved, loaded) in [(20, 20), (165, 165), (600, 600), (0, 1), (5000, FrameRate.limit)] {
@@ -218,18 +221,25 @@ enum CustomizationCheck {
         }
         expect((try? ConfigKeys.apply(["fps=165"], to: d))?.config.fps == 165, "the command line can't set 165 fps")
 
-        // frames drawn in a second when the display link ticks at `hz` with some jitter
+        // frames drawn in ten seconds when the display link ticks at `hz` with some jitter
         func drawn(_ fps: Double, hz: Double) -> Int {
-            var last = -1.0, n = 0
-            for i in 0..<Int(hz) {
+            var pacer = FramePacer(), n = 0
+            for i in 0..<Int(hz * 10) {
                 let now = (Double(i) + (i % 2 == 0 ? 0.05 : -0.05)) / hz
-                if FrameRate.isDue(after: now - last, fps: fps) { last = now; n += 1 }
+                if pacer.isDue(at: now, fps: fps, tickPeriod: 1 / hz) { n += 1 }
             }
             return n
         }
-        for (fps, hz, n) in [(24.0, 24.0, 24), (30, 30, 30), (60, 60, 60), (120, 120, 120), (165, 165, 165),
-                             (165, 60, 60), (60, 165, 55), (24, 120, 30), (24, 165, 28)] {
-            expect(drawn(fps, hz: hz) == n, "\(fps) fps on \(hz) Hz ticks drew \(drawn(fps, hz: hz))")
+        for (fps, hz, n) in [(24.0, 24.0, 240), (30, 30, 300), (60, 60, 600), (120, 120, 1200), (165, 165, 1650),
+                             (165, 60, 600), (60, 165, 600), (24, 120, 240), (24, 165, 240), (24, 60, 240),
+                             (24, 30, 240), (12, 60, 120), (8, 60, 80), (30, 59.94, 300)] {
+            let d = drawn(fps, hz: hz)
+            expect(abs(d - n) <= 1, "\(fps) fps on \(hz) Hz ticks drew \(d) in 10 s")
+        }
+        // a 60 Hz display asked for 24 ticks at 30 Hz, too few to make an even 24 from, so the link runs at 60
+        for (fps, hz, rate) in [(24.0, 60.0, 60.0), (30, 60, 30), (12, 60, 12), (8, 60, 20), (24, 120, 24), (24, 165, 55),
+                                 (60, 165, 165), (165, 60, 165)] {
+            expect(FrameRate.linkRate(fps: fps, displayHz: hz) == rate, "\(fps) fps on \(hz) Hz asked the link for \(FrameRate.linkRate(fps: fps, displayHz: hz))")
         }
 
         // (events keeping to the open sky is a core test: crates/core/src/sky_cover.rs)

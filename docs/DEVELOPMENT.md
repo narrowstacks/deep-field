@@ -200,7 +200,7 @@ its scene switch (each scene's own tilt and image settings) is the core's `set_s
 - **Low resolution on purpose.** It renders at 1/3 of screen resolution by default, and the
   compositor scales it up with nearest-neighbor filtering, so the GPU shades about 1/9 of the
   pixels.
-- **Low frame rate.** 24 fps by default, capped at 12 in Low Power Mode and at 8 under thermal
+- **Low frame rate.** 30 fps by default (Customize offers only rates the displays' refresh rates divide evenly), capped at 12 in Low Power Mode and at 8 under thermal
   pressure. The saved rate can be up to 1000, and a slower display runs at its own maximum
   (`Config/FrameRate.swift`).
 - **Stops when nobody can see it.** The display link pauses when the wallpaper window is fully

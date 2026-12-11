@@ -33,14 +33,8 @@ struct SystemTab: View {
     var body: some View {
         Form {
             Section {
-                // the row has room for the usual rates' segments and no more
-                Group {
-                    if rates.count > FrameRate.standard.count {
-                        ratePicker.pickerStyle(.menu)
-                    } else {
-                        ratePicker.pickerStyle(.segmented)
-                    }
-                }
+                // the rates follow the displays, often too many for the row's segments
+                ratePicker.pickerStyle(.menu)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
                     displayRates = NSScreen.screens.map(\.maximumFramesPerSecond)
                 }

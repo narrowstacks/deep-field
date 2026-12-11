@@ -935,13 +935,9 @@ pub fn system_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings>)
     let rates = platform::frame_rate_choices(&s.display_rates, c.fps);
     let items: Vec<(String, bool)> = rates.iter().map(|n| (tr!("customize-fps", fps = *n), *n == c.fps)).collect();
     let picked = rates.clone();
-    // the row has room for the usual rates' segments and no more
-    let fps = if rates.len() > STANDARD_FPS.len() {
-        let menu = s.menu_button("fps", text("customize-frame-rate"), tr!("customize-fps", fps = c.fps), items, move |c, i| c.fps = picked[i], cx);
-        row(text("customize-frame-rate"), None, menu)
-    } else {
-        s.segmented_row("fps", text("customize-frame-rate"), items, move |c, i| c.fps = picked[i], cx)
-    };
+    // the rates follow the displays, often too many for the row's segments
+    let menu = s.menu_button("fps", text("customize-frame-rate"), tr!("customize-fps", fps = c.fps), items, move |c, i| c.fps = picked[i], cx);
+    let fps = row(text("customize-frame-rate"), None, menu);
     let performance = Group::titled(text("customize-performance")).row(fps).footer(
         text("customize-performance-note"),
     );

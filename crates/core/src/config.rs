@@ -514,7 +514,8 @@ pub const DEFAULT_TILT: f64 = 6.3;
 /// Above the refresh rate of any display (FrameRate.swift); the wallpaper never draws faster
 /// than its display, so a higher rate runs at the display's maximum.
 pub const FPS_LIMIT: i64 = 1000;
-pub const STANDARD_FPS: [i64; 4] = [12, 24, 30, 60];
+/// The slowest rate Customize offers.
+pub const MIN_CHOICE_FPS: i64 = 10;
 pub const PIXEL_SIZES: [i64; 6] = [1, 2, 3, 4, 6, 8];
 
 /// Wrapped, because going around keeps the same place (200 is -160) and clamping would move it.
@@ -609,7 +610,7 @@ config_struct! {
     levels: i64 = 5,
     dither: DitherPattern = DitherPattern::Bayer8,
     #[serde(deserialize_with = "whole")]
-    fps: i64 = 24,
+    fps: i64 = 30,
     saturation: f64 = 1.35,
     /// the exposure: scales the scene's light before tone mapping
     brightness: f64 = 1.15,

@@ -434,11 +434,26 @@ impl PausedLook {
     }
 }
 
-/// The frame rates Customize offers (FrameRate.choices): the usual ones, each display's refresh
-/// rate, and the saved rate whatever set it, so the picker always has it to show.
+/// The frame rates Customize offers (FrameRate.choices): every whole rate from 10 up that each
+/// display's refresh rate is a multiple of, so every frame stays on screen for the same number
+/// of refreshes (24 fps on 60 Hz alternates 2 and 3), plus the saved rate whatever set it, so the
+/// picker always has it to show. Displays with no common rate that high get the slowest
+/// display's own; an unknown display counts as 60 Hz.
 pub fn frame_rate_choices(displays: &[i64], current: i64) -> Vec<i64> {
-    let mut v: Vec<i64> = deepfield_core::config::STANDARD_FPS.to_vec();
-    v.extend(displays.iter().copied().filter(|r| (1..=deepfield_core::config::FPS_LIMIT).contains(r)));
+    use deepfield_core::config::{FPS_LIMIT, MIN_CHOICE_FPS};
+    let mut hz: Vec<i64> = displays.iter().copied().filter(|r| (1..=FPS_LIMIT).contains(r)).collect();
+    if hz.is_empty() {
+        hz.push(60);
+    }
+    let lowest = *hz.iter().min().unwrap_or(&60);
+    let even_on = |r: i64, on: &[i64]| on.iter().all(|h| h % r == 0);
+    let mut v: Vec<i64> = (MIN_CHOICE_FPS..=lowest).filter(|&r| even_on(r, &hz)).collect();
+    if v.is_empty() {
+        v = (MIN_CHOICE_FPS..=lowest).filter(|&r| lowest % r == 0).collect();
+    }
+    if v.is_empty() {
+        v.push(lowest);     // a display slower than 10 Hz
+    }
     v.push(current);
     v.sort();
     v.dedup();
@@ -906,10 +921,20 @@ mod tests {
     }
 
     #[test]
-    fn frame_rate_choices_include_the_displays_and_the_current_rate() {
-        let v = frame_rate_choices(&[144, 0, 60], 37);
-        assert!(v.contains(&144) && v.contains(&37) && v.contains(&60));
-        assert!(!v.contains(&0));
-        assert!(v.windows(2).all(|w| w[0] < w[1]));
+    fn frame_rate_choices_divide_every_display() {
+        assert_eq!(frame_rate_choices(&[60], 30), [10, 12, 15, 20, 30, 60]);
+        assert_eq!(frame_rate_choices(&[120], 30), [10, 12, 15, 20, 24, 30, 40, 60, 120]);
+        assert_eq!(frame_rate_choices(&[144], 24), [12, 16, 18, 24, 36, 48, 72, 144]);
+        assert_eq!(frame_rate_choices(&[165], 55), [11, 15, 33, 55, 165]);
+        // even on both screens
+        assert_eq!(frame_rate_choices(&[60, 120, 0], 30), [10, 12, 15, 20, 30, 60]);
+        assert_eq!(frame_rate_choices(&[144, 60], 12), [12]);
+        // nothing from 10 up divides both: the slower screen's own
+        assert_eq!(frame_rate_choices(&[144, 165], 24), [12, 16, 18, 24, 36, 48, 72, 144]);
+        // a saved rate that doesn't fit stays listed
+        assert_eq!(frame_rate_choices(&[60], 24), [10, 12, 15, 20, 24, 30, 60]);
+        // no display known: as 60 Hz
+        assert_eq!(frame_rate_choices(&[], 30), frame_rate_choices(&[60], 30));
+        assert_eq!(frame_rate_choices(&[8], 8), [8]);
     }
 }
