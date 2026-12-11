@@ -363,3 +363,29 @@ jobs:
         run: |
           gh release upload "$GITHUB_REF_NAME" build/release-windows/DeepField-*-Windows-*.exe \
             build/release-windows/appcast-windows.xml --clobber
+
+  # Lists each download's SHA-256 in the release notes and as a SHA256SUMS.txt asset, so a
+  # download can be checked. After every publish job, since the release gets its files from
+  # several; a job that failed leaves its files out of the list. Tag pushes only, so a dry run
+  # publishes nothing.
+  checksums:
+    needs: [release, windows-publish, linux-publish]
+    if: always() && github.event_name == 'push' && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checksums
+        run: |
+          mkdir assets
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir assets \
+            --pattern '*.dmg' --pattern '*.exe' --pattern '*.tar.gz'
+          (cd assets && sha256sum -- * > SHA256SUMS.txt)
+          cat assets/SHA256SUMS.txt
+          # a rerun finds the section already there and leaves the notes alone
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body -q .body > body.md
+          if ! grep -q '^### SHA-256' body.md; then
+            { echo; echo '### SHA-256'; echo; echo '```'; cat assets/SHA256SUMS.txt; echo '```'; } >> body.md
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file body.md
+          fi
+          gh release upload "$GITHUB_REF_NAME" assets/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
