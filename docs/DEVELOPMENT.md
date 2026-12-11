@@ -78,7 +78,10 @@ and Photos code:
 
 - `App/`: entry point, app delegate and menu bar, the per-screen wallpaper windows, runtime flags.
 - `Core/` (Kit): the Swift side of the Rust core's C interface.
-- `Config/`: the settings model (`WallpaperConfig`, whose Codable keys are the saved format;
+- `Config/`: the settings model (`WallpaperConfig`, whose Codable keys are the saved format; its
+  stored properties are written by `scripts/generate-config-fields.py` from the core's
+  `config_struct!` list in `crates/core/src/config.rs`, so a new config field is added there, with
+  its default and doc comment, and the script run, never typed into the Swift by hand;
   `SceneCustomization` holds per-scene image settings and tilts (`tilt` is always the active
   scene's, `sceneTilt` and `sharedTilt` hold the others'); which keys each scene's Reset covers is
   the core's, `crates/core/src/customization.rs`),
