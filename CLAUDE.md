@@ -107,7 +107,7 @@ twinkles used sparingly. Ground scenes in real physics, tuned for looks.
 2. To ship: set `VERSION`, rename `Unreleased` to `## [x.y.z] - <date>` (CI checks a section
    exists for `VERSION`), commit, push `main`, then push an annotated tag:
    `git tag -a vx.y.z -m "Deep Field x.y.z" && git push origin vx.y.z`.
-3. The Release workflow builds, signs, notarizes and publishes on the self-hosted Mac runner;
+3. The Release workflow builds, signs, notarizes and publishes on GitHub-hosted runners;
    installed copies update through Sparkle.
 4. The workflow then pushes an empty `[deploy]` commit to narrowstacks/deep-field-website so it
    rebuilds with the release (needs the `WEBSITE_DEPLOY_TOKEN` secret). If that step fails, push
