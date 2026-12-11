@@ -110,7 +110,7 @@ jobs:
         run: |
           for bin in build/DeepField.app/Contents/MacOS/DeepField \
                      build/DeepField.app/Contents/Frameworks/Sparkle.framework/Sparkle; do
-            lipo -verify_arch arm64 x86_64 "$bin" || { echo "error: $bin is not arm64 + x86_64 ($(lipo -archs "$bin"))" >&2; exit 1; }
+            lipo "$bin" -verify_arch arm64 x86_64 || { echo "error: $bin is not arm64 + x86_64 ($(lipo -archs "$bin"))" >&2; exit 1; }
           done
 
       - name: Package DMG
