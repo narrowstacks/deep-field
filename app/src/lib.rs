@@ -157,8 +157,15 @@ pub fn start_log(process: &str) {
     }
 }
 
+/// Lets Live Earth's downloads follow the system's proxy. Every entry point that can download
+/// (the command line and its dev flags, the wallpaper, Customize's previews) calls it first.
+pub fn use_system_proxy() {
+    deepfield_render::http::set_system_proxy_resolver(|| host().system_proxy());
+}
+
 /// The command line; returns the exit code.
 pub fn run_cli(args: &[String]) -> i32 {
+    use_system_proxy();
     if COMMANDS {
         return cli::run(args);
     }
@@ -185,6 +192,7 @@ pub fn run_dev(args: &[String]) -> i32 {
 
 /// The live wallpaper; an error shows in a dialog, since it may have no console.
 pub fn run_wallpaper() -> i32 {
+    use_system_proxy();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(code) = host().wallpaper_helper(&args) {
         return code;

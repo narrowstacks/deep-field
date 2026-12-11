@@ -24,6 +24,7 @@ fn main() {
     // first, so a panic anywhere (GPUI's platform setup, a window callback) reaches the log: this
     // windowed program has no stderr for Rust's own hook to print to
     deepfield::install_panic_hook();
+    deepfield::use_system_proxy();
     let asked = std::env::args().any(|a| a == "--welcome");
     let request = platform::customize_request_path();
     if !platform::claim_single_instance() {
