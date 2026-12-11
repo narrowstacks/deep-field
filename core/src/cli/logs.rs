@@ -15,8 +15,7 @@ const LINES: usize = 200;
 pub fn usage(p: Platform) -> String {
     let menu = match p {
         Platform::Mac => "\nVerbose Logging is in the menu bar menu, under Troubleshooting.",
-        Platform::Windows => "\nVerbose Logging is in the tray menu, under Troubleshooting.",
-        Platform::Linux => "",
+        Platform::Windows | Platform::Linux => "\nVerbose Logging is in the tray menu, under Troubleshooting.",
     };
     format!("\
 deepfield logs [--verbose] [--follow] [--path] [--with-settings]

@@ -21,7 +21,6 @@ use windows::Win32::Foundation::HANDLE;
 pub use deepfield_desktop::control::{ok, Reply, Request};
 use deepfield_desktop::control::{self as wire, Inbox, Outbox, Transport};
 use deepfield_desktop::supervise::{Panicked, Supervisor};
-use crate::config::WallpaperConfig;
 
 /// The wallpaper's thread message that wakes its loop when a request comes in.
 pub const WM_DEEPFIELD_CONTROL: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 3;
@@ -483,26 +482,9 @@ pub fn send(req: &Request) -> Option<Result<Value, String>> {
     wire::send(&Pipe::this_session(), req)
 }
 
-/// How long the Customize window waits for a settings change to be answered: PATCH_WAIT for the
-/// loop, with room for connecting and the I/O. Past it the change stays pending and is sent
-/// again, so a wallpaper that is stopped whole can't keep the window's saves waiting for good.
-pub const PATCH_DEADLINE: Duration = Duration::from_secs(3);
-
 /// Sends `req` from a thread of its own, to be answered within `limit`.
 pub fn send_in_background(req: Request, limit: Duration) -> wire::Sending {
     wire::Sending::start(Pipe::this_session(), req, limit)
-}
-
-/// Whether the wallpaper answers. `launch` asks the mutex instead, which is there from its first
-/// moment.
-pub fn is_running() -> bool {
-    matches!(send(&Request::Status), Some(Ok(_)))
-}
-
-/// The running wallpaper's settings, or None when it isn't running.
-pub fn live_config() -> Option<WallpaperConfig> {
-    let v = send(&Request::Config)?.ok()?;
-    serde_json::from_value(v.get("config")?.clone()).ok()
 }
 
 #[cfg(test)]

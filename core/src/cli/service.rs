@@ -687,8 +687,9 @@ impl Service<'_> {
             "status" => {}
             _ => return Err("usage: deepfield login [status|on|off]".into()),
         }
-        // each in its own words, as its help says it: a Mac app launches, a Windows program starts
-        let state = (self.app.login(), self.ctx.platform == Platform::Windows);
+        // each in its own words, as its help says it: a Mac app launches, a Windows or Linux
+        // program starts
+        let state = (self.app.login(), self.ctx.platform != Platform::Mac);
         self.print(match state {
             (Login::On, false) => "Launches at login",
             (Login::On, true) => "Starts at login",
@@ -701,9 +702,9 @@ impl Service<'_> {
 
     fn customize(&mut self, args: &[String]) -> Result {
         let a = ParsedArgs::new(args, &["--section"], &[])?;
-        // Windows' Customize window is a program of its own, so it opens whether or not the
-        // wallpaper is running; the Mac's is the app's
-        if self.ctx.platform != Platform::Windows {
+        // Windows' and Linux's Customize window is a program of its own, so it opens whether or
+        // not the wallpaper is running; the Mac's is the app's
+        if self.ctx.platform == Platform::Mac {
             self.require_running("open")?;
         }
         let section = match a.value("--section") {

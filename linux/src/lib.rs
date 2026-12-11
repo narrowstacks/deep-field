@@ -1,7 +1,9 @@
-//! The Linux shell, after the Windows one: the wallpaper's windows behind the desktop icons
-//! (`x11`, `screens`), its loop (`wallpaper`), the tray icon (`tray`), the socket the command line
-//! and the Customize window reach it through (`control`), and the lock screen picture
-//! (`lock_screen`). What it shares with Windows is `deepfield_desktop`'s.
+//! Deep Field's Linux host, after the Windows one: the wallpaper's windows behind the desktop
+//! icons (`x11`, `screens`), its loop (`wallpaper`), the tray icon (`tray`), the socket the
+//! command line and the Customize window reach it through (`control`), the lock screen picture
+//! (`lock_screen`), and ffmpeg for video (`ffmpeg`). What it shares with Windows is
+//! `deepfield_desktop`'s; `Linux` hands the rest to the app crate (`app/`) and the Customize
+//! window (`customize/`) through `deepfield_desktop::host::Host`.
 //!
 //! This first cut is for X11 sessions (GNOME, KDE, Xfce and the rest on Xorg). A Wayland session
 //! has no window type a client can put behind the icons; there the compositor's own layer-shell
@@ -9,9 +11,23 @@
 //!
 //! The three programs share `$XDG_RUNTIME_DIR/DeepField` (`runtime_dir`): the control socket and
 //! the lock files that keep one copy of each running.
+#![cfg(target_os = "linux")]
+
+// the core's log_warn! and the other log macros, everywhere in this crate
+#[macro_use]
+extern crate deepfield_core;
+
+// The scene logic and the renderer's modules under the names this crate's modules use them by;
+// where this crate adds Linux's side to one (schedule, lock_screen), its module re-exports the
+// shared part first.
+pub use deepfield_core::{app_state, config, config_store, demo, events, log, presets, transition};
+pub use deepfield_render::{renderer, view};
 
 pub mod control;
+mod ffmpeg;
+mod host;
 pub mod lock_screen;
+pub mod schedule;
 pub mod screens;
 pub mod tray;
 pub mod visibility;
@@ -27,6 +43,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub use deepfield_desktop::frame_loop::frame_rate_choices;
+pub use host::Linux;
 pub use deepfield_desktop::tray_menu::customize_request_path;
 
 /// Per user and session, open to its owner only: `$XDG_RUNTIME_DIR/DeepField`, or a folder of the
@@ -220,7 +237,7 @@ pub fn start_wallpaper() -> Result<(), String> {
 pub fn start_customize() -> Result<(), String> {
     let exe = program("deepfield-settings").ok_or(
         "The Customize window (deepfield-settings) wasn't found next to Deep Field. Build it with \
-         `cargo build --release` in windows/settings, or edit the settings file from the tray menu.",
+         `cargo build --release` in customize, or edit the settings file from the tray menu.",
     )?;
     spawn_detached(&exe, &[]).map_err(|e| format!("Could not open {}: {e}", exe.display()))
 }

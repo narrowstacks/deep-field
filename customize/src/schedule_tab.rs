@@ -7,7 +7,7 @@ use std::rc::Rc;
 use deepfield::catalog::{interval_title, length_title};
 use deepfield::config::SceneKind;
 use deepfield::schedule::{
-    self, Mode, ScheduleEntry, ScheduleTarget, SystemCalendar, WallpaperSchedule, FADES, INTERVALS,
+    self, Mode, ScheduleEntry, ScheduleTarget, WallpaperSchedule, FADES, INTERVALS,
 };
 use deepfield::transition::TransitionStyle;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -118,7 +118,7 @@ pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings
     let menu = s.schedule_menu("schedule-length".into(), "Length", length_title(sch.fade_seconds), opts,
                                Rc::new(move |s, i| s.fade_seconds = values[i]), cx);
     rows.push(row("Length", Some("How long each switch takes"), menu));
-    let mut status = schedule::status(&sch, s.config(), &presets, &s.schedule_state, false, schedule::now(), &SystemCalendar);
+    let mut status = schedule::status(&sch, s.config(), &presets, &s.schedule_state, false, schedule::now(), crate::platform::calendar());
     // entries this version can't read, or where a file that didn't read was kept (a problem shows
     // in the caption instead)
     if let Some(note) = s.schedule.note() {
@@ -150,7 +150,7 @@ pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings
                 .small()
                 .tooltip("Moves on to the next look and starts the interval over")
                 .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, _, cx| {
-                    if let Some(s) = this.schedule.schedule().skipped(schedule::now(), &SystemCalendar) {
+                    if let Some(s) = this.schedule.schedule().skipped(schedule::now(), crate::platform::calendar()) {
                         this.edit_schedule(cx, |x| *x = s);
                     }
                 })),
@@ -245,8 +245,8 @@ fn entry_row(_s: &mut Settings, e: &ScheduleEntry, index: usize, mode: Mode, pre
         let ed = edit.clone();
         line = line.child(
             Button::new(SharedString::from(format!("entry-time-{index}")))
-                .accessibility_label(menu_name(&format!("Entry {number} starts"), &schedule::time_of_day(minute)))
-                .label(schedule::time_of_day(minute))
+                .accessibility_label(menu_name(&format!("Entry {number} starts"), &crate::platform::time_of_day(minute)))
+                .label(crate::platform::time_of_day(minute))
                 .ghost()
                 .small()
                 .dropdown_caret(true)
@@ -254,7 +254,7 @@ fn entry_row(_s: &mut Settings, e: &ScheduleEntry, index: usize, mode: Mode, pre
                     // an hour, then its minutes in fives (the current one is always there)
                     for hour in 0..24i64 {
                         let ed = ed.clone();
-                        menu = menu.submenu(schedule::time_of_day(hour * 60), window, cx, move |mut m, _, _| {
+                        menu = menu.submenu(crate::platform::time_of_day(hour * 60), window, cx, move |mut m, _, _| {
                             let mut mins: Vec<i64> = (0..12).map(|i| hour * 60 + i * 5).collect();
                             if minute / 60 == hour && !mins.contains(&minute) {
                                 mins.push(minute);
@@ -262,7 +262,7 @@ fn entry_row(_s: &mut Settings, e: &ScheduleEntry, index: usize, mode: Mode, pre
                             }
                             for v in mins {
                                 let ed = ed.clone();
-                                m = m.item(PopupMenuItem::new(schedule::time_of_day(v)).checked(v == minute).on_click(
+                                m = m.item(PopupMenuItem::new(crate::platform::time_of_day(v)).checked(v == minute).on_click(
                                     move |_, _, cx| ed(cx, Rc::new(move |e: &mut ScheduleEntry| e.minute = v)),
                                 ));
                             }

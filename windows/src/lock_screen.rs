@@ -4,10 +4,8 @@
 pub use deepfield_desktop::lock_screen::*;
 
 /// Windows' lock screen picture, through WinRT's LockScreen.
-#[cfg(windows)]
 pub struct WinRtLockScreen;
 
-#[cfg(windows)]
 impl LockScreenImage for WinRtLockScreen {
     fn init(&self) {
         winrt::init();
@@ -35,7 +33,6 @@ impl LockScreenImage for WinRtLockScreen {
 /// is set to spotlight (and 0 for a picture or slideshow). Microsoft doesn't document the value, so
 /// it's only read, for a note to the user; a missing or unreadable one is taken as no spotlight.
 /// Writing it back on restore isn't a supported way to turn spotlight on, so that's left to the user.
-#[cfg(windows)]
 fn spotlight_on() -> bool {
     use windows::core::HSTRING;
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
@@ -49,7 +46,6 @@ fn spotlight_on() -> bool {
     r.is_ok() && value == 1
 }
 
-#[cfg(windows)]
 mod winrt {
     use windows::core::HSTRING;
     use windows::Storage::StorageFile;
@@ -87,7 +83,7 @@ mod winrt {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod system_tests {
     /// Reads (never sets) this machine's lock screen picture through WinRT. Ignored by default
     /// since it depends on the machine: `cargo test --lib -- --ignored lock_screen`.

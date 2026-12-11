@@ -35,7 +35,7 @@ _deepfield() {
     schedule) compadd -- status on off next ;;
     login) compadd -- status on off ;;
     completion) compadd -- zsh bash fish ;;
-    help) compadd -- ${${(f)"$(deepfield help --commands 2>/dev/null)"}%%:*} ;;
+    help) compadd -- dev ${${(f)"$(deepfield help --commands 2>/dev/null)"}%%:*} ;;
     customize) compadd -- --section scene sky image system phone schedule ;;
     logs) compadd -- --verbose --follow --path --with-settings ;;
     render)

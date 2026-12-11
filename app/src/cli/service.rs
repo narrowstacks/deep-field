@@ -1,13 +1,15 @@
 //! The commands that read or change the wallpaper. The core runs them (deepfield_core::cli::service,
-//! shared with the Mac): their arguments, checks and messages are its, and it asks `WinApp` for
-//! what only this side knows or can do. `launch` alone is Windows' own. The commands run in their
-//! own process against the settings files, which the wallpaper and the Customize window watch,
-//! and go to the running wallpaper through `control` only for what it alone can do. A settings
+//! shared with the Mac): their arguments, checks and messages are its, and it asks `DesktopApp`
+//! for what only this side knows or can do, which the host answers where it's the platform's.
+//! `launch` alone is the desktop's own. The commands run in their own process against the settings
+//! files, which the wallpaper and the Customize window watch, and go to the running wallpaper
+//! through the host's pipe or socket only for what it alone can do. A settings
 //! change goes to it as the keys that changed, so it shows at once (with a transition when asked)
 //! and the wallpaper, the only writer of config.json while it runs, is the one that saves it.
 
 use deepfield_core::cli::service::{self as core, App, Commit, Context, Login, NextChange, ScheduleInfo, Status};
-use deepfield_core::cli::Platform;
+use deepfield_desktop::control::Request;
+use deepfield_desktop::host::Host;
 use serde_json::Value;
 
 use super::keys;
@@ -15,9 +17,8 @@ use super::ParsedArgs;
 use crate::app_state::AppState;
 use crate::config::WallpaperConfig;
 use crate::config_store::ConfigStore;
-use crate::control::{self, Request};
 use crate::presets::{PresetStore, UserPreset};
-use crate::schedule::{self, Mode, ScheduleStore, SystemCalendar};
+use crate::schedule::{self, Mode, ScheduleStore};
 
 type Result<T = ()> = std::result::Result<T, String>;
 
@@ -28,9 +29,10 @@ pub fn run(name: &str, args: &[String]) -> Result {
     let cwd = std::env::current_dir().unwrap_or_default();
     let home = keys::home();
     // the commands that don't need to know are spared the round trip
-    let running = !matches!(name, "login" | "customize") && control::is_running();
-    let ctx = Context { platform: Platform::Windows, running, cwd: &cwd, home: &home };
-    let mut app = WinApp { running, config: None, store: None, notes: Vec::new() };
+    let host = crate::host();
+    let running = !matches!(name, "login" | "customize") && host.is_answering();
+    let ctx = Context { platform: host.platform(), running, cwd: &cwd, home: &home };
+    let mut app = DesktopApp { host, running, config: None, store: None, notes: Vec::new() };
     let o = core::run(name, args, &ctx, &mut app);
     print!("{}", o.out);
     eprint!("{}", o.err);
@@ -51,8 +53,9 @@ fn warn(s: &str) {
 }
 
 /// This side of the commands: the settings files, the login item, and the running wallpaper
-/// through its pipe.
-struct WinApp {
+/// through its pipe or socket.
+struct DesktopApp {
+    host: &'static dyn Host,
     running: bool,
     /// the settings the command read, which a change is measured against
     config: Option<WallpaperConfig>,
@@ -61,10 +64,10 @@ struct WinApp {
     notes: Vec<String>,
 }
 
-impl App for WinApp {
+impl App for DesktopApp {
     /// The running wallpaper's settings, or the saved ones.
     fn settings(&mut self) -> (WallpaperConfig, Vec<UserPreset>) {
-        let config = self.running.then(control::live_config).flatten().unwrap_or_else(ConfigStore::saved);
+        let config = self.running.then(|| self.host.live_config()).flatten().unwrap_or_else(ConfigStore::saved);
         let store = PresetStore::load();
         let presets = store.presets().to_vec();
         self.config = Some(config.clone());
@@ -73,20 +76,20 @@ impl App for WinApp {
     }
 
     fn status(&mut self) -> Status {
-        let live = if self.running { control::send(&Request::Status).and_then(|r| r.ok()) } else { None };
+        let live = if self.running { self.host.send(&Request::Status).and_then(|r| r.ok()) } else { None };
         Status {
             version: super::version().to_string(),
             wallpaper: AppState::load().wallpaper_enabled,
             paused: live.as_ref().and_then(|v| v.get("paused")).and_then(Value::as_bool),
             focus_filter: None,
-            login: Some(crate::login::login_item().is_some()),
+            login: Some(self.host.login_item().is_some()),
         }
     }
 
     fn schedule(&mut self) -> ScheduleInfo {
         let store = ScheduleStore::load();
         let s = store.schedule().clone();
-        let next = if s.enabled { s.slot(schedule::now(), &SystemCalendar).and_then(|x| x.next) } else { None };
+        let next = if s.enabled { s.slot(schedule::now(), self.host.calendar()).and_then(|x| x.next) } else { None };
         ScheduleInfo {
             enabled: s.enabled,
             rotating: s.mode == Mode::Rotate,
@@ -94,7 +97,7 @@ impl App for WinApp {
             fade_seconds: s.fade_seconds,
             transition: s.transition,
             next: next.map(|at| {
-                let local = schedule::local_time_string(at);
+                let local = self.host.local_time_string(at);
                 NextChange { at, time: local.clone(), date_time: local }
             }),
             // as the Customize window's caption and the tray's tooltip say it
@@ -103,7 +106,7 @@ impl App for WinApp {
     }
 
     fn login(&mut self) -> Login {
-        if crate::login::login_item().is_some() { Login::On } else { Login::Off }
+        if self.host.login_item().is_some() { Login::On } else { Login::Off }
     }
 
     /// Over `fade` seconds in the running wallpaper, which applies the change to what it shows
@@ -119,7 +122,7 @@ impl App for WinApp {
         }
         if self.running {
             let req = Request::Patch { patch: patch.clone(), fade: c.fade, style: c.style.raw().to_string() };
-            if let Some(reply) = control::send(&req) {
+            if let Some(reply) = self.host.send(&req) {
                 return reply.map(|_| ()).map_err(|e| format!("couldn't save the settings: {e}"));
             }
             // it quit in between: save instead
@@ -141,7 +144,7 @@ impl App for WinApp {
         let c = self.config.as_ref().expect("the settings, read before an event");
         let at = crate::demo::wallpaper_elapsed().unwrap_or(300.0);
         let kind = crate::events::NAMED.iter().find(|n| n.1.id == id).map(|n| n.1).ok_or("no such event")?;
-        if let Some(reason) = crate::sky_cover::hidden_reason(kind, c, &crate::wallpaper::monitor_aspects(), at) {
+        if let Some(reason) = crate::sky_cover::hidden_reason(kind, c, &self.host.monitor_aspects(), at) {
             return Err(reason);
         }
         crate::demo::request(id);
@@ -153,7 +156,7 @@ impl App for WinApp {
     }
 
     fn set_paused(&mut self, paused: bool) -> Result {
-        control::send(&Request::Pause { paused }).unwrap_or(Err("Deep Field quit".into())).map(|_| ())
+        self.host.send(&Request::Pause { paused }).unwrap_or(Err("Deep Field quit".into())).map(|_| ())
     }
 
     fn set_schedule(&mut self, enabled: bool) -> Result {
@@ -166,47 +169,48 @@ impl App for WinApp {
 
     fn skip_schedule(&mut self) -> Result {
         let mut st = ScheduleStore::load();
-        if let Some(skipped) = st.schedule().skipped(schedule::now(), &SystemCalendar) {
+        if let Some(skipped) = st.schedule().skipped(schedule::now(), self.host.calendar()) {
             st.set(skipped);
         }
         st.save_error.map_or(Ok(()), |e| Err(format!("couldn't save the schedule: {e}")))
     }
 
     fn set_login(&mut self, on: bool) -> Result {
-        crate::login::set_login_item(on)
+        self.host.set_login_item(on)
     }
 
     /// The Customize window is a program of its own here, so it opens whether or not the
-    /// wallpaper is running.
+    /// wallpaper is running. A section to show goes in the file the tray's requests use too.
     fn open_customize(&mut self, section: Option<&str>) -> Result {
         if let Some(s) = section {
             let _ = std::fs::create_dir_all(crate::config_store::dir());
-            std::fs::write(crate::tray::customize_request_path(), format!("show-{s}")).map_err(|e| e.to_string())?;
+            std::fs::write(deepfield_desktop::tray_menu::customize_request_path(), format!("show-{s}"))
+                .map_err(|e| e.to_string())?;
         }
-        crate::tray::start_customize()
+        self.host.start_customize()
     }
 
     fn quit(&mut self) -> Result<bool> {
-        crate::tray::close_customize();
+        self.host.close_customize();
         if !self.running {
             // an older copy without the pipe still has its windows to ask
-            if crate::wallpaper::quit_running() {
-                wait_for_exit();
+            if self.host.quit_unanswering() {
+                wait_for_exit(self.host);
                 return Ok(true);
             }
             return Ok(false);
         }
-        control::send(&Request::Quit).unwrap_or(Ok(Value::Null))?;
-        wait_for_exit();
+        self.host.send(&Request::Quit).unwrap_or(Ok(Value::Null))?;
+        wait_for_exit(self.host);
         Ok(true)
     }
 }
 
-/// Waits a few seconds for the wallpaper process to end (its mutex goes with it), so
+/// Waits a few seconds for the wallpaper process to end (its mutex or lock goes with it), so
 /// `deepfield quit && deepfield launch` starts a new copy rather than finding the old one.
-fn wait_for_exit() {
+fn wait_for_exit(host: &dyn Host) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while crate::app_state::wallpaper_running() {
+    while host.wallpaper_running() {
         if std::time::Instant::now() >= deadline {
             warn("Deep Field is still quitting");
             return;
@@ -219,26 +223,26 @@ fn wait_for_exit() {
 /// right after this one reaches it.
 fn launch(args: &[String]) -> Result {
     let a = ParsedArgs::new(args, &[], &["--customize"])?;
-    // The mutex, not the pipe: a copy still starting holds it before it answers, and a second
-    // copy started now would only open Customize.
-    if crate::app_state::wallpaper_running() {
+    let host = crate::host();
+    // The mutex or lock, not the pipe: a copy still starting holds it before it answers, and a
+    // second copy started now would only open Customize.
+    if host.wallpaper_running() {
         if a.has("--customize") {
-            return crate::tray::start_customize();
+            return host.start_customize();
         }
         println!("Deep Field is already running");
         return Ok(());
     }
-    let exe = crate::login::wallpaper_exe().ok_or("deepfield-wallpaper.exe wasn't found next to deepfield.exe")?;
-    crate::login::spawn_detached(&exe, &[]).map_err(|e| format!("couldn't start Deep Field: {e}"))?;
+    host.start_wallpaper()?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while !control::is_running() && std::time::Instant::now() < deadline {
+    while !host.is_answering() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    if !control::is_running() {
+    if !host.is_answering() {
         warn("Deep Field started but isn't answering yet");
     }
     if a.has("--customize") {
-        crate::tray::start_customize()?;
+        host.start_customize()?;
     }
     Ok(())
 }

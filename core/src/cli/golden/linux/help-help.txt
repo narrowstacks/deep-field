@@ -1,3 +1,3 @@
 Help for a command.
 
-deepfield help [COMMAND]
+deepfield help [COMMAND|dev]

@@ -343,7 +343,7 @@ pub fn run() -> Result<(), String> {
     let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let (mut running, last_run) = unclean_exit::Running::begin(
         record.clone(),
-        &format!("Deep Field {} started at {started} (Unix time), process {}", env!("DEEPFIELD_VERSION"), std::process::id()),
+        &format!("Deep Field {} started at {started} (Unix time), process {}", deepfield_desktop::version(), std::process::id()),
     );
     crate::crash::install(&record);
     let crashed_last_time = last_run.as_ref().is_some_and(|l| l.crashed);
@@ -582,13 +582,13 @@ pub fn run() -> Result<(), String> {
                     crate::control::ok()
                 }
                 Request::Quit => {
-                    let _ = reply.send(crate::control::ok());
+                    reply.send(crate::control::ok());
                     // a moment for the reply to reach the command before the process ends
                     std::thread::sleep(Duration::from_millis(150));
                     break 'run;
                 }
             };
-            let _ = reply.send(answer);
+            reply.send(answer);
             tray.update(&store.config, paused);
             tray.update_presets(&presets, &store.config);
         }

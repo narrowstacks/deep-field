@@ -49,7 +49,7 @@ jobs:
           any() { grep -Eq "$1" <<<"$files" && echo true || echo false; }
           {
             # the Rust workspace; shaders/ is read by render-wgpu/build.rs
-            echo "rust=$(any '^(core|render-wgpu|desktop|windows|ffi|shaders|scripts/bench)/|^(Cargo\.(toml|lock)|VERSION|rust-toolchain\.toml|clippy\.toml|rustfmt\.toml)$|^\.cargo/|^\.github/workflows/ci\.yml$')"
+            echo "rust=$(any '^(core|render-wgpu|desktop|app|windows|linux|ffi|shaders|scripts/bench)/|^(Cargo\.(toml|lock)|VERSION|rust-toolchain\.toml|clippy\.toml|rustfmt\.toml)$|^\.cargo/|^\.github/workflows/ci\.yml$')"
             # the translator and the generated layouts (generate_layouts.py writes into the Swift and the core)
             echo "shaders=$(any '^(shaders|render-wgpu)/|^Sources/DeepFieldKit/Rendering/GPULayouts\.swift$|^core/src/gpu_types\.rs$|^\.github/workflows/ci\.yml$')"
             # the shared Swift library and what it compiles against (the core's C header)
@@ -277,8 +277,8 @@ jobs:
   rust-linux:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    # The Rust scene logic and wgpu renderer build off Windows too (the wallpaper, tray and Win32
-    # calls are left out), the first step towards sharing them with Linux and the Mac.
+    # The Rust workspace on Linux: the scene logic, renderer, desktop shell, command line and the
+    # Linux host (linux/). The Windows host (windows/) is empty here; windows.yml builds it.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -294,12 +294,14 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Clippy
-        # Warnings fail here only, so a build never breaks on a new toolchain's lints. Code
-        # behind cfg(windows) is not linted here.
+        # Warnings fail here only, so a build never breaks on a new toolchain's lints. The Windows
+        # host is not linted here.
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Build and test
+        # the Linux host links the system's libxcb (x11rb's XCB connection, which wgpu draws through)
         run: |
+          sudo apt-get update -q && sudo apt-get install -yq libxcb1-dev
           cargo build --release --locked
           cargo test --release --locked --workspace --lib
 
@@ -310,7 +312,7 @@ jobs:
       - name: Render a frame
         # no GPU on hosted runners: Mesa's lavapipe is a software Vulkan driver
         run: |
-          sudo apt-get update -q && sudo apt-get install -yq mesa-vulkan-drivers
+          sudo apt-get install -yq mesa-vulkan-drivers
           ./target/release/deepfield --snapshot "$RUNNER_TEMP/frame.png" --scene blackHole --size 640x360 --defaults
           test -s "$RUNNER_TEMP/frame.png"
 

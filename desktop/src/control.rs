@@ -120,6 +120,12 @@ pub fn send<T: Transport>(transport: &T, req: &Request) -> Option<Result<Value, 
 /// What `send` gave: the reply, an error, or None when the wallpaper isn't running.
 pub type Sent = Option<Result<Value, String>>;
 
+/// How long the Customize window waits for a settings change to be answered: the wallpaper's
+/// loop answers within 1.5 s (each host's `PATCH_WAIT`), with room for connecting and the I/O.
+/// Past it the change stays pending and is sent again, so a wallpaper that is stopped whole can't
+/// keep the window's saves waiting for good.
+pub const PATCH_DEADLINE: Duration = Duration::from_secs(3);
+
 /// A request sent from a thread of its own, so a window sending it isn't held up, with a deadline
 /// of the client's own. The wallpaper answers "busy" in time when its loop is held up, but a
 /// process stopped whole would otherwise keep the sender waiting for good. Once the deadline

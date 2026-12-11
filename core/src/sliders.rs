@@ -532,7 +532,7 @@ mod tests {
                 named.insert(id);
             }
         }
-        for (path, text) in sources("windows/settings/src", "rs") {
+        for (path, text) in sources("customize/src", "rs") {
             for marker in ["slider!(\"", "sliders::spec(\""] {
                 for id in ids(&text, marker) {
                     assert!(SLIDERS.iter().any(|s| s.id == id), "{path}: {marker}{id}\") isn't a slider");
@@ -555,7 +555,7 @@ mod tests {
                 mac.insert(key[0].clone());
             }
         }
-        for (_, text) in sources("windows/settings/src", "rs") {
+        for (_, text) in sources("customize/src", "rs") {
             windows.extend(ids(&text, "stepper_row(\""));
         }
         for s in STEPPERS {

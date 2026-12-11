@@ -2,13 +2,15 @@ name: Windows
 
 # Builds and tests the Windows port on a hosted Windows runner. It has its own workflow so it runs
 # only when a pull request can break it: the Rust crates, the Metal shaders render-wgpu's build.rs
-# translates, and VERSION, which windows/build.rs reads. Swift-side changes that the port should mirror are caught by
+# translates, and VERSION, which desktop/build.rs reads. Swift-side changes that the port should mirror are caught by
 # the parity checks in CI's mac job instead.
 on:
   push:
     branches: [main]
     paths:
       - 'windows/**'
+      - 'app/**'
+      - 'customize/**'
       - 'core/**'
       - 'render-wgpu/**'
       - 'desktop/**'
@@ -20,6 +22,8 @@ on:
   pull_request:
     paths:
       - 'windows/**'
+      - 'app/**'
+      - 'customize/**'
       - 'core/**'
       - 'render-wgpu/**'
       - 'desktop/**'
@@ -158,7 +162,7 @@ jobs:
     defaults:
       run:
         shell: pwsh
-        working-directory: windows/settings
+        working-directory: customize
     steps:
       - uses: actions/checkout@v7
 
@@ -166,7 +170,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: windows/settings
+          workspaces: customize
           shared-key: windows-customize
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
@@ -182,11 +186,11 @@ jobs:
 
       - name: Check the app icon
         if: github.event_name != 'pull_request'
-        run: ..\scripts\check-icon.ps1 target\release\deepfield-settings.exe
+        run: ..\windows\scripts\check-icon.ps1 target\release\deepfield-settings.exe
 
       - name: Check the Media Foundation imports
         if: github.event_name != 'pull_request'
-        run: ..\scripts\check-imports.ps1 target\release\deepfield-settings.exe
+        run: ..\windows\scripts\check-imports.ps1 target\release\deepfield-settings.exe
 
       # Runs the helpers that don't need the window (supervise.rs). Not on pull requests, which
       # only type-check this crate; after the build so it reuses the release artifacts.

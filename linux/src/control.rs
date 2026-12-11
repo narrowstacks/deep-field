@@ -25,9 +25,6 @@ const REPLY_WAIT: Duration = Duration::from_secs(30);
 /// The same for a settings change, which the Customize window sends from its UI thread (see
 /// Windows' `control::PATCH_WAIT`).
 pub const PATCH_WAIT: Duration = Duration::from_millis(1500);
-/// How long the Customize window waits for a settings change to be answered: PATCH_WAIT, with
-/// room for connecting and the I/O.
-pub const PATCH_DEADLINE: Duration = Duration::from_secs(3);
 /// Clients whose requests go to the loop at once; the rest hear "busy".
 const MAX_CLIENTS: usize = 16;
 

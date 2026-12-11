@@ -1,5 +1,5 @@
-//! Settings by key for the command line: the core's (deepfield_core::keys), plus Windows' own
-//! path rules and preset list.
+//! Settings by key for the command line: the core's (deepfield_core::keys), plus the platform's
+//! path rules and the preset list.
 
 use std::path::{Path, PathBuf};
 
@@ -10,11 +10,11 @@ use crate::config::WallpaperConfig;
 /// A path from the command line, relative to the folder it was run in, with `~` for the home
 /// folder.
 pub fn resolve(path: &str, cwd: &Path) -> PathBuf {
-    deepfield_core::cli::resolve(path, cwd, &home(), deepfield_core::cli::Platform::Windows)
+    deepfield_core::cli::resolve(path, cwd, &home(), crate::host().platform())
 }
 
 pub fn home() -> PathBuf {
-    std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default()
+    crate::host().home()
 }
 
 /// Presets by name: a `.deepfield` file, the user's saved presets, the palette presets, then the

@@ -1,27 +1,14 @@
 [package]
-name = "deepfield"
+name = "deepfield-windows"
 version = "0.1.0"
 edition = "2021"
-description = "Deep Field for Windows: animated, pixel-dithered space scenes as the desktop wallpaper"
+description = "Deep Field's Windows host: the wallpaper behind Explorer's icons, the tray icon, the named pipe, the login item, WinSparkle and the rest of Windows' side"
 license-file = "../LICENSE"
 
+# Empty off Windows (src/lib.rs is cfg(windows)), so the workspace still builds and lints there.
 [lib]
-name = "deepfield"
+name = "deepfield_windows"
 path = "src/lib.rs"
-
-# the command line (console)
-[[bin]]
-name = "deepfield"
-path = "src/main.rs"
-
-# the live wallpaper and tray icon (windowed)
-[[bin]]
-name = "deepfield-wallpaper"
-path = "src/wallpaper_main.rs"
-
-# the app icon as a Windows resource (assets/icon.rs)
-[build-dependencies]
-embed-resource = "3"
 
 [dependencies]
 deepfield-core = { path = "../core" }
@@ -32,26 +19,6 @@ bytemuck.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 raw-window-handle = "0.6"
-
-# DEEPFIELD_METAL and DEEPFIELD_SHADERS (windows/scripts/dev.ps1 -DevShaders); off in releases
-[features]
-dev-shaders = ["deepfield-render/dev-shaders"]
-
-# The scene logic, renderer and dev flags build on macOS and Linux too, so the CPU side can be
-# compared with the Mac app's there; the wallpaper, tray, command line and Win32 calls are Windows'.
-[target.'cfg(not(windows))'.dependencies]
-deepfield-core = { path = "../core", features = ["system-calendar"] }
-
-# The Linux shell (src/linux/): the wallpaper's desktop windows over XCB (wgpu draws to them through
-# Vulkan), the tray icon as a StatusNotifierItem over D-Bus (GNOME's AppIndicator extension, KDE and
-# most panels show it; no GTK), and the socket and lock files the programs share.
-[target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "0.13", features = ["allow-unsafe-code", "randr", "shape"] }
-ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
-# whether the screen is locked (the desktop's screensaver service), the version ksni brings
-zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
-libc = "0.2"
-png.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 tray-icon = "0.19"

@@ -2,8 +2,8 @@
 name = "deepfield-settings"
 version = "0.1.0"
 edition = "2021"
-description = "Deep Field for Windows: the Customize window"
-license-file = "../../LICENSE"
+description = "Deep Field on the desktop: the Customize window"
+license-file = "../LICENSE"
 
 # Not a member of the main crate's workspace: GPUI's dependency tree stays out of the wallpaper's
 # builds, and this crate keeps its own Cargo.lock and target dir.
@@ -13,12 +13,12 @@ license-file = "../../LICENSE"
 name = "deepfield-settings"
 path = "src/main.rs"
 
-# the app icon as a Windows resource (assets/icon.rs)
+# the app icon as a Windows resource (windows/assets/icon.rs)
 [build-dependencies]
 embed-resource = "3"
 
 [dependencies]
-deepfield = { path = ".." }
+deepfield = { path = "../app" }
 gpui-kit = "0.10.0"
 # the same version the GPUI and deepfield crates already pull in
 image = { version = "0.25", default-features = false }
@@ -29,20 +29,6 @@ chrono = "0.4"
 # window's handle (the versions GPUI already pulls in)
 futures = "0.3"
 raw-window-handle = "0.6"
-
-# Only the platform module (src/platform.rs) calls Windows.
-[target.'cfg(windows)'.dependencies]
-windows = { version = "0.58", features = [
-    "Win32_Foundation",
-    "Win32_Graphics_Dwm",
-    "Win32_System_Com",
-    "Win32_System_Registry",
-    "Win32_System_Threading",
-    "Win32_Globalization",
-    "Win32_UI_Shell",
-    "Win32_UI_Shell_Common",
-    "Win32_UI_WindowsAndMessaging",
-] }
 
 [profile.release]
 opt-level = 3

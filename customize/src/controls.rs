@@ -111,7 +111,7 @@ pub fn group_header(title: &str) -> Stateful<Div> {
 /// The group title's look alone, for a header that's a button of its own.
 pub fn caps_header(title: &str) -> Div {
     div()
-        .font_family(crate::platform::fonts::MONO)
+        .font_family(crate::platform::fonts().mono)
         .text_size(px(10.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::secondary())

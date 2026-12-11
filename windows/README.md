@@ -41,7 +41,7 @@ windows\scripts\dev.ps1 -Run      # build everything, restart the wallpaper (-De
 The repo has two Cargo workspaces, and building one never rebuilds the other: `Cargo.toml` at the
 repo root holds this crate, the scene logic (`core/`), the renderer (`render-wgpu/`) and the
 desktop shell's platform-free half (`desktop/`), and builds into the root's `target` folder; the
-Customize window (below) is `windows\settings`, with a `target` folder of its own. `dev.ps1` builds
+Customize window (below) is `customize`, with a `target` folder of its own. `dev.ps1` builds
 both with the same profile (release, or debug with `-DebugBuild`), prints each program's path and
 timestamp, and fails if either build does. To build just the root workspace:
 
@@ -60,10 +60,11 @@ The same workspace also builds on macOS, without the wallpaper, tray, commands o
 calls: `cargo build --release` and `cargo test --workspace --lib` there give the scene logic, the
 renderer (Metal) and the developer flags, so
 `./target/release/deepfield --snapshot out.png --defaults --scene galaxy` on a Mac renders the
-same frame as the Mac app's `--snapshot`. On Linux it also builds an early X11 shell
-(`src/linux/`): the wallpaper in a desktop-type window per display under the desktop icons, a
-StatusNotifierItem tray icon, the control socket in `$XDG_RUNTIME_DIR/DeepField`, and
-`deepfield launch`, `quit`, `status` and `customize`. CI builds it on Linux for every pull request.
+same frame as the Mac app's `--snapshot`. On Linux it also builds the X11 host (`linux/`): the
+wallpaper in a desktop-type window per display under the desktop icons, a StatusNotifierItem tray
+icon, the control socket in `$XDG_RUNTIME_DIR/DeepField`, an XDG autostart entry for `deepfield
+login`, ffmpeg for `render`'s video and still formats past PNG, and the same command line as here.
+CI builds and lints it on Linux for every pull request.
 
 A tray icon appears in the notification area: take the scene off the desktop and put it back
 (Show on Desktop), pause, pick a scene, preset or pixel size, turn the schedule on or skip ahead,
@@ -94,7 +95,7 @@ sections beside it. It's built with [GPUI](https://www.gpui.rs) through
 out of the wallpaper's build:
 
 ```powershell
-cd windows\settings
+cd customize
 cargo build --release
 .\target\release\deepfield-settings.exe
 ```
@@ -106,12 +107,12 @@ and two changes made at once both stay; otherwise the window reads the file agai
 changes on top and saves (written whole and renamed into place, so nobody reads half a file).
 The preview renders with the same library as the wallpaper, on a thread of its own. Only one
 copy runs; opening it again brings the window forward. Ctrl+1 to Ctrl+6 pick a section and
-Ctrl+[ and Ctrl+] step through the scenes. Everything it asks of Windows, and the parts of the
-`deepfield` library only Windows has, go through `settings/src/platform.rs`; off Windows its
-stand-ins keep the window building, which is where a Linux port starts.
+Ctrl+[ and Ctrl+] step through the scenes. Everything it asks of Windows goes through
+`customize/src/platform.rs`, which calls the host (`deepfield::host()`, here `deepfield-windows`);
+on Linux the same calls reach `deepfield-linux`.
 
 The tray menu's Customize item starts `deepfield-settings.exe` from the wallpaper's own folder,
-falling back to `windows\settings\target\<profile>` of the same profile while developing (a debug
+falling back to `customize\target\<profile>` of the same profile while developing (a debug
 wallpaper never opens a release Customize window; when that copy is older than the wallpaper, the
 log says so, and `dev.ps1` rebuilds both). The installer puts
 `deepfield.exe`, `deepfield-wallpaper.exe` and `deepfield-settings.exe` side by side. The
@@ -269,15 +270,22 @@ code can be shared with a Linux port:
   their framing over any transport, the frame loop's pieces (each display's pane over its view,
   transitions, pacing and the pause policy) and the schedule runner, the lock screen still's state
   (behind a `LockScreenImage` the platform supplies), the tray menu's items and actions, the
-  `render` command's frames and encoders (behind an `Mp4Writer`), the location provider, and
-  finding the app's programs and editing a PATH.
-- `windows/src/` (`deepfield`, this folder): the Windows shell and the command line: the wallpaper
-  windows and their loop, drawing the tray menu, login item, the location service, updater, the
-  named pipe, and the Win32 and WinRT halves of the schedule's calendar, the lock screen picture,
-  still formats (WIC) and the MP4 writer (Media Foundation). It re-exports the core and renderer's
-  modules, so `deepfield::config` reads as before; the Customize window (`settings/`) builds on it.
+  `render` command's frames and encoders (behind an `Mp4Writer`), the location provider,
+  finding the app's programs and editing a PATH, and `host::Host`: everything the command line and
+  the Customize window ask of the platform, in one trait.
+- `app/` at the repo root (`deepfield`): the platform-free app, which builds `deepfield.exe` and
+  `deepfield-wallpaper.exe`: the command line, the developer flags, the phone export's movie,
+  logging and panic setup, and the programs' entry points, each calling into the host. It
+  re-exports the core and renderer's modules, so `deepfield::config` reads as before.
+- `windows/src/` (`deepfield-windows`, this folder): the Windows host, `Windows`, which implements
+  `Host` and nothing else the app calls: the wallpaper windows and their loop, drawing the tray
+  menu, login item, the location service, updater, the named pipe, and the Win32 and WinRT halves
+  of the schedule's calendar, the lock screen picture, still formats (WIC) and the MP4 writer
+  (Media Foundation). `linux/` is the Linux host beside it.
+- `customize/` at the repo root (`deepfield-settings`): the Customize window, below. It builds on
+  `app/`, and reaches Windows only through the host.
 
-Run `cargo test --workspace` to test all four.
+Run `cargo test --workspace` to test them all.
 
 - `render-wgpu/src/renderer.rs` follows `Rendering/Renderer.swift`: the one-time ray bake and sky
   pass (compute), the scene's fragment pass, bloom, and a present pass that scales the frame up
