@@ -24,8 +24,8 @@ each platform:
 | Platform | File | Notes |
 | --- | --- | --- |
 | macOS 14 or later | `DeepField.dmg` | Universal (Apple silicon and Intel), signed and notarized |
-| Windows 10 and 11, x64 | `DeepField-<version>-Windows-x64.exe` | Installer, not signed yet |
-| Windows on Arm | `DeepField-<version>-Windows-arm64.exe` | Installer, not signed yet, runs natively |
+| Windows 10 and 11, x64 | `DeepField-<version>-Windows-x64.exe` | Signed installer |
+| Windows on Arm | `DeepField-<version>-Windows-arm64.exe` | Signed installer, runs natively |
 | Linux x86_64 | `DeepField-<version>-Linux-x86_64.tar.gz` | Early preview, X11 only |
 | Linux arm64 | `DeepField-<version>-Linux-arm64.tar.gz` | Early preview, X11 only |
 
@@ -44,14 +44,8 @@ start Deep Field when you sign in. Deep Field lives in the tray instead of the m
 everything works except Focus filters, Shortcuts and Live Photo exports, which are Mac-only.
 [`crates/windows/README.md`](crates/windows/README.md) covers the details.
 
-The installer isn't signed yet, so Windows warns about it. SmartScreen shows "Windows protected
-your PC": choose **More info**, then **Run anyway**. On Windows 11 with Smart App Control on
-(clean installs of 22H2 and later can have it on), an unsigned installer is blocked outright,
-with no **Run anyway**. Until the installer is signed, the choices are to turn Smart App Control
-off in Windows Security under App & browser control (on many Windows 11 versions it can't be
-turned back on without reinstalling Windows, so weigh that) or to skip the Windows version. The
-release lists each download's SHA-256, also as `SHA256SUMS.txt`, so you can check yours with
-`Get-FileHash <file>` in PowerShell.
+Each release lists the SHA-256 of every download, also as `SHA256SUMS.txt`, so you can check
+yours with `Get-FileHash <file>` in PowerShell.
 
 ### Linux
 

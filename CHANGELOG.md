@@ -8,7 +8,7 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 - Windows on Arm PCs get their own installer, `DeepField-<version>-Windows-arm64.exe`, which runs natively instead of emulated and updates itself the same way.
 - An early Linux version for X11, on x86_64 and arm64: `DeepField-<version>-Linux-x86_64.tar.gz` or `-Linux-arm64.tar.gz` in the release.
 - The Mac app now draws its scenes with the same core as the Windows app, so both look and behave the same.
-- Releases now list the SHA-256 of every download (also as `SHA256SUMS.txt`) so you can check what you downloaded, and the README explains the Windows installer's SmartScreen and Smart App Control warnings until it is signed.
+- Releases now list the SHA-256 of every download, also as `SHA256SUMS.txt`, so you can check what you downloaded.
 - Mac: settings or presets that can't be read are no longer lost: they are copied to `config.invalid.json` or `presets.invalid.json` in `~/Library/Application Support/DeepField` before your next change replaces them (a later copy gets a timestamped name instead of replacing the first), individual presets that can't be read are kept as they are, and the menu says so.
 - Mac: one schedule entry this version can't read (a scene from a newer version, say) no longer empties the whole schedule; it is kept as it is through your edits. A saved schedule that can't be read at all is copied to `schedule.invalid.json` before your next change replaces it, and the Schedule section says so. Settings saved when a Focus began that can't be put back are kept the same way, in `focus-settings.invalid.json`.
 - Show Logs, Verbose Logging and Copy Diagnostics in the menu, and `deepfield logs` on the command line, for reporting a problem.
