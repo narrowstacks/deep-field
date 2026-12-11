@@ -294,7 +294,10 @@ pub fn run() -> Result<(), String> {
                                      ScheduleRun::FirstLook, &tray, paused);
                     }
                 }
-                Err(e) => log_warn!("no GPU yet ({e}); trying again in {:?}", screens.renderer_delay()),
+                Err(e) => {
+                    log_warn!("no GPU yet ({e}); trying again in {:?}", screens.renderer_delay());
+                    tray.set_problem(Problem::Gpu, Some(&format!("{} (see the log)", deepfield_render::no_gpu::headline(&e))));
+                }
             }
         }
         tray.set_problem(Problem::Wallpaper, screens.note(r.is_some()).as_deref());

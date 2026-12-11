@@ -107,6 +107,12 @@ pub trait Host: Sync {
         None
     }
 
+    /// What to tell someone whose machine has no GPU driver the renderer can use: what to install
+    /// and where the docs are. Added to the renderer's "no GPU adapter" error.
+    fn no_gpu_hint(&self) -> Option<String> {
+        None
+    }
+
     // MARK: files, dialogs and the user's locale
 
     /// Opens a file with its default app, or a folder in the file manager.

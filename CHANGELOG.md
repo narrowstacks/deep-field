@@ -8,6 +8,7 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 - Windows on Arm PCs get their own installer, `DeepField-<version>-Windows-arm64.exe`, which runs natively instead of emulated and updates itself the same way.
 - An early Linux version for X11, on x86_64 and arm64: `DeepField-<version>-Linux-x86_64.tar.gz` or `-Linux-arm64.tar.gz` in the release.
 - Linux: a notification and a tray item tell you when a newer version is out, checked once a day or with Check for Updates in the tray. Check for Updates Automatically turns the daily check off.
+- Linux: a machine with no Vulkan driver now gets an error that names what is missing and what to install (Mesa's Vulkan drivers or the NVIDIA driver), says which GPU it did find through OpenGL, and links the Linux guide, in the command line, the log and the tray.
 - Linux: the wallpaper stops drawing behind the lock screen on more desktops: Cinnamon and MATE, and any whose locker tells logind the session is locked (light-locker, xfce4-screensaver and others).
 - The Mac app now draws its scenes with the same core as the Windows app, so both look and behave the same.
 - Releases now list the SHA-256 of every download, also as `SHA256SUMS.txt`, so you can check what you downloaded.
