@@ -451,7 +451,10 @@ mod tests {
             }
         }
         let used = crate::text::used();
-        let unused: Vec<String> = crate::text::ids("en").into_iter().filter(|id| !used.contains(id)).collect();
+        let elsewhere: Vec<String> =
+            crate::text::ASKED_IN_SOURCE.iter().flat_map(|(file, _)| crate::text::ids_in("en", Some(file))).collect();
+        let unused: Vec<String> =
+            crate::text::ids("en").into_iter().filter(|id| !used.contains(id) && !elsewhere.contains(id)).collect();
         assert!(unused.is_empty(), "English messages nothing asks for: {unused:?}");
     }
 

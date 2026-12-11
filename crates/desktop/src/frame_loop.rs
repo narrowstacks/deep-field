@@ -463,11 +463,13 @@ pub fn gpu_name(r: &Renderer) -> String {
 
 /// The tray's note while the renderer draws on the CPU (`software_note`), short enough to fit
 /// whole after a bug's note in the tooltip.
-pub const SOFTWARE_NOTE: &str = "No usable graphics card; drawing in software";
+pub fn software_note_text() -> &'static str {
+    deepfield_core::text::text("tooltip-software")
+}
 
 /// The tray's note when the renderer draws on the CPU, or None on a GPU.
 pub fn software_note(r: &Renderer) -> Option<&'static str> {
-    r.software().then_some(SOFTWARE_NOTE)
+    r.software().then(software_note_text)
 }
 
 /// A renderer, with every scene warmed up from the current one, or why there's none yet (a driver

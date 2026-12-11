@@ -9,6 +9,8 @@ use std::path::PathBuf;
 
 use deepfield_core::config::{SceneKind, WallpaperConfig, PIXEL_SIZES};
 use deepfield_core::presets::PresetStore;
+use deepfield_core::text::text;
+use deepfield_core::tr;
 use deepfield_core::schedule::{Mode, WallpaperSchedule};
 use crate::recovery::Trouble;
 
@@ -83,20 +85,20 @@ impl Item {
     /// `schedule_title`).
     pub fn title(self) -> &'static str {
         match self {
-            Item::ShowOnDesktop => "Show on Desktop",
+            Item::ShowOnDesktop => text("tray-show-on-desktop"),
             Item::Pause => pause_title(false),
-            Item::Customize => "Customize...",
-            Item::Schedule => "Change on Schedule",
-            Item::Skip => "Next in Schedule",
-            Item::LockScreen => "Use Scene on Lock Screen",
-            Item::Guide => "Welcome Guide...",
-            Item::EditSettings => "Edit Settings File...",
-            Item::ShowLogs => "Show Logs",
-            Item::Verbose => "Verbose Logging",
-            Item::IgnoreOcclusion => "Draw Under Covering Windows",
-            Item::CopyDiagnostics => "Copy Diagnostics",
-            Item::CheckForUpdates => "Check for Updates...",
-            Item::Quit => "Quit Deep Field",
+            Item::Customize => text("tray-customize"),
+            Item::Schedule => text("tray-schedule"),
+            Item::Skip => text("tray-skip"),
+            Item::LockScreen => text("tray-lock-screen"),
+            Item::Guide => text("tray-guide"),
+            Item::EditSettings => text("tray-edit-settings"),
+            Item::ShowLogs => text("tray-show-logs"),
+            Item::Verbose => text("tray-verbose"),
+            Item::IgnoreOcclusion => text("tray-ignore-occlusion"),
+            Item::CopyDiagnostics => text("tray-copy-diagnostics"),
+            Item::CheckForUpdates => text("tray-check-for-updates"),
+            Item::Quit => text("tray-quit"),
         }
     }
 
@@ -127,16 +129,16 @@ pub fn scenes() -> Vec<SceneKind> {
 
 /// The Pixel Size submenu: each size and its title, checked when it's the setting.
 pub fn pixel_sizes() -> impl Iterator<Item = (i64, String)> {
-    PIXEL_SIZES.iter().map(|&n| (n, format!("{n} px")))
+    PIXEL_SIZES.iter().map(|&n| (n, tr!("tray-pixels", size = n)))
 }
 
 pub fn pause_title(paused: bool) -> &'static str {
-    if paused { "Resume Animation" } else { "Pause Animation" }
+    text(if paused { "tray-resume" } else { "tray-pause" })
 }
 
 /// With nothing scheduled yet the toggle opens Customize to set it up.
 pub fn schedule_title(s: &WallpaperSchedule) -> &'static str {
-    if s.entries.is_empty() { "Set Up Schedule..." } else { "Change on Schedule" }
+    text(if s.entries.is_empty() { "tray-set-up-schedule" } else { "tray-schedule" })
 }
 
 /// Next in Schedule shows only while a rotation of two or more runs (the Mac's menu).
@@ -145,13 +147,15 @@ pub fn shows_skip(s: &WallpaperSchedule) -> bool {
 }
 
 /// The Presets submenu's item with no presets saved (not clickable).
-pub const NO_PRESETS: &str = "No saved presets yet";
+pub fn no_presets() -> &'static str {
+    text("tray-no-presets")
+}
 
-/// The requests after the presets in their submenu, and their titles.
+/// The requests after the presets in their submenu, and their titles' message ids.
 pub const PRESET_REQUESTS: [(&str, &str); 3] = [
-    ("save-preset", "Save Current Settings as Preset..."),
-    ("import-preset", "Import Preset..."),
-    ("export-preset", "Export Current Settings..."),
+    ("save-preset", "tray-save-preset"),
+    ("import-preset", "tray-import-preset"),
+    ("export-preset", "tray-export-preset"),
 ];
 
 /// The id of the preset that is the current look, whose item is checked.
@@ -303,7 +307,7 @@ impl Entry {
 /// look, then saving, importing and exporting.
 fn presets_submenu(p: &PresetsMenu) -> Vec<Node> {
     let mut nodes: Vec<Node> = if p.presets.is_empty() {
-        vec![Entry::note(NO_PRESETS)]
+        vec![Entry::note(no_presets())]
     } else {
         p.presets
             .iter()
@@ -315,7 +319,7 @@ fn presets_submenu(p: &PresetsMenu) -> Vec<Node> {
         nodes.push(Entry::note(problem));
     }
     nodes.push(Node::Separator);
-    nodes.extend(PRESET_REQUESTS.iter().map(|&(request, title)| Entry::item(title, true, TrayAction::Request(request))));
+    nodes.extend(PRESET_REQUESTS.iter().map(|&(request, title)| Entry::item(text(title), true, TrayAction::Request(request))));
     nodes
 }
 
@@ -330,8 +334,8 @@ pub fn tree(m: &MenuState, f: Features) -> Vec<Node> {
         Entry::item(pause_title(m.paused), m.on_desktop, TrayAction::TogglePause),
         Entry::fixed(Item::Customize),
         Node::Separator,
-        Node::Submenu { title: "Scene", children: scenes },
-        Node::Submenu { title: "Presets", children: presets_submenu(&m.presets) },
+        Node::Submenu { title: text("tray-scene"), children: scenes },
+        Node::Submenu { title: text("tray-presets"), children: presets_submenu(&m.presets) },
         Entry::check(m.schedule_title, m.schedule_on, TrayAction::ToggleSchedule),
     ];
     if m.skip {
@@ -346,13 +350,13 @@ pub fn tree(m: &MenuState, f: Features) -> Vec<Node> {
         troubleshooting.push(Entry::fixed(Item::CopyDiagnostics));
     }
     menu.extend([
-        Node::Submenu { title: "Pixel Size", children: sizes },
+        Node::Submenu { title: text("tray-pixel-size"), children: sizes },
         Node::Separator,
         Entry::fixed_check(Item::LockScreen, m.lock_screen),
         Node::Separator,
         Entry::fixed(Item::Guide),
         Entry::fixed(Item::EditSettings),
-        Node::Submenu { title: "Troubleshooting", children: troubleshooting },
+        Node::Submenu { title: text("tray-troubleshooting"), children: troubleshooting },
     ]);
     match f.updates {
         Updates::None => {}
@@ -364,7 +368,7 @@ pub fn tree(m: &MenuState, f: Features) -> Vec<Node> {
                 menu.push(Entry::item(crate::update_check::available_title(v), true, TrayAction::OpenUpdate));
             }
             menu.push(Entry::fixed(Item::CheckForUpdates));
-            menu.push(Entry::check(crate::update_check::AUTO_TITLE, m.auto_update, TrayAction::ToggleAutoUpdateCheck));
+            menu.push(Entry::check(crate::update_check::auto_title(), m.auto_update, TrayAction::ToggleAutoUpdateCheck));
         }
     }
     menu.extend([Node::Separator, Entry::fixed(Item::Quit)]);
@@ -380,13 +384,13 @@ pub enum Problem {
     Wallpaper,
     /// A bug stopped the scene or a worker (`supervise::bug_note`).
     Bug,
-    /// Drawing in software, with no GPU the renderer can use (`frame_loop::SOFTWARE_NOTE`).
+    /// Drawing in software, with no GPU the renderer can use (`frame_loop::software_note_text()`).
     Gpu,
     /// config.json not reading or saving.
     Config,
     /// schedule.json not reading or saving.
     Schedule,
-    /// The command line's pipe isn't up (`PIPE_NOTE`).
+    /// The command line's pipe isn't up (`pipe_note`).
     Pipe,
     /// The last run crashed, for a few minutes after the launch (`supervise::last_run_note`).
     /// Last, as it's about the past: anything wrong now matters more.
@@ -397,7 +401,9 @@ pub const PROBLEMS: usize = 7;
 
 /// The tooltip's note while the command line's pipe can't be made, its name most likely taken by
 /// another process: commands and the Customize window can't reach this copy.
-pub const PIPE_NOTE: &str = "Commands and Customize can't reach it (Troubleshooting: Show Logs)";
+pub fn pipe_note() -> &'static str {
+    text("tooltip-pipe")
+}
 
 /// The tooltip's longest, in characters (Windows cuts it there).
 pub const TOOLTIP_MAX: usize = 127;
@@ -405,31 +411,31 @@ pub const TOOLTIP_MAX: usize = 127;
 /// The tooltip: the app's name, then each problem in `Problem` order, cut to `TOOLTIP_MAX`.
 pub fn tooltip(problems: &[Option<String>; PROBLEMS]) -> String {
     let all: Vec<&str> = problems.iter().flatten().map(String::as_str).collect();
-    let text = if all.is_empty() { "Deep Field".to_string() } else { format!("Deep Field: {}", all.join("; ")) };
-    text.chars().take(TOOLTIP_MAX).collect()
+    let full = if all.is_empty() { text("tooltip-app").to_string() } else { tr!("tooltip-with-problems", problems = &all.join("; ")) };
+    full.chars().take(TOOLTIP_MAX).collect()
 }
 
-/// Where a wallpaper problem's note points: the log says what failed, and the report is what a
-/// bug report needs.
-const SEE_TROUBLESHOOTING: &str = "(Troubleshooting: Show Logs, Copy Diagnostics)";
+/// `what`, pointing where to look: the log says what failed, and the report is what a bug
+/// report needs.
+fn see_troubleshooting(what: &str) -> String {
+    tr!("tooltip-see-logs-and-diagnostics", what = what)
+}
 
 /// The tooltip's note when the wallpaper isn't showing, from `Recovery::trouble`. `any_screens`:
 /// some displays show it, so only the others are missing.
 pub fn wallpaper_note(t: Trouble, any_screens: bool) -> String {
-    let what = match t {
-        Trouble::GpuGaveUp => "The GPU keeps failing, wallpaper off",
-        Trouble::NoScreens if any_screens => "A display has no wallpaper",
-        Trouble::NoScreens => "The wallpaper can't reach the desktop",
-    };
-    format!("{what} {SEE_TROUBLESHOOTING}")
+    see_troubleshooting(text(match t {
+        Trouble::GpuGaveUp => "tooltip-wallpaper-gpu-gave-up",
+        Trouble::NoScreens if any_screens => "tooltip-wallpaper-one-display",
+        Trouble::NoScreens => "tooltip-wallpaper-no-desktop",
+    }))
 }
 
 /// The tooltip's note while the first renderer can't be made at startup: still trying, or
 /// stopped until the displays change or Explorer restarts.
 pub fn no_gpu_note(gave_up: bool) -> String {
     // nothing about the wallpaper, which Show on Desktop may have off anyway
-    let what = if gave_up { "The GPU didn't start" } else { "Waiting for the GPU" };
-    format!("{what} {SEE_TROUBLESHOOTING}")
+    see_troubleshooting(text(if gave_up { "tooltip-gpu-gave-up" } else { "tooltip-gpu-waiting" }))
 }
 
 /// What the tray shows, sent from the wallpaper's loop to the thread that runs the tray, so the
@@ -607,29 +613,29 @@ mod tests {
             assert!(note.len() + "Deep Field: ".len() <= TOOLTIP_MAX, "{note}");
             assert!(note.ends_with("Copy Diagnostics)"), "{note}");
         }
-        assert!(PIPE_NOTE.len() + "Deep Field: ".len() <= TOOLTIP_MAX);
+        assert!(pipe_note().len() + "Deep Field: ".len() <= TOOLTIP_MAX);
         // the pipe's note comes last, after everything more urgent
         let mut p: [Option<String>; PROBLEMS] = Default::default();
-        p[Problem::Pipe as usize] = Some(PIPE_NOTE.into());
+        p[Problem::Pipe as usize] = Some(pipe_note().into());
         p[Problem::Schedule as usize] = Some("schedule".into());
-        assert_eq!(tooltip(&p), format!("Deep Field: schedule; {PIPE_NOTE}"));
+        assert_eq!(tooltip(&p), format!("Deep Field: schedule; {}", pipe_note()));
     }
 
     #[test]
     fn with_every_note_at_once_the_most_important_survive_the_cut() {
-        use crate::frame_loop::SOFTWARE_NOTE;
-        use crate::supervise::{bug_note, LAST_RUN_NOTE};
+        use crate::frame_loop::software_note_text;
+        use crate::supervise::{bug_note, last_run_note_text};
         let every = |wallpaper: bool| {
             let mut p = Problems::default();
             if wallpaper {
                 p.set(Problem::Wallpaper, Some(&wallpaper_note(Trouble::NoScreens, false)));
             }
             p.set(Problem::Bug, bug_note(true, &[crate::lock_screen::FEATURE]).as_deref());
-            p.set(Problem::Gpu, Some(SOFTWARE_NOTE));
+            p.set(Problem::Gpu, Some(software_note_text()));
             p.set(Problem::Config, Some(&"settings ".repeat(20)));
             p.set(Problem::Schedule, Some("schedule.json doesn't read"));
-            p.set(Problem::Pipe, Some(PIPE_NOTE));
-            p.set(Problem::LastRun, Some(LAST_RUN_NOTE)).unwrap()
+            p.set(Problem::Pipe, Some(pipe_note()));
+            p.set(Problem::LastRun, Some(last_run_note_text())).unwrap()
         };
         // the wallpaper missing comes first, whole
         let t = every(true);
@@ -642,15 +648,15 @@ mod tests {
         let bug = bug_note(true, &[]).unwrap();
         assert!(t.starts_with("Deep Field: A bug stopped this scene; pick another; A bug stopped the lock screen still"), "{t}");
         let mut p = Problems::default();
-        p.set(Problem::LastRun, Some(LAST_RUN_NOTE));
-        p.set(Problem::Pipe, Some(PIPE_NOTE));
+        p.set(Problem::LastRun, Some(last_run_note_text()));
+        p.set(Problem::Pipe, Some(pipe_note()));
         p.set(Problem::Bug, Some(&bug));
-        let t = p.set(Problem::Gpu, Some(SOFTWARE_NOTE)).unwrap();
-        assert!(t.starts_with(&format!("Deep Field: {bug}; {SOFTWARE_NOTE}")), "{t}");
+        let t = p.set(Problem::Gpu, Some(software_note_text())).unwrap();
+        assert!(t.starts_with(&format!("Deep Field: {bug}; {}", software_note_text())), "{t}");
         assert!(!t.contains("crashed last time"), "{t}");
         // alone, the crash note shows whole
         let mut p = Problems::default();
-        assert_eq!(p.set(Problem::LastRun, Some(LAST_RUN_NOTE)).unwrap(), format!("Deep Field: {LAST_RUN_NOTE}"));
+        assert_eq!(p.set(Problem::LastRun, Some(last_run_note_text())).unwrap(), format!("Deep Field: {}", last_run_note_text()));
     }
 
     #[test]
@@ -870,9 +876,9 @@ mod tests {
     fn the_tooltip_changes_only_with_its_problems() {
         let mut p = Problems::default();
         assert_eq!(p.set(Problem::Pipe, None), None);
-        assert_eq!(p.set(Problem::Pipe, Some(PIPE_NOTE)), Some(format!("Deep Field: {PIPE_NOTE}")));
+        assert_eq!(p.set(Problem::Pipe, Some(pipe_note())), Some(format!("Deep Field: {}", pipe_note())));
         // reported again every pass: nothing new
-        assert_eq!(p.set(Problem::Pipe, Some(PIPE_NOTE)), None);
+        assert_eq!(p.set(Problem::Pipe, Some(pipe_note())), None);
         assert_eq!(p.set(Problem::Pipe, None), Some("Deep Field".into()));
     }
 
