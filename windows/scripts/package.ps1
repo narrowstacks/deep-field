@@ -141,7 +141,7 @@ if (-not $SkipBuild) {
     Step "Building deepfield and deepfield-wallpaper $Version"
     Invoke-Checked cargo @('build', '--profile', 'dist') $windows
     Step 'Building deepfield-settings'
-    Invoke-Checked cargo @('build', '--profile', 'dist') (Join-Path $windows 'settings')
+    Invoke-Checked cargo @('build', '--profile', 'dist') (Join-Path $repo 'customize')
 }
 
 # MARK: stage
@@ -151,7 +151,7 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
 # the workspace (Cargo.toml at the repo root) builds into the root's target folder
 Copy-Item "$repo\target\dist\deepfield.exe", "$repo\target\dist\deepfield-wallpaper.exe" $stage
-Copy-Item "$windows\settings\target\dist\deepfield-settings.exe" $stage
+Copy-Item "$repo\customize\target\dist\deepfield-settings.exe" $stage
 $programs = 'deepfield.exe', 'deepfield-wallpaper.exe', 'deepfield-settings.exe' | ForEach-Object { Join-Path $stage $_ }
 & (Join-Path $PSScriptRoot 'check-icon.ps1') @programs
 if ($LASTEXITCODE) { throw 'a program has no loadable app icon' }

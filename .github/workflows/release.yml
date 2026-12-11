@@ -166,7 +166,7 @@ jobs:
         with:
           workspaces: |
             .
-            windows/settings
+            customize
 
       # Inno Setup 7, for the installer's dark style and background image; the runner image may
       # only have 6, so a pinned release is installed, checked against its SHA-256

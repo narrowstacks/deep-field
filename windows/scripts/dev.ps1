@@ -24,7 +24,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $windows = Split-Path -Parent $PSScriptRoot
 $repo = Split-Path -Parent $windows
-$settings = Join-Path $windows 'settings'
+$settings = Join-Path $repo 'customize'
 $profileName = if ($DebugBuild) { 'debug' } else { 'release' }
 # @(if ...) gives an empty array, not $null, which cargo would receive as an empty argument
 $profileArgs = @(if (-not $DebugBuild) { '--release' })

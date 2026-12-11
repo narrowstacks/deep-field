@@ -2,12 +2,12 @@
 # platform-free half (desktop), the Windows shell and command line (windows), and the C interface
 # the Mac app links the core through (ffi). core, render-wgpu and desktop have no Windows code, for
 # the Linux port to share.
-# The Customize window (windows/settings) and the shader translator (shaders/msl2wgsl) keep their
+# The Customize window (customize) and the shader translator (shaders/msl2wgsl) keep their
 # own lockfiles: GPUI's dependency tree stays out of the wallpaper's, and the translator builds on
 # its own in CI. The Mac app is the Swift package beside this (Package.swift).
 [workspace]
 members = ["core", "render-wgpu", "desktop", "windows", "ffi"]
-exclude = ["windows/settings", "shaders/msl2wgsl"]
+exclude = ["customize", "shaders/msl2wgsl"]
 resolver = "2"
 
 [workspace.dependencies]

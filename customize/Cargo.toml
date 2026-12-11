@@ -3,7 +3,7 @@ name = "deepfield-settings"
 version = "0.1.0"
 edition = "2021"
 description = "Deep Field for Windows: the Customize window"
-license-file = "../../LICENSE"
+license-file = "../LICENSE"
 
 # Not a member of the main crate's workspace: GPUI's dependency tree stays out of the wallpaper's
 # builds, and this crate keeps its own Cargo.lock and target dir.
@@ -18,7 +18,7 @@ path = "src/main.rs"
 embed-resource = "3"
 
 [dependencies]
-deepfield = { path = ".." }
+deepfield = { path = "../windows" }
 gpui-kit = "0.10.0"
 # the same version the GPUI and deepfield crates already pull in
 image = { version = "0.25", default-features = false }

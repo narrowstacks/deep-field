@@ -220,7 +220,7 @@ pub fn start_wallpaper() -> Result<(), String> {
 pub fn start_customize() -> Result<(), String> {
     let exe = program("deepfield-settings").ok_or(
         "The Customize window (deepfield-settings) wasn't found next to Deep Field. Build it with \
-         `cargo build --release` in windows/settings, or edit the settings file from the tray menu.",
+         `cargo build --release` in customize, or edit the settings file from the tray menu.",
     )?;
     spawn_detached(&exe, &[]).map_err(|e| format!("Could not open {}: {e}", exe.display()))
 }

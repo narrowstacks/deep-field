@@ -1,4 +1,4 @@
-// Shared by windows/build.rs and windows/settings/build.rs.
+// Shared by windows/build.rs and customize/build.rs.
 
 /// The Media Foundation libraries the MP4 writer imports (windows/src/mobile_export.rs keeps the
 /// same list, and windows/scripts/check-imports.ps1 checks the result).
