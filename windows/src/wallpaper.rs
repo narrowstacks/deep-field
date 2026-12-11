@@ -39,7 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use deepfield_desktop::frame_loop::{
     desktop_clock, frame_interval, gpu_name, idle_wait, loop_sleep, make_renderer, next_frame, schedule_changed,
-    software_note, start_transition, FrameGaps, PausedLook, COVER_CHECK, IDLE_TICK,
+    software_note, start_transition, FrameGaps, PausedLook, ScheduleRun, COVER_CHECK, IDLE_TICK,
 };
 use deepfield_desktop::supervise::{bug_note, last_run_note};
 use deepfield_desktop::unclean_exit;
@@ -497,10 +497,8 @@ pub fn run() -> Result<(), String> {
                         s.enabled = !s.enabled;
                         if let Some(old) = schedules.set(s) {
                             schedule_changed(&old, &schedules, &mut sched_state);
-                            if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets,
-                                                              &mut screens, r.as_ref(), true) {
-                                report_save(&tray, &store, saved);
-                            }
+                            run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, r.as_ref(),
+                                         ScheduleRun::Again, &tray, paused);
                         }
                     }
                     tray.update_schedule(schedules.schedule());
@@ -509,10 +507,8 @@ pub fn run() -> Result<(), String> {
                     if let Some(s) = schedules.schedule().skipped(schedule::now(), &SystemCalendar) {
                         if let Some(old) = schedules.set(s) {
                             schedule_changed(&old, &schedules, &mut sched_state);
-                            if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets,
-                                                              &mut screens, r.as_ref(), true) {
-                                report_save(&tray, &store, saved);
-                            }
+                            run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, r.as_ref(),
+                                         ScheduleRun::Again, &tray, paused);
                         }
                     }
                 }
@@ -612,14 +608,8 @@ pub fn run() -> Result<(), String> {
             tray.set_problem(Problem::Schedule, schedules.problem().as_deref());
             // Each second, rather than only at the next switch's time: that also catches waking
             // from sleep, a new clock time or time zone, and an edit. A slot switches only once.
-            if schedules.schedule().enabled {
-                if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens,
-                                                  r.as_ref(), true) {
-                    report_save(&tray, &store, saved);
-                }
-                tray.update(&store.config, paused);
-                tray.update_presets(&presets, &store.config);
-            }
+            run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, r.as_ref(), ScheduleRun::Again,
+                         &tray, paused);
             // presets saved, renamed or deleted in the Customize window
             if presets.reload_if_changed() {
                 tray.set_presets(&presets, &store.config);
@@ -672,10 +662,8 @@ pub fn run() -> Result<(), String> {
                             crate::tray::request_customize("welcome");
                         }
                         // the first switch cuts straight over, since nothing is on screen yet
-                        if let Some(saved) = run_schedule(&schedules, &mut sched_state, &mut store, &presets,
-                                                          &mut screens, Some(r), false) {
-                            report_save(&tray, &store, saved);
-                        }
+                        run_schedule(&schedules, &mut sched_state, &mut store, &presets, &mut screens, Some(r),
+                                     ScheduleRun::FirstLook, &tray, paused);
                     }
                 }
                 Err(e) => log_warn!("no GPU yet ({e}); trying again in {:?}", screens.renderer_delay()),
@@ -905,11 +893,19 @@ fn report_save(tray: &Tray, store: &ConfigStore, saved: Result<(), String>) {
     }
 }
 
-/// Runs the schedule now on the system's calendar (`frame_loop::run_schedule`). Not before the
-/// first renderer: its first run then cuts straight to the entry due.
+/// Runs the schedule now on the system's calendar (`frame_loop::run_schedule`; nothing before the
+/// first renderer, whose run cuts straight to the entry due), and shows the result on the tray: the
+/// look it switched to, or a settings save that failed.
+#[allow(clippy::too_many_arguments)]
 fn run_schedule(schedules: &ScheduleStore, state: &mut ScheduleState, store: &mut ConfigStore, presets: &PresetStore,
-                screens: &mut Screens, r: Option<&Renderer>, fade: bool) -> Option<Result<(), String>> {
-    deepfield_desktop::frame_loop::run_schedule(schedules, state, store, presets, screens.panes(), r?, fade, &SystemCalendar)
+                screens: &mut Screens, r: Option<&Renderer>, run: ScheduleRun, tray: &Tray, paused: bool) {
+    let saved = deepfield_desktop::frame_loop::run_schedule(schedules, state, store, presets, screens.panes(), r, run,
+                                                            &SystemCalendar);
+    if let Some(saved) = saved {
+        report_save(tray, store, saved);
+    }
+    tray.update(&store.config, paused);
+    tray.update_presets(presets, &store.config);
 }
 
 /// Each monitor's width over its height, for whether a sky event would show on any of them.
