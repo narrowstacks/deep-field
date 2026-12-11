@@ -25,6 +25,7 @@ static LOCALES: &[(&str, &[(&str, &str)])] = &[(
         ("scenes.ftl", include_str!("../locales/en/scenes.ftl")),
         ("sliders.ftl", include_str!("../locales/en/sliders.ftl")),
         ("schedule.ftl", include_str!("../locales/en/schedule.ftl")),
+        ("desktop.ftl", include_str!("../locales/en/desktop.ftl")),
     ],
 )];
 
@@ -244,13 +245,22 @@ macro_rules! tr {
     };
 }
 
-/// Every message id (and `message.attribute`) in a language's files, for the tests.
+/// The English files whose messages other crates ask for, each with the source folders that ask:
+/// every id in them must be written out whole, as a string literal, somewhere in those folders
+/// (`text("tray-quit")`, never `format!("tray-{}")`), so a test can find a message nothing asks
+/// for. The core's own files are checked as they're asked for instead
+/// (`catalog::tests::every_message_is_used`), since the core builds their ids from saved names.
 #[cfg(test)]
-pub(crate) fn ids(tag: &str) -> Vec<String> {
+pub(crate) const ASKED_IN_SOURCE: &[(&str, &[&str])] = &[("desktop.ftl", &["crates/desktop/src", "crates/windows/src", "crates/linux/src"])];
+
+/// Every message id (and `message.attribute`) in a language's files (or only the file `only`),
+/// for the tests.
+#[cfg(test)]
+pub(crate) fn ids_in(tag: &str, only: Option<&str>) -> Vec<String> {
     use fluent_syntax::ast::Entry;
     let (_, files) = LOCALES.iter().find(|(t, _)| *t == tag).unwrap();
     let mut out = Vec::new();
-    for (name, source) in *files {
+    for (name, source) in files.iter().filter(|(name, _)| only.is_none_or(|o| o == *name)) {
         let r = FluentResource::try_new(source.to_string()).unwrap_or_else(|(_, e)| panic!("{tag}/{name}: {e:?}"));
         for entry in r.entries() {
             if let Entry::Message(m) = entry {
@@ -262,6 +272,11 @@ pub(crate) fn ids(tag: &str) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+pub(crate) fn ids(tag: &str) -> Vec<String> {
+    ids_in(tag, None)
 }
 
 #[cfg(test)]
@@ -291,6 +306,43 @@ mod tests {
         for (tag, _) in &LOCALES[1..] {
             for id in ids(tag) {
                 assert!(english.contains(&id), "{tag} has {id}, which English doesn't");
+            }
+        }
+    }
+
+    /// Each message in a file other crates read is named in their source (`ASKED_IN_SOURCE`).
+    #[test]
+    fn messages_other_crates_read_are_asked_for() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        fn read_all(dir: &std::path::Path, out: &mut String) {
+            for e in std::fs::read_dir(dir).unwrap_or_else(|_| panic!("no {}", dir.display())) {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    read_all(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs" || x == "swift") {
+                    out.push_str(&std::fs::read_to_string(&p).unwrap());
+                }
+            }
+        }
+        for (file, dirs) in ASKED_IN_SOURCE {
+            let mut source = String::new();
+            for dir in *dirs {
+                read_all(&root.join(dir), &mut source);
+            }
+            let unused: Vec<String> = ids_in("en", Some(file)).into_iter().filter(|id| !source.contains(&format!("\"{id}\""))).collect();
+            assert!(unused.is_empty(), "{file}: messages nothing in {dirs:?} asks for: {unused:?}");
+            // and the other way: each id those folders ask for by text("...") or tr!("...") exists
+            let english = ids("en");
+            for marker in ["text(\"", "tr!(\""] {
+                for (i, _) in source.match_indices(marker) {
+                    // text( alone, not a function whose name ends in it
+                    if source[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.') {
+                        continue;
+                    }
+                    let rest = &source[i + marker.len()..];
+                    let id = &rest[..rest.find('"').unwrap()];
+                    assert!(english.iter().any(|e| e == id), "{dirs:?} ask for {id}, which isn't in locales/en");
+                }
             }
         }
     }

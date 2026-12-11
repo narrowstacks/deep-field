@@ -7,6 +7,9 @@
 //! API rate limit or token, and `releases/latest` skips prereleases, so it names the newest stable
 //! release. Every platform ships from the same tag and VERSION, so the Mac's version is everyone's.
 
+
+use deepfield_core::text::text;
+use deepfield_core::tr;
 /// The newest stable release's appcast (`scripts/release/appcast.sh`).
 pub const APPCAST_URL: &str = "https://github.com/narrowstacks/deep-field/releases/latest/download/appcast.xml";
 /// The releases, each at `tag/v<version>`.
@@ -19,7 +22,9 @@ pub const MAX_FEED_BYTES: usize = 256 * 1024;
 pub const TIMEOUT_SECS: u64 = 20;
 
 /// The tray checkbox that turns the daily check on or off.
-pub const AUTO_TITLE: &str = "Check for Updates Automatically";
+pub fn auto_title() -> &'static str {
+    deepfield_core::text::text("tray-auto-update-check")
+}
 
 /// Whether the automatic check is due at `now` (Unix seconds), last run at `last`. One never run
 /// is due, and so is one dated after `now`, since the clock was set back past it.
@@ -125,7 +130,7 @@ pub fn release_page(version: &str) -> String {
 
 /// The tray item that opens the newer release's page.
 pub fn available_title(version: &str) -> String {
-    format!("Version {version} is available...")
+    deepfield_core::tr!("tray-update-available", version = version)
 }
 
 /// What one check found.
@@ -159,11 +164,10 @@ pub fn outcome(found: &Found, current: &str, seen: Option<&str>, manual: bool) -
         Found::Latest(latest) => {
             let newer = is_newer(latest, current);
             let notify = if newer && (manual || seen != Some(latest.as_str())) {
-                Some((format!("Deep Field {latest} is available"),
-                      format!("You have {current}. Download the new version from its release page, or from the tray \
-                               menu's \"{}\" item.", available_title(latest))))
+                Some((tr!("update-available", latest = latest.as_str()),
+                      tr!("update-available-body", current = current, item = &available_title(latest))))
             } else if manual && !newer {
-                Some(("Deep Field is up to date".to_string(), format!("{current} is the newest version.")))
+                Some((text("update-up-to-date").to_string(), tr!("update-up-to-date-body", current = current)))
             } else {
                 None
             };
@@ -172,8 +176,7 @@ pub fn outcome(found: &Found, current: &str, seen: Option<&str>, manual: bool) -
         Found::Failed(_) => {
             let available = seen.filter(|s| is_newer(s, current)).map(str::to_string);
             let notify = manual.then(|| {
-                ("Couldn't check for updates".to_string(),
-                 "Deep Field couldn't reach GitHub. Check the connection and try again.".to_string())
+                (text("update-failed").to_string(), text("update-failed-body").to_string())
             });
             Outcome { available, notify, latest: seen.map(str::to_string) }
         }

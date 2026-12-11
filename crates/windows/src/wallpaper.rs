@@ -765,7 +765,7 @@ pub fn quit_running() -> bool {
 /// The command line's pipe not being up shows on the tray icon until it is.
 fn show_pipe(tray: &Tray, control: &crate::control::Server) {
     if let Some(up) = control.pipe_change() {
-        tray.set_problem(Problem::Pipe, (!up).then_some(deepfield_desktop::tray_menu::PIPE_NOTE));
+        tray.set_problem(Problem::Pipe, (!up).then(deepfield_desktop::tray_menu::pipe_note));
     }
 }
 

@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use deepfield_core::config::WallpaperConfig;
 use deepfield_core::saved::{OnInvalid, Saved, SavedFile, Storage};
 use deepfield_core::store::write_atomic_bytes;
+use deepfield_core::text::text;
+use deepfield_core::tr;
 use deepfield_render::recovery::{StillRetries, StillRetry, STILL_RETRY};
 use deepfield_render::renderer::Renderer;
 
@@ -37,7 +39,6 @@ pub trait LockScreenImage: Send + 'static {
     fn local_time(&self, t: f64) -> String;
 }
 
-const LEFT_ALONE: &str = "Not updated: you chose another lock screen picture. Use Set Now to replace it.";
 
 /// FNV-1a, enough to tell one picture from another.
 fn hash(bytes: &[u8]) -> u64 {
@@ -154,16 +155,16 @@ impl LockScreenStill {
             StillRetry::NewRenderer => {
                 // waits above until the new renderer
                 self.due = Some((Instant::now(), force));
-                let _ = self.jobs.send(Job::Failed("Waiting for the graphics card; the still is made once it's back."));
+                let _ = self.jobs.send(Job::Failed(text("lock-screen-waiting-gpu")));
                 false
             }
             StillRetry::Later => {
                 self.due = Some((Instant::now() + STILL_RETRY, force));
-                let _ = self.jobs.send(Job::Failed("Couldn't make the still; trying again shortly."));
+                let _ = self.jobs.send(Job::Failed(text("lock-screen-retrying")));
                 true
             }
             StillRetry::GiveUp => {
-                let _ = self.jobs.send(Job::Failed("Couldn't make the still. Change the look or use Set Now to try again."));
+                let _ = self.jobs.send(Job::Failed(text("lock-screen-still-failed")));
                 true
             }
         }
@@ -182,8 +183,6 @@ const READ_BACK_WAIT: Duration = Duration::from_millis(if cfg!(test) { 1 } else 
 /// The lock screen worker, as the log and the tray name it when it stops after a bug.
 pub const FEATURE: &str = "the lock screen still";
 
-/// The status the Customize window shows once the worker has stopped after a bug.
-const STOPPED: &str = "Stopped after a bug (Troubleshooting: Show Logs). Restart Deep Field to try again.";
 
 /// lock-screen.json, which says whether a picture of the user's is kept: one that read but isn't
 /// valid is left for them to fix or delete rather than replaced, as replacing it would forget
@@ -221,7 +220,7 @@ fn worker(image: impl LockScreenImage, jobs: Receiver<Job>) {
             Err(Panicked::Again) => restore.then(|| Instant::now() + RESTORE_RETRY),
             Err(Panicked::Stop) => {
                 // so the Customize window doesn't show it busy forever
-                let _ = catch_unwind(AssertUnwindSafe(|| w.run(Job::Failed(STOPPED))));
+                let _ = catch_unwind(AssertUnwindSafe(|| w.run(Job::Failed(text("lock-screen-stopped")))));
                 return;
             }
         };
@@ -331,7 +330,7 @@ fn set_still(image: &impl LockScreenImage, state: &mut LockState, folder: &Path,
     state.busy = false;
     match showing(image, state) {
         Showing::Unknown(e) => {
-            state.status = format!("Couldn't read the lock screen picture: {e}");
+            state.status = tr!("lock-screen-read-failed", error = &e.to_string());
             return;
         }
         // the user picked another picture since we last set ours: leave it unless forced
@@ -342,7 +341,7 @@ fn set_still(image: &impl LockScreenImage, state: &mut LockState, folder: &Path,
             if state.setting.is_some()
                 && state.original.as_ref().is_some_and(|o| std::fs::read(o).is_ok_and(|b| b == shown)) => {}
         Showing::Theirs(_) if state.original.is_some() && !force => {
-            state.status = LEFT_ALONE.into();
+            state.status = text("lock-screen-left-alone").into();
             return;
         }
         // the picture to put back: the first one replaced, or the user's newer choice. A copy
@@ -355,7 +354,7 @@ fn set_still(image: &impl LockScreenImage, state: &mut LockState, folder: &Path,
                 match set_aside(&old, None) {
                     Ok(moved) => state.original = Some(moved),
                     Err(e) => {
-                        state.status = format!("Couldn't keep a copy of your lock screen picture: {e}");
+                        state.status = tr!("lock-screen-keep-failed", error = &e.to_string());
                         return;
                     }
                 }
@@ -363,12 +362,12 @@ fn set_still(image: &impl LockScreenImage, state: &mut LockState, folder: &Path,
             // a file at the new copy's name that the record doesn't know of
             if copy.exists() {
                 if let Err(e) = set_aside(&copy, state.original.as_deref()) {
-                    state.status = format!("Couldn't keep a copy of your lock screen picture: {e}");
+                    state.status = tr!("lock-screen-keep-failed", error = &e.to_string());
                     return;
                 }
             }
             if let Err(e) = write_atomic_bytes(&copy, &shown) {
-                state.status = format!("Couldn't keep a copy of your lock screen picture: {e}");
+                state.status = tr!("lock-screen-keep-failed", error = &e.to_string());
                 return;
             }
             state.original = Some(copy);
@@ -381,21 +380,21 @@ fn set_still(image: &impl LockScreenImage, state: &mut LockState, folder: &Path,
     let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     let path = folder.join(format!("still-{millis}.png"));
     if let Err(e) = deepfield_render::capture::write_png(&path.to_string_lossy(), width, height, rgba) {
-        state.status = format!("Couldn't make the still: {e}");
+        state.status = tr!("lock-screen-make-failed", error = &e.to_string());
         return;
     }
     state.setting = Some(path.clone());
     if let Err(e) = save(state) {
         state.setting = None;
         let _ = std::fs::remove_file(&path);
-        state.status = format!("Couldn't save what was kept of your lock screen picture: {e}");
+        state.status = tr!("lock-screen-save-kept-failed", error = &e.to_string());
         return;
     }
     let set = image.set_image(&path);
     state.setting = None;
     if let Err(e) = set {
         let _ = std::fs::remove_file(&path);
-        state.status = format!("Couldn't set the lock screen picture: {e}");
+        state.status = tr!("lock-screen-set-failed", error = &e.to_string());
         return;
     }
     // a moment's wait between tries: the read may fail while Windows is still storing it
@@ -419,7 +418,7 @@ fn set_still(image: &impl LockScreenImage, state: &mut LockState, folder: &Path,
         }
     }
     state.current = Some(path);
-    state.status = format!("Set at {}.", image.local_time(deepfield_core::schedule::now()));
+    state.status = tr!("lock-screen-set-at", time = &image.local_time(deepfield_core::schedule::now()));
     clean_up(state, folder);
 }
 
@@ -482,16 +481,15 @@ fn restore_original(image: &impl LockScreenImage, state: &mut LockState, folder:
 
 fn restored_status(spotlight: bool) -> String {
     if spotlight {
-        format!("Restored your lock screen picture. {SPOTLIGHT_OFF}")
+        format!("{} {}", text("lock-screen-restored"), text("lock-screen-spotlight-off"))
     } else {
-        "Restored your lock screen picture.".into()
+        text("lock-screen-restored").into()
     }
 }
 
-/// Windows has no supported way for an app to turn spotlight back on, so the user is told how.
-/// Hedged, since spotlight is told from a registry value Microsoft doesn't document.
-const SPOTLIGHT_OFF: &str =
-    "If it was a Windows spotlight picture, turn spotlight on again in Settings > Personalization > Lock screen.";
+// Windows has no supported way for an app to turn spotlight back on, so the user is told how
+// (lock-screen-spotlight-off). Hedged, since spotlight is told from a registry value Microsoft
+// doesn't document.
 
 /// Puts the user's picture back now, from outside the wallpaper (`deepfield lock-screen restore`,
 /// which the uninstaller runs after quitting it): what it did, or why it couldn't. The wallpaper
@@ -507,18 +505,18 @@ impl<I: LockScreenImage, S: Storage> Worker<I, S> {
         let before = match self.doc.editable() {
             Ok(s) => s,
             Err(u) => {
-                return Err(format!("{} doesn't read ({}), so the lock screen is left alone. Fix or delete it; a picture \
-                                    kept from before is in {}.", self.doc.storage().name(), u.reason(), self.folder.display()))
+                return Err(tr!("lock-screen-record-unreadable", file = &self.doc.storage().name().to_string(),
+                               reason = &u.reason().to_string(), folder = &self.folder.display().to_string()))
             }
         };
         if before.original.is_none() && before.current.is_none() {
-            return Ok("Deep Field hasn't set the lock screen picture; nothing to put back.".into());
+            return Ok(text("lock-screen-nothing-to-restore").into());
         }
         let done = self.run(Job::Restore);
         let status = self.doc.value().status.clone();
         match done {
             // another picture shows, and no copy was kept to set aside
-            Done::Yes if status.is_empty() => Ok("Left the lock screen picture showing: it isn't Deep Field's still.".into()),
+            Done::Yes if status.is_empty() => Ok(text("lock-screen-not-ours").into()),
             Done::Yes => Ok(status),
             Done::Later => Err(status),
         }
@@ -743,7 +741,7 @@ mod tests {
         // the user picks the same picture again in Windows' settings
         *w.image.shown.borrow_mut() = USERS.to_vec();
         set(&mut w, false);
-        assert_eq!(w.doc.value().status, LEFT_ALONE);
+        assert_eq!(w.doc.value().status, text("lock-screen-left-alone"));
         assert_eq!(&*w.image.shown.borrow(), USERS);
         done(w);
     }
@@ -787,7 +785,7 @@ mod tests {
         set(&mut w, false);
         *w.image.shown.borrow_mut() = b"ours, re-encoded".to_vec();
         set(&mut w, false);
-        assert_eq!(w.doc.value().status, LEFT_ALONE);
+        assert_eq!(w.doc.value().status, text("lock-screen-left-alone"));
         assert_eq!(w.run(Job::Restore), Done::Yes);
         assert_eq!(&*w.image.shown.borrow(), b"ours, re-encoded");
         assert_eq!((w.doc.value().original.as_ref(), w.image.sets.take()), (None, 1));

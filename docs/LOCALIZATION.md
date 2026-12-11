@@ -17,10 +17,16 @@ once for every platform.
 | `scenes.ftl` | Scene names with their blurb, details and shared-settings note; the notes under a scene's controls; the merger detections; Live Earth's Time footer | `config.rs`, `catalog.rs` |
 | `sliders.ftl` | Slider titles and help (`slider-<id>`), and how a slider's value reads (`value-*`) | `sliders.rs` |
 | `schedule.ftl` | Schedule modes, transitions, interval and length names | `schedule.rs`, `transition.rs`, `catalog.rs` |
+| `desktop.ftl` | The Windows and Linux tray menu, the tray icon's tooltip notes, Linux's update notifications, the lock screen still's status | `crates/desktop` (`tray_menu.rs`, `supervise.rs`, `frame_loop.rs`, `update_check.rs`, `lock_screen.rs`), the hosts |
 
-Still in code: the Mac's SwiftUI views and menus, the tray menu and desktop messages
-(`crates/desktop`), the Windows and Linux Customize window's own labels (`crates/customize`), and
-the Windows and Linux hosts. Those move in later changes, into new files in the same folder.
+Still in code: the Mac's SwiftUI views and menus, the Windows and Linux Customize window's own
+labels (`crates/customize`), the hosts' own dialogs and notifications (`crates/windows`,
+`crates/linux`), and the names of background workers in the tooltip's bug note ("the lock screen
+still"). Those move in later changes, into new files in the same folder. The Customize window's
+titles (`CUSTOMIZE_TITLES` in `crates/desktop/src/host.rs`) stay English on purpose for now: the
+tray finds the window by its title from another process, so a translated title needs both
+processes to agree on the language first. The command line's output and messages
+(`crates/desktop/src/control.rs`, `crates/app/src/cli`) are out of scope, like the dev flags.
 
 App Intents text in `Sources/DeepField/App/FocusFilter.swift` stays as literals: Apple's build
 step reads it from the compiled code, not at run time. Localizing it means an Xcode String
@@ -71,8 +77,13 @@ passed as strings; whole counts are passed as numbers so a translation can choos
 - every file parses and no id repeats (`text::tests`);
 - every id the code asks for exists (a missing one fails the test that asks for it; in the apps
   it logs a warning and shows the id);
-- every English message is one the code asks for (`catalog::tests::every_message_is_used`), so
-  no text lingers for translators after its control is gone;
+- every English message is one the code asks for, so no text lingers for translators after its
+  control is gone. The core's own files are checked as the core asks for them
+  (`catalog::tests::every_message_is_used`), since it builds their ids from saved names. A file
+  other crates read is listed in `ASKED_IN_SOURCE` (`text.rs`) with the folders that read it:
+  those folders must write each id out whole (`text("tray-quit")`, never `format!("tray-{}")`),
+  and the test finds every id there and every `text("...")` or `tr!("...")` they ask for in the
+  files;
 - a translation has only ids English has.
 
 ## Adding a language

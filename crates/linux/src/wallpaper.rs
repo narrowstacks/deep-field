@@ -134,7 +134,7 @@ pub fn run() -> Result<(), String> {
             tray.update_available(available);
         }
         if let Some(up) = control.pipe_change() {
-            tray.set_problem(Problem::Pipe, (!up).then_some(deepfield_desktop::tray_menu::PIPE_NOTE));
+            tray.set_problem(Problem::Pipe, (!up).then(deepfield_desktop::tray_menu::pipe_note));
         }
         while let Some((request, reply)) = control.try_next() {
             if step!(Step::Request(request), Some(reply)) {

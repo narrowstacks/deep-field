@@ -9,6 +9,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use deepfield_render::recovery::Backoff;
+use deepfield_core::text::text;
+use deepfield_core::tr;
 
 /// Panics close together (none `QUIET_SPELL` apart) before a worker stops.
 pub const PANICS: u32 = 5;
@@ -169,18 +171,20 @@ impl Respawn {
 pub fn bug_note(scene_stopped: bool, stopped: &[&str]) -> Option<String> {
     let mut parts = Vec::new();
     if scene_stopped {
-        parts.push("A bug stopped this scene; pick another".to_string());
+        parts.push(text("tooltip-bug-scene").to_string());
     }
     if !stopped.is_empty() {
-        parts.push(format!("A bug stopped {}", stopped.join(" and ")));
+        parts.push(tr!("tooltip-bug-stopped", what = &stopped.join(" and ")));
     }
-    (!parts.is_empty()).then(|| format!("{} (Troubleshooting: Show Logs)", parts.join("; ")))
+    (!parts.is_empty()).then(|| tr!("tooltip-bugs", parts = &parts.join("; ")))
 }
 
 /// The tray's note when the last run crashed (`unclean_exit::LastRun::crashed`), shown for
 /// `LAST_RUN_NOTE_FOR` after the launch and after every other note: it's news about the past,
 /// and the log has the details.
-pub const LAST_RUN_NOTE: &str = "Deep Field crashed last time (Troubleshooting: Show Logs)";
+pub fn last_run_note_text() -> &'static str {
+    text("tooltip-last-run")
+}
 
 /// How long `LAST_RUN_NOTE` stays on the tray: long enough to be seen after a restart, not so
 /// long it reads as a problem with this run.
@@ -189,7 +193,7 @@ pub const LAST_RUN_NOTE_FOR: Duration = Duration::from_secs(5 * 60);
 /// `LAST_RUN_NOTE` while it's due: the last run crashed, and this one started under
 /// `LAST_RUN_NOTE_FOR` ago.
 pub fn last_run_note(crashed: bool, running_for: Duration) -> Option<&'static str> {
-    (crashed && running_for < LAST_RUN_NOTE_FOR).then_some(LAST_RUN_NOTE)
+    (crashed && running_for < LAST_RUN_NOTE_FOR).then(last_run_note_text)
 }
 
 #[cfg(test)]
@@ -239,7 +243,7 @@ mod tests {
         assert!(all.starts_with("A bug stopped this scene; pick another; A bug stopped the lock screen still and"), "{all}");
         // each alone leaves room in the tooltip after "Deep Field: "
         for note in [bug_note(true, &[]), bug_note(false, &[LOCK_SCREEN]), bug_note(false, &[PIPE]),
-                     Some(LAST_RUN_NOTE.to_string())] {
+                     Some(last_run_note_text().to_string())] {
             let note = note.unwrap();
             assert!(note.len() + "Deep Field: ".len() <= crate::tray_menu::TOOLTIP_MAX, "{note}");
         }
@@ -248,8 +252,8 @@ mod tests {
     #[test]
     fn the_last_run_note_shows_for_a_crash_and_only_for_a_while() {
         let s = Duration::from_secs;
-        assert_eq!(last_run_note(true, s(0)), Some(LAST_RUN_NOTE));
-        assert_eq!(last_run_note(true, LAST_RUN_NOTE_FOR - s(1)), Some(LAST_RUN_NOTE));
+        assert_eq!(last_run_note(true, s(0)), Some(last_run_note_text()));
+        assert_eq!(last_run_note(true, LAST_RUN_NOTE_FOR - s(1)), Some(last_run_note_text()));
         assert_eq!(last_run_note(true, LAST_RUN_NOTE_FOR), None);
         // power loss or a kill: the log says so, the tray doesn't
         assert_eq!(last_run_note(false, s(0)), None);
