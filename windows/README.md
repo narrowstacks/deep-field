@@ -15,11 +15,10 @@ frozen moment in the past fetches that day's real clouds; all of it is cached in
 bundled copies, or the cached ones with `--live-earth-cache`), but do wait for a past moment's
 clouds.
 
-The downloads trust the certificates Windows trusts and go through the proxy in the
-`HTTPS_PROXY`/`ALL_PROXY` environment variables (minus `NO_PROXY`), else the fixed proxy in
-Settings. A proxy configured only by a PAC script or "automatically detect" isn't read; set
-`HTTPS_PROXY` for those. If the system has no root certificates the downloads fail (the bundled
-Web PKI roots are not a fallback).
+The downloads trust the bundled web roots plus the certificates Windows trusts, and go through
+the proxy in the `HTTPS_PROXY`/`ALL_PROXY` environment variables (minus `NO_PROXY`), else the
+fixed proxy in Settings. A proxy configured only by a PAC script or "automatically detect" isn't
+read; set `HTTPS_PROXY` for those. SOCKS proxies are not used.
 
 With Use this PC's location on (`homeFromDevice`), the wallpaper asks Windows' location service
 for the place to keep in view: at launch, when the option is turned on, and on the Customize

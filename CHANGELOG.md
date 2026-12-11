@@ -25,7 +25,7 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 - Command line: `reset` puts a color back exactly, `render --config` also takes a file, and `render --size` refuses a side above 16384 pixels with a clear message.
 - Command line: `--demo` refuses a start time that isn't a number, and `~name/` in a path no longer means another user's home folder.
 - Running the app with `--help` lists the commands, and an unknown option prints an error instead of starting the app.
-- Windows and Linux: Live Earth's clouds and aurora now download on school and work networks: they trust the certificates your system trusts, follow `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`, and on Windows use the proxy set in Settings (a proxy that needs a PAC script or auto-detection still needs `HTTPS_PROXY`).
+- Windows and Linux: Live Earth's clouds and aurora now download on school and work networks, in Customize's previews and exports too. They trust the certificates your system trusts and follow `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`, and on Windows the proxy set in Settings (a proxy that needs a PAC script or auto-detection still needs `HTTPS_PROXY`).
 
 ## [0.4.10] - 2026-11-25
 

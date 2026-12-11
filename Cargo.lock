@@ -530,9 +530,12 @@ dependencies = [
  "naga",
  "png",
  "pollster",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "ureq",
+ "webpki-roots 0.26.11",
  "wgpu",
 ]
 
@@ -2810,7 +2813,6 @@ dependencies = [
  "log",
  "once_cell",
  "rustls",
- "rustls-native-certs",
  "rustls-pki-types",
  "url",
  "webpki-roots 0.26.11",
