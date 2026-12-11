@@ -1,7 +1,14 @@
-# Builds the Windows installer: windows\dist\DeepField-<version>-Windows-x64.exe.
+# Builds the Windows installer: windows\dist\DeepField-<version>-Windows-<arch>.exe.
 #
 #   pwsh windows\scripts\package.ps1                  # build, stage, sign (if set up), installer
+#   pwsh windows\scripts\package.ps1 -Arch arm64      # the same for Windows on Arm
 #   pwsh windows\scripts\package.ps1 -SkipBuild       # reuse the last dist builds
+#
+# -Arch picks the programs' architecture, x64 (the default) or arm64. An arm64 installer builds on
+# an x64 machine (the MSVC ARM64 build tools and `rustup target add aarch64-pc-windows-msvc`), and
+# since its programs can't run there, a quick deepfield.exe for the machine itself is built too, to
+# check the version and render the installer's artwork. The signing tools stay x64 either way: Azure Artifact
+# Signing's client only comes for x86 and x64.
 #
 # Steps: the three programs with the dist profile (thin LTO), staged in windows\dist\stage beside
 # the DXC compiler DLLs (from the Windows SDK), WinSparkle (pinned, checked by its hash), the
@@ -18,6 +25,8 @@
 [CmdletBinding()]
 param(
     [string]$Version,
+    [ValidateSet('x64', 'arm64')]
+    [string]$Arch = 'x64',
     [switch]$SkipBuild
 )
 
@@ -28,6 +37,8 @@ if (-not $Version) { $Version = (Get-Content "$repo\VERSION" -Raw).Trim() }
 $dist = Join-Path $windows 'dist'
 $stage = Join-Path $dist 'stage'
 $cache = Join-Path $dist 'cache'
+$triple = @{ x64 = 'x86_64-pc-windows-msvc'; arm64 = 'aarch64-pc-windows-msvc' }[$Arch]
+$hostArch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
 
 $WinSparkleVersion = '0.9.4'
 $WinSparkleSha256 = '6037df37fc263bd1650a1c4949681a9d40ffe991d01f35892a406cb5d103c976'
@@ -43,16 +54,16 @@ function Invoke-Checked {
     } finally { Pop-Location }
 }
 
-# The newest Windows SDK folder holding all of `names`.
-function Find-SdkBin([string[]]$names) {
+# The newest Windows SDK folder for `arch` (x64 or arm64) holding all of `names`.
+function Find-SdkBin([string[]]$names, [string]$arch = 'x64') {
     $root = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
     $dirs = Get-ChildItem $root -Directory -ErrorAction SilentlyContinue | Where-Object Name -match '^\d+\.' |
         Sort-Object { [version]$_.Name } -Descending
     foreach ($d in $dirs) {
-        $x64 = Join-Path $d.FullName 'x64'
-        if (-not ($names | Where-Object { -not (Test-Path (Join-Path $x64 $_)) })) { return $x64 }
+        $bin = Join-Path $d.FullName $arch
+        if (-not ($names | Where-Object { -not (Test-Path (Join-Path $bin $_)) })) { return $bin }
     }
-    throw "No Windows SDK under $root has $($names -join ' and ') (install the Windows SDK)"
+    throw "No Windows SDK under $root has $arch $($names -join ' and ') (install the Windows SDK)"
 }
 
 # Inno Setup 7: the installer's dark style and background image need it, so an older one on the
@@ -102,7 +113,9 @@ function Get-WinSparkle {
     }
     $out = Join-Path $cache "WinSparkle-$WinSparkleVersion"
     if (-not (Test-Path $out)) { Expand-Archive $zip $out }
-    return Join-Path $out "WinSparkle-$WinSparkleVersion\x64\Release\WinSparkle.dll"
+    # the zip has a build per architecture: Win32, x64 and ARM64
+    $folder = @{ x64 = 'x64'; arm64 = 'ARM64' }[$Arch]
+    return Join-Path $out "WinSparkle-$WinSparkleVersion\$folder\Release\WinSparkle.dll"
 }
 
 function Invoke-Sign([string[]]$files) {
@@ -137,12 +150,19 @@ function Invoke-Sign([string[]]$files) {
 
 # MARK: build
 
+# Always with --target, so each architecture's programs have their own folder
+# (target\<triple>\dist) and an x64 and an arm64 package can be made from one checkout.
 if (-not $SkipBuild) {
-    Step "Building deepfield and deepfield-wallpaper $Version"
+    Step "Building deepfield and deepfield-wallpaper $Version for $Arch"
     # the programs are the app crate's (app/), over the Windows host crate (windows/)
-    Invoke-Checked cargo @('build', '--profile', 'dist') (Join-Path $repo 'app')
-    Step 'Building deepfield-settings'
-    Invoke-Checked cargo @('build', '--profile', 'dist') (Join-Path $repo 'customize')
+    Invoke-Checked cargo @('build', '--profile', 'dist', '--target', $triple) (Join-Path $repo 'app')
+    Step "Building deepfield-settings for $Arch"
+    Invoke-Checked cargo @('build', '--profile', 'dist', '--target', $triple) (Join-Path $repo 'customize')
+    if ($Arch -ne $hostArch) {
+        # the ci profile (Cargo.toml) builds quickest, and this copy only renders the artwork
+        Step "Building a $hostArch deepfield.exe to run here"
+        Invoke-Checked cargo @('build', '--profile', 'ci', '--bin', 'deepfield') (Join-Path $repo 'app')
+    }
 }
 
 # MARK: stage
@@ -151,26 +171,31 @@ Step "Staging in $stage"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
 # the workspace (Cargo.toml at the repo root) builds into the root's target folder
-Copy-Item "$repo\target\dist\deepfield.exe", "$repo\target\dist\deepfield-wallpaper.exe" $stage
-Copy-Item "$repo\customize\target\dist\deepfield-settings.exe" $stage
+Copy-Item "$repo\target\$triple\dist\deepfield.exe", "$repo\target\$triple\dist\deepfield-wallpaper.exe" $stage
+Copy-Item "$repo\customize\target\$triple\dist\deepfield-settings.exe" $stage
 $programs = 'deepfield.exe', 'deepfield-wallpaper.exe', 'deepfield-settings.exe' | ForEach-Object { Join-Path $stage $_ }
 & (Join-Path $PSScriptRoot 'check-icon.ps1') @programs
 if ($LASTEXITCODE) { throw 'a program has no loadable app icon' }
 & (Join-Path $PSScriptRoot 'check-imports.ps1') @programs
 if ($LASTEXITCODE) { throw 'a program imports Media Foundation at load time' }
-$dxc = Find-SdkBin @('dxcompiler.dll', 'dxil.dll')
+$dxc = Find-SdkBin @('dxcompiler.dll', 'dxil.dll') $Arch
 Copy-Item "$dxc\dxcompiler.dll", "$dxc\dxil.dll" $stage
 Copy-Item (Get-WinSparkle) $stage
 Copy-Item "$repo\Resources\Earth" (Join-Path $stage 'Earth') -Recurse
 Copy-Item "$repo\LICENSE" (Join-Path $stage 'LICENSE.txt')
 Copy-Item "$repo\windows\assets\DeepField.ico" (Join-Path $stage 'DeepField.ico')
 
-# the staged copy reports the version this installer is for
-$reported = & (Join-Path $stage 'deepfield.exe') version
+# The staged copy runs here when it's this machine's architecture; otherwise the copy built for
+# this machine from the same checkout stands in for it.
+$cli = if ($Arch -eq $hostArch) { Join-Path $stage 'deepfield.exe' } else { "$repo\target\ci\deepfield.exe" }
+if (-not (Test-Path $cli)) { throw "$cli is missing (rebuild without -SkipBuild)" }
+
+# it reports the version this installer is for
+$reported = & $cli version
 if ($reported -ne $Version) { throw "deepfield.exe says $reported, but this is $Version (rebuild without -SkipBuild)" }
 
 Step 'Rendering the installer artwork'
-New-InstallerArt (Join-Path $stage 'deepfield.exe') "$repo\Design\Icons\AppIcon.png" (Join-Path $stage 'Art')
+New-InstallerArt $cli "$repo\Design\Icons\AppIcon.png" (Join-Path $stage 'Art')
 
 Invoke-Sign @((Join-Path $stage 'deepfield.exe'), (Join-Path $stage 'deepfield-wallpaper.exe'), (Join-Path $stage 'deepfield-settings.exe'))
 
@@ -178,7 +203,7 @@ Invoke-Sign @((Join-Path $stage 'deepfield.exe'), (Join-Path $stage 'deepfield-w
 
 Step 'Building the installer'
 $iscc = Find-Iscc
-Invoke-Checked $iscc @('/Q', "/DVersion=$Version", "/DStage=$stage", "/DOutput=$dist", (Join-Path $windows 'installer\DeepField.iss'))
-$setup = Join-Path $dist "DeepField-$Version-Windows-x64.exe"
+Invoke-Checked $iscc @('/Q', "/DVersion=$Version", "/DArch=$Arch", "/DStage=$stage", "/DOutput=$dist", (Join-Path $windows 'installer\DeepField.iss'))
+$setup = Join-Path $dist "DeepField-$Version-Windows-$Arch.exe"
 Invoke-Sign @($setup)
 Step "Wrote $setup ($([math]::Round((Get-Item $setup).Length / 1MB, 1)) MB)"

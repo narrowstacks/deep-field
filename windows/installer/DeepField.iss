@@ -1,7 +1,8 @@
 ; Deep Field for Windows: the installer (Inno Setup 7).
 ;
 ; Built by windows\scripts\package.ps1, which stages the files in windows\dist\stage and passes
-; the version: iscc /DVersion=0.4.11 /DStage=...\stage /DOutput=...\dist DeepField.iss
+; the version and architecture (x64 or arm64, x64 when left out):
+; iscc /DVersion=0.4.11 /DArch=x64 /DStage=...\stage /DOutput=...\dist DeepField.iss
 ;
 ; A per-user install (no administrator prompt) into %LOCALAPPDATA%\Programs\Deep Field, with
 ; the three programs side by side as they expect, the DXC compiler DLLs, WinSparkle and the Earth
@@ -13,6 +14,12 @@
 #endif
 #ifndef Stage
   #define Stage "..\dist\stage"
+#endif
+#ifndef Arch
+  #define Arch "x64"
+#endif
+#if Arch != "x64" && Arch != "arm64"
+  #error Arch is x64 or arm64
 #endif
 #ifndef Output
   #define Output "..\dist"
@@ -34,11 +41,18 @@ DisableDirPage=auto
 DefaultGroupName=Deep Field
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+; The x64 build also installs on Windows on Arm, which runs it emulated; the arm64 build only
+; there. Both have the same AppId, so either replaces the other in place.
+#if Arch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+#endif
 MinVersion=10.0.17763
 OutputDir={#Output}
-OutputBaseFilename=DeepField-{#Version}-Windows-x64
+OutputBaseFilename=DeepField-{#Version}-Windows-{#Arch}
 SetupIconFile={#Stage}\DeepField.ico
 UninstallDisplayIcon={app}\DeepField.ico
 UninstallDisplayName=Deep Field
