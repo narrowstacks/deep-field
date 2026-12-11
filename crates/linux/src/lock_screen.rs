@@ -25,7 +25,7 @@ impl LockScreenImage for GnomeLockScreen {
         let out = Command::new("gsettings").args(["set", SCHEMA, KEY, &uri]).output()
             .map_err(|e| format!("couldn't run gsettings: {e}"))?;
         if !out.status.success() {
-            return Err(format!("gsettings couldn't set the lock screen picture: {}", String::from_utf8_lossy(&out.stderr).trim()));
+            return Err(deepfield_core::tr!("host-linux-lock-screen-not-set", why = String::from_utf8_lossy(&out.stderr).trim()));
         }
         Ok(())
     }
@@ -40,10 +40,10 @@ fn current_path() -> Result<PathBuf, String> {
     let out = Command::new("gsettings").args(["get", SCHEMA, KEY]).output()
         .map_err(|e| format!("couldn't run gsettings: {e}"))?;
     if !out.status.success() {
-        return Err(format!("this desktop has no lock screen picture setting ({})", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(deepfield_core::tr!("host-linux-no-lock-screen-setting", why = String::from_utf8_lossy(&out.stderr).trim()));
     }
     let text = String::from_utf8_lossy(&out.stdout);
-    path_from_setting(&text).ok_or_else(|| format!("the lock screen picture isn't a local file ({})", text.trim()))
+    path_from_setting(&text).ok_or_else(|| deepfield_core::tr!("host-linux-lock-screen-not-local", setting = text.trim()))
 }
 
 /// The path in a `gsettings get` answer such as `'file:///usr/share/backgrounds/a%20b.jpg'`.

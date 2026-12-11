@@ -229,18 +229,15 @@ pub fn error_box(msg: &str) {
 
 /// Starts the wallpaper (`deepfield-wallpaper`, beside this program or in the dev target folder).
 pub fn start_wallpaper() -> Result<(), String> {
-    let exe = program("deepfield-wallpaper").ok_or("deepfield-wallpaper wasn't found next to this program.")?;
-    spawn_detached(&exe, &[]).map_err(|e| format!("Could not start {}: {e}", exe.display()))
+    let exe = program("deepfield-wallpaper").ok_or(deepfield_core::text::text("host-linux-wallpaper-missing"))?;
+    spawn_detached(&exe, &[]).map_err(|e| deepfield_core::tr!("host-couldnt-start", program = &exe.display().to_string(), error = &e.to_string()))
 }
 
 /// Opens the Customize window (`deepfield-settings`). A second launch only brings the open window
 /// forward.
 pub fn start_customize() -> Result<(), String> {
-    let exe = program("deepfield-settings").ok_or(
-        "The Customize window (deepfield-settings) wasn't found next to Deep Field. Build it with \
-         `cargo build --release` in customize, or edit the settings file from the tray menu.",
-    )?;
-    spawn_detached(&exe, &[]).map_err(|e| format!("Could not open {}: {e}", exe.display()))
+    let exe = program("deepfield-settings").ok_or(deepfield_core::text::text("host-linux-customize-missing"))?;
+    spawn_detached(&exe, &[]).map_err(|e| deepfield_core::tr!("host-couldnt-open", program = &exe.display().to_string(), error = &e.to_string()))
 }
 
 /// `start_customize`, with a failure shown rather than returned.
@@ -280,14 +277,14 @@ pub fn login_item() -> Option<String> {
 
 /// Adds or removes the autostart entry that starts the wallpaper at login.
 pub fn set_login_item(on: bool) -> Result<(), String> {
-    let path = autostart_path().ok_or("HOME isn't set, so there's no autostart folder")?;
+    let path = autostart_path().ok_or(deepfield_core::text::text("host-linux-no-autostart-folder"))?;
     if !on {
         return match std::fs::remove_file(&path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("couldn't remove {}: {e}", path.display())),
             _ => Ok(()),
         };
     }
-    let exe = program("deepfield-wallpaper").ok_or("deepfield-wallpaper wasn't found next to this program.")?;
+    let exe = program("deepfield-wallpaper").ok_or(deepfield_core::text::text("host-linux-wallpaper-missing"))?;
     // the Exec key quotes a path with spaces; backslashes and quotes inside are escaped
     let quoted = format!("\"{}\"", exe.display().to_string().replace('\\', "\\\\").replace('"', "\\\""));
     let entry = format!(

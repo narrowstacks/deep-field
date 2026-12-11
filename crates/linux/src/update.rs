@@ -160,7 +160,7 @@ fn show(summary: &str, body: &str, open: Option<&str>) -> zbus::Result<()> {
     };
     // "default" is the click on the notification itself; servers that show actions as buttons
     // show its label
-    let actions: Vec<&str> = if open.is_some() { vec!["default", "Open Release Page"] } else { Vec::new() };
+    let actions: Vec<&str> = if open.is_some() { vec!["default", deepfield_core::text::text("host-linux-open-release-page")] } else { Vec::new() };
     let hints: HashMap<&str, zbus::zvariant::Value> = HashMap::new();
     let id: u32 = proxy.call("Notify", &("Deep Field", 0u32, "", summary, body, actions, hints, -1i32))?;
     let (Some(signals), Some(url)) = (signals, open) else { return Ok(()) };

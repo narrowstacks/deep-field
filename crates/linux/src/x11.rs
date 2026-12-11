@@ -106,9 +106,9 @@ impl Display {
         let (conn, screen) = XCBConnection::connect(None).map_err(|e| {
             let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
             if wayland {
-                format!("couldn't reach an X server ({e}); this session is Wayland, and the wallpaper needs X11 for now")
+                deepfield_core::tr!("host-linux-wayland", error = &e.to_string())
             } else {
-                format!("couldn't reach the X server: {e}")
+                deepfield_core::tr!("host-linux-no-x-server", error = &e.to_string())
             }
         })?;
         let (root, black) = {

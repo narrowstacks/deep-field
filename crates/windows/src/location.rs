@@ -3,8 +3,6 @@
 
 pub use deepfield_desktop::location::*;
 
-const ACCESS_OFF: &str = "Location access is off for Deep Field. Turn it on in Settings > Privacy & security > Location \
-                          (Location services, and Let desktop apps access your location).";
 
 /// One fix from Windows' location service, as (latitude, longitude) in degrees. Blocks for up to
 /// half a minute; run it off the main thread.
@@ -18,15 +16,12 @@ pub fn locate() -> Result<(f64, f64), String> {
         let message = e.message();
         let message = message.trim().trim_end_matches('.');
         match e.code().0 as u32 {
-            0x8007_0005 => ACCESS_OFF.to_string(),
+            0x8007_0005 => deepfield_core::text::text("host-windows-location-off").to_string(),
             // WinINet's errors: Windows locates a PC by asking a Microsoft service about the
             // networks around it, so no connection (or a DNS blocker) means no fix
-            code @ 0x8007_2EE0..=0x8007_2F8F => format!(
-                "Windows couldn't reach its location service (error {code:#010x}). Check the network, or turn this off \
-                 and set the place by hand."
-            ),
-            _ if message.is_empty() => format!("Couldn't find this PC's location (error {:#010x}).", e.code().0 as u32),
-            _ => format!("Couldn't find this PC's location ({message})."),
+            code @ 0x8007_2EE0..=0x8007_2F8F => deepfield_core::tr!("host-windows-location-unreachable", code = &format!("{code:#010x}")),
+            _ if message.is_empty() => deepfield_core::tr!("host-windows-location-failed", why = &format!("error {:#010x}", e.code().0 as u32)),
+            _ => deepfield_core::tr!("host-windows-location-failed", why = message),
         }
     };
     unsafe {
@@ -36,7 +31,7 @@ pub fn locate() -> Result<(f64, f64), String> {
     // versions answer from the privacy settings.
     let access = Geolocator::RequestAccessAsync().and_then(|op| op.get()).map_err(failed)?;
     if access == GeolocationAccessStatus::Denied {
-        return Err(ACCESS_OFF.to_string());
+        return Err(deepfield_core::text::text("host-windows-location-off").to_string());
     }
     let g = Geolocator::new().map_err(failed)?;
     // Wi-Fi and IP positioning is enough; no need to wake a GPS
