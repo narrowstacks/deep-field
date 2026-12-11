@@ -171,6 +171,7 @@ pub fn run_cli(args: &[String]) -> i32 {
 
 /// The developer flags (`--snapshot`, `--benchmark` and the rest); returns the exit code.
 pub fn run_dev(args: &[String]) -> i32 {
+    deepfield_render::http::set_system_proxy(host().system_proxy());
     match capture::run_cli(args) {
         Ok(()) => 0,
         Err(e) => {
@@ -194,6 +195,7 @@ pub fn run_wallpaper() -> i32 {
         return 1;
     }
     start_log("wallpaper");
+    deepfield_render::http::set_system_proxy(host().system_proxy());
     if let Err(e) = host().run_wallpaper() {
         log_error!("{e}");
         host().wallpaper_failed(&e);

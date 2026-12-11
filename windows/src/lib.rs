@@ -30,6 +30,7 @@ pub mod location;
 pub mod lock_screen;
 pub mod login;
 pub mod mobile_export;
+mod proxy;
 pub mod schedule;
 pub mod screens;
 pub mod tray;

@@ -29,6 +29,10 @@ impl Host for Windows {
         profile("")
     }
 
+    fn system_proxy(&self) -> Option<String> {
+        crate::proxy::system_proxy()
+    }
+
     fn send(&self, req: &Request) -> Sent {
         control::send(req)
     }
