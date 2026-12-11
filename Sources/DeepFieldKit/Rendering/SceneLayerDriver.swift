@@ -33,7 +33,7 @@ package final class SceneLayerDriver {
 
     private var baked: Baked?
     private var bakedSize = (0, 0)
-    private var lastFrame: CFTimeInterval = 0
+    private var pacer = FramePacer()
     private var observers: [NSObjectProtocol] = []
     private var rebakeWork: DispatchWorkItem?
     private var lastRebake: CFTimeInterval = 0
@@ -263,7 +263,7 @@ package final class SceneLayerDriver {
             Log.detail(String(format: "%@ rendering on %@ (occlusion visible=%d, paused=%d)",
                               shouldRun ? "resume" : "stop", host.debugName,
                               isOnScreen ? 1 : 0, held ? 1 : 0))
-            if shouldRun { lastFrame = 0; render() }
+            if shouldRun { pacer.reset(); render() }
         }
         // Paused partway through a transition: end on the new look. Out of sight this waits until
         // the window shows again, so nothing is drawn that can't be seen.
@@ -273,10 +273,10 @@ package final class SceneLayerDriver {
         }
     }
 
-    /// A display link tick at `timestamp`: draws a frame if one is due at the frame rate.
-    package func tick(timestamp now: CFTimeInterval) {
-        guard FrameRate.isDue(after: now - lastFrame, fps: RenderFlags.effectiveFPS) else { return }
-        lastFrame = now
+    /// A display link tick at `timestamp`, the link ticking every `period` seconds: draws a frame
+    /// if one is due at the frame rate.
+    package func tick(timestamp now: CFTimeInterval, period: CFTimeInterval) {
+        guard pacer.isDue(at: now, fps: RenderFlags.effectiveFPS, tickPeriod: period) else { return }
         render()
     }
 

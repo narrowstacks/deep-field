@@ -39,7 +39,7 @@ covered, so it stays light on the battery.
 - Pixel size, color levels, dither pattern, bloom, vignette and tone controls.
 - A matching still on the lock and login screens.
 - iPhone wallpaper export as a still or a Live Photo.
-- Renders about 1/9 of the pixels at 24 fps, and pauses when you can't see it.
+- Renders about 1/9 of the pixels at 30 fps, and pauses when you can't see it.
 - Runs on macOS 14 or later, from the menu bar.
 
 ## Alt text

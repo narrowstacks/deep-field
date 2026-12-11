@@ -269,7 +269,7 @@ mod tests {
         assert_eq!((p.output, p.ext.as_str(), p.width, p.height, p.time), (Output::Still, "png", 64, 32, 5.0));
         assert_eq!(p.out, PathBuf::from("/nonexistent/dir/shot.PNG"));
         let v = run(Platform::Mac, &["video", "a.mov", "--loop", "--duration", "1"]).unwrap();
-        assert_eq!(v.motion, Some(Motion { fps: 24, duration: 1.0, speed: 1.0, blend: 0.5 }));
+        assert_eq!(v.motion, Some(Motion { fps: 30, duration: 1.0, speed: 1.0, blend: 0.5 }));
         assert_eq!(run(Platform::Mac, &["frames/"]).unwrap().output, Output::Frames);
         assert_eq!(run(Platform::Windows, &["frames\\"]).unwrap().output, Output::Frames);
         assert_eq!(run(Platform::Mac, &["image", "a.gif"]).unwrap().output, Output::Still);

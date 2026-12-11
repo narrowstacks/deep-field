@@ -118,7 +118,7 @@ final class WallpaperView: NSView, SceneLayerHost {
     /// Power or thermal state changed (frame rate caps), or the active Space changed.
     func systemStateChanged() { driver.systemStateChanged() }
 
-    @objc private func tick(_ l: CADisplayLink) { driver.tick(timestamp: l.timestamp) }
+    @objc private func tick(_ l: CADisplayLink) { driver.tick(timestamp: l.timestamp, period: l.targetTimestamp - l.timestamp) }
 
     // MARK: SceneLayerHost
 
@@ -137,8 +137,9 @@ final class WallpaperView: NSView, SceneLayerHost {
     }
 
     func preferFrameRate(_ fps: Double) {
-        link?.preferredFrameRateRange = CAFrameRateRange(minimum: Float(min(fps, 10)), maximum: Float(fps),
-                                                         preferred: Float(fps))
+        let hz = Double(window?.screen?.maximumFramesPerSecond ?? 60)
+        let rate = Float(FrameRate.linkRate(fps: fps, displayHz: hz))
+        link?.preferredFrameRateRange = CAFrameRateRange(minimum: min(rate, 10), maximum: rate, preferred: rate)
     }
 
     /// Fits the preview's layer to the view: the whole frame, or centered at true pixel size.
