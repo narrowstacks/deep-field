@@ -32,24 +32,30 @@ package struct WallpaperConfig: Codable, Equatable {
         }
     }
 
+    // BEGIN generated fields: edit crates/core/src/config.rs, then run scripts/generate-config-fields.py
     // Look
     package var pixelSize: Int
     package var levels: Int
     package var dither: DitherPattern
     package var fps: Int
     package var saturation: Double
-    package var brightness: Double         // the exposure: scales the scene's light before tone mapping
+    /// the exposure: scales the scene's light before tone mapping
+    package var brightness: Double
     package var palette: PaletteConfig
 
     // Image, applied to the scene's light before tone mapping and dithering. The defaults are
     // neutral apart from a light bloom.
     package var contrast: Double
     package var blackPoint: Double
-    package var highlights: Double         // highlight rolloff: compresses the brightest light
+    /// highlight rolloff: compresses the brightest light
+    package var highlights: Double
     package var vignette: Double
-    package var bloom: Double              // glow amount; 0 skips the bloom passes entirely
-    package var bloomRadius: Double        // fraction of the frame's shorter side
-    package var bloomThreshold: Double     // tone-mapped brightness where the glow starts
+    /// glow amount; 0 skips the bloom passes entirely
+    package var bloom: Double
+    /// fraction of the frame's shorter side
+    package var bloomRadius: Double
+    /// tone-mapped brightness where the glow starts
+    package var bloomThreshold: Double
 
     /// Image settings for scenes that keep their own, by scene raw value. The flat fields above
     /// always hold the active scene's values, so the renderer never looks here.
@@ -61,25 +67,27 @@ package struct WallpaperConfig: Codable, Equatable {
     package var lockScreenStill: Bool
     /// Render that still in smooth full color instead of the wallpaper's dithered pixel look.
     package var lockScreenSmooth: Bool
-    /// What the wallpaper does while the system's Reduce motion setting is on.
+    /// What the wallpaper does while the system's Reduce motion setting is on (the core's
+    /// `motion::effective`).
     package var reduceMotion: ReduceMotion
 
     // Camera
     /// The active scene's, in degrees above the disk / orbital plane. A scene that doesn't use it
     /// holds `sharedTilt` here.
     package var tilt: Double
-    /// Tilts of the other scenes, by scene raw value, where they differ from `sharedTilt`. The active
-    /// scene's is only ever in `tilt`, so there's no second copy to go stale.
+    /// Tilts of the other scenes, by scene raw value, where they differ from `sharedTilt`. The
+    /// active scene's is only ever in `tilt`, so there's no second copy to go stale.
     package var sceneTilt: [String: Double]
-    /// The tilt of every scene without one in `sceneTilt`. A save without this key is from when all
-    /// scenes shared `tilt`, and loads with it as this.
+    /// The tilt of every scene without one in `sceneTilt`. A save without this key is from when
+    /// all scenes shared `tilt`, and loads with it as this.
     package var sharedTilt: Double
-    /// Portrait phone framing (mobile export only). Never set on the saved config, and nil
-    /// isn't encoded, so the saved format is unchanged.
+    /// Portrait phone framing (mobile export only). Never set on the saved config, and an empty one
+    /// isn't saved, so the saved format is unchanged.
     package var phoneFraming: PhoneFraming?
 
     // Black hole
-    package var diskSize: Double           // outer radius
+    /// outer radius
+    package var diskSize: Double
     package var diskSpeed: Double
     package var photonRing: Double
 
@@ -95,55 +103,72 @@ package struct WallpaperConfig: Codable, Equatable {
     // Galaxy
     package var galaxyType: GalaxyType
     package var galaxyArms: Int
-    package var galaxyPitch: Double            // spiral arm pitch angle, degrees
-    package var galaxyView: Double             // viewing angle above the disk, degrees
-    package var galaxyRotationMinutes: Double  // orbital period at the visible edge (with dark matter)
+    /// spiral arm pitch angle, degrees
+    package var galaxyPitch: Double
+    /// viewing angle above the disk, degrees
+    package var galaxyView: Double
+    /// orbital period at the visible edge (with dark matter)
+    package var galaxyRotationMinutes: Double
     package var darkMatter: Bool
     package var galaxySize: Double
 
     // Star meets black hole (tidal disruption)
-    var tdeCycleMinutes: Double        // unused since the scene became a steady stream; kept so the key stays stable
+    /// unused since the scene became a steady stream; kept so the key stays stable
+    var tdeCycleMinutes: Double
     package var tdeStar: StarType
     package var tdeView: Double
     package var tdeStarSize: Double
-    package var tdeStarDistance: Double        // from the hole, Schwarzschild radii
+    /// from the hole, Schwarzschild radii
+    package var tdeStarDistance: Double
     package var tdeStreamBrightness: Double
     package var tdeDiskColors: TDEDiskColors
     package var tdeJets: Bool
     package var tdeJetColor: RGB
 
     // Pulsar
-    package var pulsarPeriod: Double           // seconds per rotation
-    package var pulsarInclination: Double      // magnetic axis vs spin axis, degrees
-    package var pulsarAxisTilt: Double         // spin axis leaning toward you, degrees
-    package var pulsarBeamWidth: Double        // degrees
+    /// seconds per rotation
+    package var pulsarPeriod: Double
+    /// magnetic axis vs spin axis, degrees
+    package var pulsarInclination: Double
+    /// spin axis leaning toward you, degrees
+    package var pulsarAxisTilt: Double
+    /// degrees
+    package var pulsarBeamWidth: Double
     package var pulsarBeamColor: RGB
     package var pulsarNebulaColor: RGB
     package var pulsarNebula: Bool
-    package var pulsarFieldLines: Bool             // the magnetic field on/off, drawn in pulsarFieldStyle
+    /// the magnetic field on/off, drawn in `pulsarFieldStyle`
+    package var pulsarFieldLines: Bool
     package var pulsarBeams: PulsarBeams
     package var pulsarFieldStyle: PulsarFieldStyle
-    package var pulsarRing: Bool                   // dust ring in the spin plane
+    /// dust ring in the spin plane
+    package var pulsarRing: Bool
     package var pulsarFieldColor: RGB
     package var pulsarRingColor: RGB
     package var pulsarBeamIntensity: Double
     package var pulsarFieldIntensity: Double
     package var pulsarRingIntensity: Double
     package var pulsarNebulaIntensity: Double
-    package var pulsarBeamTrail: Double            // how far the beams wind back behind the rotation
+    /// how far the beams wind back behind the rotation
+    package var pulsarBeamTrail: Double
 
     // Nebula
     package var nebulaType: NebulaType
     package var nebulaSeed: Int
     package var nebulaFlow: Double
-    package var nebulaHa: RGB                       // hydrogen alpha
-    package var nebulaOIII: RGB                     // doubly ionized oxygen
-    package var nebulaSII: RGB                      // ionized sulfur
+    /// hydrogen alpha
+    package var nebulaHa: RGB
+    /// doubly ionized oxygen
+    package var nebulaOIII: RGB
+    /// ionized sulfur
+    package var nebulaSII: RGB
 
     // Planetary nebula
     package var planetarySize: Double
-    package var planetaryElongation: Double    // the barrel's length over its width
-    package var planetaryView: Double          // angle between its axis and our line of sight, degrees
+    /// the barrel's length over its width
+    package var planetaryElongation: Double
+    /// angle between its axis and our line of sight, degrees
+    package var planetaryView: Double
     package var planetaryKnots: Double
     package var planetaryHalo: Bool
     package var planetaryInnerColor: RGB
@@ -153,16 +178,23 @@ package struct WallpaperConfig: Codable, Equatable {
 
     // Ringed planet
     package var ringedSize: Double
-    package var ringedTilt: Double             // how far open the rings are to us, degrees
-    package var ringedRoll: Double             // the ring plane's slant across the screen, degrees
-    package var ringedSun: Double              // angle between the sun and us, seen from the planet, degrees
-    package var ringedSunHeight: Double        // the sun above the ring plane, degrees; below it (the default) we see
-                                       // the rings' unlit side, and their shadow falls across the planet
-    package var ringedBands: Double            // band scale: below 1 broader, above 1 finer
+    /// how far open the rings are to us, degrees
+    package var ringedTilt: Double
+    /// the ring plane's slant across the screen, degrees
+    package var ringedRoll: Double
+    /// angle between the sun and us, seen from the planet, degrees
+    package var ringedSun: Double
+    /// the sun above the ring plane, degrees; below it (the default) we see the rings' unlit side,
+    /// and their shadow falls across the planet
+    package var ringedSunHeight: Double
+    /// band scale: below 1 broader, above 1 finer
+    package var ringedBands: Double
     package var ringedTurbulence: Double
-    package var ringedWind: Double             // how fast the bands drift and shear
+    /// how fast the bands drift and shear
+    package var ringedWind: Double
     package var ringedRingStyle: RingStyle
-    package var ringedRingWidth: Double        // stretches the rings outward from their inner edge
+    /// stretches the rings outward from their inner edge
+    package var ringedRingWidth: Double
     package var ringedRingDensity: Double
     package var ringedSpokes: Bool
     package var ringedMoonCount: Int
@@ -175,9 +207,12 @@ package struct WallpaperConfig: Codable, Equatable {
 
     // Aurora from orbit
     package var auroraBrightness: Double
-    package var auroraActivity: Double         // how fast the curtains ripple and drift; 1 is the 0.4.5 pace
-    package var auroraDistance: Double         // the magnetic pole, degrees of arc ahead of the point below us
-    package var auroraOvalSize: Double         // the auroral oval's radius, degrees of arc
+    /// how fast the curtains ripple and drift; 1 is the 0.4.5 pace
+    package var auroraActivity: Double
+    /// the magnetic pole, degrees of arc ahead of the point below us
+    package var auroraDistance: Double
+    /// the auroral oval's radius, degrees of arc
+    package var auroraOvalSize: Double
     package var auroraGreen: RGB
     package var auroraRed: RGB
     package var auroraFringe: RGB
@@ -186,50 +221,73 @@ package struct WallpaperConfig: Codable, Equatable {
     package var auroraClouds: Double
     package var auroraMoonlight: Double
     package var auroraLightning: Frequency
-    package var auroraAltitude: Double         // km
-    package var auroraHorizon: Double          // where the top of the limb sits on screen, -1 bottom to 1 top
-    package var auroraDrift: Double            // the ground sliding by below, relative to a calm default
+    /// km
+    package var auroraAltitude: Double
+    /// where the top of the limb sits on screen, -1 bottom to 1 top
+    package var auroraHorizon: Double
+    /// the ground sliding by below, relative to a calm default
+    package var auroraDrift: Double
     package var auroraSunrise: Double
     package var auroraEvents: Frequency
 
     // Live Earth
-    package var earthDistance: Double          // the camera from Earth's center, Earth radii
-    package var earthCenterX: Double           // where Earth's center sits, in screen half-widths
-    package var earthCenterY: Double           // and half-heights
-    package var earthClouds: Bool              // the latest cloud map (fetched, cached for offline)
+    /// the camera from Earth's center, Earth radii
+    package var earthDistance: Double
+    /// where Earth's center sits, in screen half-widths
+    package var earthCenterX: Double
+    /// and half-heights
+    package var earthCenterY: Double
+    /// the latest cloud map (fetched, cached for offline)
+    package var earthClouds: Bool
     package var earthCloudAmount: Double
-    package var earthAurora: Bool              // NOAA's aurora forecast (fetched, cached for offline)
+    /// NOAA's aurora forecast (fetched, cached for offline)
+    package var earthAurora: Bool
     package var earthAuroraBrightness: Double
-    package var earthAuroraSpeed: Double       // how fast the curtains ripple and drift; 1 is the 0.4.5 pace
+    /// how fast the curtains ripple and drift; 1 is the 0.4.5 pace
+    package var earthAuroraSpeed: Double
     package var earthCityLights: Double
     package var earthMoonlight: Double
-    package var earthMoonSize: Double          // 1 is true size
+    /// 1 is true size
+    package var earthMoonSize: Double
     package var earthAtmosphere: Double
-    package var earthStars: Double             // the real night sky behind Earth
+    /// the real night sky behind Earth
+    package var earthStars: Double
     package var earthMilkyWay: Double
-    package var earthPlanets: Bool             // the real planets where they are
-    package var earthPlanetSize: Double        // times their true size; 1 shows them as points of light
+    /// the real planets where they are
+    package var earthPlanets: Bool
+    /// times their true size; 1 shows them as points of light
+    package var earthPlanetSize: Double
     package var earthPlanetLabels: Bool
-    package var earthHideSunAtNight: Bool      // don't draw the sun's disk and glare while it's night below
-    package var earthMarker: Bool              // a small ring round the chosen place
-    package var earthFreezeTime: Bool          // hold the view at earthFrozenTime instead of now
-    package var earthFrozenTime: Double             // seconds since 1970 (2026-06-21 00:00 UTC)
+    /// don't draw the sun's disk and glare while it's night below
+    package var earthHideSunAtNight: Bool
+    /// a small ring round the chosen place
+    package var earthMarker: Bool
+    /// hold the view at `earthFrozenTime` instead of now
+    package var earthFreezeTime: Bool
+    /// seconds since 1970 (2026-06-21 00:00 UTC)
+    package var earthFrozenTime: Double
 
     // The place Live Earth keeps in view. Not part of the scene's Reset: it's where you are,
     // not a look.
     package var homeLatitude: Double
     package var homeLongitude: Double
-    package var homeFromDevice: Bool           // follow this Mac's location
+    /// follow this Mac's location
+    package var homeFromDevice: Bool
 
     // Gas giant storms
     package var gasWind: Double
     package var gasTurbulence: Double
     package var gasStormSize: Double
-    package var gasDistance: Double            // from the planet's center, in planet radii
-    var gasCenterX: Double             // where the planet's center sits, in screen half-widths
-    var gasCenterY: Double             // and half-heights
-    package var gasTilt: Double                // spin axis lean, degrees
-    package var gasSun: Double                 // degrees round from behind us; higher puts more of it in night
+    /// from the planet's center, in planet radii
+    package var gasDistance: Double
+    /// where the planet's center sits, in screen half-widths
+    var gasCenterX: Double
+    /// and half-heights
+    var gasCenterY: Double
+    /// spin axis lean, degrees
+    package var gasTilt: Double
+    /// degrees round from behind us; higher puts more of the planet in night
+    package var gasSun: Double
     package var gasMoon: Bool
     package var gasLightning: Frequency
     package var gasZone: RGB
@@ -238,12 +296,16 @@ package struct WallpaperConfig: Codable, Equatable {
     package var gasEvents: Frequency
 
     // Protoplanetary disk
-    package var protoView: Double              // angle between the disk's axis and our line of sight, degrees
-    package var protoSlant: Double             // the disk's long axis slant across the screen, degrees
+    /// angle between the disk's axis and our line of sight, degrees
+    package var protoView: Double
+    /// the disk's long axis slant across the screen, degrees
+    package var protoSlant: Double
     package var protoSize: Double
-    package var protoGaps: Int                 // gaps carved by forming planets, one planet in each
+    /// gaps carved by forming planets, one planet in each
+    package var protoGaps: Int
     package var protoGapWidth: Double
-    package var protoFlaring: Double           // how fast the disk thickens outward
+    /// how fast the disk thickens outward
+    package var protoFlaring: Double
     package var protoOrbitSpeed: Double
     package var protoJets: Bool
     package var protoLook: ProtoDiskLook
@@ -254,11 +316,14 @@ package struct WallpaperConfig: Codable, Equatable {
     package var protoEvents: Frequency
 
     // Neutron star merger
-    package var mergerCycleMinutes: Double     // one inspiral, merger and kilonova, then a fresh binary
-    package var mergerView: Double             // angle between the orbit axis and our line of sight, degrees
+    /// one inspiral, merger and kilonova, then a fresh binary
+    package var mergerCycleMinutes: Double
+    /// angle between the orbit axis and our line of sight, degrees
+    package var mergerView: Double
     package var mergerBrightness: Double
     package var mergerGlow: Double
-    package var mergerWaves: Double            // how strongly the gravitational waves ripple the sky
+    /// how strongly the gravitational waves ripple the sky
+    package var mergerWaves: Double
     package var mergerJet: Bool
     package var mergerStarColor: RGB
     package var mergerHot: RGB
@@ -266,27 +331,41 @@ package struct WallpaperConfig: Codable, Equatable {
 
     // Black hole merger (the defaults are GW150914; see `Detection` in crates/core/src/catalog.rs)
     package var bbhModel: BlackHoleMergerModel
-    package var bbhMassRatio: Double           // lighter over heavier
-    package var bbhSpin: Double                // the remnant's spin, 0 to 1
-    package var bbhPrecession: Double          // how far tilted spins make the orbit wobble
-    package var bbhView: Double                // angle between the orbit axis and our line of sight, degrees
+    /// lighter over heavier
+    package var bbhMassRatio: Double
+    /// the remnant's spin, 0 to 1
+    package var bbhSpin: Double
+    /// how far tilted spins make the orbit wobble
+    package var bbhPrecession: Double
+    /// angle between the orbit axis and our line of sight, degrees
+    package var bbhView: Double
     package var bbhCycleMinutes: Double
-    package var bbhSpeed: Double               // the scene's own speed, the cycle included
-    package var bbhRingdown: Double            // how many times slower the last moments and ringdown play
-    package var bbhWaves: Double               // how strongly the gravitational waves ripple the sky
-    package var bbhLensing: Double             // how strongly each hole bends the light behind it
-    package var bbhGalaxy: Bool                // a galaxy far behind the pair, lensed into a ring
-    package var bbhEccentric: Bool             // plunge on an eccentric orbit instead of rounding out
-    package var bbhKick: Double                // scales the remnant's recoil
-    package var bbhChain: Bool                 // each remnant becomes the heavy partner of the next merger
-    package var bbhTrace: Bool                 // the strain signal drawn along the bottom
+    /// the scene's own speed, the cycle included
+    package var bbhSpeed: Double
+    /// how many times slower the last moments and ringdown play
+    package var bbhRingdown: Double
+    /// how strongly the gravitational waves ripple the sky
+    package var bbhWaves: Double
+    /// how strongly each hole bends the light behind it
+    package var bbhLensing: Double
+    /// a galaxy far behind the pair, lensed into a ring
+    package var bbhGalaxy: Bool
+    /// plunge on an eccentric orbit instead of rounding out
+    package var bbhEccentric: Bool
+    /// scales the remnant's recoil
+    package var bbhKick: Double
+    /// each remnant becomes the heavy partner of the next merger
+    package var bbhChain: Bool
+    /// the strain signal drawn along the bottom
+    package var bbhTrace: Bool
     package var bbhRingColor: RGB
     package var bbhHot: RGB
     package var bbhCool: RGB
 
     // Dyson swarm
     package var dysonStar: StarType
-    package var dysonDensity: Double           // 0 a few sparse rings, 1 nearly closed
+    /// 0 a few sparse rings, 1 nearly closed
+    package var dysonDensity: Double
     package var dysonRings: Int
     package var dysonOrbitSpeed: Double
     package var dysonGlint: Double
@@ -296,21 +375,27 @@ package struct WallpaperConfig: Codable, Equatable {
     package var dysonEvents: Frequency
 
     // Rogue planet
-    package var rogueSize: Double              // planet radius, relative to the default framing
-    package var rogueCenterX: Double           // where the planet's center sits, in screen half-widths
-    package var rogueCenterY: Double           // and half-heights
-    package var rogueSpin: Double              // how fast it turns
+    /// planet radius, relative to the default framing
+    package var rogueSize: Double
+    /// where the planet's center sits, in screen half-widths
+    package var rogueCenterX: Double
+    /// and half-heights
+    package var rogueCenterY: Double
+    /// how fast it turns
+    package var rogueSpin: Double
     package var rogueAurora: Double
     package var rogueAuroraLow: RGB
     package var rogueAuroraHigh: RGB
-    package var rogueRift: Double              // geothermal glow in the rifts
+    /// geothermal glow in the rifts
+    package var rogueRift: Double
     package var rogueRiftColor: RGB
     package var rogueMilkyWay: Double
     package var rogueMoon: Bool
     package var rogueEvents: Frequency
 
     // Eclipse
-    package var eclipseCycleMinutes: Double    // one full pass of the occluder across the sun
+    /// one full pass of the occluder across the sun
+    package var eclipseCycleMinutes: Double
     package var eclipseCoronaSize: Double
     package var eclipseCoronaBrightness: Double
     package var eclipseProminences: Double
@@ -319,10 +404,13 @@ package struct WallpaperConfig: Codable, Equatable {
     package var eclipseWorld: EclipseWorld
     package var eclipseSkyBody: EclipseSkyBody
     package var eclipsePlanetSize: Double
-    package var eclipsePlanetX: Double         // the body's center, in screen half-widths
-    package var eclipsePlanetY: Double         // and half-heights
+    /// the body's center, in screen half-widths
+    package var eclipsePlanetX: Double
+    /// and half-heights
+    package var eclipsePlanetY: Double
     package var eclipseAtmosphere: Bool
-    package var eclipseAirColor: RGB                    // the sky's scattering color
+    /// the sky's scattering color
+    package var eclipseAirColor: RGB
     package var eclipseAirDensity: Double
     package var eclipseAirHaze: Double
     package var eclipseClouds: Double
@@ -344,17 +432,23 @@ package struct WallpaperConfig: Codable, Equatable {
     package var starSpots: Double
     package var starFlares: Frequency
     package var starRotation: Double
-    package var starZoom: Double               // 1 = the limb close-up; about 0.45 shows the whole disk
-    package var starCenterX: Double            // disk center, fraction of the half screen width
-    package var starLimbY: Double              // top of the disk, fraction of the half screen height
+    /// 1 = the limb close-up; about 0.45 shows the whole disk
+    package var starZoom: Double
+    /// disk center, fraction of the half screen width
+    package var starCenterX: Double
+    /// top of the disk, fraction of the half screen height
+    package var starLimbY: Double
 
     // Quasar
-    package var quasarView: Double             // angle between the jet axis and our line of sight, degrees
-    package var quasarJetAngle: Double         // the jets' direction on screen, degrees above horizontal
+    /// angle between the jet axis and our line of sight, degrees
+    package var quasarView: Double
+    /// the jets' direction on screen, degrees above horizontal
+    package var quasarJetAngle: Double
     package var quasarJetLength: Double
     package var quasarJetBrightness: Double
     package var quasarKnotSpeed: Double
-    package var quasarGalaxy: Double           // host galaxy brightness; 0 hides it
+    /// host galaxy brightness; 0 hides it
+    package var quasarGalaxy: Double
     package var quasarJetColor: RGB
     package var quasarLobeColor: RGB
     package var quasarEvents: Frequency
@@ -364,23 +458,28 @@ package struct WallpaperConfig: Codable, Equatable {
     package var nebula: Double
     package var galaxies: Bool
     package var milkyWay: Bool
-    package var skySeed: Int                   // 0 is the original sky; any other value turns it to a new one
+    /// 0 is the original sky; any other value turns it to a new one
+    package var skySeed: Int
 
     // Planets
     package var planetCount: Int
     package var planetSize: Double
     package var planetOrbitMinutes: Double
     package var planetSeed: Int
-    package var planetRings: Bool              // some giants get rings (around the black hole and wormhole)
+    /// some giants get rings (around the black hole and wormhole)
+    package var planetRings: Bool
 
     // Events
     package var twinkles: Frequency
-    package var twinkleBrightness: Double      // how much a twinkling star brightens
-    package var twinkleSpeed: Double           // how fast twinkles come and go, and how fast they flicker
+    /// how much a twinkling star brightens
+    package var twinkleBrightness: Double
+    /// how fast twinkles come and go, and how fast they flicker
+    package var twinkleSpeed: Double
     package var pulsars: Bool
     package var supernovae: Frequency
     package var comets: Frequency
     package var wormholeEvents: Frequency
+    // END generated fields
 
     static let starZoomRange = 0.4...4.0
     package static let defaultTilt = 6.3
