@@ -6,11 +6,14 @@
 use serde_json::{json, Value};
 
 use crate::config::*;
+use crate::text::text;
+use crate::tr;
 
 /// How a slider's value reads beside it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Format {
-    /// The value with this many decimals, then the suffix.
+    /// The value with this many decimals, inside the message with this id (`value-minutes`), or
+    /// alone for "".
     Fixed(usize, &'static str),
     /// Live Earth's distance: the height above the surface in km, in thousands from 10,000.
     EarthDistance,
@@ -29,52 +32,56 @@ pub enum Format {
 const F2: Format = Format::Fixed(2, "");
 const F1: Format = Format::Fixed(1, "");
 const F0: Format = Format::Fixed(0, "");
-const DEG: Format = Format::Fixed(0, "\u{b0}");
-const MIN1: Format = Format::Fixed(1, " min");
-const MIN0: Format = Format::Fixed(0, " min");
-const SEC1: Format = Format::Fixed(1, " s");
-const X1: Format = Format::Fixed(1, "x");
-const X2: Format = Format::Fixed(2, "x");
-const KM: Format = Format::Fixed(0, " km");
-const TIMES2: Format = Format::Fixed(2, "\u{d7}");
+const DEG: Format = Format::Fixed(0, "value-degrees");
+const MIN1: Format = Format::Fixed(1, "value-minutes");
+const MIN0: Format = Format::Fixed(0, "value-minutes");
+const SEC1: Format = Format::Fixed(1, "value-seconds");
+const X1: Format = Format::Fixed(1, "value-times");
+const X2: Format = Format::Fixed(2, "value-times");
+const KM: Format = Format::Fixed(0, "value-km");
+const TIMES2: Format = Format::Fixed(2, "value-multiplied");
 
 impl Format {
     pub fn text(self, v: f64) -> String {
         match self {
-            Format::Fixed(places, suffix) => format!("{v:.places$}{suffix}"),
+            Format::Fixed(places, "") => format!("{v:.places$}"),
+            Format::Fixed(places, unit) => tr!(unit, value = &format!("{v:.places$}")),
             Format::EarthDistance => {
                 let km = (v - 1.0) * 6371.0;
-                if km >= 10_000.0 { format!("{:.0}k km", km / 1000.0) } else { format!("{km:.0} km") }
+                if km >= 10_000.0 {
+                    tr!("value-thousand-km", value = &format!("{:.0}", km / 1000.0))
+                } else {
+                    tr!("value-km", value = &format!("{km:.0}"))
+                }
             }
-            Format::PlanetSize => if v < 1.5 { "true".into() } else { format!("{v:.0}x") },
-            Format::OffOrTwoPlaces => if v == 0.0 { "Off".into() } else { format!("{v:.2}") },
-            Format::Percent => format!("{:.1}%", v * 100.0),
-            Format::SignedPercent => format!("{:+.0}%", v * 100.0),
-            Format::Latitude => format!("{:.1}\u{b0} {}", v.abs(), if v >= 0.0 { "N" } else { "S" }),
-            Format::Longitude => format!("{:.1}\u{b0} {}", v.abs(), if v >= 0.0 { "E" } else { "W" }),
+            Format::PlanetSize => if v < 1.5 { text("value-true-size").into() } else { tr!("value-times", value = &format!("{v:.0}")) },
+            Format::OffOrTwoPlaces => if v == 0.0 { text("value-off").into() } else { format!("{v:.2}") },
+            Format::Percent => tr!("value-percent", value = &format!("{:.1}", v * 100.0)),
+            Format::SignedPercent => tr!("value-percent", value = &format!("{:+.0}", v * 100.0)),
+            Format::Latitude => tr!(if v >= 0.0 { "value-north" } else { "value-south" }, value = &format!("{:.1}", v.abs())),
+            Format::Longitude => tr!(if v >= 0.0 { "value-east" } else { "value-west" }, value = &format!("{:.1}", v.abs())),
         }
     }
 }
 
 /// One slider. `id` is unique; `key` is the saved setting it moves (the same as `id` unless two
-/// sliders move one setting under different titles).
+/// sliders move one setting under different titles). Its title and help are `slider-<id>` in
+/// `locales/en/sliders.ftl`.
 #[derive(Clone, Copy)]
 pub struct SliderSpec {
     pub id: &'static str,
     pub key: &'static str,
-    pub title: &'static str,
     pub lo: f64,
     pub hi: f64,
     /// None moves smoothly.
     pub step: Option<f64>,
     pub format: Format,
-    pub help: Option<&'static str>,
     /// None always shows (where the layout puts it).
     pub shows: Option<fn(&WallpaperConfig) -> bool>,
 }
 
-const fn slider(id: &'static str, title: &'static str, lo: f64, hi: f64) -> SliderSpec {
-    SliderSpec { id, key: id, title, lo, hi, step: None, format: F2, help: None, shows: None }
+const fn slider(id: &'static str, lo: f64, hi: f64) -> SliderSpec {
+    SliderSpec { id, key: id, lo, hi, step: None, format: F2, shows: None }
 }
 
 impl SliderSpec {
@@ -86,10 +93,6 @@ impl SliderSpec {
         self.key = key;
         self
     }
-    const fn help(mut self, text: &'static str) -> Self {
-        self.help = Some(text);
-        self
-    }
     const fn shows(mut self, f: fn(&WallpaperConfig) -> bool) -> Self {
         self.shows = Some(f);
         self
@@ -97,6 +100,20 @@ impl SliderSpec {
 
     pub fn text(&self, v: f64) -> String {
         self.format.text(v)
+    }
+
+    /// The message id of its words: `slider-<id>`, a dot in the id a dash.
+    fn message(&self) -> String {
+        format!("slider-{}", self.id.replace('.', "-"))
+    }
+
+    pub fn title(&self) -> &'static str {
+        text(&self.message())
+    }
+
+    /// Its tooltip, where it has one.
+    pub fn help(&self) -> Option<&'static str> {
+        crate::text::optional(&format!("{}.help", self.message()))
     }
 
     pub fn is_shown(&self, c: &WallpaperConfig) -> bool {
@@ -146,158 +163,158 @@ fn earth_aurora(c: &WallpaperConfig) -> bool {
 /// Every slider, in the Mac's order.
 pub static SLIDERS: &[SliderSpec] = &[
     // Scene (SceneTab.swift): each scene's own, its groups, framing and camera
-    slider("diskSize", "Disk size", 8.0, 18.0).format(F1),
-    slider("diskSpeed", "Disk speed", 0.1, 3.0),
-    slider("photonRing", "Photon ring", 0.0, 2.0),
-    slider("throat", "Throat size", 1.5, 5.5).format(F1),
-    slider("wormhole.photonRing", "Rim glow", 0.0, 2.0).key("photonRing"),
-    slider("starSeparation", "Separation", 3.0, 10.0).format(F1),
-    slider("starOrbitMinutes", "Orbit period", 0.5, 20.0).format(MIN1),
-    slider("trinary.starOrbitMinutes", "Inner orbit period", 0.5, 20.0).format(MIN1).key("starOrbitMinutes"),
-    slider("tdeStarSize", "Star size", 0.5, 1.6),
-    slider("tdeStarDistance", "Star distance", 16.0, 28.0).format(F0),
-    slider("tdeStreamBrightness", "Stream brightness", 0.0, 2.0).help("Gas peeled off the star, spiraling into the disk"),
-    slider("pulsarPeriod", "Rotation period", 0.5, 12.0).format(SEC1).help("Real pulsars spin up to hundreds of times a second. This one is slowed down so the beams don't strobe."),
-    slider("pulsarInclination", "Magnetic angle", 0.0, 90.0).format(DEG),
-    slider("pulsarAxisTilt", "Spin axis tilt", -60.0, 60.0).format(DEG),
-    slider("pulsarBeamWidth", "Beam width", 2.0, 20.0).format(DEG).shows(beams),
-    slider("pulsarBeamIntensity", "Beam brightness", 0.2, 3.0).shows(beams),
-    slider("pulsarBeamTrail", "Beam trail", 0.0, 3.0).shows(beams),
-    slider("pulsarFieldIntensity", "Field brightness", 0.2, 3.0).shows(|c| c.pulsar_field_lines),
-    slider("pulsarRingIntensity", "Ring brightness", 0.2, 3.0).shows(|c| c.pulsar_ring),
-    slider("pulsarNebulaIntensity", "Nebula brightness", 0.2, 3.0).shows(|c| c.pulsar_nebula),
-    slider("nebulaFlow", "Flow speed", 0.1, 4.0),
-    slider("planetarySize", "Size", 0.6, 1.5),
-    slider("planetaryElongation", "Elongation", 1.0, 2.2).format(F1).help("How much longer the barrel of gas is than it is wide"),
-    slider("planetaryView", "Viewing angle", 0.0, 85.0).format(DEG).help("0° looks straight down the barrel and shows a round ring"),
-    slider("planetaryKnots", "Knots", 0.0, 1.5).help("Dense droplets of gas around the inner rim, lit on the side facing the star"),
-    slider("ringedSize", "Size", 0.7, 1.3),
-    slider("ringedBands", "Bands", 0.5, 2.0).help("Lower for a few broad belts, higher for many fine ones"),
-    slider("ringedTurbulence", "Turbulence", 0.0, 2.5).help("How much the bands swirl and streak where they meet"),
-    slider("ringedWind", "Wind", 0.0, 3.0).help("How fast the bands drift and shear past each other"),
-    slider("auroraBrightness", "Brightness", 0.0, 2.5),
-    slider("auroraActivity", "Speed", 0.05, 4.0).help("How fast the curtains ripple, fold and drift"),
-    slider("auroraDistance", "Distance", 22.0, 60.0).format(DEG).help("How far ahead the magnetic pole lies. Nearer brings the curtains in below you; farther puts them along the horizon"),
-    slider("auroraOvalSize", "Oval size", 10.0, 30.0).format(DEG),
-    slider("earthDistance", "Distance", 1.4, 12.0).format(Format::EarthDistance).help("Height above the chosen place. Geostationary satellites orbit at about 35,800 km"),
-    slider("earthCenterX", "Horizontal position", -1.0, 1.0),
-    slider("earthCenterY", "Vertical position", -1.0, 1.0),
-    slider("earthAtmosphere", "Atmosphere", 0.0, 2.0),
-    slider("earthMoonSize", "Moon size", 1.0, 6.0).format(X1).help("1x is its true size. The Moon only shows when it's behind Earth from here"),
-    slider("earthStars", "Stars", 0.0, 3.0).help("The real stars, where they are in the sky at the moment shown"),
-    slider("earthMilkyWay", "Milky Way", 0.0, 3.0),
-    slider("earthPlanetSize", "Planet size", 1.0, 300.0).format(Format::PlanetSize).help("At true size they're points of light, as you'd see them. Larger shows their disks, phases, bands and Saturn's rings").shows(|c| c.earth_planets),
-    slider("gasWind", "Wind", 0.0, 4.0).help("How fast the bands flow and the storms spin"),
-    slider("gasTurbulence", "Turbulence", 0.0, 2.5),
-    slider("gasStormSize", "Storm size", 0.5, 2.0),
-    slider("gasDistance", "Distance", 1.2, 3.0).help("How close you are, in planet radii from its center"),
-    slider("gasSun", "Sun angle", 0.0, 140.0).format(DEG),
-    slider("gasTilt", "Axis tilt", -40.0, 40.0).format(DEG),
-    slider("protoView", "Viewing angle", 0.0, 88.0).format(DEG).help("0° looks straight down on the disk; near 90° it's edge-on, a dark dust lane between two lit surfaces"),
-    slider("protoSlant", "Slant", -60.0, 60.0).format(DEG),
-    slider("protoSize", "Size", 0.6, 1.4),
-    slider("protoGapWidth", "Gap width", 0.4, 2.0),
-    slider("protoFlaring", "Flaring", 0.0, 2.0).help("How fast the disk thickens outward. More flaring catches more starlight on its surface"),
-    slider("protoOrbitSpeed", "Orbit speed", 0.0, 4.0),
-    slider("mergerCycleMinutes", "Cycle length", 2.0, 15.0).format(MIN1).help("From one merger to the next: the kilonova fades around the new remnant, a companion falls in and is captured, and their orbit speeds up until they merge"),
-    slider("mergerBrightness", "Star brightness", 0.3, 2.5),
-    slider("mergerGlow", "Glow", 0.4, 2.5).help("How far each star's halo spreads"),
-    slider("mergerWaves", "Wave ripple", 0.0, 3.0).help("How strongly the gravitational waves bend the starlight behind them"),
-    slider("mergerView", "Viewing angle", 0.0, 85.0).format(DEG).help("0° looks straight down onto the orbit"),
-    slider("bbhMassRatio", "Mass ratio", 0.05, 1.0).help("The lighter hole's mass over the heavier one's. Unequal pairs are tighter, wind through more orbits and add a third arm to the waves"),
-    slider("bbhSpin", "Remnant spin", 0.0, 0.98).help("Faster spin flattens one side of the shadow and makes the ringdown higher and longer"),
-    slider("bbhPrecession", "Precession", 0.0, 1.0).help("Spins tilted off the orbit's axis make the orbit wobble, faster as it tightens. They also make the recoil kick much stronger"),
-    slider("bbhKick", "Recoil kick", 0.0, 2.0).help("Waves beamed unevenly push the remnant away. Unequal masses and tilted spins kick hardest"),
-    slider("bbhSpeed", "Speed", 0.25, 3.0).format(X2).help("How fast everything in this scene moves, the merger cycle included"),
-    slider("bbhCycleMinutes", "Cycle length", 2.0, 15.0).format(MIN1).help("From one merger to the next: the remnant settles, a companion falls in and is captured, and their orbit speeds up until they merge, timed at Speed 1"),
-    slider("bbhRingdown", "Ringdown slow motion", 1.0, 6.0).format(X1).help("Slows the last second of the chirp and the ringdown so the joined shadow's spin and wobble can be seen. 1 is true to the rest of the scene"),
-    slider("bbhLensing", "Lensing", 0.0, 2.0).help("How strongly each hole bends the light behind it into arcs and rings"),
-    slider("bbhWaves", "Wave ripple", 0.0, 3.0).help("How strongly the gravitational waves bend the starlight behind them"),
-    slider("bbhView", "Viewing angle", 0.0, 85.0).format(DEG).help("0° looks straight down onto the orbit"),
-    slider("dysonDensity", "Density", 0.0, 1.0).help("From a few sparse bands of panels to a swarm that nearly closes over the star"),
-    slider("dysonOrbitSpeed", "Orbit speed", 0.0, 4.0),
-    slider("dysonGlint", "Panel glints", 0.0, 2.5).help("How brightly panels flash as their mirrors swing through the line between the star and you"),
-    slider("rogueSize", "Size", 0.5, 1.8),
-    slider("rogueCenterX", "Position X", -0.8, 0.8),
-    slider("rogueCenterY", "Position Y", -0.8, 0.8),
-    slider("rogueSpin", "Spin", 0.0, 3.0).help("How fast the planet turns"),
-    slider("rogueAurora", "Aurora", 0.0, 2.5).help("The glow round both magnetic poles, powered by the planet's own magnetic field"),
-    slider("rogueRift", "Rift glow", 0.0, 2.5).help("Heat from inside the planet glowing through cracks in its ice"),
-    slider("rogueMilkyWay", "Milky Way", 0.0, 2.0),
-    slider("eclipseCycleMinutes", "Cycle length", 1.0, 10.0).format(MIN1).help("How long one eclipse takes, from full sun through totality and back to full sun").shows(|c| c.eclipse_motion == EclipseMotion::Cycle),
-    slider("eclipseCoronaSize", "Corona size", 0.5, 2.0),
-    slider("eclipseCoronaBrightness", "Corona brightness", 0.3, 2.5),
-    slider("eclipseProminences", "Prominences", 0.0, 2.5).help("How many pink loops and sheets of cool gas stand round the edge of the sun, and how often small jets shoot up"),
-    slider("cometTailLength", "Tail length", 0.3, 2.0),
-    slider("cometActivity", "Activity", 0.2, 2.5),
-    slider("starSpots", "Sunspots", 0.0, 1.5),
-    slider("starRotation", "Rotation", 0.0, 4.0),
-    slider("quasarJetLength", "Jet length", 0.5, 1.3),
-    slider("quasarJetBrightness", "Jet brightness", 0.2, 2.5),
-    slider("quasarJetAngle", "Jet direction", -60.0, 60.0).format(DEG).help("Which way the jets point across the screen"),
-    slider("quasarKnotSpeed", "Knot speed", 0.0, 3.0).help("How fast the bright knots travel out along the jets"),
-    slider("quasarGalaxy", "Galaxy", 0.0, 2.0).help("The host galaxy's brightness. All the way down hides it, leaving the nucleus and jets"),
-    slider("galaxyPitch", "Arm pitch", 6.0, 35.0).format(DEG).shows(|c| matches!(c.galaxy_type, GalaxyType::Spiral | GalaxyType::Barred)),
-    slider("galaxySize", "Size", 0.6, 1.5),
-    slider("galaxyRotationMinutes", "Edge orbit period", 1.0, 30.0).format(MIN0),
-    slider("starZoom", "Zoom", STAR_ZOOM_RANGE.0, STAR_ZOOM_RANGE.1),
-    slider("starCenterX", "Horizontal position", -1.0, 1.0),
-    slider("starLimbY", "Top of the star", -0.9, 1.0),
-    slider("galaxyView", "Viewing angle", 5.0, 85.0).format(DEG),
-    slider("quasarView", "Viewing angle", 20.0, 90.0).format(DEG).help("The angle between the jets and our line of sight. Smaller angles boost the approaching jet and hide the receding one; near 90° the dust ring hides the core"),
-    slider("tdeView", "Viewing angle", 4.0, 35.0).format(DEG),
-    slider("tilt", "Tilt", 1.0, 25.0).format(DEG),
-    slider("auroraCityLights", "City lights", 0.0, 2.5),
-    slider("auroraClouds", "Clouds", 0.0, 1.5),
-    slider("auroraMoonlight", "Moonlight", 0.0, 1.5).help("Faint light on the clouds and seas"),
-    slider("auroraAltitude", "Altitude", 250.0, 1500.0).format(KM),
-    slider("auroraHorizon", "Horizon", -0.6, 0.8).help("Where the edge of Earth sits on screen"),
-    slider("auroraDrift", "Ground drift", 0.0, 4.0).help("The ground sliding by below as you orbit"),
-    slider("auroraSunrise", "Sunrise", 0.0, 1.5).help("Dawn glow along one end of the horizon"),
-    slider("eclipsePlanetSize", "Size", 0.4, 1.8).shows(sky_body),
-    slider("eclipsePlanetX", "Horizontal position", -1.0, 1.0).shows(sky_body),
-    slider("eclipsePlanetY", "Height", -0.6, 0.9).shows(sky_body),
-    slider("eclipseAirDensity", "Density", 0.1, 3.0).shows(air),
-    slider("eclipseAirHaze", "Haze", 0.0, 2.0).help("Dust or smog: it whitens and dims the sky and spreads a glow round the sun").shows(air),
-    slider("eclipseClouds", "Clouds", 0.0, 1.0).shows(air),
-    slider("ringedRingWidth", "Width", 0.6, 1.6).shows(rings),
-    slider("ringedRingDensity", "Density", 0.3, 1.6).help("Lower for thin, see-through rings, higher for solid ones").shows(rings),
-    slider("ringedTilt", "Opening", 2.0, 40.0).format(DEG).help("How far the ring plane is tipped toward you"),
-    slider("ringedRoll", "Slant", -40.0, 40.0).format(DEG),
-    slider("ringedSun", "Sun angle", 0.0, 160.0).format(DEG).help("0° lights the planet from behind you; past 90° it turns into a crescent and the rings glow, backlit"),
-    slider("ringedSunHeight", "Sun height", -25.0, 40.0).format(DEG).help("The sun above the ring plane. Below it, you see the rings' unlit side, glowing where they're thin, and their shadow falls across the planet"),
-    slider("ringedMoonSize", "Moon size", 0.5, 2.0).shows(moons),
-    slider("ringedMoonSpeed", "Orbit speed", 0.2, 4.0).shows(moons),
+    slider("diskSize", 8.0, 18.0).format(F1),
+    slider("diskSpeed", 0.1, 3.0),
+    slider("photonRing", 0.0, 2.0),
+    slider("throat", 1.5, 5.5).format(F1),
+    slider("wormhole.photonRing", 0.0, 2.0).key("photonRing"),
+    slider("starSeparation", 3.0, 10.0).format(F1),
+    slider("starOrbitMinutes", 0.5, 20.0).format(MIN1),
+    slider("trinary.starOrbitMinutes", 0.5, 20.0).format(MIN1).key("starOrbitMinutes"),
+    slider("tdeStarSize", 0.5, 1.6),
+    slider("tdeStarDistance", 16.0, 28.0).format(F0),
+    slider("tdeStreamBrightness", 0.0, 2.0),
+    slider("pulsarPeriod", 0.5, 12.0).format(SEC1),
+    slider("pulsarInclination", 0.0, 90.0).format(DEG),
+    slider("pulsarAxisTilt", -60.0, 60.0).format(DEG),
+    slider("pulsarBeamWidth", 2.0, 20.0).format(DEG).shows(beams),
+    slider("pulsarBeamIntensity", 0.2, 3.0).shows(beams),
+    slider("pulsarBeamTrail", 0.0, 3.0).shows(beams),
+    slider("pulsarFieldIntensity", 0.2, 3.0).shows(|c| c.pulsar_field_lines),
+    slider("pulsarRingIntensity", 0.2, 3.0).shows(|c| c.pulsar_ring),
+    slider("pulsarNebulaIntensity", 0.2, 3.0).shows(|c| c.pulsar_nebula),
+    slider("nebulaFlow", 0.1, 4.0),
+    slider("planetarySize", 0.6, 1.5),
+    slider("planetaryElongation", 1.0, 2.2).format(F1),
+    slider("planetaryView", 0.0, 85.0).format(DEG),
+    slider("planetaryKnots", 0.0, 1.5),
+    slider("ringedSize", 0.7, 1.3),
+    slider("ringedBands", 0.5, 2.0),
+    slider("ringedTurbulence", 0.0, 2.5),
+    slider("ringedWind", 0.0, 3.0),
+    slider("auroraBrightness", 0.0, 2.5),
+    slider("auroraActivity", 0.05, 4.0),
+    slider("auroraDistance", 22.0, 60.0).format(DEG),
+    slider("auroraOvalSize", 10.0, 30.0).format(DEG),
+    slider("earthDistance", 1.4, 12.0).format(Format::EarthDistance),
+    slider("earthCenterX", -1.0, 1.0),
+    slider("earthCenterY", -1.0, 1.0),
+    slider("earthAtmosphere", 0.0, 2.0),
+    slider("earthMoonSize", 1.0, 6.0).format(X1),
+    slider("earthStars", 0.0, 3.0),
+    slider("earthMilkyWay", 0.0, 3.0),
+    slider("earthPlanetSize", 1.0, 300.0).format(Format::PlanetSize).shows(|c| c.earth_planets),
+    slider("gasWind", 0.0, 4.0),
+    slider("gasTurbulence", 0.0, 2.5),
+    slider("gasStormSize", 0.5, 2.0),
+    slider("gasDistance", 1.2, 3.0),
+    slider("gasSun", 0.0, 140.0).format(DEG),
+    slider("gasTilt", -40.0, 40.0).format(DEG),
+    slider("protoView", 0.0, 88.0).format(DEG),
+    slider("protoSlant", -60.0, 60.0).format(DEG),
+    slider("protoSize", 0.6, 1.4),
+    slider("protoGapWidth", 0.4, 2.0),
+    slider("protoFlaring", 0.0, 2.0),
+    slider("protoOrbitSpeed", 0.0, 4.0),
+    slider("mergerCycleMinutes", 2.0, 15.0).format(MIN1),
+    slider("mergerBrightness", 0.3, 2.5),
+    slider("mergerGlow", 0.4, 2.5),
+    slider("mergerWaves", 0.0, 3.0),
+    slider("mergerView", 0.0, 85.0).format(DEG),
+    slider("bbhMassRatio", 0.05, 1.0),
+    slider("bbhSpin", 0.0, 0.98),
+    slider("bbhPrecession", 0.0, 1.0),
+    slider("bbhKick", 0.0, 2.0),
+    slider("bbhSpeed", 0.25, 3.0).format(X2),
+    slider("bbhCycleMinutes", 2.0, 15.0).format(MIN1),
+    slider("bbhRingdown", 1.0, 6.0).format(X1),
+    slider("bbhLensing", 0.0, 2.0),
+    slider("bbhWaves", 0.0, 3.0),
+    slider("bbhView", 0.0, 85.0).format(DEG),
+    slider("dysonDensity", 0.0, 1.0),
+    slider("dysonOrbitSpeed", 0.0, 4.0),
+    slider("dysonGlint", 0.0, 2.5),
+    slider("rogueSize", 0.5, 1.8),
+    slider("rogueCenterX", -0.8, 0.8),
+    slider("rogueCenterY", -0.8, 0.8),
+    slider("rogueSpin", 0.0, 3.0),
+    slider("rogueAurora", 0.0, 2.5),
+    slider("rogueRift", 0.0, 2.5),
+    slider("rogueMilkyWay", 0.0, 2.0),
+    slider("eclipseCycleMinutes", 1.0, 10.0).format(MIN1).shows(|c| c.eclipse_motion == EclipseMotion::Cycle),
+    slider("eclipseCoronaSize", 0.5, 2.0),
+    slider("eclipseCoronaBrightness", 0.3, 2.5),
+    slider("eclipseProminences", 0.0, 2.5),
+    slider("cometTailLength", 0.3, 2.0),
+    slider("cometActivity", 0.2, 2.5),
+    slider("starSpots", 0.0, 1.5),
+    slider("starRotation", 0.0, 4.0),
+    slider("quasarJetLength", 0.5, 1.3),
+    slider("quasarJetBrightness", 0.2, 2.5),
+    slider("quasarJetAngle", -60.0, 60.0).format(DEG),
+    slider("quasarKnotSpeed", 0.0, 3.0),
+    slider("quasarGalaxy", 0.0, 2.0),
+    slider("galaxyPitch", 6.0, 35.0).format(DEG).shows(|c| matches!(c.galaxy_type, GalaxyType::Spiral | GalaxyType::Barred)),
+    slider("galaxySize", 0.6, 1.5),
+    slider("galaxyRotationMinutes", 1.0, 30.0).format(MIN0),
+    slider("starZoom", STAR_ZOOM_RANGE.0, STAR_ZOOM_RANGE.1),
+    slider("starCenterX", -1.0, 1.0),
+    slider("starLimbY", -0.9, 1.0),
+    slider("galaxyView", 5.0, 85.0).format(DEG),
+    slider("quasarView", 20.0, 90.0).format(DEG),
+    slider("tdeView", 4.0, 35.0).format(DEG),
+    slider("tilt", 1.0, 25.0).format(DEG),
+    slider("auroraCityLights", 0.0, 2.5),
+    slider("auroraClouds", 0.0, 1.5),
+    slider("auroraMoonlight", 0.0, 1.5),
+    slider("auroraAltitude", 250.0, 1500.0).format(KM),
+    slider("auroraHorizon", -0.6, 0.8),
+    slider("auroraDrift", 0.0, 4.0),
+    slider("auroraSunrise", 0.0, 1.5),
+    slider("eclipsePlanetSize", 0.4, 1.8).shows(sky_body),
+    slider("eclipsePlanetX", -1.0, 1.0).shows(sky_body),
+    slider("eclipsePlanetY", -0.6, 0.9).shows(sky_body),
+    slider("eclipseAirDensity", 0.1, 3.0).shows(air),
+    slider("eclipseAirHaze", 0.0, 2.0).shows(air),
+    slider("eclipseClouds", 0.0, 1.0).shows(air),
+    slider("ringedRingWidth", 0.6, 1.6).shows(rings),
+    slider("ringedRingDensity", 0.3, 1.6).shows(rings),
+    slider("ringedTilt", 2.0, 40.0).format(DEG),
+    slider("ringedRoll", -40.0, 40.0).format(DEG),
+    slider("ringedSun", 0.0, 160.0).format(DEG),
+    slider("ringedSunHeight", -25.0, 40.0).format(DEG),
+    slider("ringedMoonSize", 0.5, 2.0).shows(moons),
+    slider("ringedMoonSpeed", 0.2, 4.0).shows(moons),
     // Sky
-    slider("starDensity", "Star density", 0.2, 3.0),
-    slider("nebula", "Nebula brightness", 0.0, 4.0),
-    slider("twinkleBrightness", "Twinkle brightness", 0.2, 3.0).shows(twinkles),
-    slider("twinkleSpeed", "Twinkle speed", 0.25, 3.0).format(X2).help("How fast twinkles come and go, and how fast each one flickers").shows(twinkles),
+    slider("starDensity", 0.2, 3.0),
+    slider("nebula", 0.0, 4.0),
+    slider("twinkleBrightness", 0.2, 3.0).shows(twinkles),
+    slider("twinkleSpeed", 0.25, 3.0).format(X2).shows(twinkles),
     // Image
-    slider("saturation", "Saturation", 0.0, 2.5),
-    slider("brightness", "Exposure", EXPOSURE_RANGE.0, EXPOSURE_RANGE.1),
-    slider("contrast", "Contrast", CONTRAST_RANGE.0, CONTRAST_RANGE.1),
-    slider("blackPoint", "Black point", BLACK_POINT_RANGE.0, BLACK_POINT_RANGE.1),
-    slider("highlights", "Highlight rolloff", 0.0, 1.0),
-    slider("vignette", "Vignette", 0.0, 1.0),
-    slider("bloom", "Bloom", BLOOM_RANGE.0, BLOOM_RANGE.1).format(Format::OffOrTwoPlaces),
-    slider("bloomRadius", "Bloom radius", BLOOM_RADIUS_RANGE.0, BLOOM_RADIUS_RANGE.1).format(Format::Percent).shows(bloom),
-    slider("bloomThreshold", "Bloom threshold", 0.0, 1.0).shows(bloom),
+    slider("saturation", 0.0, 2.5),
+    slider("brightness", EXPOSURE_RANGE.0, EXPOSURE_RANGE.1),
+    slider("contrast", CONTRAST_RANGE.0, CONTRAST_RANGE.1),
+    slider("blackPoint", BLACK_POINT_RANGE.0, BLACK_POINT_RANGE.1),
+    slider("highlights", 0.0, 1.0),
+    slider("vignette", 0.0, 1.0),
+    slider("bloom", BLOOM_RANGE.0, BLOOM_RANGE.1).format(Format::OffOrTwoPlaces),
+    slider("bloomRadius", BLOOM_RADIUS_RANGE.0, BLOOM_RADIUS_RANGE.1).format(Format::Percent).shows(bloom),
+    slider("bloomThreshold", 0.0, 1.0).shows(bloom),
     // Live Earth's groups
-    slider("earthCloudAmount", "Cloud cover", 0.0, 1.5).shows(|c| c.earth_clouds),
-    slider("earthAuroraBrightness", "Aurora brightness", 0.0, 3.0).shows(earth_aurora),
-    slider("earthAuroraSpeed", "Aurora speed", 0.1, 2.0).help("How fast the curtains ripple and drift").shows(earth_aurora),
-    slider("earthCityLights", "City lights", 0.0, 2.5),
-    slider("earthMoonlight", "Moonlight", 0.0, 3.0).help("How brightly the Moon lights the night side; it follows the Moon's phase"),
+    slider("earthCloudAmount", 0.0, 1.5).shows(|c| c.earth_clouds),
+    slider("earthAuroraBrightness", 0.0, 3.0).shows(earth_aurora),
+    slider("earthAuroraSpeed", 0.1, 2.0).shows(earth_aurora),
+    slider("earthCityLights", 0.0, 2.5),
+    slider("earthMoonlight", 0.0, 3.0),
     // Planets
-    slider("planetSize", "Size", 0.4, 2.0),
-    slider("planetOrbitMinutes", "Outer orbit period", 2.0, 120.0).format(MIN0),
+    slider("planetSize", 0.4, 2.0),
+    slider("planetOrbitMinutes", 2.0, 120.0).format(MIN0),
     // Phone framing (MobileOptions, not the config)
-    slider("framing.zoom", "Zoom", 0.6, 1.8).format(TIMES2),
-    slider("framing.shift", "Subject height", -0.25, 0.25).format(Format::SignedPercent).shows(|c| !c.scene.draws_real_sky()),
+    slider("framing.zoom", 0.6, 1.8).format(TIMES2),
+    slider("framing.shift", -0.25, 0.25).format(Format::SignedPercent).shows(|c| !c.scene.draws_real_sky()),
     // Windows only: the place, where the Mac has a map
-    slider("homeLatitude", "Latitude", -90.0, 90.0).format(Format::Latitude),
-    slider("homeLongitude", "Longitude", -180.0, 180.0).format(Format::Longitude),
+    slider("homeLatitude", -90.0, 90.0).format(Format::Latitude),
+    slider("homeLongitude", -180.0, 180.0).format(Format::Longitude),
 ];
 
 /// The slider called `id`. Panics for an unknown one: every id is written in code.
@@ -441,8 +458,8 @@ pub fn json() -> Value {
         SLIDERS
             .iter()
             .map(|s| {
-                json!({ "id": s.id, "key": s.key, "title": s.title, "lo": s.lo, "hi": s.hi, "step": s.step,
-                        "help": s.help, "conditional": s.shows.is_some() })
+                json!({ "id": s.id, "key": s.key, "title": s.title(), "lo": s.lo, "hi": s.hi, "step": s.step,
+                        "help": s.help(), "conditional": s.shows.is_some() })
             })
             .collect(),
     )

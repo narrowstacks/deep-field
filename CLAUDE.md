@@ -64,7 +64,7 @@ render recipe (`crates/core/src/render_recipe.rs`: the fragment function, plus t
 if it doesn't bake flat; both renderers read it) and that fragment in the translator's `MODULES`
 (`crates/msl2wgsl/src/lib.rs`; a render-wgpu test checks the two match), `SceneParams` builder (`crates/core/src/scenes/<name>.rs`), config fields on both sides, event `Kind` (in
 `crates/core/src/events.rs`, and, if the app names it, a `Kind(named:)` with its `NAMED` key in `DeepFieldKit/Scenes/Events.swift`), color presets (`crates/core/src/color_presets.rs`),
-and the Customize UI. `SceneKind::shader_index`
+its name, blurb and slider text (`crates/core/locales/en/`), and the Customize UI. `SceneKind::shader_index`
 (`crates/core/src/config.rs`) and event ids must be unique; check the existing ones.
 
 - Use `sq(x)` for squares. Metal's `pow(x, 2.0)` is undefined for negative `x` and once blacked
@@ -120,3 +120,7 @@ twinkles used sparingly. Ground scenes in real physics, tuned for looks.
 
 Never use the em dash character anywhere (code, comments, docs, commits). Comments explain the
 physics and the reason for a choice, in a sentence or two.
+
+User-visible words go in the Fluent files under `crates/core/locales/en/`, looked up by id with
+`text`/`tr!` (`crates/core/src/text.rs`), not as literals in code; `docs/LOCALIZATION.md` covers
+the ids, what has moved so far and the checks. A new slider, option or scene needs its messages there.

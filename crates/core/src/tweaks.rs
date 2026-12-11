@@ -6,9 +6,8 @@
 use crate::config::{DitherPattern, Frequency, SceneKind, WallpaperConfig};
 
 pub struct Tweak {
+    /// names its words, `tweak-<id>` in `locales/en/options.ftl`
     pub id: &'static str,
-    pub title: &'static str,
-    pub detail: &'static str,
     pub is_on: fn(&WallpaperConfig) -> bool,
     pub apply: fn(&mut WallpaperConfig),
     /// copies the fields it touches from the second config into the first
@@ -17,51 +16,62 @@ pub struct Tweak {
     pub sky_only: bool,
 }
 
+impl Tweak {
+    pub fn title(&self) -> &'static str {
+        crate::text::text(&format!("tweak-{}", self.id))
+    }
+
+    /// What it does, under its title.
+    pub fn detail(&self) -> &'static str {
+        crate::text::text(&format!("tweak-{}.detail", self.id))
+    }
+}
+
 pub static ALL: [Tweak; 7] = [
     Tweak {
-        id: "chunky", title: "Chunkier pixels", detail: "Twice the pixel size, more retro",
+        id: "chunky",
         is_on: |c| c.pixel_size >= 5,
         apply: |c| c.pixel_size = 6,
         restore: |c, b| c.pixel_size = b.pixel_size,
         sky_only: false,
     },
     Tweak {
-        id: "smooth", title: "Smooth", detail: "Full resolution and many more colors",
+        id: "smooth",
         is_on: |c| c.pixel_size == 1 && c.levels >= 32,
         apply: |c| { c.pixel_size = 1; c.levels = 64; },
         restore: |c, b| { c.pixel_size = b.pixel_size; c.levels = b.levels; },
         sky_only: false,
     },
     Tweak {
-        id: "retro", title: "Coarse dither", detail: "A 4\u{d7}4 pattern and only three shades per color",
+        id: "retro",
         is_on: |c| c.dither == DitherPattern::Bayer4 && c.levels <= 3,
         apply: |c| { c.dither = DitherPattern::Bayer4; c.levels = 3; },
         restore: |c, b| { c.dither = b.dither; c.levels = b.levels; },
         sky_only: false,
     },
     Tweak {
-        id: "glow", title: "Glow", detail: "Bright parts bloom into the dark",
+        id: "glow",
         is_on: |c| c.bloom >= 0.9,
         apply: |c| c.bloom = 1.2,
         restore: |c, b| c.bloom = b.bloom,
         sky_only: false,
     },
     Tweak {
-        id: "vivid", title: "Vivid", detail: "Stronger color and a little more light",
+        id: "vivid",
         is_on: |c| c.saturation >= 1.7,
         apply: |c| { c.saturation = 1.8; c.brightness = 1.35; },
         restore: |c, b| { c.saturation = b.saturation; c.brightness = b.brightness; },
         sky_only: false,
     },
     Tweak {
-        id: "moody", title: "Moody", detail: "More contrast and darker corners",
+        id: "moody",
         is_on: |c| c.vignette >= 0.4,
         apply: |c| { c.contrast = 1.3; c.vignette = 0.55; },
         restore: |c, b| { c.contrast = b.contrast; c.vignette = b.vignette; },
         sky_only: false,
     },
     Tweak {
-        id: "busy", title: "Busier sky", detail: "Supernovae, comets and twinkles more often",
+        id: "busy",
         is_on: |c| c.supernovae == Frequency::Often,
         apply: |c| { c.supernovae = Frequency::Often; c.comets = Frequency::Often; c.twinkles = Frequency::Often; },
         restore: |c, b| { c.supernovae = b.supernovae; c.comets = b.comets; c.twinkles = b.twinkles; },

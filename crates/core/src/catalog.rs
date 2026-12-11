@@ -2,203 +2,112 @@
 //! titles, scene blurbs and notes, the black hole merger's detections, which controls a config
 //! shows, the schedule's interval and length names, and (from their own modules) the eclipse air
 //! presets, welcome tweaks, transition styles and sliders. Each app lays them out in its own
-//! views; the Mac reads `json()` once through the C interface.
+//! views; the Mac reads `json()` once through the C interface. The words themselves are in
+//! `crates/core/locales/` (see `text`); this module says which one each choice shows.
 
 use serde_json::{json, Map, Value};
 
 use crate::config::*;
-use crate::keys;
 use crate::scenes::eclipse::EclipseAirPreset;
 use crate::schedule::Mode;
 use crate::sliders;
 use crate::transition::TransitionStyle;
 use crate::tweaks;
+use crate::text::text;
+use crate::tr;
+
+/// An option's title, `option-<setting>-<saved value>` in `locales/en/options.ftl`.
+pub(crate) fn option_title(setting: &str, raw: &str) -> &'static str {
+    text(&format!("option-{setting}-{raw}"))
+}
 
 impl StarType {
     pub fn title(self) -> &'static str {
-        match self {
-            StarType::RedDwarf => "Red dwarf",
-            StarType::OrangeDwarf => "Orange dwarf",
-            StarType::Yellow => "Yellow (Sun-like)",
-            StarType::White => "White star",
-            StarType::BlueGiant => "Blue giant",
-            StarType::RedGiant => "Red giant",
-            StarType::WhiteDwarf => "White dwarf",
-            StarType::NeutronStar => "Neutron star",
-        }
+        option_title("starType", self.raw())
     }
 }
 
 impl Frequency {
     pub fn title(self) -> &'static str {
-        match self {
-            Frequency::Off => "Off",
-            Frequency::Rare => "Rare",
-            Frequency::Normal => "Normal",
-            Frequency::Often => "Often",
-        }
+        option_title("frequency", self.raw())
     }
 }
 
 impl GalaxyType {
     pub fn title(self) -> &'static str {
-        match self {
-            GalaxyType::Spiral => "Spiral",
-            GalaxyType::Barred => "Barred spiral",
-            GalaxyType::Elliptical => "Elliptical",
-            GalaxyType::Irregular => "Irregular",
-            GalaxyType::Ring => "Ring",
-        }
+        option_title("galaxyType", self.raw())
     }
 }
 
 impl NebulaType {
     pub fn title(self) -> &'static str {
-        match self {
-            NebulaType::Emission => "Emission cloud",
-            NebulaType::Planetary => "Planetary nebula",
-            NebulaType::Remnant => "Supernova remnant",
-            NebulaType::Pillars => "Pillars",
-            NebulaType::Dark => "Dark nebula",
-        }
+        option_title("nebulaType", self.raw())
     }
 }
 
 impl RingStyle {
     pub fn title(self) -> &'static str {
-        match self {
-            RingStyle::Classic => "Classic",
-            RingStyle::Broad => "Broad",
-            RingStyle::Narrow => "Narrow ringlets",
-            RingStyle::NoRings => "None",
-        }
+        option_title("ringStyle", self.raw())
     }
 }
 
 impl ProtoDiskLook {
     pub fn title(self) -> &'static str {
-        match self {
-            ProtoDiskLook::Scattered => "Scattered light",
-            ProtoDiskLook::Blend => "Both",
-            ProtoDiskLook::Alma => "ALMA glow",
-        }
+        option_title("protoDiskLook", self.raw())
     }
 }
 
 impl EclipseMotion {
     pub fn title(self) -> &'static str {
-        match self {
-            EclipseMotion::Cycle => "Full cycle",
-            EclipseMotion::Hold => "Hold at totality",
-        }
+        option_title("eclipseMotion", self.raw())
     }
 }
 
 impl EclipseWorld {
     pub fn title(self) -> &'static str {
-        match self {
-            EclipseWorld::Rock => "Gray rock",
-            EclipseWorld::Ice => "Ice",
-            EclipseWorld::Desert => "Rust desert",
-            EclipseWorld::Basalt => "Volcanic basalt",
-        }
+        option_title("eclipseWorld", self.raw())
     }
 }
 
 impl EclipseSkyBody {
     pub fn title(self) -> &'static str {
-        match self {
-            EclipseSkyBody::TealGiant => "Teal gas giant",
-            EclipseSkyBody::BandedGiant => "Banded gas giant",
-            EclipseSkyBody::RingedGiant => "Ringed giant",
-            EclipseSkyBody::IceGiant => "Ice giant",
-            EclipseSkyBody::RockyMoon => "Cratered moon",
-            EclipseSkyBody::NoBody => "None",
-        }
+        option_title("eclipseSkyBody", self.raw())
     }
 }
 
 impl BlackHoleMergerModel {
     pub fn title(self) -> &'static str {
-        match self {
-            BlackHoleMergerModel::Stellar => "Stellar",
-            BlackHoleMergerModel::AgnDisk => "Stellar, in a quasar's disk",
-            BlackHoleMergerModel::Intermediate => "Intermediate, in a cluster",
-            BlackHoleMergerModel::Supermassive => "Supermassive, with a gas disk",
-        }
+        option_title("blackHoleMergerModel", self.raw())
     }
 }
 
 impl TdeDiskColors {
     pub fn title(self) -> &'static str {
-        match self {
-            TdeDiskColors::Palette => "Custom",
-            TdeDiskColors::Fiery => "Fiery",
-            TdeDiskColors::BlueWhite => "Blue-white",
-        }
+        option_title("tdeDiskColors", self.raw())
     }
 }
 
 impl PulsarBeams {
     pub fn title(self) -> &'static str {
-        match self {
-            PulsarBeams::Both => "Both poles",
-            PulsarBeams::Top => "Top only",
-            PulsarBeams::Bottom => "Bottom only",
-            PulsarBeams::NoBeams => "None",
-        }
+        option_title("pulsarBeams", self.raw())
     }
 }
 
 impl PulsarFieldStyle {
     pub fn title(self) -> &'static str {
-        match self {
-            PulsarFieldStyle::Lines => "Field lines",
-            PulsarFieldStyle::Magnetar => "Magnetar lobes",
-        }
+        option_title("pulsarFieldStyle", self.raw())
     }
 }
 
 impl SceneKind {
     /// One line under the scene's name.
     pub fn blurb(self) -> &'static str {
-        use SceneKind::*;
-        match self {
-            BlackHole => "A lensed accretion disk and photon ring. Planets bend as they pass behind.",
-            TidalDisruption => "A star stretched by tides feeds a stream of gas into the disk.",
-            Wormhole => "A wormhole showing another sky through its throat, with ours bent around the rim.",
-            Binary => "Two stars in orbit, with eclipses and planets lit by both.",
-            Trinary => "A close pair of stars and a distant third.",
-            Galaxy => "A rotating galaxy with density-wave arms and a dark matter halo.",
-            Pulsar => "A spinning neutron star with lighthouse beams and a wind nebula.",
-            Nebula => "Glowing gas and dark dust.",
-            GasGiant => "A giant planet close up, its bands flowing and its storms spinning.",
-            ProtoplanetaryDisk => "A young star in its dusty disk, ringed with gaps that forming planets have cleared, and jets from its poles.",
-            NeutronMerger => "Two neutron stars spiral together, rippling the sky with gravitational waves, and merge in a kilonova.",
-            BlackHoleMerger => "Two black holes spiral together, bending the starlight behind them, and merge into one that rings like a bell.",
-            DysonSwarm => "A star wrapped in rings of orbiting solar panels, its light leaking out between them.",
-            RoguePlanet => "A planet adrift between the stars with no sun, seen by the starlight it blocks, its aurorae glowing.",
-            Eclipse => "A total eclipse of the sun over the horizon of another world, its corona and prominences coming out as the light fades.",
-            AuroraOrbit => "Aurora curtains over the night side of Earth, seen from orbit, with the real city lights of Europe, Asia and North America turning by below.",
-            LiveEarth => "Earth right now, from far above a place you choose: real sunlight and seasons, city lights at night, the Moon in its true phase, and live clouds and aurora forecasts.",
-            RingedPlanet => "A banded gas giant and its rings, each shadowing the other, with small moons in orbit.",
-            PlanetaryNebula => "A dying star's shed shell, lit from inside by the white dwarf left behind.",
-            Comet => "A coma with jets, a blue ion tail and a curved dust tail.",
-            StellarSurface => "The limb of a star: granulation, spots, loops and eruptions.",
-            Quasar => "An active galaxy whose central black hole fires two jets far out into space.",
-        }
+        text(&format!("scene-{}.blurb", self.raw()))
     }
 
     /// The longer story behind a scene, shown as the tooltip on its name.
     pub fn details(self) -> Option<&'static str> {
-        use SceneKind::*;
-        Some(match self {
-            TidalDisruption => "A star strays too close and overflows toward the hole. Tides stretch it into an egg, and a stream of its gas peels off the tip, spirals in, and feeds the accretion disk. The star, stream and jets are all bent by the hole's gravity.",
-            BlackHoleMerger => "Gravitational waves carry off the pair's orbital energy, so they close in faster and faster until their shadows run together. The new, larger hole rings down, shaking off its lumps in a last burst of waves. Each hole bends the light passing it, drawing the stars behind into arcs and a ring.",
-            NeutronMerger => "Gravitational waves carry off the pair's orbital energy, so they close in and orbit faster and faster: the chirp. Tides stretch them just before they touch. The merger throws out neutron-rich debris that glows from radioactive heavy elements, hot blue at first, then redder as it spreads and cools.",
-            Quasar => "Gas falling into the galaxy's central black hole heats up and outshines the whole galaxy, behind a ring of dust that hides part of it. Magnetic fields fling two jets out along the spin axis at nearly the speed of light. The jet coming toward us is boosted far brighter than the one heading away, and its knots can even appear to move faster than light. Where the jets slam into intergalactic gas they puff up into huge radio lobes.",
-            _ => return None,
-        })
+        crate::text::optional(&format!("scene-{}.details", self.raw()))
     }
 }
 
@@ -220,27 +129,24 @@ pub struct Detection {
     pub view: f64,
     pub model: BlackHoleMergerModel,
     pub eccentric: bool,
-    pub note: &'static str,
 }
 
 impl Detection {
+    /// What made the detection notable.
+    pub fn note(&self) -> &'static str {
+        text(&format!("detection-{}", self.name))
+    }
+
     pub const ALL: [Detection; 7] = {
         use BlackHoleMergerModel::*;
         [
-            Detection { name: "GW150914", m1: 36.0, m2: 31.0, remnant: 63.0, spin: 0.69, precession: 0.15, view: 30.0, model: Stellar, eccentric: false,
-                        note: "The first gravitational waves ever detected, on 14 September 2015." },
-            Detection { name: "GW170814", m1: 31.0, m2: 25.0, remnant: 53.0, spin: 0.72, precession: 0.2, view: 50.0, model: Stellar, eccentric: false,
-                        note: "The first heard by three detectors, which pinned down the waves' polarization." },
-            Detection { name: "GW190412", m1: 30.0, m2: 8.0, remnant: 37.0, spin: 0.67, precession: 0.3, view: 45.0, model: Stellar, eccentric: false,
-                        note: "The first clearly unequal pair. Its waves carry a higher harmonic, a third arm in the ripples." },
-            Detection { name: "GW190521", m1: 85.0, m2: 66.0, remnant: 142.0, spin: 0.72, precession: 0.7, view: 50.0, model: AgnDisk, eccentric: true,
-                        note: "The first intermediate-mass black hole, from holes too heavy for single stars. It may have merged on an eccentric orbit inside a quasar's disk, where a flare was seen a month later." },
-            Detection { name: "GW190814", m1: 23.0, m2: 2.6, remnant: 26.0, spin: 0.28, precession: 0.05, view: 45.0, model: Stellar, eccentric: false,
-                        note: "A 9 to 1 pair. The light partner is the lightest black hole or the heaviest neutron star known." },
-            Detection { name: "GW231123", m1: 137.0, m2: 103.0, remnant: 225.0, spin: 0.85, precession: 0.8, view: 40.0, model: Intermediate, eccentric: false,
-                        note: "The most massive merger yet, of two black holes spinning close to the limit." },
-            Detection { name: "GW250114", m1: 34.0, m2: 32.0, remnant: 63.0, spin: 0.68, precession: 0.1, view: 30.0, model: Stellar, eccentric: false,
-                        note: "The clearest signal yet. Its ringdown confirmed Hawking's area theorem." },
+            Detection { name: "GW150914", m1: 36.0, m2: 31.0, remnant: 63.0, spin: 0.69, precession: 0.15, view: 30.0, model: Stellar, eccentric: false },
+            Detection { name: "GW170814", m1: 31.0, m2: 25.0, remnant: 53.0, spin: 0.72, precession: 0.2, view: 50.0, model: Stellar, eccentric: false },
+            Detection { name: "GW190412", m1: 30.0, m2: 8.0, remnant: 37.0, spin: 0.67, precession: 0.3, view: 45.0, model: Stellar, eccentric: false },
+            Detection { name: "GW190521", m1: 85.0, m2: 66.0, remnant: 142.0, spin: 0.72, precession: 0.7, view: 50.0, model: AgnDisk, eccentric: true },
+            Detection { name: "GW190814", m1: 23.0, m2: 2.6, remnant: 26.0, spin: 0.28, precession: 0.05, view: 45.0, model: Stellar, eccentric: false },
+            Detection { name: "GW231123", m1: 137.0, m2: 103.0, remnant: 225.0, spin: 0.85, precession: 0.8, view: 40.0, model: Intermediate, eccentric: false },
+            Detection { name: "GW250114", m1: 34.0, m2: 32.0, remnant: 63.0, spin: 0.68, precession: 0.1, view: 30.0, model: Stellar, eccentric: false },
         ]
     };
 
@@ -280,17 +186,14 @@ pub fn scene_note(c: &WallpaperConfig) -> Option<String> {
     use SceneKind::*;
     let mass = |m: f64| if m < 10.0 { format!("{m:.1}") } else { format!("{m:.0}") };
     match c.scene {
-        Binary | Trinary | StellarSurface | DysonSwarm => Some("Star colors follow the star type.".into()),
-        Pulsar => Some("Slowed down from hundreds of turns a second so the beams don't strobe.".into()),
+        Binary | Trinary | StellarSurface | DysonSwarm => Some(text("scene-note-star-colors").into()),
+        Pulsar => Some(text("scene-note-pulsar").into()),
         BlackHoleMerger => Some(match Detection::current(c) {
-            Some(d) => format!("{}: {} and {} solar masses made one of {}. {}", d.name, mass(d.m1), mass(d.m2), mass(d.remnant), d.note),
-            None => "Real mergers take seconds (stellar) to years (supermassive); every size is paced to the cycle here.".into(),
+            Some(d) => tr!("scene-note-merger-detection", name = d.name, m1 = &mass(d.m1), m2 = &mass(d.m2),
+                           remnant = &mass(d.remnant), note = d.note()),
+            None => text("scene-note-merger-custom").into(),
         }),
-        Galaxy => Some(if c.dark_matter {
-            "Outer stars orbit as fast as inner ones, as observed in real galaxies.".into()
-        } else {
-            "Without dark matter the outer disk lags behind. Real galaxies don't do this.".into()
-        }),
+        Galaxy => Some(text(if c.dark_matter { "scene-note-galaxy-dark-matter" } else { "scene-note-galaxy-no-dark-matter" }).into()),
         _ => None,
     }
 }
@@ -351,16 +254,16 @@ pub fn uses_palette(c: &WallpaperConfig) -> bool {
 /// A rotation's interval as its menu names it: "Hour", "Day", "2 hours", "45 min".
 pub fn interval_title(minutes: f64) -> String {
     match minutes {
-        60.0 => "Hour".into(),
-        1440.0 => "Day".into(),
-        m if m >= 120.0 && m % 60.0 == 0.0 => format!("{} hours", keys::number(m / 60.0)),
-        m => format!("{} min", keys::number(m)),
+        60.0 => text("interval-hour").into(),
+        1440.0 => text("interval-day").into(),
+        m if m >= 120.0 && m % 60.0 == 0.0 => tr!("interval-hours", count = m / 60.0),
+        m => tr!("interval-minutes", count = m),
     }
 }
 
 /// How long a switch takes, as its menu names it: "Instant", "2 s".
 pub fn length_title(seconds: f64) -> String {
-    if seconds == 0.0 { "Instant".into() } else { format!("{} s", keys::number(seconds)) }
+    if seconds == 0.0 { text("length-instant").into() } else { tr!("length-seconds", count = seconds) }
 }
 
 /// Live Earth's Time footer: whether the moment is live or frozen, day or night at the place,
@@ -372,15 +275,15 @@ pub fn live_earth_sky_note(c: &WallpaperConfig, now: f64) -> String {
     let home = astronomy::point(c.home_latitude, c.home_longitude);
     let up = home.dot(astronomy::sun(date)).clamp(-1.0, 1.0).asin().to_degrees();
     let place = if up > 0.0 {
-        format!("The sun is {}\u{b0} up at the place", up.round() as i64)
+        tr!("sky-note-sun-up", degrees = up.round() as i64)
     } else if up > -18.0 {
-        "Twilight at the place".to_string()
+        text("sky-note-twilight").to_string()
     } else {
-        "Night at the place".to_string()
+        text("sky-note-night").to_string()
     };
     let moon = (astronomy::moon_phase(date) * 100.0).round() as i64;
-    let when = if c.earth_freeze_time { "Frozen" } else { "Live" };
-    format!("{when}. {place}; the Moon is {moon}% lit.")
+    let when = text(if c.earth_freeze_time { "sky-note-frozen" } else { "sky-note-live" });
+    tr!("sky-note", when = when, place = &place, moon = moon)
 }
 
 /// Each case's title by its saved raw value.
@@ -420,10 +323,10 @@ pub fn json() -> Value {
         .iter()
         .map(|d| json!({ "name": d.name }))
         .collect();
-    let air: Vec<Value> = EclipseAirPreset::ALL.iter().map(|p| json!({ "name": p.name })).collect();
+    let air: Vec<Value> = EclipseAirPreset::ALL.iter().map(|p| json!({ "name": p.name() })).collect();
     let tweaks: Vec<Value> = tweaks::ALL
         .iter()
-        .map(|t| json!({ "id": t.id, "title": t.title, "detail": t.detail, "skyOnly": t.sky_only }))
+        .map(|t| json!({ "id": t.id, "title": t.title(), "detail": t.detail(), "skyOnly": t.sky_only }))
         .collect();
     let transitions: Vec<Value> = TransitionStyle::ALL
         .iter()
@@ -504,6 +407,52 @@ mod tests {
         assert!(live_earth_sky_note(&c, 1_710_936_000.0).starts_with("Frozen. Night at the place"));
         c.earth_freeze_time = false;
         assert!(live_earth_sky_note(&c, 1_710_936_000.0).starts_with("Live. "));
+    }
+
+    /// Every English message is one the core asks for, so a message whose control has gone
+    /// doesn't linger for translators. Asks for all of them first: the whole catalog, each scene's
+    /// note both ways, each detection, the schedule's names and each kind of slider value.
+    #[test]
+    fn every_message_is_used() {
+        json();
+        for &scene in SceneKind::ALL {
+            let mut c = WallpaperConfig::default();
+            c.set_scene(scene);
+            for dark_matter in [false, true] {
+                c.dark_matter = dark_matter;
+                scene_note(&c);
+            }
+        }
+        let mut c = WallpaperConfig::default();
+        c.scene = SceneKind::BlackHoleMerger;
+        c.bbh_spin = 0.5;
+        scene_note(&c);
+        for d in Detection::ALL {
+            d.note();
+        }
+        for m in [1.0, 60.0, 120.0, 1440.0] {
+            interval_title(m);
+        }
+        for s in [0.0, 2.0] {
+            length_title(s);
+        }
+        let mut c = WallpaperConfig::default();
+        (c.home_latitude, c.home_longitude) = (0.0, 0.0);
+        c.earth_freeze_time = true;
+        // noon, twilight and midnight on the equinox at 0, 0, frozen and live
+        for (t, freeze) in [(1_710_936_000.0, true), (1_710_959_400.0, true), (1_710_979_200.0, false)] {
+            c.earth_frozen_time = t;
+            c.earth_freeze_time = freeze;
+            live_earth_sky_note(&c, t);
+        }
+        for s in sliders::SLIDERS {
+            for v in [s.lo, s.hi, 0.0, 1.0, 1.5, 3.0, -1.0, 5.0] {
+                s.text(v);
+            }
+        }
+        let used = crate::text::used();
+        let unused: Vec<String> = crate::text::ids("en").into_iter().filter(|id| !used.contains(id)).collect();
+        assert!(unused.is_empty(), "English messages nothing asks for: {unused:?}");
     }
 
     #[test]
