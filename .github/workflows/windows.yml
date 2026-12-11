@@ -117,6 +117,17 @@ jobs:
           if ($log -notmatch 'FXC \(DXC failed to load\)') { $log; throw 'no FXC fallback in the trace' }
           if ((Get-Item "$env:RUNNER_TEMP\fxc.png").Length -eq 0) { throw 'empty FXC frame' }
 
+      - name: Render every scene with the pinned DXC
+        # the DXC release the installer ships (get-dxc.ps1), beside a copy of the program, so a
+        # wrong pin, a new zip layout or a scene that DXC rejects shows here, not at release time
+        timeout-minutes: 40
+        run: |
+          $dxc = .\windows\scripts\get-dxc.ps1 -Arch x64 -Cache "$env:RUNNER_TEMP\dxc-cache"
+          # inside the checkout, so the program finds the repo's Earth maps by walking up
+          $bin = New-Item -ItemType Directory -Force target\dxc-check
+          Copy-Item target\ci\deepfield.exe, "$dxc\dxcompiler.dll", "$dxc\dxil.dll" $bin
+          .\windows\scripts\check-scenes.ps1 "$bin\deepfield.exe" -Compiler DXC -Out "$env:RUNNER_TEMP\scenes-dxc"
+
       - name: Render every scene with FXC
         # a machine whose DXC can't load compiles every scene with FXC, so each must compile there
         # too; the times show which shaders FXC is slow on. The release's package.ps1 renders

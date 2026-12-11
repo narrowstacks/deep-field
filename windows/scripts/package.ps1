@@ -43,11 +43,6 @@ $hostArch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitect
 
 $WinSparkleVersion = '0.9.4'
 $WinSparkleSha256 = '6037df37fc263bd1650a1c4949681a9d40ffe991d01f35892a406cb5d103c976'
-# wgpu 30 needs DXC 1.8.2502 or newer (Dx12Compiler::DynamicDxc), which a runner's Windows SDK
-# may not have, so a named release is shipped rather than whichever the build machine has
-$DxcVersion = '1.10.2611'
-$DxcZip = 'dxc_2026_11_26.zip'
-$DxcSha256 = 'c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113'
 
 function Step($text) { Write-Host "==> $text" -ForegroundColor Cyan }
 
@@ -124,28 +119,6 @@ function Get-WinSparkle {
     return Join-Path $out "WinSparkle-$WinSparkleVersion\$folder\Release\WinSparkle.dll"
 }
 
-# The folder in the pinned DXC release holding `arch`'s (x64 or arm64) dxcompiler.dll and
-# dxil.dll; the zip has a bin folder per architecture.
-function Get-Dxc([string]$arch) {
-    New-Item -ItemType Directory -Force $cache | Out-Null
-    $zip = Join-Path $cache "dxc-$DxcVersion.zip"
-    if (-not (Test-Path $zip)) {
-        Invoke-WebRequest "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v$DxcVersion/$DxcZip" -OutFile $zip
-    }
-    $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-    if ($hash -ne $DxcSha256) {
-        Remove-Item $zip
-        throw "DXC $DxcVersion download has the wrong SHA-256 ($hash)"
-    }
-    $out = Join-Path $cache "dxc-$DxcVersion"
-    if (-not (Test-Path $out)) { Expand-Archive $zip $out }
-    $dll = Get-ChildItem $out -Recurse -Filter 'dxcompiler.dll' |
-        Where-Object { $_.Directory.Name -eq $arch -and (Test-Path (Join-Path $_.DirectoryName 'dxil.dll')) } |
-        Select-Object -First 1
-    if (-not $dll) { throw "DXC $DxcVersion has no $arch dxcompiler.dll and dxil.dll side by side" }
-    return $dll.DirectoryName
-}
-
 function Invoke-Sign([string[]]$files) {
     $signtool = Join-Path (Find-SdkBin @('signtool.exe')) 'signtool.exe'
     $common = @('sign', '/fd', 'SHA256', '/td', 'SHA256', '/d', 'Deep Field', '/du', 'https://github.com/narrowstacks/deep-field')
@@ -206,7 +179,7 @@ $programs = 'deepfield.exe', 'deepfield-wallpaper.exe', 'deepfield-settings.exe'
 if ($LASTEXITCODE) { throw 'a program has no loadable app icon' }
 & (Join-Path $PSScriptRoot 'check-imports.ps1') @programs
 if ($LASTEXITCODE) { throw 'a program imports Media Foundation at load time' }
-$dxc = Get-Dxc $Arch
+$dxc = & (Join-Path $PSScriptRoot 'get-dxc.ps1') -Arch $Arch -Cache $cache
 Copy-Item "$dxc\dxcompiler.dll", "$dxc\dxil.dll" $stage
 Copy-Item (Get-WinSparkle) $stage
 Copy-Item "$repo\Resources\Earth" (Join-Path $stage 'Earth') -Recurse
@@ -226,7 +199,7 @@ if ($reported -ne $Version) { throw "deepfield.exe says $reported, but this is $
 # showing a black desktop. The staged programs run here when they're this machine's
 # architecture; otherwise the copy built for this machine runs beside the same release's DLLs
 # for this machine, in a folder of its own under windows\dist (which finds the repo's Earth maps).
-Step "Rendering every scene with DXC $DxcVersion"
+Step 'Rendering every scene with the shipped DXC'
 $check = Join-Path $dist 'check'
 if ($Arch -eq $hostArch) {
     $checkCli = Join-Path $stage 'deepfield.exe'
@@ -234,7 +207,7 @@ if ($Arch -eq $hostArch) {
     if (Test-Path $check) { Remove-Item $check -Recurse -Force }
     $bin = Join-Path $check 'bin'
     New-Item -ItemType Directory -Force $bin | Out-Null
-    $hostDxc = Get-Dxc $hostArch
+    $hostDxc = & (Join-Path $PSScriptRoot 'get-dxc.ps1') -Arch $hostArch -Cache $cache
     Copy-Item $cli, "$hostDxc\dxcompiler.dll", "$hostDxc\dxil.dll" $bin
     $checkCli = Join-Path $bin 'deepfield.exe'
 }
