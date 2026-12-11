@@ -6,6 +6,7 @@ use crate::camera::SceneGeometry;
 use crate::config::{SceneKind, WallpaperConfig};
 use crate::gpu_types::PlanetGpu;
 use crate::math::Rng;
+use glam::{DVec3, Vec3};
 
 /// One planet's orbit and look, laid out from the planet seed.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,7 +52,64 @@ impl PlanetSpec {
             color_a: [self.color_a[0], self.color_a[1], self.color_a[2], self.radius as f32],
             color_b: [self.color_b[0], self.color_b[1], self.color_b[2], self.seed],
             misc: [spin, self.bands, self.atmosphere, (self.kind * 8) as f32 + self.rings as f32],
+            ..self.look([x2, y1, z2])
         }
+    }
+
+    /// The rest of the record: the spin frame and rings (the shader's `PlanetLook`, worked out
+    /// once here instead of per pixel, in f32 as the shader did) and the window on its shell
+    /// for a planet centered at `center`.
+    fn look(&self, center: [f64; 3]) -> PlanetGpu {
+        let rp = self.radius as f32;
+        let rs = self.rings as f32;
+        // rings stay inside the bake shell's margin around the orbit (MAX_PLANET_RADIUS)
+        let mut ring_out = if rs > 0.5 { (rs * rp).min(0.62) } else { 0.0 };
+        if ring_out < rp * 1.45 {
+            ring_out = 0.0;
+        }
+        let h1 = (self.seed * 0.7131).fract();
+        let h2 = (self.seed * 0.3917).fract();
+        // the axis leans mostly toward or away from the camera, so rings open up
+        let tilt = if ring_out > 0.0 { 0.38 + 0.25 * h1 } else { 0.45 * h1 } * if h2 < 0.5 { -1.0 } else { 1.0 };
+        let az = (h2 - 0.5) * 1.2;
+        let axis = Vec3::new(tilt.sin() * az.sin(), tilt.cos(), -tilt.sin() * az.cos()).normalize();
+        let e1 = axis.cross(Vec3::Z).normalize();
+        let e2 = axis.cross(e1);
+        PlanetGpu {
+            axis: axis.extend(ring_out).into(),
+            e1: e1.extend(rp * 1.2).into(),
+            e2: e2.extend(self.kind as f32).into(),
+            window: self.window(DVec3::from(center), rp.max(ring_out) as f64),
+            ..PlanetGpu::default()
+        }
+    }
+
+    /// The (theta, phi) box on its bake shell holding every crossing point from which a ray
+    /// can reach the planet or its rings (radius `re`), so the shader can skip the rest before
+    /// any trig. It bounds the cap the shader's `planetsNearShellPoint` accepts: a ray stays
+    /// within depth d of a shell of radius R for at most sqrt(2 R d) either side of the
+    /// crossing. Theta is from +y and phi is atan2(z, x), as the bake packs them; a phi
+    /// half-width of 4 takes every phi. A free orbit (no shell) gets an empty window.
+    fn window(&self, center: DVec3, re: f64) -> [f32; 4] {
+        if self.shell < 0 {
+            return [1.0, 0.0, 0.0, 0.0];
+        }
+        let big_r = SceneGeometry::shell_radii()[self.shell as usize] as f64;
+        let c = center.length();
+        let d = (big_r - c + re).max(0.0);
+        let reach = re + (2.0 * big_r * d).sqrt() + 0.05;
+        // |X - C| < reach with |X| = R is a cap of half-angle alpha around C's direction
+        let cos_a = (big_r * big_r + c * c - reach * reach) / (2.0 * big_r * c);
+        let alpha = cos_a.clamp(-1.0, 1.0).acos() + 0.01;       // a margin for f32 rounding
+        let theta_c = (center.y / c).clamp(-1.0, 1.0).acos();
+        let phi_c = center.z.atan2(center.x);
+        let (lo, hi) = (theta_c - alpha, theta_c + alpha);
+        // a cap over a pole takes every phi; otherwise its widest phi spread is asin(sin a / sin theta)
+        let half = if lo <= 0.0 || hi >= PI { 4.0 } else {
+            let k = alpha.sin() / theta_c.sin();
+            if k >= 1.0 { 4.0 } else { k.asin() + 0.01 }
+        };
+        [lo as f32, hi as f32, phi_c as f32, half as f32]
     }
 }
 
@@ -157,6 +215,49 @@ mod tests {
         // black hole planets alternate between the outer and inner shells
         assert_eq!(a[0].center[3], 1.0);
         assert_eq!(a[1].center[3], 0.0);
+    }
+
+    /// Every point on a shell that the shader's direction-free near test accepts lies in that
+    /// planet's window, so the window only skips pixels the near test would skip anyway.
+    #[test]
+    fn window_holds_every_point_the_near_test_accepts() {
+        let radii = SceneGeometry::shell_radii();
+        let mut rng = Rng::new(7);
+        let mut inside = 0;
+        for (scene, seed, count) in [(SceneKind::BlackHole, 1, 3), (SceneKind::Wormhole, 7, 6), (SceneKind::BlackHole, 42, 6)] {
+            let mut c = WallpaperConfig::default();
+            c.scene = scene;
+            c.planet_seed = seed;
+            c.planet_count = count;
+            for t in [0.0, 300.0, 5400.0, 40000.0] {
+                for pl in planets_gpu(&c, t) {
+                    let shell = pl.center[3] as usize;
+                    let r = radii[shell] as f64;
+                    let center = DVec3::new(pl.center[0] as f64, pl.center[1] as f64, pl.center[2] as f64);
+                    let re = (pl.color_a[3].max(pl.axis[3])) as f64;
+                    let d = (r - center.length() + re).max(0.0);
+                    let reach = re + (2.0 * r * d).sqrt() + 0.05;
+                    let [lo, hi, phi_c, half] = pl.window.map(|v| v as f64);
+                    for _ in 0..4000 {
+                        // points near the planet's direction, where the cap's edge is
+                        let theta = (center.y / center.length()).acos() + rng.range(-0.8, 0.8);
+                        let phi = center.z.atan2(center.x) + rng.range(-1.2, 1.2);
+                        if !(0.0..=PI).contains(&theta) {
+                            continue;
+                        }
+                        let x = r * DVec3::new(theta.sin() * phi.cos(), theta.cos(), theta.sin() * phi.sin());
+                        if (x - center).length() >= reach {
+                            continue;
+                        }
+                        inside += 1;
+                        let dphi = (phi - phi_c).rem_euclid(2.0 * PI);
+                        let dphi = dphi.min(2.0 * PI - dphi);
+                        assert!(theta >= lo && theta <= hi && dphi <= half, "{scene:?} seed {seed} t {t}: theta {theta} phi {phi} outside {:?}", pl.window);
+                    }
+                }
+            }
+        }
+        assert!(inside > 1000, "the samples should land in the caps ({inside})");
     }
 
     #[test]

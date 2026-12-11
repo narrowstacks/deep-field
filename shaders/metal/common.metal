@@ -93,7 +93,11 @@ struct Planet {
     float4 center;   // xyz position, w = shell index
     float4 colorA;   // rgb, w = radius
     float4 colorB;   // rgb, w = noise seed
-    float4 misc;   // spin angle, band frequency, atmosphere strength
+    float4 misc;   // spin angle, band frequency, atmosphere strength, kind * 8 + rings
+    float4 axis;   // spin axis, w = outer ring radius (scene units, 0 = none)
+    float4 e1;   // equatorial basis, w = inner ring radius
+    float4 e2;   // equatorial basis, w = kind (0 gas, 1 ice, 2 rocky, 3 lava)
+    float4 window;   // where a ray crossing its shell can hit it: theta min, theta max, phi center, phi half-width
 };
 
 struct Star {
