@@ -135,7 +135,7 @@ extension CoreCheck {
             let oddID = store.presets.last?.id
             expect(PresetStore(defaults: d, keptFile: keptPresets, decode: turnDown).presets.last?.id == oddID,
                    "a preset whose id isn't a UUID reads with another id each time")
-            expect(store.note?.contains("1 preset in") == true && store.note?.contains("couldn't be loaded") == true,
+            expect(store.note?.contains("1 preset in") == true && store.note?.contains("Cannot load 1 saved preset") == true,
                    "the presets note: \(store.note ?? "none")")
             store.delete(good)
             let fresh = UserPreset(name: "Fresh", config: WallpaperConfig())
