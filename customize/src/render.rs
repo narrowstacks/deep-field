@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use deepfield::config::{SceneKind, WallpaperConfig};
 use deepfield::events::EventSchedule;
+use deepfield::motion::Motion;
 use deepfield::mobile_export::Plan;
 use std::path::PathBuf;
 use deepfield::recovery::Backoff;
@@ -25,8 +26,9 @@ pub struct Frame {
 
 pub enum Job {
     /// The stage preview: the config, the screen it stands for (pixels), the box it's shown in
-    /// (device pixels) and whether it shows the middle of the screen at true pixel size.
-    Preview { config: WallpaperConfig, screen: (u32, u32), shown: (u32, u32), actual: bool },
+    /// (device pixels), whether it shows the middle of the screen at true pixel size, and whether
+    /// the system's reduce motion is on (the preview is calmed and slowed as the wallpaper is).
+    Preview { config: WallpaperConfig, screen: (u32, u32), shown: (u32, u32), actual: bool, reduce_motion: bool },
     /// Stop animating the preview (the window is minimized).
     Pause(bool),
     Thumbnail { kind: SceneKind, config: WallpaperConfig, cells: (u32, u32), shown: (u32, u32), generation: u64 },
@@ -127,6 +129,8 @@ struct PreviewState {
     screen: (u32, u32),
     shown: (u32, u32),
     actual: bool,
+    /// reduced motion's calm (`Motion::calm`), for the preview's frames only
+    calm: bool,
 }
 
 /// Serves jobs with one renderer until the window closes, the device is lost or `Renderer::new`
@@ -144,7 +148,6 @@ fn worker(rx: &Receiver<Job>, out: &Sender<Output>, restarted: bool) -> Exit {
     // instead of downloading the same maps a second time.
     r.earth.feeds.set_network(false);
     r.earth.feeds.set_cache(true);
-    let start = Instant::now();
     let mut preview: Option<PreviewState> = None;
     let mut paused = false;
     // the preview's bake and frame, at the shaded size of the screen it stands for
@@ -180,14 +183,19 @@ fn worker(rx: &Receiver<Job>, out: &Sender<Output>, restarted: bool) -> Exit {
         // take everything queued, keeping only the newest preview request
         for job in first.into_iter().chain(rx.try_iter()) {
             match job {
-                Job::Preview { config, screen, shown, actual } => {
+                Job::Preview { config, screen, shown, actual, reduce_motion } => {
+                    // slowed as the wallpaper is; a still keeps animating here, since the preview
+                    // has to show the settings, and only the preview's own frames are calmed
+                    let motion = Motion::effective(&config, reduce_motion);
+                    r.set_motion(motion);
+                    r.set_calm(false);
                     if !warmed {
                         // every scene's shader at once, so the gallery fills in about two
                         // seconds and picking a scene doesn't wait for a compile
                         warmed = true;
                         r.warm(config.scene, &Renderer::scene_formats(&config), 8);
                     }
-                    preview = Some(PreviewState { config, screen, shown, actual });
+                    preview = Some(PreviewState { config, screen, shown, actual, calm: motion.calm });
                     next_frame = Instant::now();
                 }
                 Job::Pause(p) => paused = p,
@@ -203,12 +211,15 @@ fn worker(rx: &Receiver<Job>, out: &Sender<Output>, restarted: bool) -> Exit {
                 let px = p.config.pixel_size.max(1) as u32;
                 let (w, h) = cell_size(p.screen, p.config.pixel_size);
                 view.resize(&r, p.screen);
-                // the same moment the wallpaper's own clock would be near, kept moving
-                let time = 300.0 + start.elapsed().as_secs_f64();
+                // the same moment the wallpaper's own clock would be near, kept moving (slowed
+                // while reduced motion calms it)
+                let time = 300.0 + r.elapsed();
                 demos.poll(time);
                 let demo = demos.demo(time);
                 // offscreen, a frame is always drawn
+                r.set_calm(p.calm);
                 let _ = view.draw(&r, &p.config, &events, time, &demo, None);
+                r.set_calm(false);
                 let cells = r.read_rgba(view.cells().expect("drawn"));
                 let frame = if p.actual {
                     actual_pixels(&cells, w, h, px, p.shown)

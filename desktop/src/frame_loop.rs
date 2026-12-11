@@ -283,10 +283,13 @@ pub fn desktop_clock<T>(f: impl FnOnce(&mut DesktopClock) -> T) -> T {
 
 /// Starts a schedule transition from `from` on every screen, over `seconds` (0 cuts). Call it
 /// just before the config switches to the new look; Random is resolved here, once, so every
-/// screen plays the same style (ConfigStore.transition does it as the switch is made).
+/// screen plays the same style (ConfigStore.transition does it as the switch is made). Reduced
+/// motion's calm turns a moving style into a dissolve, timed on its slowed clock.
 pub fn start_transition<'a>(panes: impl IntoIterator<Item = &'a mut Pane>, r: &Renderer, from: &WallpaperConfig,
                             to: SceneKind, seconds: f64, style: TransitionStyle) {
-    let style = style.resolved();
+    let motion = r.motion();
+    let style = motion.transition_style(style);
+    let seconds = motion.transition_seconds(seconds);
     let start = r.elapsed();
     // the incoming look starts on a fresh clock, which the switch itself hides
     let (before, _) = desktop_clock(|k| k.transition(start.to_bits(), start, to));
@@ -474,6 +477,7 @@ pub fn make_renderer(old: Option<&Renderer>, store: &ConfigStore) -> Result<Rend
     let mut r = catch_unwind(|| Renderer::new(Purpose::Live)).unwrap_or_else(|_| Err("the GPU failed while starting".into()))?;
     if let Some(old) = old {
         r.set_clock_start(old.clock_start());
+        r.take_motion(old);
     }
     r.warm(store.config.scene, &Renderer::scene_formats(&store.config), 6);
     log_info!("rendering {}on {}", if old.is_some() { "again " } else { "" }, gpu_name(&r));

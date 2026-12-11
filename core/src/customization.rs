@@ -160,7 +160,7 @@ pub fn visible_settings(c: &WallpaperConfig) -> Value {
     let saved = serde_json::to_string(c).ok().and_then(|t| WallpaperConfig::decode(&t)).unwrap_or_else(|| c.clone());
     let scene = saved.scene;
     let mut dict = json(&saved);
-    for key in ["fps", "lockScreenStill", "lockScreenSmooth", "homeLatitude", "homeLongitude", "homeFromDevice",
+    for key in ["fps", "lockScreenStill", "lockScreenSmooth", "reduceMotion", "homeLatitude", "homeLongitude", "homeFromDevice",
                 "sceneImage", "sharedImage", "sceneTilt", "sharedTilt", "phoneFraming"] {
         dict.remove(key);
     }
@@ -219,7 +219,7 @@ pub fn unused_in_stills(kind: SceneKind) -> (BTreeSet<String>, BTreeSet<String>)
     let claimed_palette: BTreeSet<&str> = SceneKind::ALL.iter().flat_map(|&k| own_keys(k).2).collect();
     // Stills have no sky or wormhole events, and the image settings are compared separately, as
     // the scene's own or the shared ones.
-    let never = ["scene", "fps", "lockScreenStill", "lockScreenSmooth", "homeFromDevice", "supernovae", "comets",
+    let never = ["scene", "fps", "lockScreenStill", "lockScreenSmooth", "reduceMotion", "homeFromDevice", "supernovae", "comets",
                  "wormholeEvents", "tdeCycleMinutes", "sceneImage", "sharedImage", "sceneTilt", "sharedTilt"];
     let image = match serde_json::to_value(ImageSettings::default()) {
         Ok(Value::Object(m)) => m.into_iter().map(|(k, _)| k).collect(),

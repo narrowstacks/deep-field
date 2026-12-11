@@ -105,7 +105,33 @@ package final class Renderer {
         }
     }
 
-    package var elapsed: Double { CACurrentMediaTime() - start }
+    /// Seconds on the scenes' clock: since the renderer started, slowed while reduced motion calms
+    /// the wallpaper. The clock carries on from where it is when the rate changes, as the core's
+    /// `MotionClock` does, so nothing jumps; until then it reads real time exactly.
+    package var elapsed: Double { clockAnchor.scene + (CACurrentMediaTime() - start - clockAnchor.real) * clockAnchor.rate }
+    private var clockAnchor = (real: 0.0, scene: 0.0, rate: 1.0)
+
+    /// Posted on the main thread when `motion` changes.
+    package static let motionChanged = Notification.Name("DeepFieldReducedMotionChanged")
+    /// Whether the system asks apps to reduce motion (the app sets it from NSWorkspace).
+    package var systemReduceMotion = false {
+        didSet { if systemReduceMotion != oldValue { updateMotion() } }
+    }
+    /// What reduced motion does now, for the live wallpaper and the preview; renders and exports
+    /// pass `calm` themselves and keep full motion.
+    package private(set) var motion = ReducedMotion.full
+
+    /// Works `motion` out again for the config now (called as it or the system setting changes).
+    package func updateMotion() {
+        let m = ReducedMotion.effective(ConfigStore.shared.config, systemReduceMotion: systemReduceMotion)
+        guard m != motion else { return }
+        if m.rate != clockAnchor.rate {
+            let real = CACurrentMediaTime() - start
+            clockAnchor = (real: real, scene: elapsed, rate: m.rate)
+        }
+        motion = m
+        NotificationCenter.default.post(name: Self.motionChanged, object: nil)
+    }
 
     private static func renderPipeline(_ device: MTLDevice, _ lib: MTLLibrary, _ fragment: String,
                                        format: MTLPixelFormat) throws -> MTLRenderPipelineState {
@@ -218,7 +244,7 @@ package final class Renderer {
                      clockBase: Double = 0, config c: WallpaperConfig, events: EventSchedule,
                      orbitTime: Double? = nil, demo: [UInt64: Double] = ConfigStore.shared.demoEvents,
                      earthTimeLapse: Double = LiveEarthClock.timeLapse,
-                     wallClock: Double = Date().timeIntervalSince1970) -> Bool {
+                     wallClock: Double = Date().timeIntervalSince1970, calm: Bool = false) -> Bool {
         // the look the core's buffers are for, drawn whole (see `encodeBake`)
         let core = CoreConfig.for(c)
         let c = core.drawn
@@ -232,7 +258,7 @@ package final class Renderer {
                                      height: target.height,
                                      bake: baked.core, events: events.core, demo: demo, orbitTime: orbitTime,
                                      bloomOn: bloom != nil, wallClock: now,
-                                     earthTimeLapse: earthTimeLapse) else { return false }
+                                     earthTimeLapse: earthTimeLapse, calm: calm) else { return false }
         var f = built.frame, palette = built.palette, ev = built.events, galaxy = built.galaxy
         var sceneParams = built.scene
         var planets = built.planets, stars = built.stars, lights = built.lights

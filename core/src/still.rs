@@ -2,7 +2,7 @@
 //! how finely it's shaded, and what a change must touch to need a new one. Rendering it and
 //! setting it as the desktop or lock screen picture are each platform's.
 
-use crate::config::{DitherPattern, SceneKind, WallpaperConfig, DEFAULT_TILT};
+use crate::config::{DitherPattern, ReduceMotion, SceneKind, WallpaperConfig, DEFAULT_TILT};
 
 /// Smooth stills are shaded at up to about this many pixels (larger screens render at half or a
 /// third of their resolution and are scaled up smoothly), which keeps the one-off bake under
@@ -27,6 +27,7 @@ pub fn look(c: &WallpaperConfig) -> WallpaperConfig {
     let mut c = still_config(c);
     c.fps = 24;
     c.lock_screen_still = false;
+    c.reduce_motion = ReduceMotion::Calm;
     c.scene_tilt.clear();
     c.shared_tilt = DEFAULT_TILT;
     c.normalize_tilts();

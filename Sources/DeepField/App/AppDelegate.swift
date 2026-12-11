@@ -51,6 +51,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
 
         let ws = NSWorkspace.shared.notificationCenter
+        // System Settings > Accessibility > Display > Reduce motion, which the config's Reduce
+        // Motion choice meets (calmed, a still, or ignored)
+        Renderer.shared.systemReduceMotion = Self.systemReduceMotion
+        ws.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { _ in
+            Renderer.shared.systemReduceMotion = Self.systemReduceMotion
+        }
         ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
             self?.screensAsleep = true; self?.applyPause()
         }
@@ -96,6 +102,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         old.forEach { $0.tearDown() }
         applyPause()
+    }
+
+    /// The system's Reduce motion setting, or the `reduceMotion` testing default standing in for it.
+    private static var systemReduceMotion: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || RenderFlags.reduceMotion
     }
 
     private func applyPause() {

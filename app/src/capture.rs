@@ -54,6 +54,9 @@ struct Opts {
     fetch_live_earth: bool,
     /// `--uniforms OUT.json`: with --snapshot, also the buffers the frame bound
     uniforms: Option<String>,
+    /// `--reduce-motion`: frames as the wallpaper draws them with the system's reduce motion on
+    /// (calmed unless the config's `reduceMotion` ignores it)
+    reduce_motion: bool,
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {
@@ -63,6 +66,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         mobile_export: None, device: None, live: false, smooth: false, phone_pixel: 0, zoom: 1.0, shift: 0.0, speed: 2.0,
         demo: HashMap::new(), frames: 120, warmup: 10, bench_out: None,
         live_earth_cache: false, prefetch_history: None, earth_time_lapse: 0.0, fetch_live_earth: false, uniforms: None,
+        reduce_motion: false,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -92,6 +96,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--config" => o.config = Some(val("--config")?),
             "--defaults" => o.config = None,
             "--no-events" => o.events = false,
+            "--reduce-motion" => o.reduce_motion = true,
             "--live-earth-cache" => o.live_earth_cache = true,
             "--fetch-live-earth" => o.fetch_live_earth = true,
             "--prefetch-history" => o.prefetch_history = Some(val("--prefetch-history")?.parse().map_err(|_| "bad --prefetch-history")?),
@@ -182,6 +187,8 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
     r.earth.feeds.set_cache(o.live_earth_cache);
     r.earth.history.set_blocking(true);
     r.earth.time_lapse.set(o.earth_time_lapse);
+    // frames are timed by --time, so only the calm reaches them, not the slowed clock
+    r.set_motion(crate::motion::Motion::effective(&c, o.reduce_motion));
     // GPU errors are logged rather than panicking, so each output is checked before it's
     // written, and anything else (the benchmark) fails here
     render(&r, &o, &c).and_then(|()| r.check())

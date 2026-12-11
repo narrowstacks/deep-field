@@ -408,6 +408,7 @@ pub fn json() -> Value {
     options.insert("tdeDiskColors".into(), titles(TdeDiskColors::ALL, TdeDiskColors::raw, TdeDiskColors::title));
     options.insert("pulsarBeams".into(), titles(PulsarBeams::ALL, PulsarBeams::raw, PulsarBeams::title));
     options.insert("pulsarFieldStyle".into(), titles(PulsarFieldStyle::ALL, PulsarFieldStyle::raw, PulsarFieldStyle::title));
+    options.insert("reduceMotion".into(), titles(ReduceMotion::ALL, ReduceMotion::raw, ReduceMotion::title));
     options.insert("scheduleMode".into(), json!({ "rotate": Mode::Rotate.title(), "timed": Mode::Timed.title() }));
     options.insert("transitionStyle".into(), titles(&TransitionStyle::ALL, TransitionStyle::raw, TransitionStyle::title));
 

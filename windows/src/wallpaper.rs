@@ -53,6 +53,7 @@ use deepfield_desktop::recovery::RestoreOwed;
 use crate::recovery::Backoff;
 use crate::renderer::Renderer;
 use crate::screens::{monitors, Screens};
+use deepfield_core::motion::Motion;
 use crate::transition::TransitionStyle;
 use crate::presets::PresetStore;
 use crate::schedule::{self, ScheduleState, ScheduleStore, SystemCalendar};
@@ -329,6 +330,18 @@ fn power_saving() -> bool {
     unsafe { GetSystemPowerStatus(&mut s).is_ok() && s.SystemStatusFlag == 1 }
 }
 
+/// Settings > Accessibility > Visual effects > Animation effects off: the system asks apps to
+/// reduce motion (SPI_GETCLIENTAREAANIMATION reads false). One cheap call, so the wallpaper reads
+/// it each second rather than waiting for WM_SETTINGCHANGE, which only reaches top-level windows.
+pub fn reduce_motion() -> bool {
+    let mut animate = BOOL(1);
+    let read = unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut animate as *mut BOOL as *mut _),
+                              SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0))
+    };
+    read.is_ok() && !animate.as_bool()
+}
+
 pub fn run() -> Result<(), String> {
     // Opening it again while it runs opens Customize, as reopening the Mac app does.
     if !crate::app_state::claim_wallpaper() {
@@ -419,6 +432,9 @@ pub fn run() -> Result<(), String> {
     tray.update_schedule(schedules.schedule());
     tray.set_problem(Problem::Schedule, schedules.problem().as_deref());
     let mut paused = false;
+    // the system's reduce motion setting, read again each idle tick, and how the screens last drew for it
+    let mut shown_motion = Motion::FULL;
+    let mut system_reduce_motion = reduce_motion();
     let mut next = Instant::now();
     let mut last_config_check = Instant::now();
     let mut demos = crate::demo::DemoWatcher::default();
@@ -590,6 +606,7 @@ pub fn run() -> Result<(), String> {
         }
         if last_config_check.elapsed() >= IDLE_TICK {
             last_config_check = Instant::now();
+            system_reduce_motion = reduce_motion();
             match store.reload_if_changed() {
                 Ok(true) => {
                     tray.set_problem(Problem::Config, store.kept_note().as_deref());
@@ -673,6 +690,18 @@ pub fn run() -> Result<(), String> {
         let stopped = deepfield_desktop::supervise::stopped();
         tray.set_problem(Problem::Bug, bug_note(tick.bug_stopped, &stopped).as_deref());
         tray.set_problem(Problem::LastRun, last_run_note(crashed_last_time, launched.elapsed()));
+        // reduced motion as the config meets it: the renderer's clock and calm follow it, and Show
+        // a Still holds the frame as a pause does, without being the user's pause
+        let motion = Motion::effective(&store.config, system_reduce_motion);
+        if let Some(r) = &r {
+            r.set_motion(motion);
+        }
+        // a change draws once, so a still taken up mid-twinkle is drawn again calmed
+        if motion != shown_motion {
+            shown_motion = motion;
+            screens.redraw();
+        }
+        let held = paused || motion.still;
 
         // Out of frames to draw, the loop slept until a message or the idle tick. A message may
         // have changed what shows (a request, a click, power or display news), so look at once.
@@ -698,13 +727,13 @@ pub fn run() -> Result<(), String> {
             }
             // A paused wallpaper still shows a change once. Frames are only drawn for that, so
             // it's checked here.
-            if paused_look.changed(paused, &store.config) {
+            if paused_look.changed(held, &store.config) {
                 screens.redraw();
             }
             // nothing is drawn that nobody can see: not on a covered screen, and nowhere while
             // the displays sleep, the session is locked or another user has the console (nor
             // before the first renderer, when there are no screens)
-            let draw_on = r.as_ref().filter(|_| !hidden && screens.wants_frame(paused));
+            let draw_on = r.as_ref().filter(|_| !hidden && screens.wants_frame(held));
             drawing = draw_on.is_some();
             if let Some(r) = draw_on {
                 // a CPU adapter draws on this thread, which also answers the system's messages, the
@@ -718,7 +747,7 @@ pub fn run() -> Result<(), String> {
                 let demo = demos.demo(r.elapsed());
                 let elapsed = r.elapsed();
                 let record = (!SESSION_ENDED.load(Ordering::SeqCst)).then_some(&mut running);
-                let pass = screens.draw_pass(r, &store, &events, elapsed, &demo, paused, record);
+                let pass = screens.draw_pass(r, &store, &events, elapsed, &demo, held, record);
                 frames += pass.frames;
                 if pass.frames > 0 {
                     frame_gaps.presented(Instant::now());
@@ -726,7 +755,7 @@ pub fn run() -> Result<(), String> {
             } else {
                 frame_gaps.stopped();
                 fine_pacing = false;
-                next = now + idle_wait(hidden, paused, screens.len());
+                next = now + idle_wait(hidden, held, screens.len());
             }
         }
         // wakes for a settled display change too

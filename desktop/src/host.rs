@@ -197,6 +197,14 @@ pub trait Host: Sync {
         vec![16.0 / 9.0]
     }
 
+    // MARK: accessibility
+
+    /// Whether the system asks apps to reduce motion (Windows' Animation effects off, GNOME's
+    /// animations off). The wallpaper asks about once a second, so it must be cheap.
+    fn reduce_motion(&self) -> bool {
+        false
+    }
+
     // MARK: encoders
 
     /// Starts a movie (see `mp4::OpenMp4`).

@@ -26,6 +26,7 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 - Command line: `--demo` refuses a start time that isn't a number, and `~name/` in a path no longer means another user's home folder.
 - Running the app with `--help` lists the commands, and an unknown option prints an error instead of starting the app.
 - Windows and Linux: Live Earth's clouds and aurora now download on school and work networks, in Customize's previews and exports too. They trust the certificates your system trusts and follow `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`, and on Windows the proxy set in Settings (a proxy that needs a PAC script or auto-detection still needs `HTTPS_PROXY`).
+- The wallpaper follows the system's reduce motion setting (Reduce motion on a Mac, Animation effects off on Windows, Reduce Animation on GNOME). By default it calms the scene: a quarter speed, no supernovae, flares, lightning or twinkles, and schedule changes dissolve. System > Reduce Motion can show a still instead, or ignore the setting, and says when it's in effect.
 
 ## [0.4.10] - 2026-11-25
 

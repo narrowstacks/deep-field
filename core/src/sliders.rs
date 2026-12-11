@@ -680,7 +680,7 @@ mod tests {
                     // a fixed wall clock, so a Live Earth failure repeats
                     let input = crate::frame::FrameInput {
                         elapsed: t, clock_base: 0.0, width: w, height: h, events: &events, demo: &demo, orbit_time: None,
-                        bloom_on: true, wall_clock: 1.77e9, earth_time_lapse: 0.0,
+                        bloom_on: true, wall_clock: 1.77e9, earth_time_lapse: 0.0, calm: false,
                     };
                     let f = crate::frame::frame(&c, &bake, &input);
                     let these = [floats(&[f.frame]), floats(&[f.palette]), floats(&[f.events]), floats(&[f.galaxy]),

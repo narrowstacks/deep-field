@@ -9,6 +9,9 @@ package enum RenderFlags {
     package static var debug: Bool { d.bool(forKey: "debug") }
     /// Testing only: keep rendering even when the desktop is covered.
     package static var ignoreOcclusion: Bool { d.bool(forKey: "ignoreOcclusion") }
+    /// Testing only: act as if the system's Reduce motion setting were on (`-reduceMotion YES` on
+    /// the command line, or `defaults write`).
+    package static var reduceMotion: Bool { d.bool(forKey: "reduceMotion") }
 
     /// Frame rate after power and thermal caps.
     package static var effectiveFPS: Double {

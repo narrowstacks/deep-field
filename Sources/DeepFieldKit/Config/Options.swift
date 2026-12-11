@@ -53,6 +53,14 @@ package enum Frequency: String, Codable, CaseIterable, Identifiable, CatalogTitl
     }
 }
 
+/// What the wallpaper does while the system asks apps to reduce motion (`ReduceMotion` in
+/// core/src/config.rs; what each does is the core's, `Motion::effective` in core/src/motion.rs).
+package enum ReduceMotion: String, Codable, CaseIterable, Identifiable, CatalogTitled {
+    case calm, still, ignore
+    package var id: String { rawValue }
+    package static let catalogKey = "reduceMotion"
+}
+
 /// How the protoplanetary disk is seen: starlight scattered off its surface, the dust's own
 /// millimeter glow (as ALMA sees it), or both.
 package enum ProtoDiskLook: String, Codable, CaseIterable, Identifiable, CatalogTitled {

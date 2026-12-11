@@ -89,7 +89,8 @@ fn rust_base(name: &str) -> String {
         "DesktopClock" => "DFClock",
         "CloudStore" => "DFCloudStore",
         "FeedStore" => "DFFeedStore",
-        "DFBytes" | "DFBuffer" | "DFCalendar" | "DFCliApp" | "DFFrameInput" | "DFFetch" | "DFCloudFrame" | "DFCloudMoment" => name,
+        "DFBytes" | "DFBuffer" | "DFCalendar" | "DFCliApp" | "DFFrameInput" | "DFFetch" | "DFCloudFrame" | "DFCloudMoment"
+        | "DFMotion" => name,
         other => panic!("header_check doesn't know the Rust type {other}; add it to rust_base"),
     }
     .to_string()
@@ -502,7 +503,7 @@ fn repr_c_layouts_are_pinned() {
     use std::mem::{align_of, offset_of, size_of};
 
     use crate::clouds::{DFBuffer, DFCloudFrame, DFCloudMoment, DFFetch};
-    use crate::frame::{DFBytes, DFFrameInput};
+    use crate::frame::{DFBytes, DFFrameInput, DFMotion};
     use crate::schedule::DFCalendar;
 
     assert_eq!((size_of::<DFBytes>(), align_of::<DFBytes>()), (16, 8));
@@ -514,10 +515,12 @@ fn repr_c_layouts_are_pinned() {
          offset_of!(DFFrameInput, width), offset_of!(DFFrameInput, height), offset_of!(DFFrameInput, events),
          offset_of!(DFFrameInput, demo_ids), offset_of!(DFFrameInput, demo_starts), offset_of!(DFFrameInput, demo_count),
          offset_of!(DFFrameInput, orbit_time), offset_of!(DFFrameInput, wall_clock),
-         offset_of!(DFFrameInput, earth_time_lapse), offset_of!(DFFrameInput, bloom_on)],
-        [0, 8, 16, 24, 28, 32, 40, 48, 56, 64, 72, 80, 88]
+         offset_of!(DFFrameInput, earth_time_lapse), offset_of!(DFFrameInput, bloom_on), offset_of!(DFFrameInput, calm)],
+        [0, 8, 16, 24, 28, 32, 40, 48, 56, 64, 72, 80, 88, 89]
     );
 
+    assert_eq!((size_of::<DFMotion>(), align_of::<DFMotion>()), (16, 8));
+    assert_eq!([offset_of!(DFMotion, rate), offset_of!(DFMotion, calm), offset_of!(DFMotion, still)], [0, 8, 9]);
     assert_eq!((size_of::<DFBuffer>(), align_of::<DFBuffer>()), (16, 8));
     assert_eq!((offset_of!(DFBuffer, data), offset_of!(DFBuffer, size)), (0, 8));
 

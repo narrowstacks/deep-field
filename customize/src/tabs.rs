@@ -945,6 +945,7 @@ pub fn system_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings>)
         "Rendering pauses while a full-screen app has the focus. With battery saver on it drops to 12 fps. Higher rates use more power.",
     );
 
+    let motion = reduce_motion_group(s, &c, cx);
     let lock_screen = lock_screen_group(s, &c, cx);
 
     // the tray menu's Show on Desktop, here too since Windows often hides the tray icon
@@ -1004,8 +1005,28 @@ pub fn system_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings>)
             }
         }));
     let reset = Group::new(None).row(div().py(px(8.0)).flex().child(reset).into_any_element());
-    vec![desktop.into_element(), performance.into_element(), lock_screen.into_element(), startup.into_element(),
+    vec![desktop.into_element(), performance.into_element(), motion.into_element(), lock_screen.into_element(),
+         startup.into_element(),
          files.into_element(), reset.into_element()]
+}
+
+/// What the wallpaper does while the system asks apps to reduce motion (SystemTab.swift's Reduce
+/// Motion section), and whether it's doing it now, so a calmer wallpaper doesn't look like a bug.
+fn reduce_motion_group(s: &mut Settings, c: &WallpaperConfig, cx: &mut Context<Settings>) -> Group {
+    let items = ReduceMotion::ALL.iter().map(|m| (m.title().to_string(), *m == c.reduce_motion)).collect();
+    let picker = s.segmented_row("reduce-motion", "When Reduce Motion is on", items,
+                                 |c, i| c.reduce_motion = ReduceMotion::ALL[i], cx);
+    let now = match (s.system_reduce_motion, c.reduce_motion) {
+        (false, _) => "It's off now, so the wallpaper moves as usual.",
+        (true, ReduceMotion::Calm) => "It's on now, so the wallpaper is calmed.",
+        (true, ReduceMotion::Still) => "It's on now, so the wallpaper holds a still.",
+        (true, ReduceMotion::Ignore) => "It's on now, and the wallpaper moves as usual.",
+    };
+    Group::titled("Reduce motion").row(picker).footer(format!(
+        "{now} The system asks apps to reduce motion with {}. Calm slows the scene to a quarter speed, \
+         turns off flashes such as supernovae, flares and lightning, and twinkles, and schedule changes dissolve.",
+        platform::reduce_motion_setting()
+    ))
 }
 
 /// The lock screen still (SystemTab.swift's Lock Screen section). The wallpaper renders and sets

@@ -8,6 +8,7 @@ use std::ffi::c_char;
 use deepfield_core::config::WallpaperConfig;
 use deepfield_core::events::{DemoMap, EventSchedule};
 use deepfield_core::frame::{self, Bake, Frame};
+use deepfield_core::motion::Motion;
 use deepfield_core::scene_params::DesktopClock;
 
 use crate::guard::{guard, guard_or};
@@ -86,6 +87,35 @@ pub unsafe extern "C" fn df_config_needs_shells(c: *const WallpaperConfig) -> bo
 #[no_mangle]
 pub unsafe extern "C" fn df_config_camera_tilt(c: *const WallpaperConfig) -> f64 {
     guard_or("df_config_camera_tilt", f64::NAN, || handle(c).map_or(f64::NAN, WallpaperConfig::camera_tilt))
+}
+
+/// What the wallpaper does about reduced motion (`motion::Motion`), as C receives it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DFMotion {
+    pub rate: f64,
+    pub calm: bool,
+    pub still: bool,
+}
+
+impl DFMotion {
+    const FULL: DFMotion = DFMotion { rate: Motion::FULL.rate, calm: false, still: false };
+}
+
+/// What the wallpaper does about reduced motion for config `c` while the system's setting is
+/// `system_reduce_motion` (`Motion::effective`). Full motion (rate 1, neither calm nor still) for
+/// a NULL `c`.
+///
+/// # Safety
+/// `c` is NULL or came from `df_config_new` and is live.
+#[no_mangle]
+pub unsafe extern "C" fn df_motion(c: *const WallpaperConfig, system_reduce_motion: bool) -> DFMotion {
+    guard_or("df_motion", DFMotion::FULL, || {
+        handle(c).map_or(DFMotion::FULL, |c| {
+            let m = Motion::effective(c, system_reduce_motion);
+            DFMotion { rate: m.rate, calm: m.calm, still: m.still }
+        })
+    })
 }
 
 #[no_mangle]
@@ -261,6 +291,7 @@ pub struct DFFrameInput {
     pub wall_clock: f64,
     pub earth_time_lapse: f64,
     pub bloom_on: bool,
+    pub calm: bool,
 }
 
 /// The frame `input` describes, over `bake`. The demo arrays (`demo_count` each) are the events
@@ -300,6 +331,7 @@ pub unsafe extern "C" fn df_frame(c: *const WallpaperConfig, bake: *const Bake, 
             bloom_on: i.bloom_on,
             wall_clock: i.wall_clock,
             earth_time_lapse: i.earth_time_lapse,
+            calm: i.calm,
         };
         boxed(frame::frame(c, bake, &input))
     })
@@ -459,6 +491,7 @@ mod tests {
             wall_clock: 1.7e9,
             earth_time_lapse: 0.0,
             bloom_on: false,
+            calm: false,
         }
     }
 
@@ -487,6 +520,31 @@ mod tests {
     }
 
     #[test]
+    fn motion_crosses_and_calm_reaches_the_frame() {
+        let json = std::ffi::CString::new(r#"{"scene":"galaxy","reduceMotion":"still"}"#).unwrap();
+        unsafe {
+            let c = df_config_new(json.as_ptr());
+            assert_eq!(df_motion(c, false), DFMotion { rate: 1.0, calm: false, still: false });
+            assert_eq!(df_motion(c, true), DFMotion { rate: deepfield_core::motion::CALM_RATE, calm: true, still: true });
+            assert_eq!(df_motion(std::ptr::null(), true), DFMotion { rate: 1.0, calm: false, still: false });
+            // calm turns the twinkles off in the frame's parameters
+            let e = df_events_new(1, true);
+            let b = df_bake(c, 64, 64);
+            let twinkle = |calm: bool| {
+                let f = df_frame(c, b, &DFFrameInput { calm, ..input(e, 64, 64, 1.0) });
+                let p = df_frame_buffer(f, FrameBuffer::Frame as u32);
+                let v = (*p.data.cast::<deepfield_core::gpu_types::FrameParams>()).twinkle;
+                df_frame_free(f);
+                v
+            };
+            assert_eq!((twinkle(false), twinkle(true)), (1.0, 0.0));
+            df_bake_free(b);
+            df_events_free(e);
+            df_config_free(c);
+        }
+    }
+
+    #[test]
     fn a_frame_through_the_handles_matches_the_core() {
         let json = std::ffi::CString::new(r#"{"scene":"liveEarth","earthFreezeTime":true}"#).unwrap();
         unsafe {
@@ -503,7 +561,7 @@ mod tests {
                 let demo = [(1, 10.0)].into_iter().collect();
                 let direct = frame::frame(&*c, &*b, &frame::FrameInput {
                     elapsed: 12.0, clock_base: 0.0, width: 800, height: 400, events: &*e, demo: &demo, orbit_time: None,
-                    bloom_on: false, wall_clock: 1.7e9, earth_time_lapse: lapse,
+                    bloom_on: false, wall_clock: 1.7e9, earth_time_lapse: lapse, calm: false,
                 });
                 let got = df_frame_buffer(f, FrameBuffer::Scene as u32);
                 assert_eq!(got.size, std::mem::size_of::<SceneParamsGpu>());

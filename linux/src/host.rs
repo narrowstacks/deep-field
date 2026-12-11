@@ -145,6 +145,10 @@ impl Host for Linux {
         if a.is_empty() { vec![16.0 / 9.0] } else { a }
     }
 
+    fn reduce_motion(&self) -> bool {
+        reduce_motion()
+    }
+
     fn open_mp4(&self, path: &Path, width: u32, height: u32, fps: u32, bit_rate: u32, codec: Codec)
                 -> Result<Box<dyn Mp4Writer>, String> {
         crate::ffmpeg::open_mp4(path, width, height, fps, bit_rate, codec)
@@ -244,4 +248,27 @@ fn install(args: &[String]) -> Result<(), String> {
     }
     println!("Shell completion: `deepfield completion --help`");
     Ok(())
+}
+
+/// GNOME's Reduce Animation (Settings > Accessibility), which GNOME and the desktops built on its
+/// settings (Budgie, Cinnamon, Pantheon) keep as `org.gnome.desktop.interface enable-animations`.
+/// Another desktop, or no `gsettings`, reads as off. `gsettings` is a process start, so the answer
+/// is kept for a few seconds: the wallpaper asks each second.
+pub(crate) fn reduce_motion() -> bool {
+    static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, on)) = *last {
+        if at.elapsed() < Duration::from_secs(5) {
+            return on;
+        }
+    }
+    let on = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "enable-animations"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "false");
+    *last = Some((Instant::now(), on));
+    on
 }

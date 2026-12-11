@@ -14,6 +14,7 @@ use wgpu::util::DeviceExt;
 use crate::config::{BakeKey, SceneKind, WallpaperConfig};
 use crate::events::EventSchedule;
 use crate::gpu_types::*;
+use crate::motion::{Motion, MotionClock};
 use crate::recovery::GpuHealth;
 use crate::render_recipe::recipe_for;
 use crate::scene_params::needs_shells;
@@ -185,6 +186,11 @@ pub struct Renderer {
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
     start: Instant,
+    /// The scene's clock against `start`'s real seconds, slowed while reduced motion calms the
+    /// wallpaper (`motion::MotionClock`); real time until then.
+    motion_clock: Cell<MotionClock>,
+    /// What reduced motion does now (`set_motion`); full motion unless the wallpaper says.
+    motion: Cell<Motion>,
     /// The device's errors and loss, logged rather than panicking (wgpu's default).
     health: Arc<GpuHealth>,
 
@@ -764,6 +770,8 @@ impl Renderer {
             instance,
             adapter,
             start: Instant::now(),
+            motion_clock: Cell::new(MotionClock::default()),
+            motion: Cell::new(Motion::FULL),
             health,
             bake_layout,
             sky_layout,
@@ -790,9 +798,29 @@ impl Renderer {
         })
     }
 
-    /// Seconds since the renderer started (f64, so long orbital periods stay precise).
+    /// Seconds on the scene's clock: since the renderer started (f64, so long orbital periods
+    /// stay precise), slowed while reduced motion calms the wallpaper.
     pub fn elapsed(&self) -> f64 {
-        self.start.elapsed().as_secs_f64()
+        self.motion_clock.get().at(self.start.elapsed().as_secs_f64())
+    }
+
+    /// What reduced motion does now (`Motion::effective`): the scene's clock runs at its rate from
+    /// here on, without a jump, and frames are calmed.
+    pub fn set_motion(&self, m: Motion) {
+        let mut k = self.motion_clock.get();
+        k.set_rate(self.start.elapsed().as_secs_f64(), m.rate);
+        self.motion_clock.set(k);
+        self.motion.set(m);
+    }
+
+    pub fn motion(&self) -> Motion {
+        self.motion.get()
+    }
+
+    /// Calms the frames drawn from now on, or stops, leaving the clock's rate alone: for a
+    /// renderer that draws a calmed preview between stills and exports that aren't.
+    pub fn set_calm(&self, calm: bool) {
+        self.motion.set(Motion { calm, ..self.motion.get() });
     }
 
     /// The instant `elapsed` counts from.
@@ -804,6 +832,12 @@ impl Renderer {
     /// the scenes (and Show Me's events, timed on this clock) on where they were.
     pub fn set_clock_start(&mut self, start: Instant) {
         self.start = start;
+    }
+
+    /// Continues another renderer's reduced motion and slowed clock, with `set_clock_start`.
+    pub fn take_motion(&mut self, old: &Renderer) {
+        self.motion_clock.set(old.motion_clock.get());
+        self.motion.set(old.motion.get());
     }
 
     /// The GPU device was lost (driver update or reset, adapter removed): nothing drawn with this
@@ -1138,7 +1172,7 @@ impl Renderer {
         let bloom = bloom_amount > 0.0;
         let input = crate::frame::FrameInput {
             elapsed, clock_base, width: tw, height: th, events, demo, orbit_time, bloom_on: bloom, wall_clock,
-            earth_time_lapse: self.earth.time_lapse.get(),
+            earth_time_lapse: self.earth.time_lapse.get(), calm: self.motion.get().calm,
         };
         let crate::frame::Frame { camera: _, frame: mut f, palette, events: ev, galaxy, mut scene, planets, stars, lights,
                                   sky_planets, labels } = crate::frame::frame(c, &baked.core, &input);
