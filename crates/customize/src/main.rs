@@ -102,7 +102,7 @@ fn run(welcome: bool) {
             cx.new(|cx| preview::Shell::new(settings, cx))
         });
         if let Err(e) = opened {
-            platform::error_box(&format!("Could not open the settings window: {e}"));
+            platform::error_box(&deepfield::tr!("customize-open-failed", error = &e.to_string()));
             cx.quit();
             return;
         }

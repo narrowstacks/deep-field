@@ -18,6 +18,9 @@ use gpui_kit::component::{Disableable, Icon, IconName, Sizable};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use deepfield::text::text;
+use deepfield::tr;
+
 use crate::app::Settings;
 use crate::controls::{focus_ring, readable, tab_stop, WithWindow};
 use crate::platform;
@@ -97,7 +100,7 @@ impl Settings {
         if set_wallpaper {
             if g.launch_at_login != self.login_item {
                 if let Err(e) = platform::set_login_item(g.launch_at_login) {
-                    self.flash(format!("Couldn't change the startup setting: {e}"));
+                    self.flash(tr!("welcome-login-failed", error = &e.to_string()));
                 }
                 self.login_item = platform::login_item().is_some();
             }
@@ -140,7 +143,7 @@ impl Settings {
         let preview = div()
             .id("guide-preview")
             .role(Role::Image)
-            .aria_label(format!("Live preview of {title}"))
+            .aria_label(tr!("customize-preview-label", scene = title))
             .w(px(fitted.0))
             .h(px(fitted.1))
             .bg(gpui_kit::black())
@@ -150,7 +153,7 @@ impl Settings {
             .overflow_hidden()
             .child(self.slot.element(fitted.0 - 2.0, fitted.1 - 2.0, 5.0))
             .when_some(self.preview_error.clone(), |d, e| {
-                d.child(div().p_4().text_color(theme::secondary()).child(readable(format!("The preview couldn't start: {e}"))))
+                d.child(div().p_4().text_color(theme::secondary()).child(readable(tr!("customize-preview-failed", error = &e.to_string()))))
             });
         let stage = div()
             .w(px(PREVIEW_BOX.0 + 2.0 * PAD))
@@ -169,7 +172,7 @@ impl Settings {
                 div()
                     .text_size(px(11.0))
                     .text_color(theme::secondary())
-                    .child(readable(format!("Live preview of {title}, as it will look on your desktop"))),
+                    .child(readable(tr!("welcome-preview-caption", scene = title))),
             );
 
         let body = match step {
@@ -201,22 +204,18 @@ impl Settings {
             .flex()
             .flex_col()
             .gap(px(14.0))
-            .child(heading("guide-welcome", "Welcome to Deep Field").text_size(px(24.0)))
-            .child(readable(
-                "Deep Field puts a moving space scene behind your windows: black holes, galaxies, auroras, ringed \
-                 planets and more, drawn as dithered pixel art.",
-            ))
-            .child(div().text_color(theme::secondary()).child(readable(if on_desktop {
-                "Take a minute to pick a scene and try a few looks. Changes show on your desktop as you make them."
+            .child(heading("guide-welcome", text("welcome-title")).text_size(px(24.0)))
+            .child(readable(text("welcome-intro")))
+            .child(div().text_color(theme::secondary()).child(readable(text(if on_desktop {
+                "welcome-intro-on-desktop"
             } else {
-                "Your desktop stays as it is for now. Take a minute to pick a scene and try a few looks, and set it \
-                 as your wallpaper at the end if you like it."
-            })))
+                "welcome-intro-not-on-desktop"
+            }))))
             .child(
                 div()
                     .pt(px(4.0))
                     .text_color(theme::secondary())
-                    .child(readable("Afterwards, Deep Field lives in the notification area, by the clock.")),
+                    .child(readable(text("welcome-afterwards"))),
             )
             .into_any_element()
     }
@@ -229,7 +228,7 @@ impl Settings {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(heading("guide-pick", "Pick a scene"))
+            .child(heading("guide-pick", text("welcome-pick")))
             .child(div().min_h(px(36.0)).text_size(px(12.0)).text_color(theme::secondary()).child(readable(blurb)))
             .child(
                 div()
@@ -249,7 +248,7 @@ impl Settings {
         let undone = tweaks::undoing_all(&c, &base);
         let can_undo = undone != c;
         let undo = Button::new("undo-all")
-            .label("Undo All")
+            .label(text("welcome-undo-all"))
             .small()
             .disabled(!can_undo)
             .on_click(cx.listener(move |this: &mut Settings, _: &ClickEvent, _, cx| {
@@ -262,12 +261,12 @@ impl Settings {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(heading("guide-looks", "Try a few looks"))
+            .child(heading("guide-looks", text("welcome-looks")))
             .child(
                 div()
                     .text_size(px(12.0))
                     .text_color(theme::secondary())
-                    .child(readable("Click to turn each one on or off and watch the preview. There are many more settings in Customize.")),
+                    .child(readable(text("welcome-looks-note"))),
             )
             .child(
                 div()
@@ -346,18 +345,18 @@ impl Settings {
         let Some(g) = &self.guide else { return div().into_any_element() };
         let title = self.store.config.scene.title();
         let lock = g.lock_screen_choice.unwrap_or(self.store.config.lock_screen_still);
-        let text = if g.on_desktop {
-            format!("{title} is on every display. You can change anything later from the tray icon, under Customize.")
+        let body = if g.on_desktop {
+            tr!("welcome-ready-on-desktop", scene = title)
         } else {
-            format!("Set as Wallpaper puts {title} on every display. You can change anything later from the tray icon, under Customize.")
+            tr!("welcome-ready-not-on-desktop", scene = title)
         };
         div()
             .flex()
             .flex_col()
             .gap(px(14.0))
-            .child(heading("guide-ready", "Ready when you are"))
-            .child(readable(text))
-            .child(Checkbox::new("guide-login").label("Start Deep Field when you sign in").checked(g.launch_at_login).on_click(
+            .child(heading("guide-ready", text("welcome-ready")))
+            .child(readable(body))
+            .child(Checkbox::new("guide-login").label(text("welcome-login")).checked(g.launch_at_login).on_click(
                 cx.listener(|this: &mut Settings, on: &bool, _, cx| {
                     if let Some(g) = &mut this.guide {
                         g.launch_at_login = *on;
@@ -365,7 +364,7 @@ impl Settings {
                     cx.notify();
                 }),
             ))
-            .child(Checkbox::new("guide-lock").label("Show a still of this scene on the lock screen").checked(lock).on_click(
+            .child(Checkbox::new("guide-lock").label(text("welcome-lock-screen")).checked(lock).on_click(
                 cx.listener(|this: &mut Settings, on: &bool, _, cx| {
                     if let Some(g) = &mut this.guide {
                         g.lock_screen_choice = Some(*on);
@@ -377,7 +376,7 @@ impl Settings {
                 div()
                     .text_size(px(12.0))
                     .text_color(theme::secondary())
-                    .child(readable("The lock screen can't animate, so it shows a still. Your own picture comes back if you turn this off.")),
+                    .child(readable(text("welcome-lock-screen.help"))),
             )
             .into_any_element()
     }
@@ -389,14 +388,14 @@ impl Settings {
         let left = if last && !on_desktop {
             Some(
                 Button::new("guide-not-now")
-                    .label("Not Now")
-                    .tooltip("Close the guide without changing your desktop. Turn it on later in Customize or from the tray icon.")
+                    .label(text("welcome-not-now"))
+                    .tooltip(text("welcome-not-now.help"))
                     .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, window, cx| this.guide_done(false, window, cx))),
             )
         } else if step > 0 {
             Some(
                 Button::new("guide-back")
-                    .label("Back")
+                    .label(text("welcome-back"))
                     .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, _, cx| this.guide_move(-1, cx))),
             )
         } else {
@@ -404,12 +403,12 @@ impl Settings {
         };
         let right = if last {
             Button::new("guide-done")
-                .label(if on_desktop { "Done" } else { "Set as Wallpaper" })
+                .label(text(if on_desktop { "welcome-done" } else { "customize-set-as-wallpaper" }))
                 .primary()
                 .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, window, cx| this.guide_done(true, window, cx)))
         } else {
             Button::new("guide-next")
-                .label(if step == 0 { "Get Started" } else { "Continue" })
+                .label(text(if step == 0 { "welcome-get-started" } else { "welcome-continue" }))
                 .primary()
                 .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, _, cx| this.guide_move(1, cx)))
         };
@@ -437,7 +436,7 @@ fn step_dots(step: usize) -> Stateful<Div> {
     div()
         .id("guide-step")
         .role(Role::Label)
-        .aria_value(format!("Step {} of {STEPS}", step + 1))
+        .aria_value(tr!("welcome-step", step = (step + 1) as i64, steps = STEPS as i64))
         .flex()
         .gap(px(6.0))
         .children((0..STEPS).map(|s| {

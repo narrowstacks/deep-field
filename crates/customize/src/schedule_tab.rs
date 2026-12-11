@@ -16,6 +16,9 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::*;
 
+use deepfield::text::text;
+use deepfield::tr;
+
 use crate::app::Settings;
 use crate::controls::{menu_name, readable, row, segmented, Group};
 
@@ -76,17 +79,17 @@ pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings
     let presets = s.presets.presets().to_vec();
 
     // MARK: the schedule itself
-    const ENABLED: &str = "Change the wallpaper on a schedule";
-    let enabled = Switch::new("schedule-enabled").accessibility_label(ENABLED).checked(sch.enabled).color(theme::accent())
+    let enabled_label = text("schedule-enabled");
+    let enabled = Switch::new("schedule-enabled").accessibility_label(enabled_label).checked(sch.enabled).color(theme::accent())
         .on_click(cx.listener(|this: &mut Settings, on: &bool, _, cx| {
             let on = *on;
             this.edit_schedule(cx, |s| s.enabled = on);
         }));
-    let mut rows = vec![row(ENABLED, None, enabled)];
+    let mut rows = vec![row(enabled_label, None, enabled)];
     let mode = sch.mode;
     rows.push(segmented(
         "schedule-mode",
-        "Schedule type",
+        text("schedule-type"),
         [Mode::Rotate, Mode::Timed].iter().map(|m| (SharedString::from(m.title()), *m == mode)).collect(),
         false,
         cx.listener(|this: &mut Settings, i: &usize, _, cx| {
@@ -97,42 +100,42 @@ pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings
     if mode == Mode::Rotate {
         let values = including(&INTERVALS, sch.interval_minutes);
         let opts = values.iter().map(|v| (interval_title(*v), *v == sch.interval_minutes)).collect();
-        let menu = s.schedule_menu("schedule-every".into(), "Every", interval_title(sch.interval_minutes), opts,
+        let menu = s.schedule_menu("schedule-every".into(), text("schedule-every"), interval_title(sch.interval_minutes), opts,
                                    Rc::new(move |s, i| s.interval_minutes = values[i]), cx);
-        rows.push(row("Every", None, menu));
-        let shuffle = Switch::new("schedule-shuffle").accessibility_label("Shuffle").checked(sch.shuffle).color(theme::accent()).on_click(cx.listener(
+        rows.push(row(text("schedule-every"), None, menu));
+        let shuffle = Switch::new("schedule-shuffle").accessibility_label(text("schedule-shuffle")).checked(sch.shuffle).color(theme::accent()).on_click(cx.listener(
             |this: &mut Settings, on: &bool, _, cx| {
                 let on = *on;
                 this.edit_schedule(cx, |s| s.shuffle = on);
             },
         ));
-        rows.push(row("Shuffle", Some("A new order each time round, never showing the same look twice in a row"), shuffle));
+        rows.push(row(text("schedule-shuffle"), Some(text("schedule-shuffle.help")), shuffle));
     }
     let styles = TransitionStyle::ALL;
     let opts = styles.iter().map(|t| (t.title().to_string(), *t == sch.transition)).collect();
-    let menu = s.schedule_menu("schedule-transition".into(), "Transition", sch.transition.title().into(), opts,
+    let menu = s.schedule_menu("schedule-transition".into(), text("schedule-transition"), sch.transition.title().into(), opts,
                                Rc::new(move |s, i| s.transition = styles[i]), cx);
-    rows.push(row("Transition", Some(sch.transition.help()), menu));
+    rows.push(row(text("schedule-transition"), Some(sch.transition.help()), menu));
     let values = including(&FADES, sch.fade_seconds);
     let opts = values.iter().map(|v| (length_title(*v), *v == sch.fade_seconds)).collect();
-    let menu = s.schedule_menu("schedule-length".into(), "Length", length_title(sch.fade_seconds), opts,
+    let menu = s.schedule_menu("schedule-length".into(), text("schedule-length"), length_title(sch.fade_seconds), opts,
                                Rc::new(move |s, i| s.fade_seconds = values[i]), cx);
-    rows.push(row("Length", Some("How long each switch takes"), menu));
+    rows.push(row(text("schedule-length"), Some(text("schedule-length.help")), menu));
     let mut status = schedule::status(&sch, s.config(), &presets, &s.schedule_state, false, schedule::now(), crate::platform::calendar());
     // entries this version can't read, or where a file that didn't read was kept (a problem shows
     // in the caption instead)
     if let Some(note) = s.schedule.note() {
         status = format!("{status} {}.", crate::app::capitalized(&note));
     }
-    let head = Group::titled("Schedule").rows(rows).footer(status);
+    let head = Group::titled(text("section-schedule")).rows(rows).footer(status);
 
     // MARK: the entries
     let mut entries: Vec<AnyElement> = Vec::new();
     if sch.entries.is_empty() {
         let note = if mode == Mode::Rotate {
-            "Add presets or scenes to rotate through."
+            text("schedule-empty-rotate")
         } else {
-            "Add presets or scenes and the times they start."
+            text("schedule-empty-timed")
         };
         entries.push(div().py(px(8.0)).text_color(theme::secondary()).child(readable(note)).into_any_element());
     }
@@ -146,9 +149,9 @@ pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings
     if mode == Mode::Rotate && sch.enabled && sch.entries.len() > 1 {
         bottom = bottom.child(
             Button::new("schedule-next")
-                .label("Next Now")
+                .label(text("schedule-next-now"))
                 .small()
-                .tooltip("Moves on to the next look and starts the interval over")
+                .tooltip(text("schedule-next-now.help"))
                 .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, _, cx| {
                     if let Some(s) = this.schedule.schedule().skipped(schedule::now(), crate::platform::calendar()) {
                         this.edit_schedule(cx, |x| *x = s);
@@ -158,20 +161,20 @@ pub fn schedule_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings
     }
     entries.push(bottom.into_any_element());
     let footer = if mode == Mode::Rotate {
-        "Presets bring their whole look; a scene keeps your current settings. Changes you make by hand stay until the next switch."
+        text("schedule-rotation-note")
     } else {
-        "Each one holds until the next starts, overnight too."
+        text("schedule-times-note")
     };
-    let list = Group::titled(if mode == Mode::Rotate { "Rotation" } else { "Times" }).rows(entries).footer(footer);
+    let list = Group::titled(text(if mode == Mode::Rotate { "schedule-rotation" } else { "schedule-times" })).rows(entries).footer(footer);
     vec![head.into_element(), list.into_element()]
 }
 
 /// The presets, then the scenes, each picking `pick(target)`.
 fn targets_menu(mut menu: PopupMenu, presets: &[deepfield::presets::UserPreset], current: Option<&ScheduleTarget>,
                 pick: Rc<dyn Fn(ScheduleTarget, &mut App)>) -> PopupMenu {
-    menu = menu.item(PopupMenuItem::label("Presets"));
+    menu = menu.item(PopupMenuItem::label(text("tray-presets")));
     if presets.is_empty() {
-        menu = menu.item(PopupMenuItem::new("No saved presets yet").disabled(true));
+        menu = menu.item(PopupMenuItem::new(text("tray-no-presets")).disabled(true));
     }
     for p in presets {
         let t = ScheduleTarget::Preset { id: p.id.clone() };
@@ -180,7 +183,7 @@ fn targets_menu(mut menu: PopupMenu, presets: &[deepfield::presets::UserPreset],
         let pick = pick.clone();
         menu = menu.item(PopupMenuItem::new(p.name.clone()).checked(checked).on_click(move |_, _, cx| pick(t.clone(), cx)));
     }
-    menu = menu.separator().item(PopupMenuItem::label("Scenes"));
+    menu = menu.separator().item(PopupMenuItem::label(text("customize-scenes")));
     for k in SceneKind::listed() {
         let t = ScheduleTarget::Scene { kind: k };
         let checked = current == Some(&t);
@@ -194,7 +197,7 @@ fn add_menu(_s: &mut Settings, presets: &[deepfield::presets::UserPreset], cx: &
     let view = cx.entity().downgrade();
     let presets = presets.to_vec();
     Button::new("schedule-add")
-        .label("Add")
+        .label(text("schedule-add"))
         .small()
         .dropdown_caret(true)
         .dropdown_menu(move |menu, _, _| {
@@ -245,7 +248,7 @@ fn entry_row(_s: &mut Settings, e: &ScheduleEntry, index: usize, mode: Mode, pre
         let ed = edit.clone();
         line = line.child(
             Button::new(SharedString::from(format!("entry-time-{index}")))
-                .accessibility_label(menu_name(&format!("Entry {number} starts"), &crate::platform::time_of_day(minute)))
+                .accessibility_label(menu_name(&tr!("schedule-entry-starts", number = number as i64), &crate::platform::time_of_day(minute)))
                 .label(crate::platform::time_of_day(minute))
                 .ghost()
                 .small()
@@ -281,14 +284,14 @@ fn entry_row(_s: &mut Settings, e: &ScheduleEntry, index: usize, mode: Mode, pre
     line = line.child(
         div().flex_1().min_w(px(0.0)).child(
             Button::new(SharedString::from(format!("entry-target-{index}")))
-                .accessibility_label(menu_name(&format!("Entry {number} shows"), &title))
+                .accessibility_label(menu_name(&tr!("schedule-entry-shows", number = number as i64), &title))
                 .label(title)
                 .ghost()
                 .small()
                 .dropdown_caret(true)
                 .dropdown_menu(move |mut menu, _, _| {
                     if deleted {
-                        menu = menu.item(PopupMenuItem::new("Deleted preset").checked(true)).separator();
+                        menu = menu.item(PopupMenuItem::new(text("schedule-deleted-preset")).checked(true)).separator();
                     }
                     let ed = ed.clone();
                     targets_menu(menu, &list, Some(&current), Rc::new(move |t, cx| {
@@ -303,14 +306,14 @@ fn entry_row(_s: &mut Settings, e: &ScheduleEntry, index: usize, mode: Mode, pre
         Button::new(SharedString::from(format!("entry-options-{index}")))
             .label("\u{22ef}")
             // the ellipsis would be read as "midline horizontal ellipsis"
-            .accessibility_label(format!("Entry {number} options"))
+            .accessibility_label(tr!("schedule-entry-options", number = number as i64))
             .ghost()
             .xsmall()
-            .tooltip(format!("Entry {number} options"))
+            .tooltip(tr!("schedule-entry-options", number = number as i64))
             .dropdown_menu(move |mut menu, _, _| {
                 if mode == Mode::Rotate {
                     let (v, id) = (v1.clone(), id1.clone());
-                    menu = menu.item(PopupMenuItem::new("Move Up").disabled(!can_move_up).on_click(move |_, _, cx| {
+                    menu = menu.item(PopupMenuItem::new(text("schedule-move-up")).disabled(!can_move_up).on_click(move |_, _, cx| {
                         let id = id.clone();
                         let _ = v.update(cx, |this, cx| {
                             this.edit_schedule(cx, |s| {
@@ -322,7 +325,7 @@ fn entry_row(_s: &mut Settings, e: &ScheduleEntry, index: usize, mode: Mode, pre
                     }));
                 }
                 let (v, id) = (v2.clone(), id2.clone());
-                menu.item(PopupMenuItem::new("Remove").on_click(move |_, _, cx| {
+                menu.item(PopupMenuItem::new(text("schedule-remove")).on_click(move |_, _, cx| {
                     let id = id.clone();
                     let _ = v.update(cx, |this, cx| this.edit_schedule(cx, |s| s.entries.retain(|e| e.id != id)));
                 }))
@@ -343,7 +346,7 @@ fn entry_row(_s: &mut Settings, e: &ScheduleEntry, index: usize, mode: Mode, pre
             // rows apart (the Mac's "Entry 1, Monday" with Voice Control going by the day first)
             let mut b = Button::new(SharedString::from(format!("entry-{index}-day-{day}")))
                 .label(short)
-                .accessibility_label(format!("{full}, entry {number}"))
+                .accessibility_label(tr!("schedule-entry-day", day = &full, number = number as i64))
                 .toggled(on)
                 .xsmall()
                 .tooltip(full)

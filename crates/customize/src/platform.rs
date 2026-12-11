@@ -28,12 +28,17 @@ pub fn fonts() -> Fonts {
 pub fn weekday_names() -> &'static [(String, String)] {
     static NAMES: OnceLock<Vec<(String, String)>> = OnceLock::new();
     NAMES.get_or_init(|| {
-        const FALLBACK: [(&str, &str); 7] = [("S", "Sunday"), ("M", "Monday"), ("T", "Tuesday"), ("W", "Wednesday"),
-                                             ("T", "Thursday"), ("F", "Friday"), ("S", "Saturday")];
+        // the English names stand in where the system has none
+        const FALLBACK: [(&str, &str); 7] = [
+            ("day-sunday.short", "day-sunday"), ("day-monday.short", "day-monday"), ("day-tuesday.short", "day-tuesday"),
+            ("day-wednesday.short", "day-wednesday"), ("day-thursday.short", "day-thursday"),
+            ("day-friday.short", "day-friday"), ("day-saturday.short", "day-saturday"),
+        ];
         (0..7)
             .map(|i| {
                 let (short, full) = host().weekday_name(i);
-                (short.unwrap_or_else(|| FALLBACK[i].0.into()), full.unwrap_or_else(|| FALLBACK[i].1.into()))
+                (short.unwrap_or_else(|| deepfield::text::text(FALLBACK[i].0).into()),
+                 full.unwrap_or_else(|| deepfield::text::text(FALLBACK[i].1).into()))
             })
             .collect()
     })
@@ -177,11 +182,7 @@ pub fn reduce_motion() -> bool {
 
 /// Where the user finds the system setting `reduce_motion` reads.
 pub fn reduce_motion_setting() -> &'static str {
-    if cfg!(windows) {
-        "Animation effects off (Settings > Accessibility > Visual effects)"
-    } else {
-        "Reduce Animation on (GNOME's Settings > Accessibility)"
-    }
+    deepfield::text::text(if cfg!(windows) { "customize-reduce-motion-windows" } else { "customize-reduce-motion-gnome" })
 }
 
 pub fn display_rates() -> Vec<i64> {

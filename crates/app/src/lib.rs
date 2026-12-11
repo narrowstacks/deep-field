@@ -20,7 +20,7 @@ extern crate deepfield_core;
 pub use deepfield_core::{
     app_state, astronomy, camera, catalog, color_presets, config, config_store, customization, demo, diagnostics, events, frame,
     gpu_types, log, math, motion, palette, planets, presets, scene_params, scenes, schedule, sky_cover, sky_planets, sliders, star_system,
-    store, transition, tweaks,
+    store, text, tr, transition, tweaks,
 };
 pub use deepfield_desktop::{location, lock_screen};
 pub use deepfield_render::{blue_noise, earth_maps, export_file, historical_clouds, live_earth_feeds, recovery, renderer, shader, uniform_tap, view};

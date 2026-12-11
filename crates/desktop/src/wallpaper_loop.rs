@@ -326,7 +326,10 @@ mod tests {
     use super::*;
     use deepfield_core::schedule::{FixedOffset, ScheduleEntry, ScheduleTarget, WallpaperSchedule};
 
-    /// A loop over files in a folder of its own, on a calendar at UTC, at a fixed time.
+    /// A loop over files in a folder of its own, on a calendar at UTC. It reads the system clock,
+    /// as `ScheduleStore::set` does when it anchors a rotation it turns on: a fixed time here
+    /// put the first switch an hour-dependent number of slots back, so the tests failed every
+    /// other hour.
     fn fresh(name: &str) -> (WallpaperLoop<FixedOffset>, PathBuf) {
         let dir = std::env::temp_dir().join(format!("deepfield-loop-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -341,7 +344,7 @@ mod tests {
             paused: false,
             renderer: false,
             calendar: FixedOffset(0.0),
-            now: || 10.0,
+            now: deepfield_core::schedule::now,
         };
         (lp, dir)
     }

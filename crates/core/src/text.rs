@@ -25,7 +25,9 @@ static LOCALES: &[(&str, &[(&str, &str)])] = &[(
         ("scenes.ftl", include_str!("../locales/en/scenes.ftl")),
         ("sliders.ftl", include_str!("../locales/en/sliders.ftl")),
         ("schedule.ftl", include_str!("../locales/en/schedule.ftl")),
+        ("controls.ftl", include_str!("../locales/en/controls.ftl")),
         ("desktop.ftl", include_str!("../locales/en/desktop.ftl")),
+        ("customize.ftl", include_str!("../locales/en/customize.ftl")),
     ],
 )];
 
@@ -188,6 +190,12 @@ pub fn has(id: &str) -> bool {
     })
 }
 
+/// The attribute names of message `id` (`help`, `wormhole`), in the first language that has it.
+pub fn attributes(id: &str) -> Vec<String> {
+    let s = state().read().unwrap_or_else(|e| e.into_inner());
+    s.bundles.iter().find_map(|b| b.get_message(id)).map_or_else(Vec::new, |m| m.attributes().map(|a| a.id().to_string()).collect())
+}
+
 /// `text(id)` if it exists, else None.
 pub fn optional(id: &str) -> Option<&'static str> {
     has(id).then(|| text(id))
@@ -251,7 +259,10 @@ macro_rules! tr {
 /// for. The core's own files are checked as they're asked for instead
 /// (`catalog::tests::every_message_is_used`), since the core builds their ids from saved names.
 #[cfg(test)]
-pub(crate) const ASKED_IN_SOURCE: &[(&str, &[&str])] = &[("desktop.ftl", &["crates/desktop/src", "crates/windows/src", "crates/linux/src"])];
+pub(crate) const ASKED_IN_SOURCE: &[(&str, &[&str])] = &[
+    ("desktop.ftl", &["crates/desktop/src", "crates/windows/src", "crates/linux/src"]),
+    ("customize.ftl", &["crates/customize/src"]),
+];
 
 /// Every message id (and `message.attribute`) in a language's files (or only the file `only`),
 /// for the tests.
