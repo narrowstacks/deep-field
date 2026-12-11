@@ -4,6 +4,7 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
+- The app's words are rewritten in Simplified Technical English (ASD-STE100): shorter sentences, one word for each thing, and no contractions or idioms, so they are easier to read if English is not your first language. Some menu items have new names: Show Scene on Lock Screen, Detailed Logs and Draw When Windows Cover the Desktop.
 - Deep Field now runs on Windows 10 and 11: every scene on every monitor, with Customize, presets, the schedule, the lock screen still, phone wallpapers and the same `deepfield` command line as the Mac. Download `DeepField-<version>-Windows-x64.exe` from the release; it updates itself.
 - Windows on Arm PCs get their own installer, `DeepField-<version>-Windows-arm64.exe`, which runs natively instead of emulated and updates itself the same way.
 - An early Linux version for X11, on x86_64 and arm64: `DeepField-<version>-Linux-x86_64.tar.gz` or `-Linux-arm64.tar.gz` in the release.

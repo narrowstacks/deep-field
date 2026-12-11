@@ -2,7 +2,7 @@ import Foundation
 
 /// The log for bug reports, written by the core (crates/core/src/log.rs) to
 /// ~/Library/Logs/DeepField/deepfield.log, where the core's own panics go too. Simple logging
-/// keeps errors, warnings and notable events; Verbose Logging adds detail. Errors, warnings and
+/// keeps errors, warnings and notable events; Detailed Logs adds detail. Errors, warnings and
 /// events also go to the system log, as they always have.
 ///
 /// Every line has the home folder shortened to ~ and latitude and longitude values hidden, and
@@ -12,7 +12,7 @@ package enum Log {
 
     private static let verboseKey = "verboseLogging"
 
-    /// Troubleshooting's Verbose Logging, kept across launches.
+    /// Troubleshooting's Detailed Logs, kept across launches.
     package static var verbose: Bool {
         get { UserDefaults.standard.bool(forKey: verboseKey) }
         set {
@@ -38,7 +38,7 @@ package enum Log {
         write(.event, message, file, line)
     }
 
-    /// Detail, kept only with Verbose Logging on.
+    /// Detail, kept only with Detailed Logs on.
     package static func detail(_ message: @autoclosure () -> String, file: String = #fileID, line: Int = #line) {
         write(.detail, message, file, line)
     }

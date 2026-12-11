@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 use super::x11::Rect;
 
-/// Draw Under Covering Windows, from the tray's Troubleshooting menu (kept in the app state) or
+/// Draw When Windows Cover the Desktop, from the tray's Troubleshooting menu (kept in the app state) or
 /// `DEEPFIELD_IGNORE_OCCLUSION=1`.
 static IGNORE: OnceLock<AtomicBool> = OnceLock::new();
 
@@ -25,7 +25,7 @@ pub fn ignore_occlusion() -> bool {
 pub fn set_ignore_occlusion(on: bool) {
     ignore_flag().store(on, Ordering::Relaxed);
     crate::app_state::AppState::update(|s| s.ignore_occlusion = on);
-    log_info!("Draw Under Covering Windows {}", if on { "on" } else { "off" });
+    log_info!("Draw When Windows Cover the Desktop {}", if on { "on" } else { "off" });
 }
 
 /// For each display, whether any of it shows past `covering` (the windows over it).

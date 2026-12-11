@@ -316,6 +316,50 @@ mod tests {
         }
     }
 
+    /// The English follows the rules of ASD-STE100 Simplified Technical English that a test can
+    /// check (docs/writing-ui-text.md): no contractions or semicolons, and no sentence over 25
+    /// words, with text in parentheses as one word. Word choice and voice still need a reader.
+    #[test]
+    fn english_follows_simplified_technical_english() {
+        const CONTRACTIONS: [&str; 7] = ["n't", "'re", "'ll", "'ve", "'d ", "it's", "that's"];
+        let mut problems = Vec::new();
+        for (name, source) in LOCALES[0].1 {
+            for (n, line) in source.lines().enumerate() {
+                let line = line.trim_start();
+                if line.starts_with('#') {
+                    continue;
+                }
+                let Some((_, value)) = line.split_once(" = ") else { continue };
+                let at = format!("en/{name}:{}", n + 1);
+                let lower = format!("{} ", value.to_lowercase().replace(['\u{2019}'], "'"));
+                if let Some(c) = CONTRACTIONS.iter().find(|c| lower.contains(*c)) {
+                    problems.push(format!("{at}: contraction ({}): {value}", c.trim()));
+                }
+                if value.contains(';') {
+                    problems.push(format!("{at}: semicolon: {value}"));
+                }
+                // Text in parentheses counts as one word, as the standard counts it.
+                let mut flat = String::new();
+                let mut depth = 0;
+                for ch in value.chars() {
+                    match ch {
+                        '(' => { depth += 1; if depth == 1 { flat.push_str(" x ") } }
+                        ')' => depth -= 1,
+                        _ if depth == 0 => flat.push(ch),
+                        _ => {}
+                    }
+                }
+                for sentence in flat.split(['.', '?', '!', ':']) {
+                    let words = sentence.split_whitespace().count();
+                    if words > 25 {
+                        problems.push(format!("{at}: {words} words in one sentence: {}", sentence.trim()));
+                    }
+                }
+            }
+        }
+        assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+    }
+
     /// A translation may leave messages out (English fills them in) but may not add ones English
     /// doesn't have, which would be a typo or a message English has since dropped.
     #[test]

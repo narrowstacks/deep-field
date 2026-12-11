@@ -108,16 +108,16 @@ eclipse-air-sulfur = Sulfur
 
 ## The welcome guide's example looks: tweak-<id>, with what each does as .detail
 tweak-chunky = Chunkier pixels
-    .detail = Twice the pixel size, more retro
+    .detail = Pixels two times larger, for a more retro look
 tweak-smooth = Smooth
     .detail = Full resolution and many more colors
 tweak-retro = Coarse dither
-    .detail = A 4×4 pattern and only three shades per color
+    .detail = A 4×4 pattern and only three shades for each color
 tweak-glow = Glow
-    .detail = Bright parts bloom into the dark
+    .detail = Bright areas glow into the dark areas
 tweak-vivid = Vivid
     .detail = Stronger color and a little more light
 tweak-moody = Moody
     .detail = More contrast and darker corners
 tweak-busy = Busier sky
-    .detail = Supernovae, comets and twinkles more often
+    .detail = More frequent supernovae, comets and twinkles

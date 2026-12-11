@@ -34,12 +34,12 @@ pub fn desktop_hidden() -> bool {
     DISPLAYS_OFF.load(Ordering::Relaxed) || LOCKED.load(Ordering::Relaxed) || SESSION_AWAY.load(Ordering::Relaxed)
 }
 
-/// Troubleshooting's Draw Under Covering Windows: 0 until read from the app state, then 1 off
+/// Troubleshooting's Draw When Windows Cover the Desktop: 0 until read from the app state, then 1 off
 /// or 2 on.
 static IGNORE_SETTING: AtomicU8 = AtomicU8::new(0);
 
 /// Every screen keeps drawing under other windows, like the Mac's `ignoreOcclusion` default:
-/// with the tray's Draw Under Covering Windows on (for a see-through overlay that counts as
+/// with the tray's Draw When Windows Cover the Desktop on (for a see-through overlay that counts as
 /// covering the screen), or `DEEPFIELD_IGNORE_OCCLUSION=1` (for measuring or recording).
 pub fn ignore_occlusion() -> bool {
     let setting = match IGNORE_SETTING.load(Ordering::Relaxed) {
@@ -53,7 +53,7 @@ pub fn ignore_occlusion() -> bool {
     setting || std::env::var_os("DEEPFIELD_IGNORE_OCCLUSION").is_some_and(|v| v != "0")
 }
 
-/// Turns Draw Under Covering Windows on or off, for this run and the next. The environment
+/// Turns Draw When Windows Cover the Desktop on or off, for this run and the next. The environment
 /// variable, when set, still keeps every screen drawing.
 pub fn set_ignore_occlusion(on: bool) {
     IGNORE_SETTING.store(if on { 2 } else { 1 }, Ordering::Relaxed);

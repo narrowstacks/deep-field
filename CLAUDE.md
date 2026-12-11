@@ -124,3 +124,10 @@ physics and the reason for a choice, in a sentence or two.
 User-visible words go in the Fluent files under `crates/core/locales/en/`, looked up by id with
 `text`/`tr!` (`crates/core/src/text.rs`), not as literals in code; `docs/LOCALIZATION.md` covers
 the ids, what has moved so far and the checks. A new slider, option or scene needs its messages there.
+
+Write every user-visible message in ASD-STE100 Simplified Technical English, and read
+`docs/writing-ui-text.md` before you add or change one: one word for one meaning (its word list),
+at most 20 words in an instruction and 25 in a description, instructions that start with a verb,
+conditions first, active voice, present tense, and no contractions, idioms or semicolons. Use the
+`writing-skills:asd-ste100` skill where it is available. A change to a `.ftl` file that breaks
+these rules is not done.

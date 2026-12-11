@@ -72,6 +72,7 @@ passed as strings; whole counts are passed as numbers so a translation can choos
 
 ## Rules for the files
 
+- Write the English in ASD-STE100 Simplified Technical English, as `docs/writing-ui-text.md` says.
 - One message per line. Fluent keeps line breaks in a value that spans lines, and the apps' labels
   would show them.
 - No `{` or `}` in the text itself: they start a placeable. Arguments are `{$name}`.

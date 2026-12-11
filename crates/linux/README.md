@@ -44,7 +44,7 @@ desktop stacks the window.
   check, offline say, is only logged and tried again an hour later.
 - **Mac-only features**: the Live Photo half of the phone export (the loop saves as an MP4 and the
   still as a PNG), and Focus filters and Shortcuts actions.
-- **The lock screen still on most desktops.** Use Scene on Lock Screen sets the `picture-uri` of
+- **The lock screen still on most desktops.** Show Scene on Lock Screen sets the `picture-uri` of
   `org.gnome.desktop.screensaver` through `gsettings`, which GNOME's lock screen shows, blurred,
   behind the clock; the original goes back when the switch is turned off. Other desktops have no
   setting a program can write, so there the still is made but not shown
@@ -57,7 +57,7 @@ desktop stacks the window.
   the wallpaper drawing under it.
 
 It also stops drawing a display while windows cover all of it, as the Mac and Windows do
-(`src/visibility.rs`). The tray's Troubleshooting menu has Draw Under Covering Windows, and
+(`src/visibility.rs`). The tray's Troubleshooting menu has Draw When Windows Cover the Desktop, and
 `DEEPFIELD_IGNORE_OCCLUSION=1` does the same.
 
 ## Install
@@ -106,7 +106,7 @@ Error dialogs use `zenity`, `kdialog` or `xmessage`.
 | The control socket and lock files | `$XDG_RUNTIME_DIR/DeepField`, else a folder of yours under `/tmp` |
 
 `deepfield logs` prints the log, and the tray's Troubleshooting menu opens the log folder and turns
-on Verbose Logging. A relative path in an `XDG_*` variable is ignored, as the XDG spec says.
+on Detailed Logs. A relative path in an `XDG_*` variable is ignored, as the XDG spec says.
 
 ## Build from source
 

@@ -556,7 +556,7 @@ mod tests {
         Detection::ALL[4].apply(&mut c);
         assert_eq!(Detection::current(&c).map(|d| d.name), Some("GW190814"));
         c.scene = SceneKind::BlackHoleMerger;
-        assert_eq!(scene_note(&c).unwrap(), "GW190814: 23 and 2.6 solar masses made one of 26. A 9 to 1 pair. The light partner is the lightest black hole or the heaviest neutron star known.");
+        assert_eq!(scene_note(&c).unwrap(), "GW190814: black holes of 23 and 2.6 solar masses merged into one of 26. A pair with a mass ratio of 9 to 1. The lighter object is the lightest known black hole or the heaviest known neutron star.");
         c.bbh_spin = 0.5;
         assert!(Detection::current(&c).is_none());
     }

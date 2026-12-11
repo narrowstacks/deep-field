@@ -433,19 +433,19 @@ fn restore_original(image: &impl LockScreenImage, state: &mut LockState, folder:
     }
     match showing(image, state) {
         Showing::Unknown(e) => {
-            state.status = format!("Couldn't check the lock screen picture ({e}); trying again shortly.");
+            state.status = tr!("lock-screen-check-failed", error = &e.to_string());
             return Done::Later;
         }
         Showing::Ours => match &state.original {
             Some(original) if original.exists() => match image.set_image(original) {
                 Ok(()) => state.status = restored_status(state.spotlight),
                 Err(e) => {
-                    state.status = format!("Couldn't restore your lock screen picture ({e}); trying again shortly.");
+                    state.status = tr!("lock-screen-restore-failed", error = &e.to_string());
                     return Done::Later;
                 }
             },
             _ => {
-                state.status = "The original picture is gone; the still stays.".into();
+                state.status = text("lock-screen-original-gone").into();
                 return Done::Yes;
             }
         },
@@ -456,9 +456,9 @@ fn restore_original(image: &impl LockScreenImage, state: &mut LockState, folder:
             state.status.clear();
             if let Some(o) = state.original.as_ref().filter(|o| o.exists()) {
                 match set_aside(o, None) {
-                    Ok(p) => state.status = format!("Left the picture showing; your earlier one is kept as {}.", p.display()),
+                    Ok(p) => state.status = tr!("lock-screen-left-showing", file = &p.display().to_string()),
                     Err(e) => {
-                        state.status = format!("Couldn't keep your earlier lock screen picture aside ({e}); trying again shortly.");
+                        state.status = tr!("lock-screen-set-aside-failed", error = &e.to_string());
                         return Done::Later;
                     }
                 }
@@ -791,7 +791,7 @@ mod tests {
         assert_eq!((w.doc.value().original.as_ref(), w.image.sets.take()), (None, 1));
         assert!(!w.folder.join("original.jpg").exists());
         assert_eq!(set_aside_copies(&w), [USERS.to_vec()]);
-        assert!(w.doc.value().status.contains("kept as"));
+        assert!(w.doc.value().status.contains("A copy of your earlier picture is in"));
         done(w);
     }
 
@@ -819,7 +819,7 @@ mod tests {
         *w.image.shown.borrow_mut() = b"ours, re-encoded".to_vec();
         std::fs::create_dir_all(w.folder.join("original.jpg")).unwrap();
         set(&mut w, true);
-        assert!(w.doc.value().status.starts_with("Couldn't keep a copy"));
+        assert!(w.doc.value().status.starts_with("Cannot keep a copy"));
         assert_eq!(kept(&w), Some(users_png));
         done(w);
     }
@@ -932,13 +932,13 @@ mod tests {
         assert!(!*w.image.spotlight.borrow());
         assert_eq!(w.run(Job::Restore), Done::Yes);
         assert_eq!(&*w.image.shown.borrow(), &[b"stored:", USERS].concat());
-        assert!(w.doc.value().status.contains("turn spotlight on again"));
+        assert!(w.doc.value().status.contains("turn on spotlight again"));
         assert!(!w.doc.value().spotlight);
         // a plain picture says nothing of spotlight
         set(&mut w, false);
         assert!(!w.doc.value().spotlight);
         assert_eq!(w.run(Job::Restore), Done::Yes);
-        assert_eq!(w.doc.value().status, "Restored your lock screen picture.");
+        assert_eq!(w.doc.value().status, "Your lock screen picture is back.");
         done(w);
     }
 
@@ -968,17 +968,17 @@ mod tests {
         assert!(e.contains("no stream"), "{e}");
         assert_eq!(kept(&w).as_deref(), Some(USERS));
         *w.image.fail_reads.borrow_mut() = None;
-        assert_eq!(w.restore_once().unwrap(), "Restored your lock screen picture.");
+        assert_eq!(w.restore_once().unwrap(), "Your lock screen picture is back.");
         assert_eq!(&*w.image.shown.borrow(), &[b"stored:", USERS].concat());
         assert!(w.restore_once().unwrap().contains("nothing to put back"));
         // the user chose another picture and no copy is kept: said, not an empty line
         set(&mut w, false);
         std::fs::remove_file(w.doc.value().original.clone().unwrap()).unwrap();
         *w.image.shown.borrow_mut() = b"another".to_vec();
-        assert!(w.restore_once().unwrap().contains("isn't Deep Field's still"));
+        assert!(w.restore_once().unwrap().contains("is not the still image from Deep Field"));
         // a record that doesn't read touches nothing
         std::fs::write(w.doc.storage().path(), "{").unwrap();
-        assert!(w.restore_once().unwrap_err().contains("left alone"));
+        assert!(w.restore_once().unwrap_err().contains("the lock screen does not change"));
         done(w);
     }
 

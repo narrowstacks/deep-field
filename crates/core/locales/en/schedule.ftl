@@ -7,17 +7,17 @@ schedule-mode-timed = At Set Times
 
 ## Transitions between scenes: transition-<style>, with what each looks like as .help
 transition-dissolve = Dissolve
-    .help = The new scene grows in from soft, dithered patches
+    .help = The new scene comes in through soft, dithered areas
 transition-crossfade = Crossfade
     .help = One scene fades into the other
 transition-pan = Pan
-    .help = The camera slides over to the new scene
+    .help = The camera moves to the new scene
 transition-driftAway = Drift Away
-    .help = The old scene's objects float off into the distance as the new one settles in
+    .help = The objects of the old scene move away into the distance, and the new scene comes in
 transition-warp = Warp
-    .help = Fly forward through the old scene into the new one
+    .help = The camera moves forward through the old scene into the new scene
 transition-blackHole = Black Hole
-    .help = A black hole sweeps across, bending light, with the new scene behind it
+    .help = A black hole moves across and bends the light. The new scene is behind the black hole.
 transition-random = Random
     .help = A different transition each time
 

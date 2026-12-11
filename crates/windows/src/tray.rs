@@ -218,12 +218,12 @@ impl Tray {
         self.send(TrayCommand::checks(c, paused));
     }
 
-    /// Verbose Logging's check.
+    /// Detailed Logs' check.
     pub fn update_verbose(&self, on: bool) {
         self.send(TrayCommand::Verbose(on));
     }
 
-    /// Draw Under Covering Windows' check: on with the setting or the environment variable.
+    /// Draw When Windows Cover the Desktop's check: on with the setting or the environment variable.
     pub fn update_ignore_occlusion(&self) {
         self.send(TrayCommand::IgnoreOcclusion(crate::visibility::ignore_occlusion()));
     }

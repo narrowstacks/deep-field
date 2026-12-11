@@ -1165,19 +1165,19 @@ mod tests {
         assert!(status(&s, &by_hand, &[], &state, false, 3700.0, &cal).starts_with("Now: "));
         by_hand.disk_speed = 2.0;
         by_hand.set_scene(SceneKind::Comet);
-        assert!(status(&s, &by_hand, &[], &state, false, 3700.0, &cal).starts_with("Changed by hand"));
+        assert!(status(&s, &by_hand, &[], &state, false, 3700.0, &cal).starts_with("You changed the look"));
         // a deleted preset leaves the look alone
         let mut p = rotating(1, false);
         p.entries[0].target = ScheduleTarget::Preset { id: "gone".into() };
         let mut state = ScheduleState::default();
         assert!(evaluate(&p, 10.0, &c, &[], &mut state, true, &cal).switch.is_none());
-        assert!(status(&p, &c, &[], &state, false, 10.0, &cal).starts_with("The scheduled preset was deleted"));
+        assert!(status(&p, &c, &[], &state, false, 10.0, &cal).starts_with("You deleted the scheduled preset"));
     }
 
     #[test]
     fn a_focus_filter_holds_the_status_line() {
         let cal = FixedOffset(0.0);
-        let focus = "A Focus filter is choosing the wallpaper. The schedule resumes when it ends.";
+        let focus = "A Focus filter selects the wallpaper now. The schedule starts again when the Focus filter stops.";
         let s = rotating(2, false);
         let c = WallpaperConfig::default();
         let state = ScheduleState::default();
@@ -1186,7 +1186,7 @@ mod tests {
         let off = WallpaperSchedule { enabled: false, ..s.clone() };
         assert!(status(&off, &c, &[], &state, true, 3601.0, &cal).starts_with("Off."));
         let empty = WallpaperSchedule { entries: vec![], ..s };
-        assert_eq!(status(&empty, &c, &[], &state, true, 3601.0, &cal), "Nothing to show yet.");
+        assert_eq!(status(&empty, &c, &[], &state, true, 3601.0, &cal), "There is nothing to show yet.");
     }
 
     impl ScheduleEntry {
@@ -1465,15 +1465,15 @@ mod tests {
                 failures.push(format!("status, {what}: {text}"));
             }
         };
-        let by_hand = "Changed by hand since the last switch. Next switch ";
-        check("scene", "Now: Galaxy. Next switch ", true, 0, &|_| {});
-        check("preset", "Now: Dusk. Next switch ", true, 1, &|_| {});
+        let by_hand = "You changed the look after the last switch. Next switch: ";
+        check("scene", "Now: Galaxy. Next switch: ", true, 0, &|_| {});
+        check("preset", "Now: Dusk. Next switch: ", true, 1, &|_| {});
         check("off", "Off.", false, 0, &|c| {
             c.schedule.enabled = false;
             c.focus = true;
         });
-        check("empty", "Nothing to show yet.", false, 0, &|c| c.schedule.entries.clear());
-        check("Focus", "A Focus filter is choosing the wallpaper. The schedule resumes when it ends.", false, 0, &|c| {
+        check("empty", "There is nothing to show yet.", false, 0, &|c| c.schedule.entries.clear());
+        check("Focus", "A Focus filter selects the wallpaper now. The schedule starts again when the Focus filter stops.", false, 0, &|c| {
             c.focus = true;
             c.config.set_scene(SceneKind::Comet);
         });
@@ -1538,8 +1538,8 @@ mod tests {
         });
 
         // presets renamed or deleted, and entries removed
-        let deleted = "The scheduled preset was deleted, so the wallpaper stays as it is. Next switch ";
-        check("renamed", "Now: Dawn. Next switch ", true, 1, &|c| c.presets[0].name = "Dawn".into());
+        let deleted = "You deleted the scheduled preset, so the wallpaper does not change. Next switch: ";
+        check("renamed", "Now: Dawn. Next switch: ", true, 1, &|c| c.presets[0].name = "Dawn".into());
         check("deleted", deleted, true, 1, &|c| c.presets.clear());
         check("deleted before its switch", deleted, true, 1, &|c| {
             c.presets.clear();
@@ -1555,12 +1555,12 @@ mod tests {
             c.schedule.entries.remove(0);
             c.schedule = c.schedule.continued(&old, now + 60.0);
         };
-        check("removed", "Now: Galaxy (removed from the schedule). Next switch ", true, 0, &remove);
+        check("removed", "Now: Galaxy (not in the schedule now). Next switch: ", true, 0, &remove);
         check("removed, then changed", by_hand, true, 0, &|c| {
             remove(c);
             c.config.set_scene(SceneKind::Comet);
         });
-        check("removed before it showed", "The scheduled look was removed before it could show. Next switch ", true, 0, &|c| {
+        check("removed before it showed", "You removed the scheduled look before it showed. Next switch: ", true, 0, &|c| {
             remove(c);
             c.last_slot = Some("another".into());
         });

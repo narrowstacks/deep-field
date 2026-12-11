@@ -3,9 +3,9 @@ Print the log, for a bug report.
 deepfield logs [--verbose] [--follow] [--path] [--with-settings]
 
 Prints the last 200 lines of the log, to paste into a bug report. The log keeps errors,
-warnings and notable events; while Verbose Logging is on it also keeps detail, which
+warnings and notable events; while Detailed Logs is on it also keeps detail, which
 --verbose shows.
-Verbose Logging is in the tray menu, under Troubleshooting.
+Detailed Logs is in the tray menu, under Troubleshooting.
 
   --follow         keep printing lines as they're logged
   --path           print where the log file is
