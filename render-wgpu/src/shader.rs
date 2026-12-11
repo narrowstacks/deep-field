@@ -86,6 +86,18 @@ fn fresh_generated(module: &str) -> Option<String> {
     mods.as_ref()?.iter().find(|(n, _)| *n == module).map(|(_, s)| s.clone())
 }
 
+/// Where this run's generated shaders come from, for `--benchmark --bench-out`: scripts/bench/ab.py
+/// checks it, so a build without `dev-shaders` can't quietly time its built-in shaders twice.
+pub fn source() -> String {
+    #[cfg(feature = "dev-shaders")]
+    if let Some(dir) = std::env::var_os("DEEPFIELD_METAL") {
+        if fresh_generated("frame").is_some() {
+            return format!("DEEPFIELD_METAL={}", std::path::Path::new(&dir).display());
+        }
+    }
+    "built-in".into()
+}
+
 pub fn join(parts: &[Part]) -> String {
     let mut s = String::new();
     for (name, src) in load(parts) {

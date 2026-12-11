@@ -7,14 +7,19 @@ import QuartzCore
 /// on before the next is committed, so GPU times don't overlap. Also reports the CPU time spent
 /// encoding a frame (scene state, events, uniforms), since some scenes do real work there, and
 /// that scene-state work alone in microseconds (repeated per frame to rise above timer noise).
+/// One run is noisy (another app on the GPU or a clock change moves it by more than most shader
+/// edits), so builds are compared with scripts/bench/ab.py, which interleaves runs and reads each
+/// one's frames from `samplesPath` (`--bench-out`).
 package enum Benchmark {
     package static func run(config base: WallpaperConfig, scenes: [SceneKind], size: (width: Int, height: Int),
-                    startTime: Double, frames: Int, eventsEnabled: Bool) {
+                    startTime: Double, frames: Int, warmUp: Int = 10, eventsEnabled: Bool,
+                    samplesPath: String? = nil) {
         let r = Renderer.shared
         let px = base.pixelSize
         let w = (size.width + px - 1) / px, h = (size.height + px - 1) / px
         print("Deep Field benchmark on \(r.device.name): \(size.width)x\(size.height) at pixel size \(px) "
               + "(\(w)x\(h) shaded), \(frames) frames from t = \(startTime) s, events \(eventsEnabled ? "on" : "off")")
+        var runs: [[String: Any]] = []
         print(pad("scene", 16) + pad("bake ms", 10) + pad("frame GPU ms", 14) + pad("max ms", 9) + pad("encode CPU ms", 15)
               + "scene state us")
 
@@ -38,7 +43,6 @@ package enum Benchmark {
 
             let events = EventSchedule(seed: 1, enabled: eventsEnabled)
             var gpuTimes: [Double] = [], cpuTimes: [Double] = []
-            let warmUp = 10
             for i in 0..<(warmUp + frames) {
                 let t = startTime + Double(i) / 24
                 let t0 = CACurrentMediaTime()
@@ -60,12 +64,25 @@ package enum Benchmark {
                 for _ in 0..<reps { sceneState(c, elapsed: t, width: w, height: h, baked: baked, events: events) }
             }
             let stateMicros = (CACurrentMediaTime() - s0) * 1e6 / Double(frames * reps)
+            runs.append(["scene": scene.rawValue, "size": [size.width, size.height], "shaded": [w, h],
+                         "time": startTime, "warmup": warmUp, "bake_ms": mean(bakeTimes),
+                         "gpu_ms": gpuTimes, "wall_ms": cpuTimes])
             print(pad(scene.rawValue, 16)
                   + pad(String(format: "%.2f", mean(bakeTimes)), 10)
                   + pad(String(format: "%.3f", mean(gpuTimes)), 14)
                   + pad(String(format: "%.3f", gpuTimes.max() ?? 0), 9)
                   + pad(String(format: "%.3f", mean(cpuTimes)), 15)
                   + String(format: "%.2f", stateMicros))
+        }
+        if let samplesPath {
+            // wall_ms is the encode time here: the GPU times are the ones to compare
+            let out: [String: Any] = ["app": "metal", "device": r.device.name, "backend": "Metal",
+                                      "shaders": ShaderSource.origin, "runs": runs]
+            guard let data = try? JSONSerialization.data(withJSONObject: out),
+                  (try? data.write(to: URL(fileURLWithPath: samplesPath))) != nil else {
+                print("could not write \(samplesPath)")
+                exit(1)
+            }
         }
     }
 

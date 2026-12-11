@@ -67,9 +67,25 @@ enum ShaderSource {
         }.joined(separator: "\n\n")
     }
 
-    /// The app bundle's Resources/Shaders, or, for a `swift build` binary, the repo's shaders/metal
-    /// found by walking up from the executable.
+    /// Where `full` reads the shaders from, for `--benchmark --bench-out`: scripts/bench/ab.py checks
+    /// that each side of a comparison ran the shaders it was given.
+    static var origin: String {
+        guard let dir = directory() else { return "missing" }
+        return metalOverride != nil ? "DEEPFIELD_METAL=\(dir.deletingLastPathComponent().path)" : dir.path
+    }
+
+    /// DEEPFIELD_METAL names a repo's `shaders` folder to read the Metal from instead (as in the
+    /// Windows port's dev-shaders builds), so scripts/bench/ab.py can time one binary with two
+    /// versions of the shaders. Only a folder holding metal/order.txt counts.
+    private static var metalOverride: URL? {
+        guard let path = ProcessInfo.processInfo.environment["DEEPFIELD_METAL"], !path.isEmpty else { return nil }
+        let dir = URL(fileURLWithPath: path).appendingPathComponent("metal")
+        return FileManager.default.fileExists(atPath: dir.appendingPathComponent("order.txt").path) ? dir : nil
+    }
+
+    /// DEEPFIELD_METAL's folder, the app bundle's Resources/Shaders, or, for a `swift build` binary,
+    /// the repo's shaders/metal found by walking up from the executable.
     private static func directory() -> URL? {
-        ResourceLocator.directory(bundled: "Shaders", repo: "shaders/metal", marker: "order.txt")
+        metalOverride ?? ResourceLocator.directory(bundled: "Shaders", repo: "shaders/metal", marker: "order.txt")
     }
 }

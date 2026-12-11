@@ -49,7 +49,7 @@ jobs:
           any() { grep -Eq "$1" <<<"$files" && echo true || echo false; }
           {
             # the Rust workspace; shaders/ is read by render-wgpu/build.rs
-            echo "rust=$(any '^(core|render-wgpu|desktop|windows|ffi|shaders)/|^(Cargo\.(toml|lock)|VERSION|rust-toolchain\.toml|clippy\.toml|rustfmt\.toml)$|^\.cargo/|^\.github/workflows/ci\.yml$')"
+            echo "rust=$(any '^(core|render-wgpu|desktop|windows|ffi|shaders|scripts/bench)/|^(Cargo\.(toml|lock)|VERSION|rust-toolchain\.toml|clippy\.toml|rustfmt\.toml)$|^\.cargo/|^\.github/workflows/ci\.yml$')"
             # the translator and the generated layouts (generate_layouts.py writes into the Swift and the core)
             echo "shaders=$(any '^(shaders|render-wgpu)/|^Sources/DeepFieldKit/Rendering/GPULayouts\.swift$|^core/src/gpu_types\.rs$|^\.github/workflows/ci\.yml$')"
             # the shared Swift library and what it compiles against (the core's C header)
@@ -153,6 +153,15 @@ jobs:
           build/DeepField.app/Contents/MacOS/DeepField --snapshot "$RUNNER_TEMP/frame.png" \
             --scene blackHole --size 640x360 --defaults
           test -s "$RUNNER_TEMP/frame.png"
+
+      - name: The A/B benchmark runs
+        # scripts/bench/ab.py with the app's own shaders against DEEPFIELD_METAL's copy of them,
+        # which must draw the same frames. A shared runner's timings decide nothing, so only that
+        # it runs end to end is checked.
+        run: |
+          scripts/bench/ab.py --a build/DeepField.app/Contents/MacOS/DeepField --a-shaders shaders \
+            --scene blackHole --size 320x180 --rounds 6 --frames 10 --warmup 2 --warmup-runs 0 \
+            --pixels --pixel-sizes 320x180 --pixel-times 10
 
       - name: Render a frame on the Intel slice
         # only the universal build (main, manual runs) has one; it runs under Rosetta
@@ -304,3 +313,11 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -yq mesa-vulkan-drivers
           ./target/release/deepfield --snapshot "$RUNNER_TEMP/frame.png" --scene blackHole --size 640x360 --defaults
           test -s "$RUNNER_TEMP/frame.png"
+
+      - name: The A/B benchmark runs
+        # scripts/bench/ab.py's statistics and PNG reader, then the release build against itself on
+        # lavapipe (a CPU's timings say nothing about a GPU, so only that it runs is checked)
+        run: |
+          python3 -m unittest scripts/bench/test_ab.py
+          scripts/bench/ab.py --scene blackHole --size 320x180 --rounds 6 --frames 10 --warmup 2 --warmup-runs 0 \
+            --pixels --pixel-sizes 320x180 --pixel-times 10

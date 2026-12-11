@@ -41,6 +41,10 @@ struct Opts {
     speed: f64,
     demo: HashMap<u64, f64>,
     frames: u32,
+    /// `--warmup N`: benchmark frames rendered and dropped before the timed ones
+    warmup: u32,
+    /// `--bench-out FILE.json`: every timed frame, for scripts/bench/ab.py
+    bench_out: Option<String>,
     /// Live Earth renders read the last fetched cloud and aurora maps instead of the bundled ones.
     live_earth_cache: bool,
     /// `--prefetch-history SECONDS`: fetch a span's real past clouds and exit.
@@ -57,7 +61,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         snapshot: None, benchmark: false, scene: None, size: (1720, 720), time: 300.0,
         config: None, events: true, demo_specs: vec![], preset: None, transition_from: None, lock_screen: None,
         mobile_export: None, device: None, live: false, smooth: false, phone_pixel: 0, zoom: 1.0, shift: 0.0, speed: 2.0,
-        demo: HashMap::new(), frames: 120,
+        demo: HashMap::new(), frames: 120, warmup: 10, bench_out: None,
         live_earth_cache: false, prefetch_history: None, earth_time_lapse: 0.0, fetch_live_earth: false, uniforms: None,
     };
     let mut it = args.iter();
@@ -83,6 +87,8 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--time" => o.time = val("--time")?.parse().map_err(|_| "bad --time")?,
             // at least one timed frame, or there's nothing to take a median of
             "--frames" => o.frames = val("--frames")?.parse().ok().filter(|&n| n > 0).ok_or("--frames takes a whole number above 0")?,
+            "--warmup" => o.warmup = val("--warmup")?.parse().map_err(|_| "bad --warmup")?,
+            "--bench-out" => o.bench_out = Some(val("--bench-out")?),
             "--config" => o.config = Some(val("--config")?),
             "--defaults" => o.config = None,
             "--no-events" => o.events = false,
@@ -212,7 +218,7 @@ fn render(r: &Renderer, o: &Opts, c: &WallpaperConfig) -> Result<(), String> {
         return Ok(());
     }
     if o.benchmark {
-        return benchmark(r, c, o.size, o.frames);
+        return benchmark(r, c, o);
     }
     Err("usage: nothing to do".into())
 }
@@ -236,9 +242,13 @@ fn transition_from(spec: &str, c: &WallpaperConfig) -> Result<Transition, String
     Ok(Transition { from, progress, style })
 }
 
-/// Wall time per frame with the GPU drained after each one, so it bounds the GPU time from
-/// above (the budget is about 2 ms per frame).
-fn benchmark(r: &Renderer, c: &WallpaperConfig, size: (u32, u32), frames: u32) -> Result<(), String> {
+/// GPU time per frame from timestamps (where the GPU has them) and wall time with the GPU drained
+/// after each frame, which bounds the GPU time from above (the budget is about 2 ms per frame).
+/// Frames start at `--time` and step at 24 fps, after `--warmup` dropped ones. One run is noisy:
+/// another app on the GPU or a clock change moves it by more than most shader edits, so compare
+/// builds with scripts/bench/ab.py, which interleaves runs and writes each one with `--bench-out`.
+fn benchmark(r: &Renderer, c: &WallpaperConfig, o: &Opts) -> Result<(), String> {
+    let (size, frames, warmup) = (o.size, o.frames, o.warmup);
     let px = c.pixel_size.max(1) as u32;
     let (w, h) = (size.0.div_ceil(px), size.1.div_ceil(px));
     let t0 = Instant::now();
@@ -246,8 +256,8 @@ fn benchmark(r: &Renderer, c: &WallpaperConfig, size: (u32, u32), frames: u32) -
     r.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
     let bake_ms = t0.elapsed().as_secs_f64() * 1000.0;
     let target = r.make_target(w, h, wgpu::TextureUsages::empty());
-    let events = EventSchedule::new(1);
-    let demo = HashMap::new();
+    let mut events = EventSchedule::new(1);
+    events.enabled = o.events;
     // GPU time from timestamps written before and after each frame's passes, where supported
     let gpu = r.device.features().contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
     let queries = gpu.then(|| r.device.create_query_set(&wgpu::QuerySetDescriptor { label: None, ty: wgpu::QueryType::Timestamp, count: 2 }));
@@ -262,13 +272,13 @@ fn benchmark(r: &Renderer, c: &WallpaperConfig, size: (u32, u32), frames: u32) -
     let mut res = r.frame_resources();
     let mut wall = Vec::new();
     let mut gpu_ms = Vec::new();
-    for i in 0..frames + 10 {
+    for i in 0..frames + warmup {
         let t = Instant::now();
         let mut enc = r.device.create_command_encoder(&Default::default());
         if let Some(q) = &queries {
             enc.write_timestamp(q, 0);
         }
-        r.encode_frame_orbit(&mut res, &mut enc, &target, &baked, 300.0 + i as f64 / 24.0, 0.0, c, &events, &demo, None);
+        r.encode_frame_orbit(&mut res, &mut enc, &target, &baked, o.time + i as f64 / 24.0, 0.0, c, &events, &o.demo, None);
         if let Some(q) = &queries {
             enc.write_timestamp(q, 1);
             enc.resolve_query_set(q, 0..2, &resolve, 0);
@@ -282,13 +292,27 @@ fn benchmark(r: &Renderer, c: &WallpaperConfig, size: (u32, u32), frames: u32) -
             r.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
             let ts: [u64; 2] = bytemuck::pod_read_unaligned(&slice.get_mapped_range().map_err(|e| e.to_string())?[..16]);
             readback.unmap();
-            if i >= 10 {
+            if i >= warmup {
                 gpu_ms.push(ts[1].wrapping_sub(ts[0]) as f64 * period / 1e6);
             }
         }
-        if i >= 10 {
+        if i >= warmup {
             wall.push(t.elapsed().as_secs_f64() * 1000.0);
         }
+    }
+    if let Some(path) = &o.bench_out {
+        // the samples in frame order, before the sorting below
+        let run = serde_json::json!({
+            "scene": c.scene.raw(), "size": [size.0, size.1], "shaded": [w, h], "time": o.time,
+            "warmup": warmup, "bake_ms": bake_ms,
+            "gpu_ms": if gpu_ms.is_empty() { serde_json::Value::Null } else { serde_json::json!(gpu_ms) },
+            "wall_ms": wall,
+        });
+        let out = serde_json::json!({
+            "app": "wgpu", "device": r.adapter_info.name, "backend": format!("{:?}", r.adapter_info.backend),
+            "shaders": crate::shader::source(), "runs": [run],
+        });
+        std::fs::write(path, out.to_string()).map_err(|e| format!("{path}: {e}"))?;
     }
     let stats = |v: &mut Vec<f64>| {
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
