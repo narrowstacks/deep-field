@@ -531,13 +531,6 @@ pub fn run_schedule<'a>(schedules: &ScheduleStore, state: &mut ScheduleState, st
     saved
 }
 
-/// Turning the schedule on shows the current entry now, even if its slot was already shown.
-pub fn schedule_changed(old: &WallpaperSchedule, schedules: &ScheduleStore, state: &mut ScheduleState) {
-    if schedules.schedule().enabled && !old.enabled {
-        state.last_slot = None;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

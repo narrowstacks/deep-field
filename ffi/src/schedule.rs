@@ -101,6 +101,22 @@ pub unsafe extern "C" fn df_schedule_evaluate(schedule_json: *const c_char, conf
     })
 }
 
+/// The last switch's state after the schedule is edited from `old` to `new`
+/// (ScheduleState::schedule_changed: turning it on forgets the slot), as JSON in `state`'s
+/// format; NULL if anything doesn't parse.
+///
+/// # Safety
+/// The strings are NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn df_schedule_changed(old: *const c_char, new: *const c_char, state: *const c_char) -> *mut c_char {
+    guard("df_schedule_changed", || {
+        let (Some(old), Some(new)) = (schedule(old), schedule(new)) else { return std::ptr::null_mut() };
+        let Some(mut state) = arg(state).and_then(ScheduleState::decode) else { return std::ptr::null_mut() };
+        state.schedule_changed(&old, &new);
+        out(serde_json::to_string(&state).ok())
+    })
+}
+
 /// The entry due at `date` (reference seconds), as JSON {"entry", "key", "next": seconds or
 /// null}, or "null" when nothing is (no entries, or no timed start yet); NULL if the schedule
 /// doesn't parse.
@@ -257,6 +273,39 @@ mod tests {
         assert_eq!(run("{", &config, "[]", "{}", true, 30.0), None);
         assert_eq!(run(&schedule, &config, "{}", "{}", true, 30.0), None);
         assert_eq!(run(&schedule, &config, "[]", "[]", true, 30.0), None);
+    }
+
+    fn changed(old: &str, new: &str, state: &str) -> Option<Value> {
+        let c = |s: &str| CString::new(s).unwrap();
+        let (o, n, st) = (c(old), c(new), c(state));
+        let out = unsafe { df_schedule_changed(o.as_ptr(), n.as_ptr(), st.as_ptr()) };
+        if out.is_null() {
+            return None;
+        }
+        let text = unsafe { CStr::from_ptr(out) }.to_string_lossy().into_owned();
+        unsafe { crate::df_string_free(out) };
+        Some(serde_json::from_str(&text).unwrap())
+    }
+
+    #[test]
+    fn schedule_changed_through_the_c_interface() {
+        let on = WallpaperSchedule { enabled: true, ..Default::default() };
+        let off = WallpaperSchedule { enabled: false, ..on.clone() };
+        let (on, off) = (serde_json::to_string(&on).unwrap(), serde_json::to_string(&off).unwrap());
+        let config = serde_json::to_string(&WallpaperConfig::default()).unwrap();
+        let state = format!(r#"{{"lastSlot": "k", "lastLook": {{"slot": "k", "config": {config}}}}}"#);
+
+        // turning it on forgets the slot and leaves the look; another edit changes nothing
+        let after = changed(&off, &on, &state).unwrap();
+        assert!(after["lastSlot"].is_null());
+        assert_eq!(after["lastLook"]["slot"], "k");
+        let kept = changed(&on, &off, &state).unwrap();
+        assert_eq!(kept["lastSlot"], "k");
+        assert_eq!(changed(&on, &on, "{}").unwrap()["lastSlot"], Value::Null);
+
+        // what the app itself passes wrong is refused
+        assert_eq!(changed("{", &on, &state), None);
+        assert_eq!(changed(&off, &on, "[]"), None);
     }
 
     #[test]

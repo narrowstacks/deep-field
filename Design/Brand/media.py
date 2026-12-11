@@ -59,7 +59,7 @@ def check_scenes():
     listed = [c.strip() for c in cases.split(",") if c.strip() != "nebula"]
     missing = [c for c in listed if c not in {s[0] for s in SCENES}]
     if missing:
-        sys.exit(f"media.py: add these scenes to SCENES (and their README entries): {', '.join(missing)}")
+        sys.exit(f"media.py: add these scenes to SCENES (and their entries in docs/gallery.md): {', '.join(missing)}")
 
 GAP = 8                                     # px between montage tiles (transparent)
 LABEL = (232, 236, 244)

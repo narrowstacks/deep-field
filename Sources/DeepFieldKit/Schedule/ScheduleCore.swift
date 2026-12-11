@@ -61,6 +61,17 @@ package struct ScheduleState: Codable, Equatable {
     }
 }
 
+extension ScheduleState {
+    /// The state after the schedule is edited from `old` to `new`, by the core's rule
+    /// (`ScheduleState::schedule_changed`): turning it on forgets the slot, so the current entry
+    /// shows now. `self` as it is if the core couldn't answer.
+    package func changed(from old: WallpaperSchedule, to new: WallpaperSchedule) -> ScheduleState {
+        guard let o = CoreCall.json(old), let n = CoreCall.json(new), let st = CoreCall.json(self) else { return self }
+        let out = o.withCString { o in n.withCString { n in st.withCString { df_schedule_changed(o, n, $0) } } }
+        return CoreCall.optional(ScheduleState.self, out, "schedule state after an edit", fallback: self)
+    }
+}
+
 /// What `WallpaperSchedule.evaluate` worked out.
 package struct ScheduleEvaluation {
     /// A switch due now: to `config`, over `seconds` (0 cuts straight over), in `style` (never Random).

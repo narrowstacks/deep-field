@@ -227,6 +227,15 @@ pub trait Host: Sync {
     /// Asks for a dark title bar on the Customize window, to match its contents.
     fn customize_dark_title_bar(&self) {}
 
+    // MARK: the network
+
+    /// The proxy the system names for HTTPS ("host:port"), for Live Earth's downloads when no
+    /// proxy environment variable is set. None when there is none, or on a platform whose
+    /// downloads are covered by those variables.
+    fn system_proxy(&self) -> Option<String> {
+        None
+    }
+
     // MARK: the wallpaper process
 
     /// A helper the wallpaper program starts a copy of itself as (`deepfield-wallpaper FLAG ARG`):

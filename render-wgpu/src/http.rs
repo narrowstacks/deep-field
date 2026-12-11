@@ -1,12 +1,127 @@
 //! The HTTP client the core's download stores fetch through (the live feeds' and the past
 //! clouds'): a plain GET with a generic User-Agent, so requests carry nothing about the user.
 
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use deepfield_core::fetch::{Fetch, FetchError};
 
 /// The User-Agent every request sends: the app's name and nothing else.
 pub const USER_AGENT: &str = "DeepField";
+
+/// Asks the operating system for its proxy ("host:port"); the app registers one at startup
+/// (`Host::system_proxy`). It is asked on every download, not once, so a proxy changed in
+/// Settings during a days-long wallpaper run is followed. The environment's proxy variables win
+/// over it, since a person who set one meant it (`proxy_for`).
+static SYSTEM_PROXY: OnceLock<Box<dyn Fn() -> Option<String> + Send + Sync>> = OnceLock::new();
+
+/// Registers the system proxy lookup for every later download; the first call counts.
+pub fn set_system_proxy_resolver(resolver: impl Fn() -> Option<String> + Send + Sync + 'static) {
+    let _ = SYSTEM_PROXY.set(Box::new(resolver));
+}
+
+/// The TLS settings every download shares: the bundled web roots plus the system's, so a
+/// network's own root certificate works once installed, and nothing that worked before breaks if
+/// the system store is empty or can't be read (rustls-native-certs reads only what Windows has
+/// loaded so far, which can lack a public root it would fetch on first use).
+fn tls_config() -> Arc<rustls::ClientConfig> {
+    static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let mut roots = rustls::RootCertStore::empty();
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            let native = rustls_native_certs::load_native_certs().unwrap_or_else(|e| {
+                deepfield_core::log_warn!("loading the system root certificates: {e}");
+                Vec::new()
+            });
+            // a certificate that doesn't parse is skipped; the rest still count
+            let (added, skipped) = roots.add_parsable_certificates(native);
+            if skipped > 0 {
+                deepfield_core::log_warn!("{skipped} system root certificates could not be read ({added} added)");
+            }
+            // ring is the provider ureq's own rustls is built with
+            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let config = rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .expect("ring supports the default TLS versions")
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            Arc::new(config)
+        })
+        .clone()
+}
+
+/// The proxy for `url` as the environment and system name it, unchecked: the environment's
+/// (HTTPS_PROXY for https, HTTP_PROXY for http, either falling back to ALL_PROXY, unless
+/// NO_PROXY lists the host), else `system`'s. ureq 2 has no NO_PROXY, which is why this is done
+/// here and not by its `proxy-from-env`.
+fn proxy_for(url: &str, env: impl Fn(&str) -> Option<String>, system: impl Fn() -> Option<String>) -> Option<(String, String)> {
+    let get = |k: &str| {
+        let nonempty = |v: String| (!v.trim().is_empty()).then_some(v);
+        env(k).and_then(nonempty).or_else(|| env(&k.to_lowercase()).and_then(nonempty))
+    };
+    let (scheme, rest) = url.split_once("://")?;
+    let host = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+    let host = if host.starts_with('[') { host.split(']').next()?.trim_start_matches('[') } else { host.split(':').next()? };
+    let host = host.to_lowercase();
+    let excluded = get("NO_PROXY").is_some_and(|list| {
+        list.split(',').any(|e| {
+            let e = e.trim().to_lowercase();
+            // an entry may carry a port ("host:443"); the host alone is matched
+            let e = match e.rsplit_once(':') {
+                Some((h, port)) if !h.contains(':') && port.chars().all(|c| c.is_ascii_digit()) => h.to_string(),
+                _ => e,
+            };
+            let e = e.trim_start_matches("*.").trim_start_matches('.');
+            e == "*" || (!e.is_empty() && (host == e || host.ends_with(&format!(".{e}"))))
+        })
+    });
+    if excluded {
+        return None;
+    }
+    let own = if scheme.eq_ignore_ascii_case("https") { "HTTPS_PROXY" } else { "HTTP_PROXY" };
+    [own, "ALL_PROXY"]
+        .iter()
+        .find_map(|k| get(k).map(|v| (k.to_string(), v)))
+        .or_else(|| system().map(|v| ("the system proxy".to_string(), v)))
+}
+
+/// A proxy value ureq can use: the scheme lowercased, and `https://` read as `http://` (a proxy
+/// reached over plain HTTP that tunnels with CONNECT is what that nearly always means). SOCKS
+/// proxies are refused, since ureq's socks support is off.
+fn usable_proxy(raw: &str) -> Result<String, String> {
+    let raw = raw.trim();
+    let (scheme, rest) = match raw.split_once("://") {
+        Some((s, r)) => (s.to_lowercase(), r),
+        None => ("http".to_string(), raw),
+    };
+    if scheme.starts_with("socks") {
+        return Err("SOCKS proxies are not supported".into());
+    }
+    let scheme = if scheme == "https" { "http".to_string() } else { scheme };
+    let fixed = format!("{scheme}://{rest}");
+    match ureq::Proxy::new(&fixed) {
+        Ok(_) => Ok(fixed),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The proxy to download `url` through, if any; a proxy that can't be used is logged once and
+/// skipped, so the download goes direct as it did before proxies were read.
+fn proxy_to_use(url: &str) -> Option<ureq::Proxy> {
+    static WARNED: OnceLock<()> = OnceLock::new();
+    let system = || SYSTEM_PROXY.get().and_then(|f| f());
+    let (from, raw) = proxy_for(url, |k| std::env::var(k).ok(), system)?;
+    match usable_proxy(&raw).and_then(|p| ureq::Proxy::new(p).map_err(|e| e.to_string())) {
+        Ok(p) => Some(p),
+        Err(why) => {
+            if WARNED.set(()).is_ok() {
+                deepfield_core::log_warn!("ignoring the proxy from {from}: {why}");
+            }
+            None
+        }
+    }
+}
 
 /// The stores' `Fetch`.
 pub struct Http;
@@ -21,7 +136,11 @@ impl Fetch for Http {
 /// A longer body is refused as soon as the limit is passed (or from its Content-Length), without
 /// reading the rest.
 pub fn download(url: &str, timeout: Duration, max_bytes: usize) -> Result<Vec<u8>, FetchError> {
-    let agent = ureq::AgentBuilder::new().timeout(timeout).user_agent(USER_AGENT).build();
+    let mut builder = ureq::AgentBuilder::new().timeout(timeout).user_agent(USER_AGENT).try_proxy_from_env(false).tls_config(tls_config());
+    if let Some(proxy) = proxy_to_use(url) {
+        builder = builder.proxy(proxy);
+    }
+    let agent = builder.build();
     let resp = agent.get(url).call().map_err(|e| FetchError::Failed(e.to_string()))?;
     if resp.header("Content-Length").and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|n| n > max_bytes as u64) {
         return Err(FetchError::TooLarge(max_bytes));
@@ -63,6 +182,39 @@ mod tests {
         assert!(read_limited(Endless(&taken), 1000).is_err());
         // read_to_end reads in chunks, so allow some slack past the limit, but nothing unbounded
         assert!(taken.get() <= 1001 + 64 * 1024, "{}", taken.get());
+    }
+
+    #[test]
+    fn the_proxy_follows_the_scheme_and_no_proxy() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| pairs.iter().find(|p| p.0 == k).map(|p| p.1.to_string())
+        };
+        let none = || None;
+        let pick = |url: &str, e: &dyn Fn(&str) -> Option<String>| proxy_for(url, e, none).map(|p| p.1);
+        let e = env(&[("HTTPS_PROXY", "p:1"), ("HTTP_PROXY", "q:2"), ("NO_PROXY", "localhost:443, .internal.example,10.0.0.1")]);
+        assert_eq!(pick("https://a.example/x", &e).as_deref(), Some("p:1"));
+        assert_eq!(pick("http://a.example/x", &e).as_deref(), Some("q:2"));
+        assert_eq!(pick("https://localhost:8080/x", &e), None);
+        assert_eq!(pick("https://feeds.internal.example/x", &e), None);
+        assert_eq!(pick("https://10.0.0.1/", &e), None);
+        assert_eq!(pick("https://notinternal.example/", &e).as_deref(), Some("p:1"));
+        assert_eq!(pick("https://a.example/", &env(&[("all_proxy", "z:3")])).as_deref(), Some("z:3"));
+        assert_eq!(pick("https://a.example/", &env(&[("NO_PROXY", "*"), ("ALL_PROXY", "z:3")])), None);
+        assert_eq!(pick("https://a.example/", &env(&[])), None);
+        // an empty upper-case variable doesn't hide a set lower-case one
+        let e = env(&[("NO_PROXY", ""), ("no_proxy", "a.example"), ("HTTPS_PROXY", "p:1")]);
+        assert_eq!(pick("https://a.example/", &e), None);
+        // the system's proxy is the last resort
+        assert_eq!(proxy_for("https://a.example/", env(&[]), || Some("s:9".into())).map(|p| p.1).as_deref(), Some("s:9"));
+    }
+
+    #[test]
+    fn proxy_values_are_made_usable_or_refused() {
+        assert_eq!(usable_proxy("p:1").unwrap(), "http://p:1");
+        assert_eq!(usable_proxy("HTTP://p:1").unwrap(), "http://p:1");
+        assert_eq!(usable_proxy("https://proxy:443").unwrap(), "http://proxy:443");
+        assert!(usable_proxy("socks5://p:1080").is_err());
+        assert!(usable_proxy("SOCKS5h://p:1080").is_err());
     }
 
     #[test]

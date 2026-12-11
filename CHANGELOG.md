@@ -26,6 +26,7 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 - Command line: `--demo` refuses a start time that isn't a number, and `~name/` in a path no longer means another user's home folder.
 - Running the app with `--help` lists the commands, and an unknown option prints an error instead of starting the app.
 - Windows and Linux: every control in Customize and the welcome guide can be reached with the keyboard. Tab now stops at the segmented pickers, steppers, color presets, the Planets and Camera headers, the scene gallery and the guide's looks, a ring shows which one has the focus, Space or Enter presses it, and the arrow keys pick within a picker or the gallery and step a stepper.
+- Windows and Linux: Live Earth's clouds and aurora now download on school and work networks, in Customize's previews and exports too. They trust the certificates your system trusts and follow `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`, and on Windows the proxy set in Settings (a proxy that needs a PAC script or auto-detection still needs `HTTPS_PROXY`).
 
 ## [0.4.10] - 2026-11-25
 
