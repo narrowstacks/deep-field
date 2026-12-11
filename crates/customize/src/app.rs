@@ -19,6 +19,9 @@ use gpui_kit::component::slider::SliderState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use deepfield::text::text;
+use deepfield::tr;
+
 use crate::controls::readable;
 use crate::preview::{PreviewFrame, PreviewSlot};
 use crate::render::{self, Frame, Job, Output};
@@ -41,13 +44,26 @@ impl Section {
     pub const ALL: [Section; 6] =
         [Section::Scene, Section::Sky, Section::Image, Section::System, Section::Phone, Section::Schedule];
     pub fn title(self) -> &'static str {
+        text(match self {
+            Section::Scene => "section-scene",
+            Section::Sky => "section-sky",
+            Section::Image => "section-image",
+            Section::System => "section-system",
+            Section::Phone => "section-phone",
+            Section::Schedule => "section-schedule",
+        })
+    }
+
+    /// Its name in a request to show it (`show-scene`, `deepfield customize --section scene`),
+    /// the same in every language.
+    pub fn raw(self) -> &'static str {
         match self {
-            Section::Scene => "Scene",
-            Section::Sky => "Sky",
-            Section::Image => "Image",
-            Section::System => "System",
-            Section::Phone => "Phone",
-            Section::Schedule => "Schedule",
+            Section::Scene => "scene",
+            Section::Sky => "sky",
+            Section::Image => "image",
+            Section::System => "system",
+            Section::Phone => "phone",
+            Section::Schedule => "schedule",
         }
     }
 }
@@ -349,7 +365,7 @@ impl Settings {
                     self.store.config = config;
                     Ok(pending)
                 }
-                Err(e) => Err(format!("Deep Field gave an answer this window doesn't understand ({e})")),
+                Err(e) => Err(tr!("customize-answer-unreadable", error = &e.to_string())),
             },
             // busy (it answers within PATCH_WAIT), too late or failed: the edits stay pending and
             // are sent again after the backoff
@@ -443,7 +459,7 @@ impl Settings {
         self.on_desktop = deepfield::app_state::AppState::update(|s| s.set_on_desktop(on)).wallpaper_enabled;
         // `update` only logs a failed save; read back, so the caption says so
         if deepfield::app_state::AppState::load().wallpaper_enabled != on {
-            self.flash(format!("Couldn't save Show on Desktop to {}", deepfield::app_state::path().display()));
+            self.flash(tr!("customize-on-desktop-unsaved", path = &deepfield::app_state::path().display().to_string()));
         }
         if !on || platform::wallpaper_running() {
             return Ok(());
@@ -559,7 +575,7 @@ impl Settings {
                     }
                     if outside {
                         self.thumbs_due = Some(Instant::now());
-                        self.flash("Settings changed outside this window");
+                        self.flash(text("customize-changed-outside"));
                         changed = true;
                     }
                 }
@@ -629,7 +645,7 @@ impl Settings {
                     // the tray's Schedule item, and `deepfield customize --section NAME`
                     other => {
                         if let Some(s) = other.strip_prefix("show-").and_then(|name| {
-                            Section::ALL.into_iter().find(|s| s.title().eq_ignore_ascii_case(name))
+                            Section::ALL.into_iter().find(|s| s.raw().eq_ignore_ascii_case(name))
                         }) {
                             self.section = s;
                         }
@@ -849,7 +865,7 @@ impl Settings {
         let preview = div()
             .id("preview")
             .role(Role::Image)
-            .aria_label(format!("Live preview of {}", self.store.config.scene.title()))
+            .aria_label(tr!("customize-preview-label", scene = self.store.config.scene.title()))
             .w(px(fitted.0))
             .h(px(fitted.1))
             .bg(gpui_kit::black())
@@ -861,7 +877,7 @@ impl Settings {
             .justify_center()
             .child(self.slot.element(fitted.0 - 2.0, fitted.1 - 2.0, 0.0))
             .when_some(self.preview_error.clone(), |d, e| {
-                d.child(div().p_4().text_color(theme::secondary()).child(readable(format!("The preview couldn't start: {e}"))))
+                d.child(div().p_4().text_color(theme::secondary()).child(readable(tr!("customize-preview-failed", error = &e.to_string()))))
             });
 
         let caption_text = match self.caption_note() {
@@ -871,8 +887,8 @@ impl Settings {
         };
         let scale_picker = crate::controls::segmented(
             "preview-scale",
-            "Preview scale",
-            vec![("Fit".into(), !self.actual_pixels), ("1:1".into(), self.actual_pixels)],
+            text("customize-preview-scale"),
+            vec![(text("customize-preview-fit").into(), !self.actual_pixels), (text("customize-preview-actual").into(), self.actual_pixels)],
             true,
             cx.listener(|this: &mut Settings, i: &usize, _, cx| {
                 this.actual_pixels = *i == 1;
@@ -996,7 +1012,7 @@ impl Settings {
             div()
                 .id("scene-list")
                 .role(Role::ListBox)
-                .aria_label("Scenes")
+                .aria_label(text("customize-scenes"))
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
@@ -1010,7 +1026,7 @@ impl Settings {
         let current = self.section;
         let picker = crate::controls::segmented_tabs(
             "section",
-            "Section",
+            text("customize-section"),
             Section::ALL.iter().map(|s| (SharedString::from(s.title()), *s == current)).collect(),
             cx.listener(|this: &mut Settings, i: &usize, _, cx| {
                 this.section = Section::ALL[*i];
@@ -1085,8 +1101,8 @@ impl Settings {
 /// its button's label: Show on Desktop off, or on with no wallpaper running to show it.
 pub fn desktop_note(on_desktop: bool, running: bool) -> Option<(&'static str, &'static str)> {
     match (on_desktop, running) {
-        (false, _) => Some(("Not on your desktop yet. The preview shows how it will look.", "Set as Wallpaper")),
-        (true, false) => Some(("Deep Field isn't running, so nothing shows on your desktop.", "Start")),
+        (false, _) => Some((text("customize-not-on-desktop"), text("customize-set-as-wallpaper"))),
+        (true, false) => Some((text("customize-not-running"), text("customize-start"))),
         (true, true) => None,
     }
 }

@@ -20,6 +20,9 @@ use gpui_kit::accesskit::Toggled;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use deepfield::text::text;
+use deepfield::tr;
+
 use crate::app::Settings;
 use crate::theme;
 
@@ -646,8 +649,8 @@ impl Settings {
         };
         let (increment, decrement) = (step(1), step(-1));
         let (up, down, first, last) = (to(value + 1), to(value - 1), to(lo), to(hi));
-        let minus = button(format!("{key}-minus"), "\u{2212}", format!("Decrease {noun}"), value > lo, -1, cx);
-        let plus = button(format!("{key}-plus"), "+", format!("Increase {noun}"), value < hi, 1, cx);
+        let minus = button(format!("{key}-minus"), "\u{2212}", tr!("customize-decrease", noun = &noun), value > lo, -1, cx);
+        let plus = button(format!("{key}-plus"), "+", tr!("customize-increase", noun = &noun), value < hi, 1, cx);
         let control = WithWindow::new(move |window, cx| {
             let handle = tab_stop(format!("{key}-stepper"), window, cx);
             let el = div()
@@ -740,7 +743,7 @@ impl Settings {
                     let cell = div()
                         .id(SharedString::from(format!("{key}-swatch-{i}")))
                         .role(Role::RadioButton)
-                        .aria_label(format!("{} colors", item.name))
+                        .aria_label(tr!("customize-swatch-label", name = item.name))
                         .aria_toggled(if item.selected { Toggled::True } else { Toggled::False })
                         .aria_position_in_set(i + 1)
                         .aria_size_of_set(count)
@@ -776,7 +779,7 @@ impl Settings {
             div()
                 .id(SharedString::from(format!("{key}-swatches")))
                 .role(Role::RadioGroup)
-                .aria_label("Color presets")
+                .aria_label(text("customize-color-presets"))
                 .py(px(8.0))
                 .flex()
                 .flex_col()
@@ -824,14 +827,14 @@ impl Settings {
             }
         };
         let now = Button::new("earth-now")
-            .label("Now")
+            .label(text("customize-now"))
             .small()
-            .accessibility_label("Set Moment to Now")
+            .accessibility_label(text("customize-now.label"))
             .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, _, cx| {
                 this.edit(cx, |c| c.earth_frozen_time = deepfield::scenes::live_earth::now().round());
             }));
         let control = div().flex().items_center().gap(px(6.0)).child(DatePicker::new(&state).small().w(px(170.0))).child(now);
-        row("Moment", None, control)
+        row(text("customize-moment"), None, control)
     }
 
     /// A row of small buttons after a title (framing presets, shuffles, seeds).
@@ -885,11 +888,11 @@ impl Settings {
             // "Comet Impact" starts as "Comet impact started"
             let mut chars = title.chars();
             let first: String = chars.next().into_iter().collect();
-            let started = format!("{first}{} started", chars.as_str().to_lowercase());
+            let started = tr!("customize-demo-started", name = &format!("{first}{}", chars.as_str().to_lowercase()));
             let id = SharedString::from(format!("demo-{}", kind.id));
             // the Mac reads "Show Me, Comet Impact"; the shown title leads here, as Voice Access
             // goes by the words on the button
-            let name = format!("{title}, Show Me");
+            let name = tr!("customize-show-me-named", title = *title);
             grid = grid.child(self.demo_button(id, title, name, *kind, started, cx).w_full());
         }
         div()
@@ -897,7 +900,7 @@ impl Settings {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(div().text_color(theme::secondary()).child("Show me"))
+            .child(div().text_color(theme::secondary()).child(text("customize-show-me-heading")))
             .child(grid)
             .into_any_element()
     }
@@ -912,8 +915,9 @@ impl Settings {
             this.edit(cx, |c| set(c, f));
         }));
         // "Show Me, Supernovae", as on the Mac, so each row's Show Me button can be told apart
-        let button = self.demo_button(SharedString::from(format!("demo-{key}")), "Show Me", format!("Show Me, {title}"),
-                                      kind, format!("{name} started"), cx);
+        let button = self.demo_button(SharedString::from(format!("demo-{key}")), text("customize-show-me"),
+                                      tr!("customize-show-me-for", title = title), kind,
+                                      tr!("customize-demo-started", name = name), cx);
         div()
             .py(px(8.0))
             .flex()

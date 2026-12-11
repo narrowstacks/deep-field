@@ -18,10 +18,10 @@ once for every platform.
 | `sliders.ftl` | Slider titles and help (`slider-<id>`), and how a slider's value reads (`value-*`) | `sliders.rs` |
 | `schedule.ftl` | Schedule modes, transitions, interval and length names | `schedule.rs`, `transition.rs`, `catalog.rs` |
 | `controls.ftl` | Switch, menu and color labels with their help (`control-<saved key>`), for the settings both Customize windows show; also in the catalog JSON as `controls` | `catalog.rs` (`control_title`, `control_attr`), the Windows and Linux Customize window's `toggle!`, `pick!`, `freq!` and `color!` |
+| `customize.ftl` | The Windows and Linux Customize window's own words: section names (`section-*`), group titles, buttons, footers, dialogs and flashes (`customize-*`), the Schedule section (`schedule-*`), the preset menu and its dialogs (`preset-*`), the Phone section (`phone-*`), the welcome guide (`welcome-*`), Show Me buttons' event names (`event-*`) and weekday names for when the system has none (`day-*`) | `crates/customize` |
 | `desktop.ftl` | The Windows and Linux tray menu, the tray icon's tooltip notes, Linux's update notifications, the lock screen still's status | `crates/desktop` (`tray_menu.rs`, `supervise.rs`, `frame_loop.rs`, `update_check.rs`, `lock_screen.rs`), the hosts |
 
-Still in code: the Mac's SwiftUI views and menus, the Windows and Linux Customize window's own
-labels (`crates/customize`), the hosts' own dialogs and notifications (`crates/windows`,
+Still in code: the Mac's SwiftUI views and menus, the hosts' own dialogs and notifications (`crates/windows`,
 `crates/linux`), and the names of background workers in the tooltip's bug note ("the lock screen
 still"). Those move in later changes, into new files in the same folder. The Customize window's
 titles (`CUSTOMIZE_TITLES` in `crates/desktop/src/host.rs`) stay English on purpose for now: the

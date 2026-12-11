@@ -17,6 +17,9 @@ use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use deepfield::text::text;
+use deepfield::tr;
+
 use crate::app::Settings;
 use crate::controls::{menu_name, readable, row, segmented, Group};
 use crate::render::Job;
@@ -103,7 +106,7 @@ impl Settings {
         let mut screen = div()
             .id("phone-preview")
             .role(Role::Image)
-            .aria_label(format!("Phone preview of {}", self.config().scene.title()))
+            .aria_label(tr!("phone-preview-label", scene = self.config().scene.title()))
             .relative()
             .w(px(w))
             .h(px(h))
@@ -116,12 +119,8 @@ impl Settings {
         if self.phone.show_clock {
             screen = screen.child(clock_guide(fitted));
         }
-        let caption = format!(
-            "{} \u{d7} {}{}",
-            mobile_export::clamped_side(o.width),
-            mobile_export::clamped_side(o.height),
-            if o.smooth { ", smooth" } else { "" }
-        );
+        let (cw, ch) = (mobile_export::clamped_side(o.width) as i64, mobile_export::clamped_side(o.height) as i64);
+        let caption = if o.smooth { tr!("phone-size-smooth", width = cw, height = ch) } else { tr!("phone-size", width = cw, height = ch) };
         let column = div()
             .flex_none()
             .flex()
@@ -169,11 +168,11 @@ impl Settings {
     fn phone_device_group(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Group {
         let o = self.phone.options;
         let model = self.phone.model;
-        let current = model.map_or("Custom size".to_string(), |i| PHONES[i].name.to_string());
+        let current = model.map_or(text("phone-custom-size").to_string(), |i| PHONES[i].name.to_string());
         let mut options: Vec<(String, bool)> =
             PHONES.iter().enumerate().map(|(i, p)| (p.name.to_string(), model == Some(i))).collect();
-        options.push(("Custom size".into(), model.is_none()));
-        let menu = self.phone_menu("phone-model", "Model", current, options, |this, i, window, cx| {
+        options.push((text("phone-custom-size").into(), model.is_none()));
+        let menu = self.phone_menu("phone-model", text("phone-model"), current, options, |this, i, window, cx| {
             if i < PHONES.len() {
                 this.phone.model = Some(i);
                 this.phone.options.width = PHONES[i].width;
@@ -185,37 +184,37 @@ impl Settings {
                 this.ensure_size_inputs(window, cx);
             }
         }, cx);
-        let mut rows = vec![row("Model", None, menu)];
+        let mut rows = vec![row(text("phone-model"), None, menu)];
         if model.is_none() {
             self.ensure_size_inputs(window, cx);
             let (wi, hi) = self.phone.size_inputs.clone().expect("size inputs");
             rows.push(row(
-                "Size in pixels",
+                text("phone-size-in-pixels"),
                 None,
                 div()
                     .flex()
                     .items_center()
                     .gap(px(6.0))
                     // each field says what it is (PhoneTab.swift), the row's title being silent
-                    .child(div().w(px(72.0)).child(Input::new(&wi).small().aria_label("Width in pixels")))
+                    .child(div().w(px(72.0)).child(Input::new(&wi).small().aria_label(text("phone-width"))))
                     .child("\u{d7}")
-                    .child(div().w(px(72.0)).child(Input::new(&hi).small().aria_label("Height in pixels"))),
+                    .child(div().w(px(72.0)).child(Input::new(&hi).small().aria_label(text("phone-height")))),
             ));
         } else {
             rows.push(row(
-                "Size in pixels",
+                text("phone-size-in-pixels"),
                 None,
                 // read with the row's title, which says what the numbers are (a label's text is
                 // its value to AccessKit)
                 div()
                     .id("phone-size")
                     .role(Role::Label)
-                    .aria_value(format!("Size in pixels, {} by {}", o.width, o.height))
+                    .aria_value(tr!("phone-size-spoken", width = o.width as i64, height = o.height as i64))
                     .text_color(theme::secondary())
-                    .child(format!("{} \u{d7} {}", o.width, o.height)),
+                    .child(tr!("phone-size", width = o.width as i64, height = o.height as i64)),
             ));
         }
-        Group::titled("iPhone").rows(rows)
+        Group::titled(text("phone-iphone")).rows(rows)
     }
 
     /// The custom size's fields. The size follows the typing, always in range; the text stays as
@@ -249,24 +248,24 @@ impl Settings {
         let desktop = self.config().pixel_size;
         let style = segmented(
             "phone-style",
-            "Style",
-            vec![("Dithered".into(), !o.smooth), ("Smooth".into(), o.smooth)],
+            text("phone-style"),
+            vec![(text("phone-dithered").into(), !o.smooth), (text("phone-smooth").into(), o.smooth)],
             false,
             cx.listener(|this: &mut Settings, i: &usize, _, cx| {
                 let smooth = *i == 1;
                 this.phone_edit(cx, |o| o.smooth = smooth);
             }),
         );
-        let mut rows = vec![div().py(px(8.0)).flex().flex_col().gap(px(6.0)).child("Style").child(style).into_any_element()];
+        let mut rows = vec![div().py(px(8.0)).flex().flex_col().gap(px(6.0)).child(text("phone-style")).child(style).into_any_element()];
         if !o.smooth {
-            let auto = format!("Auto ({} px)", MobileOptions::auto_pixel_size(desktop));
-            let current = if o.pixel_size == 0 { auto.clone() } else { format!("{} px", o.pixel_size) };
+            let auto = tr!("phone-pixel-auto", size = MobileOptions::auto_pixel_size(desktop));
+            let current = if o.pixel_size == 0 { auto.clone() } else { tr!("tray-pixels", size = o.pixel_size) };
             let mut options = vec![(auto, o.pixel_size == 0)];
-            options.extend(PIXEL_SIZES.iter().map(|n| (format!("{n} px"), o.pixel_size == *n)));
-            let menu = self.phone_menu("phone-pixel", "Pixel size", current, options, |this, i, _, _| {
+            options.extend(PIXEL_SIZES.iter().map(|n| (tr!("tray-pixels", size = *n), o.pixel_size == *n)));
+            let menu = self.phone_menu("phone-pixel", text("phone-pixel-size"), current, options, |this, i, _, _| {
                 this.phone.options.pixel_size = if i == 0 { 0 } else { PIXEL_SIZES[i - 1] };
             }, cx);
-            rows.push(row("Pixel size", None, menu));
+            rows.push(row(text("phone-pixel-size"), None, menu));
         }
         rows.push(self.value_slider_row(sliders::spec("framing.zoom"), o.framing.zoom, Rc::new(|this: &mut Settings, v, cx| {
             this.phone_edit(cx, |o| o.framing.zoom = v);
@@ -278,38 +277,38 @@ impl Settings {
                 this.phone_edit(cx, |o| o.framing.shift = v);
             }), window, cx));
         }
-        const CLOCK: &str = "Show the Lock Screen clock";
-        let clock = Switch::new("phone-clock").accessibility_label(CLOCK).checked(self.phone.show_clock).color(theme::accent())
+        let clock_label = text("phone-clock");
+        let clock = Switch::new("phone-clock").accessibility_label(clock_label).checked(self.phone.show_clock).color(theme::accent())
             .on_click(cx.listener(|this: &mut Settings, on: &bool, _, cx| {
                 this.phone.show_clock = *on;
                 cx.notify();
             }));
         let reset = o.framing.reset(self.config().scene);
         let reset_button = Button::new("phone-reset-framing")
-            .label("Reset Framing")
+            .label(text("phone-reset-framing"))
             .small()
             .disabled(o.framing == reset)
             .on_click(cx.listener(move |this: &mut Settings, _: &ClickEvent, _, cx| {
                 this.phone_edit(cx, |o| o.framing = reset);
             }));
-        rows.push(row(CLOCK, None, div().flex().items_center().gap(px(10.0)).child(clock)));
+        rows.push(row(clock_label, None, div().flex().items_center().gap(px(10.0)).child(clock)));
         rows.push(div().py(px(8.0)).flex().justify_end().child(reset_button).into_any_element());
-        Group::titled("Look").rows(rows).footer("Uses this scene's settings from the other sections. Events are left out.")
+        Group::titled(text("phone-look")).rows(rows).footer(text("phone-look-note"))
     }
 
     fn phone_export_group(&mut self, cx: &mut Context<Self>) -> Group {
         let busy = self.phone.busy;
         let o = self.phone.options;
         let still = Button::new("phone-save-still")
-            .label("Save Still...")
+            .label(text("phone-save-still"))
             .small()
             .disabled(busy)
             .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, window, cx| this.phone_export(false, window, cx)));
         let speeds = [1.0, 2.0, 4.0];
         let motion = segmented(
             "phone-motion",
-            "Loop motion",
-            speeds.iter().map(|s| (SharedString::from(format!("{s}\u{d7}")), o.motion_speed == *s)).collect(),
+            text("phone-loop-motion"),
+            speeds.iter().map(|s| (SharedString::from(tr!("value-multiplied", value = &s.to_string())), o.motion_speed == *s)).collect(),
             true,
             cx.listener(move |this: &mut Settings, i: &usize, _, cx| {
                 let s = speeds[*i];
@@ -317,16 +316,16 @@ impl Settings {
             }),
         );
         let movie = Button::new("phone-save-loop")
-            .label("Save Loop...")
+            .label(text("phone-save-loop"))
             .small()
             .disabled(busy)
-            .tooltip("A 3-second MP4 that runs smoothly into itself")
+            .tooltip(text("phone-save-loop.help"))
             .on_click(cx.listener(|this: &mut Settings, _: &ClickEvent, window, cx| this.phone_export(true, window, cx)));
         let mut rows = vec![
-            row("Still (PNG)", None, still),
-            row("Loop motion", Some("1\u{d7} is the desktop's speed. Faster makes the motion show in a short loop."),
+            row(text("phone-still"), None, still),
+            row(text("phone-loop-motion"), Some(text("phone-loop-motion.help")),
                 div().w(px(150.0)).child(motion)),
-            row("Loop (MP4)", None, movie),
+            row(text("phone-loop"), None, movie),
         ];
         if busy || !self.phone.status.is_empty() {
             let mut status = div().py(px(8.0)).flex().items_center().gap(px(10.0));
@@ -335,7 +334,7 @@ impl Settings {
                     div()
                         .id("phone-progress")
                         .role(Role::ProgressIndicator)
-                        .aria_label("Export progress")
+                        .aria_label(text("phone-export-progress"))
                         .aria_min_numeric_value(0.0)
                         .aria_max_numeric_value(100.0)
                         .aria_numeric_value((p * 100.0).round())
@@ -352,10 +351,7 @@ impl Settings {
                     .into_any_element(),
             );
         }
-        Group::titled("Export").rows(rows).footer(
-            "The loop is 3 seconds that run smoothly into each other, for a video wallpaper or to share. Live Photos \
-             need a Mac, which can make one from the same scene.",
-        )
+        Group::titled(text("preset-export")).rows(rows).footer(text("phone-export-note"))
     }
 
     /// Asks where to save, then has the render thread write the still or the loop.
@@ -366,12 +362,12 @@ impl Settings {
         }
         let plan = self.phone_plan();
         let dir = crate::platform::pictures_dir();
-        let (ext, label) = if movie { ("mp4", "MP4 video") } else { ("png", "PNG image") };
+        let (ext, label) = if movie { ("mp4", text("phone-mp4-video")) } else { ("png", text("phone-png-image")) };
         let suggested = format!("{}.{ext}", mobile_export::base_name(&plan));
         let dialog = crate::platform::save_dialog(crate::platform::window_owner(window), dir, suggested, label, ext);
         self.phone.busy = true;
         self.phone.progress = None;
-        self.phone.status = "Choosing where to save...".into();
+        self.phone.status = text("phone-choosing").into();
         cx.notify();
         cx.spawn(async move |this, cx| {
             // a dialog that fails is said so rather than treated as a cancel
@@ -379,7 +375,7 @@ impl Settings {
                 Ok(Ok(Some(path))) => deepfield::export_file::checked_extension(&path, ext).map(Some),
                 Ok(Ok(None)) => Ok(None),
                 Ok(Err(e)) => Err(e),
-                Err(_) => Err("the dialog closed without an answer".to_string()),
+                Err(_) => Err(text("phone-dialog-closed").to_string()),
             };
             let path = match chosen {
                 Ok(Some(path)) => path,
@@ -395,7 +391,7 @@ impl Settings {
                 Err(e) => {
                     let _ = this.update(cx, |this, cx| {
                         this.phone.busy = false;
-                        this.phone.status = format!("Couldn't save it: {e}");
+                        this.phone.status = tr!("phone-save-failed", error = &e.to_string());
                         cx.notify();
                     });
                     return;
@@ -404,11 +400,11 @@ impl Settings {
             let _ = this.update(cx, |this, cx| {
                 this.phone.busy = true;
                 this.phone.progress = movie.then_some(0.0);
-                this.phone.status = if movie { "Rendering the loop..." } else { "Rendering the still..." }.into();
+                this.phone.status = text(if movie { "phone-rendering-loop" } else { "phone-rendering-still" }).into();
                 if this.jobs.send(Job::Export { plan, path, movie }).is_err() {
                     this.phone.busy = false;
                     this.phone.progress = None;
-                    this.phone.status = "Couldn't save it: the renderer has stopped.".into();
+                    this.phone.status = tr!("phone-save-failed", error = text("phone-renderer-stopped"));
                 }
                 cx.notify();
             });
@@ -422,7 +418,7 @@ impl Settings {
         if self.phone.busy {
             self.phone.busy = false;
             self.phone.progress = None;
-            self.phone.status = format!("Couldn't save it: {reason}");
+            self.phone.status = tr!("phone-save-failed", error = &reason);
         }
     }
 
@@ -433,10 +429,10 @@ impl Settings {
         match result {
             Ok(path) => {
                 let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                self.phone.status = format!("Saved {name}.");
+                self.phone.status = tr!("phone-saved", file = &name);
                 crate::platform::reveal(&path);
             }
-            Err(e) => self.phone.status = format!("Couldn't save it: {e}"),
+            Err(e) => self.phone.status = tr!("phone-save-failed", error = &e),
         }
     }
 

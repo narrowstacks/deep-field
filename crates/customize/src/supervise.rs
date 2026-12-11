@@ -5,6 +5,9 @@
 use std::any::Any;
 use std::time::Duration;
 
+use deepfield::text::text;
+use deepfield::tr;
+
 /// What a panic carried: the text of `panic!("...")` or `panic!("{x}")`, else a stand-in.
 pub fn panic_message(payload: &(dyn Any + Send)) -> String {
     if let Some(s) = payload.downcast_ref::<&str>() {
@@ -19,44 +22,40 @@ pub fn panic_message(payload: &(dyn Any + Send)) -> String {
 /// The preview's own line when its renderer stopped: the reason, and whether it will try again.
 pub fn failure_text(reason: &str, gave_up: bool) -> String {
     if gave_up {
-        format!("{reason}. Closing and opening Customize again will try once more.")
+        tr!("customize-renderer-gave-up", reason = reason)
     } else {
-        format!("{reason}. Starting it again.")
+        tr!("customize-renderer-restarting", reason = reason)
     }
 }
 
 /// An export's error while there is no renderer.
 pub fn export_unavailable(reason: &str) -> String {
-    format!("the renderer isn't running ({reason}), so nothing was written")
+    tr!("customize-export-no-renderer", reason = reason)
 }
 
 /// The line for a settings save that failed and will be tried again.
 pub fn save_failure_text(error: &str, retry_in: Duration) -> String {
-    format!("Couldn't save the settings: {error}. Trying again in {}.", seconds(retry_in))
+    tr!("customize-save-failed", error = error, wait = &seconds(retry_in))
 }
 
 /// The message box for edits that still couldn't be saved as the window closes, after its last
 /// tries: no "trying again", since either the window is going away or it stays open to keep
 /// trying on its own.
 pub fn close_failure_text(path: &str, error: &str, stays_open: bool) -> String {
-    let then = if stays_open {
-        "The window stays open and keeps trying."
-    } else {
-        "They were lost when the window closed."
-    };
-    format!("Your latest changes couldn't be saved to {path}: {error}.\n\n{then}")
+    let then = text(if stays_open { "customize-close-unsaved-stays" } else { "customize-close-unsaved-lost" });
+    format!("{}\n\n{then}", tr!("customize-close-unsaved", path = path, error = error))
 }
 
 /// The message box for a panic that ended the window, with where its log is.
 pub fn crash_text(what: &str, log: Option<&str>) -> String {
-    let at = log.map_or_else(String::new, |p| format!("\n\nThe log, for a bug report, is {p}"));
-    format!("Customize stopped after an internal error.\n\n{what}{at}")
+    let at = log.map_or_else(String::new, |p| format!("\n\n{}", tr!("customize-crash-log", path = p)));
+    format!("{}\n\n{what}{at}", text("customize-crash"))
 }
 
 /// Whole seconds, at least one: "1 second", "30 seconds".
 fn seconds(d: Duration) -> String {
     let n = d.as_secs_f64().ceil().max(1.0) as u64;
-    if n == 1 { "1 second".to_string() } else { format!("{n} seconds") }
+    tr!("customize-seconds", count = n as i64)
 }
 
 #[cfg(test)]

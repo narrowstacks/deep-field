@@ -27,6 +27,7 @@ static LOCALES: &[(&str, &[(&str, &str)])] = &[(
         ("schedule.ftl", include_str!("../locales/en/schedule.ftl")),
         ("controls.ftl", include_str!("../locales/en/controls.ftl")),
         ("desktop.ftl", include_str!("../locales/en/desktop.ftl")),
+        ("customize.ftl", include_str!("../locales/en/customize.ftl")),
     ],
 )];
 
@@ -258,7 +259,10 @@ macro_rules! tr {
 /// for. The core's own files are checked as they're asked for instead
 /// (`catalog::tests::every_message_is_used`), since the core builds their ids from saved names.
 #[cfg(test)]
-pub(crate) const ASKED_IN_SOURCE: &[(&str, &[&str])] = &[("desktop.ftl", &["crates/desktop/src", "crates/windows/src", "crates/linux/src"])];
+pub(crate) const ASKED_IN_SOURCE: &[(&str, &[&str])] = &[
+    ("desktop.ftl", &["crates/desktop/src", "crates/windows/src", "crates/linux/src"]),
+    ("customize.ftl", &["crates/customize/src"]),
+];
 
 /// Every message id (and `message.attribute`) in a language's files (or only the file `only`),
 /// for the tests.
