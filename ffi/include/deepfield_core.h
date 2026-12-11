@@ -343,6 +343,9 @@ char *df_schedule_status(const char *schedule_json, const char *config_json, con
 /// for none; `fade` false cuts straight over. NULL if an input doesn't parse.
 char *df_schedule_evaluate(const char *schedule_json, const char *config_json, const char *presets_json,
                            const char *state_json, bool fade, double now, DFCalendar cal);
+/// The last switch's state (as `state_json` above) after the schedule is edited from `old` to
+/// `new`: turning it on forgets the slot, so the current entry shows now. NULL if an input doesn't parse.
+char *df_schedule_changed(const char *old_json, const char *new_json, const char *state_json);
 /// Days from 1970-01-01 for a Gregorian date (0 after a panic).
 int64_t df_days_from_civil(int64_t year, int64_t month, int64_t day);
 /// The Gregorian date of a day from 1970-01-01; any out pointer may be NULL. After a panic the

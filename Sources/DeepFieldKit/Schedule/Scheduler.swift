@@ -30,9 +30,11 @@ package final class Scheduler: ObservableObject {
     }
 
     func scheduleChanged(from old: WallpaperSchedule) {
-        // turning it on shows the current entry now, even if its slot was already shown; before the
-        // guard, so it also counts when the command line does it for the next launch
-        if store.schedule.enabled && !old.enabled { memory.forgetSlot() }
+        // the core's rule (turning it on shows the current entry now, even if its slot was already
+        // shown); before the guard, so it also counts when the command line does it for the next launch
+        let before = memory.state
+        let after = before.changed(from: old, to: store.schedule)
+        if after != before { memory.state = after }
         guard started else { return }
         evaluate()
     }
@@ -118,10 +120,5 @@ package struct ScheduleMemory {
                 defaults.removeObject(forKey: Self.lookKey)
             }
         }
-    }
-
-    /// Turning the schedule on shows the current entry again.
-    package func forgetSlot() {
-        defaults.removeObject(forKey: Self.lastKey)
     }
 }
