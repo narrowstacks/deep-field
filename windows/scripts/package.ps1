@@ -11,8 +11,9 @@
 # Signing's client only comes for x86 and x64.
 #
 # Steps: the three programs with the dist profile (thin LTO), staged in windows\dist\stage beside
-# the DXC compiler DLLs (from the Windows SDK), WinSparkle (pinned, checked by its hash), the
-# Earth maps, the license and the icon (windows\assets\DeepField.ico); then Inno Setup.
+# the DXC compiler DLLs and WinSparkle (each a pinned release, checked by its hash), the Earth
+# maps, the license and the icon (windows\assets\DeepField.ico); then every scene is rendered with
+# that DXC (check-scenes.ps1), and Inno Setup makes the installer.
 #
 # Signing happens when one of these is set, and is skipped with a warning otherwise:
 #   WINDOWS_SIGN_PFX_B64, WINDOWS_SIGN_PFX_PASSWORD     a code signing certificate (.pfx, base64)
@@ -42,6 +43,11 @@ $hostArch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitect
 
 $WinSparkleVersion = '0.9.4'
 $WinSparkleSha256 = '6037df37fc263bd1650a1c4949681a9d40ffe991d01f35892a406cb5d103c976'
+# wgpu 30 needs DXC 1.8.2502 or newer (Dx12Compiler::DynamicDxc), which a runner's Windows SDK
+# may not have, so a named release is shipped rather than whichever the build machine has
+$DxcVersion = '1.10.2611'
+$DxcZip = 'dxc_2026_11_26.zip'
+$DxcSha256 = 'c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113'
 
 function Step($text) { Write-Host "==> $text" -ForegroundColor Cyan }
 
@@ -118,6 +124,28 @@ function Get-WinSparkle {
     return Join-Path $out "WinSparkle-$WinSparkleVersion\$folder\Release\WinSparkle.dll"
 }
 
+# The folder in the pinned DXC release holding `arch`'s (x64 or arm64) dxcompiler.dll and
+# dxil.dll; the zip has a bin folder per architecture.
+function Get-Dxc([string]$arch) {
+    New-Item -ItemType Directory -Force $cache | Out-Null
+    $zip = Join-Path $cache "dxc-$DxcVersion.zip"
+    if (-not (Test-Path $zip)) {
+        Invoke-WebRequest "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v$DxcVersion/$DxcZip" -OutFile $zip
+    }
+    $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+    if ($hash -ne $DxcSha256) {
+        Remove-Item $zip
+        throw "DXC $DxcVersion download has the wrong SHA-256 ($hash)"
+    }
+    $out = Join-Path $cache "dxc-$DxcVersion"
+    if (-not (Test-Path $out)) { Expand-Archive $zip $out }
+    $dll = Get-ChildItem $out -Recurse -Filter 'dxcompiler.dll' |
+        Where-Object { $_.Directory.Name -eq $arch -and (Test-Path (Join-Path $_.DirectoryName 'dxil.dll')) } |
+        Select-Object -First 1
+    if (-not $dll) { throw "DXC $DxcVersion has no $arch dxcompiler.dll and dxil.dll side by side" }
+    return $dll.DirectoryName
+}
+
 function Invoke-Sign([string[]]$files) {
     $signtool = Join-Path (Find-SdkBin @('signtool.exe')) 'signtool.exe'
     $common = @('sign', '/fd', 'SHA256', '/td', 'SHA256', '/d', 'Deep Field', '/du', 'https://github.com/narrowstacks/deep-field')
@@ -178,7 +206,7 @@ $programs = 'deepfield.exe', 'deepfield-wallpaper.exe', 'deepfield-settings.exe'
 if ($LASTEXITCODE) { throw 'a program has no loadable app icon' }
 & (Join-Path $PSScriptRoot 'check-imports.ps1') @programs
 if ($LASTEXITCODE) { throw 'a program imports Media Foundation at load time' }
-$dxc = Find-SdkBin @('dxcompiler.dll', 'dxil.dll') $Arch
+$dxc = Get-Dxc $Arch
 Copy-Item "$dxc\dxcompiler.dll", "$dxc\dxil.dll" $stage
 Copy-Item (Get-WinSparkle) $stage
 Copy-Item "$repo\Resources\Earth" (Join-Path $stage 'Earth') -Recurse
@@ -193,6 +221,24 @@ if (-not (Test-Path $cli)) { throw "$cli is missing (rebuild without -SkipBuild)
 # it reports the version this installer is for
 $reported = & $cli version
 if ($reported -ne $Version) { throw "deepfield.exe says $reported, but this is $Version (rebuild without -SkipBuild)" }
+
+# Every scene with the DXC that ships, so one the compiler rejects stops the release instead of
+# showing a black desktop. The staged programs run here when they're this machine's
+# architecture; otherwise the copy built for this machine runs beside the same release's DLLs
+# for this machine, in a folder of its own under windows\dist (which finds the repo's Earth maps).
+Step "Rendering every scene with DXC $DxcVersion"
+$check = Join-Path $dist 'check'
+if ($Arch -eq $hostArch) {
+    $checkCli = Join-Path $stage 'deepfield.exe'
+} else {
+    if (Test-Path $check) { Remove-Item $check -Recurse -Force }
+    $bin = Join-Path $check 'bin'
+    New-Item -ItemType Directory -Force $bin | Out-Null
+    $hostDxc = Get-Dxc $hostArch
+    Copy-Item $cli, "$hostDxc\dxcompiler.dll", "$hostDxc\dxil.dll" $bin
+    $checkCli = Join-Path $bin 'deepfield.exe'
+}
+& (Join-Path $PSScriptRoot 'check-scenes.ps1') -Exe $checkCli -Compiler DXC -Out (Join-Path $check 'scenes')
 
 Step 'Rendering the installer artwork'
 New-InstallerArt $cli "$repo\Design\Icons\AppIcon.png" (Join-Path $stage 'Art')

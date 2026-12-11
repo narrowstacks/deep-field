@@ -318,10 +318,12 @@ Run `cargo test --workspace` to test them all.
 ## Packaging and releases
 
 `pwsh windows\scripts\package.ps1` builds the three programs with the dist profile and stages
-them in `windows\dist\stage` with the DXC DLLs (from the newest Windows SDK that has both),
-WinSparkle (a pinned version, checked against its SHA-256), the Earth maps, the license and an
-icon made from `Design\Icons\AppIcon.png`. It renders the installer's artwork with the staged
-`deepfield.exe`: the Black Hole scene behind every page, at each size Inno Setup picks between by
+them in `windows\dist\stage` with the DXC DLLs and WinSparkle (each a pinned release, checked
+against its SHA-256; wgpu needs DXC 1.8.2502 or newer), the Earth maps, the license and an
+icon made from `Design\Icons\AppIcon.png`. It renders every scene with the staged
+`deepfield.exe` and that DXC (`check-scenes.ps1`, in both formats a scene can draw to), failing
+on any error (the Windows workflow does the same with FXC). It renders the installer's artwork
+with the staged `deepfield.exe`: the Black Hole scene behind every page, at each size Inno Setup picks between by
 DPI so the dither pixels stay sharp, and the app icon for its corner. It then builds
 `windows\dist\DeepField-<version>-Windows-x64.exe` with
 [Inno Setup](https://jrsoftware.org/isinfo.php) from `installer\DeepField.iss`, in its dark style
@@ -331,7 +333,8 @@ with the scene dimmed into navy so the white text reads over it. It needs Inno S
 `-Arch arm64` makes `DeepField-<version>-Windows-arm64.exe` instead. It cross-compiles on an x64
 machine (with the MSVC ARM64 build tools and `rustup target add aarch64-pc-windows-msvc`), takes
 the arm64 DXC DLLs and WinSparkle, and renders the artwork and checks the version with a quick
-`deepfield.exe` built for the machine itself, since the arm64 programs can't run there. The
+`deepfield.exe` built for the machine itself, since the arm64 programs can't run there. That copy
+renders every scene with the same DXC release's DLLs for the machine. The
 release builds both; WinSparkle's feed lists the two installers, marked `windows-x64` and
 `windows-arm64`, and each copy takes the one for its own architecture.
 
