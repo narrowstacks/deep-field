@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use deepfield_core::config::{SceneKind, WallpaperConfig};
 use deepfield_core::config_store::ConfigStore;
 use deepfield_core::events::{DemoMap, EventSchedule};
-use deepfield_core::presets::PresetStore;
+use deepfield_core::presets::{PresetStore, UserPreset};
 use deepfield_core::scene_params::DesktopClock;
-use deepfield_core::schedule::{self, LocalCalendar, ScheduleState, ScheduleStore, WallpaperSchedule};
+use deepfield_core::schedule::{self, LocalCalendar, ScheduleState, ScheduleStore, Switch, WallpaperSchedule};
 use deepfield_core::transition::TransitionStyle;
 use deepfield_render::renderer::{Purpose, Renderer};
 use deepfield_render::view::{self, View};
@@ -482,17 +482,42 @@ pub fn make_renderer(old: Option<&Renderer>, store: &ConfigStore) -> Result<Rend
 
 // MARK: the schedule
 
-/// Runs the schedule now (Scheduler.evaluate) on `calendar`: switches with a transition on
-/// `panes` when an entry is due, and records the switch for the Customize window's status line.
-/// The config's save, if it switched.
+/// What has the schedule run, which decides whether a switch fades.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScheduleRun {
+    /// The first renderer has just started: nothing is on screen yet to fade from, so the entry
+    /// due cuts straight in (the Mac's launch, Scheduler.start).
+    FirstLook,
+    /// The idle tick's look each second, or the tray turning the schedule on or skipping ahead:
+    /// the wallpaper is up, so a switch fades over the schedule's length.
+    Again,
+}
+
+/// Works out the switch a run of the schedule makes (Scheduler.evaluate), and records its slot in
+/// `state`. Without a renderer nothing is evaluated or recorded: no wallpaper is drawn yet, and
+/// the first renderer's run then cuts to whatever is due.
+#[allow(clippy::too_many_arguments)]
+pub fn schedule_switch(s: &WallpaperSchedule, state: &mut ScheduleState, config: &WallpaperConfig, presets: &[UserPreset],
+                       run: ScheduleRun, renderer: bool, now: f64, calendar: &impl LocalCalendar) -> Option<Switch> {
+    if !renderer {
+        return None;
+    }
+    let fade = run == ScheduleRun::Again;
+    schedule::evaluate(s, now, config, presets, state, fade, calendar).switch
+}
+
+/// Runs the schedule now on `calendar` (`schedule_switch`): switches with a transition on
+/// `panes` when an entry is due, and saves the slot for the Customize window's status line and
+/// the next launch. The config's save, if it switched.
 #[allow(clippy::too_many_arguments)]
 pub fn run_schedule<'a>(schedules: &ScheduleStore, state: &mut ScheduleState, store: &mut ConfigStore,
-                        presets: &PresetStore, panes: impl IntoIterator<Item = &'a mut Pane>, r: &Renderer, fade: bool,
-                        calendar: &impl LocalCalendar) -> Option<Result<(), String>> {
+                        presets: &PresetStore, panes: impl IntoIterator<Item = &'a mut Pane>, r: Option<&Renderer>,
+                        run: ScheduleRun, calendar: &impl LocalCalendar) -> Option<Result<(), String>> {
     let before = state.clone();
     let mut saved = None;
-    let e = schedule::evaluate(schedules.schedule(), schedule::now(), &store.config, presets.presets(), state, fade, calendar);
-    if let Some(sw) = e.switch {
+    let switch = schedule_switch(schedules.schedule(), state, &store.config, presets.presets(), run, r.is_some(),
+                                 schedule::now(), calendar);
+    if let (Some(sw), Some(r)) = (switch, r) {
         log_info!("schedule: switching to {}", sw.config.scene.raw());
         start_transition(panes, r, &store.config, sw.config.scene, sw.seconds, sw.style);
         let patch = deepfield_core::keys::patch_between(&store.config, &sw.config);
@@ -870,6 +895,40 @@ mod tests {
         assert_eq!(ids(&screens), [1, 2]);
         assert_eq!(step(&mut rc, t, false, true, true), Step::Idle);
         assert!(panics.stopped(&WallpaperConfig::default()));
+    }
+
+    #[test]
+    fn the_schedule_cuts_in_for_the_first_look_and_fades_after() {
+        use deepfield_core::schedule::{FixedOffset, ScheduleEntry, ScheduleTarget};
+        let scene = |kind| ScheduleEntry::new(ScheduleTarget::Scene { kind });
+        let s = WallpaperSchedule {
+            enabled: true, entries: vec![scene(SceneKind::GasGiant), scene(SceneKind::Comet)], anchor: 0.0,
+            fade_seconds: 4.0, ..Default::default()
+        };
+        let mut config = WallpaperConfig::default();
+        config.set_scene(SceneKind::Comet);
+        let cal = FixedOffset(0.0);
+        let switch = |state: &mut ScheduleState, run, renderer| {
+            schedule_switch(&s, state, &config, &[], run, renderer, 10.0, &cal).map(|sw| (sw.config.scene, sw.seconds))
+        };
+
+        // no renderer yet: nothing evaluated or recorded, so the first renderer still switches
+        let mut state = ScheduleState::default();
+        assert_eq!(switch(&mut state, ScheduleRun::Again, false), None);
+        assert_eq!(state, ScheduleState::default());
+        assert_eq!(switch(&mut state, ScheduleRun::FirstLook, true), Some((SceneKind::GasGiant, 0.0)));
+        assert!(state.last_slot.is_some());
+        // a slot switches once
+        assert_eq!(switch(&mut state, ScheduleRun::Again, true), None);
+
+        // with the wallpaper up, the switch fades over the schedule's length
+        let mut state = ScheduleState::default();
+        assert_eq!(switch(&mut state, ScheduleRun::Again, true), Some((SceneKind::GasGiant, 4.0)));
+
+        // a schedule turned off doesn't switch
+        let off = WallpaperSchedule { enabled: false, ..s.clone() };
+        let mut state = ScheduleState::default();
+        assert!(schedule_switch(&off, &mut state, &config, &[], ScheduleRun::Again, true, 10.0, &cal).is_none());
     }
 
     #[test]
