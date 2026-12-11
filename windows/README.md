@@ -181,10 +181,13 @@ moved-aside copy whose bytes another moved-aside copy holds is ever deleted.
 
 Narrator and Voice Access see every control by name, role and value, after the Mac's
 VoiceOver labels. GPUI reports an element to UI Automation only when it has an id and a role,
-so custom-drawn controls set both, and text goes through `controls::readable`. Gaps left in
-gpui-component: its popup menus and color pickers don't answer Invoke or Expand (Enter on the
-focused control works), sliders report the bare number without its unit, and status changes
-aren't announced as they happen.
+so custom-drawn controls set both, and text goes through `controls::readable`. The keyboard
+reaches every control too: Tab stops at each one, with an accent ring while it has the focus,
+and Space or Enter presses it. A segmented picker, the color presets and the scene gallery are
+one Tab stop each, the picked item, and the arrow keys pick within them; a stepper's arrow keys
+step it. Gaps left in gpui-component: its popup menus and color pickers don't answer Invoke or
+Expand (Enter on the focused control works), sliders report the bare number without its unit,
+and status changes aren't announced as they happen.
 
 The Phone section recomposes the scene in portrait for an iPhone (each model's screen size, or a
 custom one), with its own zoom and subject height, previewed on the stage with the Lock Screen

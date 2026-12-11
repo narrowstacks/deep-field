@@ -19,7 +19,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::Settings;
-use crate::controls::readable;
+use crate::controls::{focus_ring, readable, tab_stop, WithWindow};
 use crate::platform;
 use crate::theme;
 
@@ -288,50 +288,58 @@ impl Settings {
         } else {
             div().size(px(14.0)).rounded_full().border_1().border_color(theme::secondary()).into_any_element()
         };
+        let toggle = cx.listener(move |this: &mut Settings, _: &ClickEvent, _, cx| {
+            let Some(base) = this.guide.as_ref().map(|g| g.base.clone()) else { return };
+            this.edit(cx, |c| t.toggle(c, &base));
+        });
         // a check box to a screen reader, named and described as it shows (the Mac marks the
-        // button selected); the symbol and the circle are decoration
-        div()
-            .id(SharedString::from(format!("tweak-{}", t.id)))
-            .role(Role::CheckBox)
-            .aria_label(t.title)
-            .aria_description(t.detail)
-            .aria_toggled(if on { Toggled::True } else { Toggled::False })
-            .flex()
-            .items_center()
-            .gap(px(12.0))
-            .px(px(12.0))
-            .py(px(9.0))
-            .rounded(px(8.0))
-            .cursor_pointer()
-            .bg(theme::white(if on { 0.1 } else { 0.03 }))
-            .hover(|s| s.bg(theme::white(if on { 0.1 } else { 0.06 })))
-            .border_1()
-            .border_color(if on { theme::accent().opacity(0.7) } else { theme::white(0.08) })
-            .child(
-                div()
-                    .w(px(28.0))
-                    .flex()
-                    .justify_center()
-                    .font_family(platform::fonts().symbols)
-                    .text_size(px(18.0))
-                    .text_color(tint)
-                    .child(symbol(t.id)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(div().font_weight(FontWeight::MEDIUM).child(t.title))
-                    .child(div().text_size(px(11.0)).text_color(theme::secondary()).child(t.detail)),
-            )
-            .child(mark)
-            .on_click(cx.listener(move |this: &mut Settings, _: &ClickEvent, _, cx| {
-                let Some(base) = this.guide.as_ref().map(|g| g.base.clone()) else { return };
-                this.edit(cx, |c| t.toggle(c, &base));
-            }))
-            .into_any_element()
+        // button selected); the symbol and the circle are decoration. A Tab stop that Space and
+        // Enter toggle, as GPUI clicks a focused element on those keys.
+        WithWindow::new(move |window, cx| {
+            let handle = tab_stop(format!("tweak-{}", t.id), window, cx);
+            let row = div()
+                .id(SharedString::from(format!("tweak-{}", t.id)))
+                .role(Role::CheckBox)
+                .aria_label(t.title)
+                .aria_description(t.detail)
+                .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                .track_focus(&handle)
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .px(px(12.0))
+                .py(px(9.0))
+                .rounded(px(8.0))
+                .cursor_pointer()
+                .bg(theme::white(if on { 0.1 } else { 0.03 }))
+                .hover(|s| s.bg(theme::white(if on { 0.1 } else { 0.06 })))
+                .border_1()
+                .border_color(if on { theme::accent().opacity(0.7) } else { theme::white(0.08) })
+                .child(
+                    div()
+                        .w(px(28.0))
+                        .flex()
+                        .justify_center()
+                        .font_family(platform::fonts().symbols)
+                        .text_size(px(18.0))
+                        .text_color(tint)
+                        .child(symbol(t.id)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(div().font_weight(FontWeight::MEDIUM).child(t.title))
+                        .child(div().text_size(px(11.0)).text_color(theme::secondary()).child(t.detail)),
+                )
+                .child(mark)
+                .on_click(toggle);
+            // inside the row's edge, since the list's scroll view clips at its sides
+            focus_ring(row, &handle, 8.0, 1.0, -2.0, window).into_any_element()
+        })
+        .into_any_element()
     }
 
     fn guide_finish(&mut self, cx: &mut Context<Self>) -> AnyElement {
