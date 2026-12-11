@@ -11,8 +11,9 @@
 # Signing's client only comes for x86 and x64.
 #
 # Steps: the three programs with the dist profile (thin LTO), staged in windows\dist\stage beside
-# the DXC compiler DLLs (from the Windows SDK), WinSparkle (pinned, checked by its hash), the
-# Earth maps, the license and the icon (windows\assets\DeepField.ico); then Inno Setup.
+# the DXC compiler DLLs and WinSparkle (each a pinned release, checked by its hash), the Earth
+# maps, the license and the icon (windows\assets\DeepField.ico); then every scene is rendered with
+# that DXC (check-scenes.ps1), and Inno Setup makes the installer.
 #
 # Signing happens when one of these is set, and is skipped with a warning otherwise:
 #   WINDOWS_SIGN_PFX_B64, WINDOWS_SIGN_PFX_PASSWORD     a code signing certificate (.pfx, base64)
@@ -178,7 +179,7 @@ $programs = 'deepfield.exe', 'deepfield-wallpaper.exe', 'deepfield-settings.exe'
 if ($LASTEXITCODE) { throw 'a program has no loadable app icon' }
 & (Join-Path $PSScriptRoot 'check-imports.ps1') @programs
 if ($LASTEXITCODE) { throw 'a program imports Media Foundation at load time' }
-$dxc = Find-SdkBin @('dxcompiler.dll', 'dxil.dll') $Arch
+$dxc = & (Join-Path $PSScriptRoot 'get-dxc.ps1') -Arch $Arch -Cache $cache
 Copy-Item "$dxc\dxcompiler.dll", "$dxc\dxil.dll" $stage
 Copy-Item (Get-WinSparkle) $stage
 Copy-Item "$repo\Resources\Earth" (Join-Path $stage 'Earth') -Recurse
@@ -193,6 +194,24 @@ if (-not (Test-Path $cli)) { throw "$cli is missing (rebuild without -SkipBuild)
 # it reports the version this installer is for
 $reported = & $cli version
 if ($reported -ne $Version) { throw "deepfield.exe says $reported, but this is $Version (rebuild without -SkipBuild)" }
+
+# Every scene with the DXC that ships, so one the compiler rejects stops the release instead of
+# showing a black desktop. The staged programs run here when they're this machine's
+# architecture; otherwise the copy built for this machine runs beside the same release's DLLs
+# for this machine, in a folder of its own under windows\dist (which finds the repo's Earth maps).
+Step 'Rendering every scene with the shipped DXC'
+$check = Join-Path $dist 'check'
+if ($Arch -eq $hostArch) {
+    $checkCli = Join-Path $stage 'deepfield.exe'
+} else {
+    if (Test-Path $check) { Remove-Item $check -Recurse -Force }
+    $bin = Join-Path $check 'bin'
+    New-Item -ItemType Directory -Force $bin | Out-Null
+    $hostDxc = & (Join-Path $PSScriptRoot 'get-dxc.ps1') -Arch $hostArch -Cache $cache
+    Copy-Item $cli, "$hostDxc\dxcompiler.dll", "$hostDxc\dxil.dll" $bin
+    $checkCli = Join-Path $bin 'deepfield.exe'
+}
+& (Join-Path $PSScriptRoot 'check-scenes.ps1') -Exe $checkCli -Compiler DXC -Out (Join-Path $check 'scenes')
 
 Step 'Rendering the installer artwork'
 New-InstallerArt $cli "$repo\Design\Icons\AppIcon.png" (Join-Path $stage 'Art')
