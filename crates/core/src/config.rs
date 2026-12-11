@@ -84,32 +84,9 @@ raw_enum!(SceneKind {
 });
 
 impl SceneKind {
+    /// The scene's name, `scene-<kind>` in `locales/en/scenes.ftl`.
     pub fn title(self) -> &'static str {
-        use SceneKind::*;
-        match self {
-            BlackHole => "Black Hole",
-            Wormhole => "Wormhole",
-            Binary => "Binary Stars",
-            Trinary => "Trinary Stars",
-            Galaxy => "Galaxy",
-            TidalDisruption => "Star Meets Black Hole",
-            Pulsar => "Pulsar",
-            Nebula => "Nebula",
-            PlanetaryNebula => "Planetary Nebula",
-            RingedPlanet => "Ringed Planet",
-            AuroraOrbit => "Aurora from Orbit",
-            LiveEarth => "Live Earth",
-            GasGiant => "Gas Giant Storms",
-            ProtoplanetaryDisk => "Protoplanetary Disk",
-            NeutronMerger => "Neutron Star Merger",
-            BlackHoleMerger => "Black Hole Merger",
-            DysonSwarm => "Dyson Swarm",
-            RoguePlanet => "Rogue Planet",
-            Eclipse => "Eclipse",
-            Comet => "Comet",
-            StellarSurface => "Star Close-up",
-            Quasar => "Quasar",
-        }
+        crate::text::text(&format!("scene-{}", self.raw()))
     }
 
     /// The scene's case in the shaders. Fixed per scene, not the declaration order.
@@ -176,15 +153,7 @@ impl SceneKind {
 
     /// The settings a per-scene reset puts back for other scenes too, for its help.
     pub fn shared_note(self) -> Option<&'static str> {
-        use SceneKind::*;
-        Some(match self {
-            BlackHole => "Planets are shared with Wormhole, Binary Stars and Trinary Stars, disk colors and speed with Star Meets Black Hole, and the photon ring with Wormhole and Star Meets Black Hole. They reset there too.",
-            TidalDisruption => "Disk colors and speed and the photon ring's color are shared with Black Hole, and that color with Wormhole. They reset there too.",
-            Wormhole => "Planets are shared with Black Hole, Binary Stars and Trinary Stars, and the rim's glow and color are the photon ring's in Black Hole and Star Meets Black Hole. They reset there too.",
-            Binary => "Planets are shared with Black Hole, Wormhole and Trinary Stars, and the separation and orbit period with Trinary Stars. They reset there too.",
-            Trinary => "Planets are shared with Black Hole, Wormhole and Binary Stars, and the separation and orbit period with Binary Stars. They reset there too.",
-            _ => return None,
-        })
+        crate::text::optional(&format!("scene-{}.shared-note", self.raw()))
     }
 
     /// Scenes that show the orbiting planets.
@@ -248,16 +217,7 @@ raw_enum!(DitherPattern {
 });
 impl DitherPattern {
     pub fn title(self) -> &'static str {
-        match self {
-            DitherPattern::Bayer8 => "Bayer 8\u{d7}8 (fine)",
-            DitherPattern::Bayer4 => "Bayer 4\u{d7}4 (chunky)",
-            DitherPattern::Bayer2 => "Bayer 2\u{d7}2 (coarse)",
-            DitherPattern::BlueNoise => "Blue noise (organic)",
-            DitherPattern::Halftone => "Halftone dots (print)",
-            DitherPattern::Lines => "Diagonal lines (engraved)",
-            DitherPattern::Noise => "White noise (grainy)",
-            DitherPattern::NoDither => "None (posterized)",
-        }
+        crate::catalog::option_title("ditherPattern", self.raw())
     }
     /// The pattern's case in the shader's `ditherAt`; fixed per pattern, not declaration order.
     pub fn shader_index(self) -> f32 {
@@ -290,11 +250,7 @@ impl Frequency {
 raw_enum!(ReduceMotion { Calm = "calm", Still = "still", Ignore = "ignore" });
 impl ReduceMotion {
     pub fn title(self) -> &'static str {
-        match self {
-            ReduceMotion::Calm => "Calm the scene",
-            ReduceMotion::Still => "Show a still",
-            ReduceMotion::Ignore => "Ignore",
-        }
+        crate::catalog::option_title("reduceMotion", self.raw())
     }
 }
 

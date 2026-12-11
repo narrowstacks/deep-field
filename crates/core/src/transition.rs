@@ -45,27 +45,11 @@ impl TransitionStyle {
     }
 
     pub fn title(self) -> &'static str {
-        match self {
-            TransitionStyle::Dissolve => "Dissolve",
-            TransitionStyle::Crossfade => "Crossfade",
-            TransitionStyle::Pan => "Pan",
-            TransitionStyle::DriftAway => "Drift Away",
-            TransitionStyle::Warp => "Warp",
-            TransitionStyle::BlackHole => "Black Hole",
-            TransitionStyle::Random => "Random",
-        }
+        crate::text::text(&format!("transition-{}", self.raw()))
     }
 
     pub fn help(self) -> &'static str {
-        match self {
-            TransitionStyle::Dissolve => "The new scene grows in from soft, dithered patches",
-            TransitionStyle::Crossfade => "One scene fades into the other",
-            TransitionStyle::Pan => "The camera slides over to the new scene",
-            TransitionStyle::DriftAway => "The old scene's objects float off into the distance as the new one settles in",
-            TransitionStyle::Warp => "Fly forward through the old scene into the new one",
-            TransitionStyle::BlackHole => "A black hole sweeps across, bending light, with the new scene behind it",
-            TransitionStyle::Random => "A different transition each time",
-        }
+        crate::text::text(&format!("transition-{}.help", self.raw()))
     }
 
     /// Random becomes one of the others, picked when a transition starts.

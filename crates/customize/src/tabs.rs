@@ -545,8 +545,8 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
             let mut air = vec![toggle!(s, cx, "Atmosphere", eclipse_atmosphere,
                 "Off is an airless world with a black sky. With air the sky darkens as the sun goes, and at totality a sunset glow rings the horizon")];
             if control_shows(c, "eclipseAir") {
-                let current = EclipseAirPreset::ALL.iter().find(|p| p.matches(c)).map(|p| p.name).unwrap_or("Custom");
-                let mut options: Vec<(String, bool)> = EclipseAirPreset::ALL.iter().map(|p| (p.name.to_string(), p.name == current)).collect();
+                let current = EclipseAirPreset::ALL.iter().find(|p| p.matches(c)).map(|p| p.name()).unwrap_or("Custom");
+                let mut options: Vec<(String, bool)> = EclipseAirPreset::ALL.iter().map(|p| (p.name().to_string(), p.name() == current)).collect();
                 options.push(("Custom".into(), current == "Custom"));
                 let menu = s.menu_button("eclipseAir", "Composition", current.into(), options, |c, i| {
                     if let Some(p) = EclipseAirPreset::ALL.get(i) {

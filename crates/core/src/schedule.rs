@@ -117,10 +117,10 @@ pub enum Mode {
 
 impl Mode {
     pub fn title(self) -> &'static str {
-        match self {
-            Mode::Rotate => "Rotate",
-            Mode::Timed => "At Set Times",
-        }
+        crate::text::text(match self {
+            Mode::Rotate => "schedule-mode-rotate",
+            Mode::Timed => "schedule-mode-timed",
+        })
     }
 }
 

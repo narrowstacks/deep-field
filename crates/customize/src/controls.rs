@@ -513,7 +513,7 @@ impl Settings {
             .flex()
             .items_center()
             .gap(px(10.0))
-            .child(div().w(px(150.0)).child(Slider::new(&state).accessibility_label(s.title)))
+            .child(div().w(px(150.0)).child(Slider::new(&state).accessibility_label(s.title())))
             .child(
                 div()
                     .w(px(56.0))
@@ -523,7 +523,7 @@ impl Settings {
                     .whitespace_nowrap()
                     .child(s.text(value)),
             );
-        row(s.title, s.help, control)
+        row(s.title(), s.help(), control)
     }
 
     pub fn toggle_row(&mut self, key: &'static str, title: impl Into<SharedString>, value: bool,

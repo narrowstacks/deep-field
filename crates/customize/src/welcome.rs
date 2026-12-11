@@ -300,8 +300,8 @@ impl Settings {
             let row = div()
                 .id(SharedString::from(format!("tweak-{}", t.id)))
                 .role(Role::CheckBox)
-                .aria_label(t.title)
-                .aria_description(t.detail)
+                .aria_label(t.title())
+                .aria_description(t.detail())
                 .aria_toggled(if on { Toggled::True } else { Toggled::False })
                 .track_focus(&handle)
                 .flex()
@@ -331,8 +331,8 @@ impl Settings {
                         .flex()
                         .flex_col()
                         .gap(px(2.0))
-                        .child(div().font_weight(FontWeight::MEDIUM).child(t.title))
-                        .child(div().text_size(px(11.0)).text_color(theme::secondary()).child(t.detail)),
+                        .child(div().font_weight(FontWeight::MEDIUM).child(t.title()))
+                        .child(div().text_size(px(11.0)).text_color(theme::secondary()).child(t.detail())),
                 )
                 .child(mark)
                 .on_click(toggle);

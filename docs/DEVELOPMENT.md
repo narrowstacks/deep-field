@@ -99,7 +99,8 @@ and Photos code:
   writing the whole config out as JSON. The words the settings show (option titles, scene blurbs
   and notes, the merger detections, air presets, welcome tweaks and transitions) are the core's
   catalog, `crates/core/src/catalog.rs`, which `UICatalog.swift` reads once and the Windows Customize
-  window calls directly.
+  window calls directly. The text itself is in the Fluent files under `crates/core/locales/`, which
+  the core builds in and looks up by id (`crates/core/src/text.rs`; see `docs/LOCALIZATION.md`).
   So are the sliders (`crates/core/src/sliders.rs`: title, range, value text, help and when each
   shows): a new slider is a spec there, placed by id in each app's layout
   (`SliderRow("id", value:)` on the Mac, `slider!("id", field)` on Windows).

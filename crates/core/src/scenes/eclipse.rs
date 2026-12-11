@@ -70,7 +70,8 @@ fn body_scale(b: EclipseSkyBody) -> f64 {
 /// Air compositions for the eclipse scene's world: sky color, density, haze and clouds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EclipseAirPreset {
-    pub name: &'static str,
+    /// names its title, `eclipse-air-<id>` in `locales/en/options.ftl`
+    pub id: &'static str,
     pub color: Rgb,
     pub density: f64,
     pub haze: f64,
@@ -79,11 +80,16 @@ pub struct EclipseAirPreset {
 
 impl EclipseAirPreset {
     pub const ALL: [EclipseAirPreset; 4] = [
-        EclipseAirPreset { name: "Earth-like", color: rgb(0.36, 0.6, 1.0), density: 1.0, haze: 0.15, clouds: 0.5 },
-        EclipseAirPreset { name: "Mars-like", color: rgb(0.88, 0.64, 0.42), density: 0.35, haze: 0.8, clouds: 0.1 },
-        EclipseAirPreset { name: "Titan-like", color: rgb(1.0, 0.58, 0.18), density: 2.2, haze: 1.4, clouds: 0.25 },
-        EclipseAirPreset { name: "Sulfur", color: rgb(1.0, 0.93, 0.55), density: 1.3, haze: 0.6, clouds: 0.6 },
+        EclipseAirPreset { id: "earth", color: rgb(0.36, 0.6, 1.0), density: 1.0, haze: 0.15, clouds: 0.5 },
+        EclipseAirPreset { id: "mars", color: rgb(0.88, 0.64, 0.42), density: 0.35, haze: 0.8, clouds: 0.1 },
+        EclipseAirPreset { id: "titan", color: rgb(1.0, 0.58, 0.18), density: 2.2, haze: 1.4, clouds: 0.25 },
+        EclipseAirPreset { id: "sulfur", color: rgb(1.0, 0.93, 0.55), density: 1.3, haze: 0.6, clouds: 0.6 },
     ];
+
+    /// The name its menu shows, which the Mac also picks it by.
+    pub fn name(&self) -> &'static str {
+        crate::text::text(&format!("eclipse-air-{}", self.id))
+    }
 
     pub fn matches(&self, c: &WallpaperConfig) -> bool {
         c.eclipse_air_color == self.color && c.eclipse_air_density == self.density

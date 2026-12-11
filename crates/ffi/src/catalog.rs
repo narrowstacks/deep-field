@@ -48,7 +48,7 @@ pub unsafe extern "C" fn df_named_choice(list: *const c_char, config: *const Wal
         let Some(c) = crate::config(config) else { return std::ptr::null_mut() };
         let name = match arg(list) {
             Some("detection") => Detection::current(c).map(|d| d.name),
-            Some("air") => EclipseAirPreset::current(c).map(|p| p.name),
+            Some("air") => EclipseAirPreset::current(c).map(|p| p.name()),
             _ => return std::ptr::null_mut(),
         };
         out(Some(json!({ "name": name }).to_string()))
@@ -71,7 +71,7 @@ pub unsafe extern "C" fn df_named_choice_apply(list: *const c_char, name: *const
                 Some(d) => d.apply(&mut c),
                 None => return std::ptr::null_mut(),
             },
-            Some("air") => match EclipseAirPreset::ALL.iter().find(|p| p.name == name) {
+            Some("air") => match EclipseAirPreset::ALL.iter().find(|p| p.name() == name) {
                 Some(p) => p.apply(&mut c),
                 None => return std::ptr::null_mut(),
             },
