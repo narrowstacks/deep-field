@@ -1,13 +1,21 @@
-# The Rust crates: the scene logic (core), the wgpu renderer (render-wgpu), the desktop shell's
-# platform-free half (desktop), the Windows shell and command line (windows), and the C interface
-# the Mac app links the core through (ffi). core, render-wgpu and desktop have no Windows code, for
-# the Linux port to share.
-# The Customize window (customize) and the shader translator (shaders/msl2wgsl) keep their
-# own lockfiles: GPUI's dependency tree stays out of the wallpaper's, and the translator builds on
+# The Rust crates, all under crates/: the scene logic (core), the wgpu renderer (render-wgpu), the
+# desktop shell's platform-free half (desktop), the app over it (app: the command line and the
+# programs' entry points), a host crate per platform (windows, linux), and the C interface the Mac
+# app links the core through (ffi). Only windows and linux reach the OS.
+# The Customize window (crates/customize) and the shader translator (crates/msl2wgsl) are workspaces
+# of their own: GPUI's dependency tree stays out of the wallpaper's, and the translator builds on
 # its own in CI. The Mac app is the Swift package beside this (Package.swift).
 [workspace]
-members = ["core", "render-wgpu", "desktop", "app", "windows", "linux", "ffi"]
-exclude = ["customize", "shaders/msl2wgsl"]
+members = [
+    "crates/core",
+    "crates/render-wgpu",
+    "crates/desktop",
+    "crates/app",
+    "crates/windows",
+    "crates/linux",
+    "crates/ffi",
+]
+exclude = ["crates/customize", "crates/msl2wgsl"]
 resolver = "2"
 
 [workspace.dependencies]

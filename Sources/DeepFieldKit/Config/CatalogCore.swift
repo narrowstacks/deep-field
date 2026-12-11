@@ -2,7 +2,7 @@ import CDeepFieldCore
 import Foundation
 
 /// The settings windows' catalog and their questions about a config come from the Rust core
-/// (`core/src/catalog.rs`, `core/src/tweaks.rs`), which the Windows port shares. Configs go in
+/// (`crates/core/src/catalog.rs`, `crates/core/src/tweaks.rs`), which the Windows port shares. Configs go in
 /// as `CoreConfig` handles and answers come back as JSON. A change the core couldn't make leaves
 /// the config as it was.
 package enum CatalogCore {

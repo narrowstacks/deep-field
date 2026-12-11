@@ -48,12 +48,12 @@ jobs:
           echo "$files"
           any() { grep -Eq "$1" <<<"$files" && echo true || echo false; }
           {
-            # the Rust workspace; shaders/ is read by render-wgpu/build.rs
-            echo "rust=$(any '^(core|render-wgpu|desktop|app|windows|linux|ffi|shaders|scripts/bench)/|^(Cargo\.(toml|lock)|VERSION|rust-toolchain\.toml|clippy\.toml|rustfmt\.toml)$|^\.cargo/|^\.github/workflows/ci\.yml$')"
+            # the Rust workspace; shaders/ is read by crates/render-wgpu/build.rs
+            echo "rust=$(any '^(crates|shaders|scripts/bench)/|^(Cargo\.(toml|lock)|VERSION|rust-toolchain\.toml|clippy\.toml|rustfmt\.toml)$|^\.cargo/|^\.github/workflows/ci\.yml$')"
             # the translator and the generated layouts (generate_layouts.py writes into the Swift and the core)
-            echo "shaders=$(any '^(shaders|render-wgpu)/|^Sources/DeepFieldKit/Rendering/GPULayouts\.swift$|^core/src/gpu_types\.rs$|^\.github/workflows/ci\.yml$')"
+            echo "shaders=$(any '^(shaders|crates/render-wgpu|crates/msl2wgsl)/|^Sources/DeepFieldKit/Rendering/GPULayouts\.swift$|^crates/core/src/gpu_types\.rs$|^\.github/workflows/ci\.yml$')"
             # the shared Swift library and what it compiles against (the core's C header)
-            echo "kit=$(any '^Sources/DeepFieldKit/|^Package\.(swift|resolved)$|^ffi/include/|^\.github/workflows/ci\.yml$')"
+            echo "kit=$(any '^Sources/DeepFieldKit/|^Package\.(swift|resolved)$|^crates/ffi/include/|^\.github/workflows/ci\.yml$')"
             # the mac job's parity checks need both apps: anything but docs and the website
             echo "parity=$(grep -Evq '^(docs/|README\.md$|CHANGELOG\.md$|Design/|\.github/(ISSUE_TEMPLATE|workflows/(cla|release|windows)\.yml))' <<<"$files" && echo true || echo false)"
           } >> "$GITHUB_OUTPUT"
@@ -265,20 +265,20 @@ jobs:
         run: python3 shaders/generate_layouts.py --check
 
       - name: Translate the Metal shaders to WGSL and validate them
-        working-directory: shaders/msl2wgsl
+        working-directory: crates/msl2wgsl
         run: cargo run --release --features check -- --check
 
       - name: Translator tests and the expected WGSL
         # A shader or translator change that alters the WGSL fails here until the expected files
         # are rewritten: DEEPFIELD_BLESS=1 cargo test --test golden
-        working-directory: shaders/msl2wgsl
+        working-directory: crates/msl2wgsl
         run: cargo test --release --locked
 
   rust-linux:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     # The Rust workspace on Linux: the scene logic, renderer, desktop shell, command line and the
-    # Linux host (linux/). The Windows host (windows/) is empty here; windows.yml builds it.
+    # Linux host (crates/linux/). The Windows host (crates/windows/) is empty here; windows.yml builds it.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

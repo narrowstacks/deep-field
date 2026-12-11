@@ -31,7 +31,7 @@ package struct MobileOptions: Equatable, Encodable {
 /// The plan is here; the Mac app adds the rendering and encoding
 /// (`Sources/DeepField/Mobile/MobileExport.swift`).
 package enum MobileExport {
-    /// Everything needed to render, from the core (`core/src/phone.rs`): the adjusted config, the
+    /// Everything needed to render, from the core (`crates/core/src/phone.rs`): the adjusted config, the
     /// output size, and the shaded size.
     package struct Plan: Decodable, Equatable {
         package let config: WallpaperConfig

@@ -11,9 +11,9 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
     ],
     targets: [
-        // The Rust core (ffi/), linked as the static library scripts/build-core.sh builds into
+        // The Rust core (crates/ffi/), linked as the static library scripts/build-core.sh builds into
         // target/apple; build.sh runs that first.
-        .systemLibrary(name: "CDeepFieldCore", path: "ffi/include"),
+        .systemLibrary(name: "CDeepFieldCore", path: "crates/ffi/include"),
         // What any Apple platform's app shares: the core's Swift side, the config model and the
         // GPU layouts. It names no library path, so it compiles for iOS and tvOS without a Rust
         // build; the app that links it brings the core.

@@ -6,7 +6,7 @@ package struct CLIError: Error {
     package init(_ message: String) { self.message = message }
 }
 
-/// Settings by key for the command line, worked out by the Rust core (`core/src/keys.rs`), which
+/// Settings by key for the command line, worked out by the Rust core (`crates/core/src/keys.rs`), which
 /// the Windows port shares. Keys are the saved format's, and nested values take a dotted path
 /// (`palette.core`). Configs, keys and values cross as JSON; a failed call brings back the message
 /// to print.

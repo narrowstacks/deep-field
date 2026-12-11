@@ -1,7 +1,7 @@
 import CDeepFieldCore
 import Foundation
 
-/// The Rust core (ffi/ in the repo), shared with the Windows port. Data crosses as JSON in the
+/// The Rust core (crates/ffi/ in the repo), shared with the Windows port. Data crosses as JSON in the
 /// saved config's format, configs as `CoreConfig` handles, through `CoreCall`; each call here
 /// wraps one function of `deepfield_core.h`.
 package enum Core {
@@ -107,7 +107,7 @@ extension SceneKind {
         return t
     }
 
-    /// How the scene is drawn (core/src/render_recipe.rs), as the Windows port draws it too.
+    /// How the scene is drawn (crates/core/src/render_recipe.rs), as the Windows port draws it too.
     package var recipe: RenderRecipe {
         guard let r = RenderRecipe.all[self] else { fatalError("the core has no render recipe for \(rawValue)") }
         return r
@@ -227,7 +227,7 @@ package final class CoreConfig {
 }
 
 /// What the wallpaper does about the system's reduce motion setting now (`Motion` in
-/// core/src/motion.rs): the scene clock's rate, whether frames are calmed (no sudden
+/// crates/core/src/motion.rs): the scene clock's rate, whether frames are calmed (no sudden
 /// brightenings, twinkles or blinking pulsars, and transitions dissolve) and whether it holds a
 /// still.
 package struct ReducedMotion: Equatable {

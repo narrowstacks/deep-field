@@ -1,0 +1,62 @@
+[package]
+name = "deepfield-windows"
+version = "0.1.0"
+edition = "2021"
+description = "Deep Field's Windows host: the wallpaper behind Explorer's icons, the tray icon, the named pipe, the login item, WinSparkle and the rest of Windows' side"
+license-file = "../../LICENSE"
+
+# Empty off Windows (src/lib.rs is cfg(windows)), so the workspace still builds and lints there.
+[lib]
+name = "deepfield_windows"
+path = "src/lib.rs"
+
+[dependencies]
+deepfield-core = { path = "../core" }
+deepfield-render = { path = "../render-wgpu" }
+deepfield-desktop = { path = "../desktop" }
+wgpu.workspace = true
+bytemuck.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = "0.19"
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Imaging",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Console",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_Kernel",
+    "Win32_System_Pipes",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_SystemServices",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_System_Power",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_Globalization",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_System_WinRT",
+    "Win32_System_Com",
+    "Win32_Media_MediaFoundation",
+    "Devices_Geolocation",
+    "Foundation",
+    "Storage",
+    "Storage_Streams",
+    "System_UserProfile",
+] }

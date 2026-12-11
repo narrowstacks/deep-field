@@ -5,7 +5,7 @@ package enum SceneKind: String, Codable, CaseIterable, Identifiable, CatalogTitl
     package var id: String { rawValue }
     package static let catalogKey = "sceneKind"
 
-    // The traits below are the core's (`SceneKind` in core/src/config.rs), read once as
+    // The traits below are the core's (`SceneKind` in crates/core/src/config.rs), read once as
     // `SceneTraits` (Core.swift).
 
     /// Scenes offered in the Customize window. The nebula scene is parked for now (its code is

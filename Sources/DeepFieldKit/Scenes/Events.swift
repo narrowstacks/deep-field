@@ -1,7 +1,7 @@
 import Foundation
 
 /// Rare sky events among the background stars, and each scene's own. The Rust core schedules
-/// them (`core/src/events.rs`): time is split into fixed slots per kind, and each slot rolls a
+/// them (`crates/core/src/events.rs`): time is split into fixed slots per kind, and each slot rolls a
 /// seeded random number to decide whether an event happens in it, when, and where. No state, so
 /// any moment can be evaluated directly (handy for snapshots).
 package struct EventSchedule {

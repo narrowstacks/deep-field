@@ -3,7 +3,7 @@ import Foundation
 
 /// `--check-schedule`: checks this app's side of the schedule, on plain schedules and a throwaway
 /// defaults suite, without touching the saved settings. The rules themselves (rotation, edits,
-/// timed starts, switching and the status line) are the core's tests (`core/src/schedule.rs`);
+/// timed starts, switching and the status line) are the core's tests (`crates/core/src/schedule.rs`);
 /// these cover what reaches them from here: the calendar adapter through daylight saving, this
 /// app's config model, the last switch as UserDefaults keeps it, and the pickers' names.
 enum ScheduleCheck {

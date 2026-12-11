@@ -2,7 +2,7 @@ import Foundation
 import Metal
 
 /// Live Earth's two live layers, the latest global cloud map and NOAA's aurora forecast (see
-/// core/src/live_earth_feeds.rs for the sources). The core's store (`FeedStore`) decides when to
+/// crates/core/src/live_earth_feeds.rs for the sources). The core's store (`FeedStore`) decides when to
 /// fetch, caches them in Application Support and falls back to the copies bundled in
 /// Resources/Earth; this gives it URLSession for the network (`CoreFetch.download`) and turns the
 /// image files it hands back into textures, decoded with ImageIO.

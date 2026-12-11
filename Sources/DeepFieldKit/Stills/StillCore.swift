@@ -2,7 +2,7 @@ import CDeepFieldCore
 import Foundation
 
 /// The phone export's and the lock screen still's plans come from the Rust core
-/// (`core/src/phone.rs`, `core/src/still.rs`), which the Windows port shares. Configs go in as
+/// (`crates/core/src/phone.rs`, `crates/core/src/still.rs`), which the Windows port shares. Configs go in as
 /// `CoreConfig` handles and plans come back as JSON; rendering, encoding and setting the pictures
 /// stay here.
 package enum StillCore {

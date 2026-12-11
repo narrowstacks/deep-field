@@ -214,7 +214,7 @@ jobs:
           key: ${{ matrix.arch }}
           workspaces: |
             .
-            customize
+            crates/customize
 
       # Inno Setup 7, for the installer's dark style and background image; the runner image may
       # only have 6, so a pinned release is installed, checked against its SHA-256
@@ -239,12 +239,12 @@ jobs:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-        run: windows/scripts/package.ps1 -Arch ${{ matrix.arch }}
+        run: crates/windows/scripts/package.ps1 -Arch ${{ matrix.arch }}
 
       - uses: actions/upload-artifact@v7
         with:
           name: windows-installer-${{ matrix.arch }}
-          path: windows/dist/DeepField-*-Windows-${{ matrix.arch }}.exe
+          path: crates/windows/dist/DeepField-*-Windows-${{ matrix.arch }}.exe
           if-no-files-found: error
 
   # The Linux archives, one per architecture, each built natively on a GitHub-hosted runner of
@@ -283,7 +283,7 @@ jobs:
           key: linux-${{ matrix.arch }}
           workspaces: |
             .
-            customize
+            crates/customize
 
       - name: Build and package
         run: scripts/release/linux.sh

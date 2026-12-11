@@ -1,0 +1,40 @@
+[package]
+name = "deepfield-render"
+version = "0.1.0"
+edition = "2021"
+description = "Deep Field's wgpu renderer: the translated shaders, bakes, frames, Earth maps and Live Earth's feeds"
+license-file = "../../LICENSE"
+
+[dependencies]
+deepfield-core = { path = "../core" }
+# the translator at run time, for the dev-shaders feature only (build.rs translates the shaders
+# that ship, with its own build dependency below)
+msl2wgsl = { path = "../msl2wgsl", optional = true }
+wgpu.workspace = true
+pollster.workspace = true
+glam.workspace = true
+naga.workspace = true
+bytemuck.workspace = true
+png.workspace = true
+# Live Earth: the bundled JPEG maps, and the live and past cloud and aurora downloads (HTTPS)
+jpeg-decoder.workspace = true
+ureq.workspace = true
+# the TLS settings for those downloads: the bundled web roots plus the system's (ureq builds on
+# rustls with the ring provider)
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"
+rustls-native-certs = "0.7"
+serde.workspace = true
+serde_json.workspace = true
+
+# Off in release builds: lets DEEPFIELD_METAL and DEEPFIELD_SHADERS swap the shaders built into the
+# binary for fresh ones, so a shader edit shows up without a rebuild.
+[features]
+dev-shaders = ["dep:msl2wgsl"]
+
+[build-dependencies]
+msl2wgsl = { path = "../msl2wgsl" }
+
+# the tests check the translator's entry list against the scenes' render recipes
+[dev-dependencies]
+msl2wgsl = { path = "../msl2wgsl" }

@@ -91,7 +91,7 @@ extension WallpaperConfig {
 
 // MARK: per-scene reset
 
-/// Which saved settings belong to which scene comes from the core (`core/src/customization.rs`,
+/// Which saved settings belong to which scene comes from the core (`crates/core/src/customization.rs`,
 /// through CustomizationCore.swift), which the Windows port shares; a new scene's keys go there.
 extension WallpaperConfig {
     /// `self` with `kind`'s own settings put back to their defaults. Everything else (the sky,

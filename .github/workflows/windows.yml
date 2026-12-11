@@ -2,18 +2,19 @@ name: Windows
 
 # Builds and tests the Windows port on a hosted Windows runner. It has its own workflow so it runs
 # only when a pull request can break it: the Rust crates, the Metal shaders render-wgpu's build.rs
-# translates, and VERSION, which desktop/build.rs reads. Swift-side changes that the port should mirror are caught by
+# translates, and VERSION, which crates/desktop/build.rs reads. Swift-side changes that the port should mirror are caught by
 # the parity checks in CI's mac job instead.
 on:
   push:
     branches: [main]
     paths:
-      - 'windows/**'
-      - 'app/**'
-      - 'customize/**'
-      - 'core/**'
-      - 'render-wgpu/**'
-      - 'desktop/**'
+      - 'crates/windows/**'
+      - 'crates/app/**'
+      - 'crates/customize/**'
+      - 'crates/core/**'
+      - 'crates/render-wgpu/**'
+      - 'crates/desktop/**'
+      - 'crates/msl2wgsl/**'
       - 'shaders/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -21,12 +22,13 @@ on:
       - '.github/workflows/windows.yml'
   pull_request:
     paths:
-      - 'windows/**'
-      - 'app/**'
-      - 'customize/**'
-      - 'core/**'
-      - 'render-wgpu/**'
-      - 'desktop/**'
+      - 'crates/windows/**'
+      - 'crates/app/**'
+      - 'crates/customize/**'
+      - 'crates/core/**'
+      - 'crates/render-wgpu/**'
+      - 'crates/desktop/**'
+      - 'crates/msl2wgsl/**'
       - 'shaders/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -60,15 +62,15 @@ jobs:
           # a failure prints the script's own output first, since a long throw message is cut off
           function Fail($text, $output) { Write-Host $output; throw $text }
           foreach ($shell in 'powershell', 'pwsh') {
-            $release = & $shell -NoProfile -File windows/scripts/dev.ps1 -DryRun 2>&1 | Out-String
+            $release = & $shell -NoProfile -File crates/windows/scripts/dev.ps1 -DryRun 2>&1 | Out-String
             if ($LASTEXITCODE) { Fail "${shell}: dev.ps1 -DryRun failed ($LASTEXITCODE)" $release }
             if ($release -notmatch 'cargo build --release') { Fail "${shell}: the release build lacks --release" $release }
             # -DevShaders reaches both builds (the wallpaper's and the Customize window's), and only with the switch
             if ($release.Contains('--features deepfield/dev-shaders')) { Fail "${shell}: the plain dry run enables dev-shaders" $release }
-            $dev = & $shell -NoProfile -File windows/scripts/dev.ps1 -DryRun -DevShaders 2>&1 | Out-String
+            $dev = & $shell -NoProfile -File crates/windows/scripts/dev.ps1 -DryRun -DevShaders 2>&1 | Out-String
             if ($LASTEXITCODE) { Fail "${shell}: dev.ps1 -DryRun -DevShaders failed ($LASTEXITCODE)" $dev }
             if (([regex]::Matches($dev, [regex]::Escape('--features deepfield/dev-shaders'))).Count -ne 2) { Fail "${shell}: -DevShaders is missing from a build" $dev }
-            $debug = & $shell -NoProfile -File windows/scripts/dev.ps1 -DryRun -DebugBuild -Test -Run 2>&1 | Out-String
+            $debug = & $shell -NoProfile -File crates/windows/scripts/dev.ps1 -DryRun -DebugBuild -Test -Run 2>&1 | Out-String
             if ($LASTEXITCODE) { Fail "${shell}: dev.ps1 -DryRun -DebugBuild -Test -Run failed ($LASTEXITCODE)" $debug }
             if ($debug -notmatch 'cargo build' -or $debug -match '--release') { Fail "${shell}: the debug build has --release or no build" $debug }
             if ($debug -notmatch 'cargo test --workspace --lib' -or $debug -notmatch 'quit') { Fail "${shell}: -Test or -Run missing" $debug }
@@ -92,12 +94,12 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Check the app icon
-        run: .\windows\scripts\check-icon.ps1 target\ci\deepfield.exe target\ci\deepfield-wallpaper.exe
+        run: .\crates\windows\scripts\check-icon.ps1 target\ci\deepfield.exe target\ci\deepfield-wallpaper.exe
 
       - name: Check the Media Foundation imports
         # delay-loaded in the command line, absent from the wallpaper, so both start on Windows N
-        # editions without the Media Feature Pack (windows/assets/media_foundation.rs)
-        run: .\windows\scripts\check-imports.ps1 target\ci\deepfield.exe target\ci\deepfield-wallpaper.exe
+        # editions without the Media Feature Pack (crates/windows/assets/media_foundation.rs)
+        run: .\crates\windows\scripts\check-imports.ps1 target\ci\deepfield.exe target\ci\deepfield-wallpaper.exe
 
       - name: Render a frame
         # hosted runners have no GPU; Direct3D 12 falls back to WARP, its software rasterizer
@@ -122,22 +124,22 @@ jobs:
         # wrong pin, a new zip layout or a scene that DXC rejects shows here, not at release time
         timeout-minutes: 40
         run: |
-          $dxc = .\windows\scripts\get-dxc.ps1 -Arch x64 -Cache "$env:RUNNER_TEMP\dxc-cache"
+          $dxc = .\crates\windows\scripts\get-dxc.ps1 -Arch x64 -Cache "$env:RUNNER_TEMP\dxc-cache"
           # inside the checkout, so the program finds the repo's Earth maps by walking up
           $bin = New-Item -ItemType Directory -Force target\dxc-check
           Copy-Item target\ci\deepfield.exe, "$dxc\dxcompiler.dll", "$dxc\dxil.dll" $bin
-          .\windows\scripts\check-scenes.ps1 "$bin\deepfield.exe" -Compiler DXC -Out "$env:RUNNER_TEMP\scenes-dxc"
+          .\crates\windows\scripts\check-scenes.ps1 "$bin\deepfield.exe" -Compiler DXC -Out "$env:RUNNER_TEMP\scenes-dxc"
 
       - name: Render every scene with FXC
         # a machine whose DXC can't load compiles every scene with FXC, so each must compile there
         # too; the times show which shaders FXC is slow on. The release's package.ps1 renders
         # every scene with the DXC the installer ships.
         timeout-minutes: 40
-        run: .\windows\scripts\check-scenes.ps1 target\ci\deepfield.exe -Compiler FXC -Out "$env:RUNNER_TEMP\scenes-fxc"
+        run: .\crates\windows\scripts\check-scenes.ps1 target\ci\deepfield.exe -Compiler FXC -Out "$env:RUNNER_TEMP\scenes-fxc"
 
       - name: Crash the wallpaper on purpose
         # DEEPFIELD_TEST_CRASH makes the wallpaper crash just after it starts; its crash filter
-        # (windows/src/crash.rs) must add the exception to the unclean-exit record, and the helper
+        # (crates/windows/src/crash.rs) must add the exception to the unclean-exit record, and the helper
         # copy it starts must note there that it ran, then end. Settings and logs go to a scratch
         # folder; Windows Error Reporting is told not to show a dialog, which nobody would close.
         timeout-minutes: 5
@@ -180,7 +182,7 @@ jobs:
     defaults:
       run:
         shell: pwsh
-        working-directory: customize
+        working-directory: crates/customize
     steps:
       - uses: actions/checkout@v7
 
@@ -188,7 +190,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: customize
+          workspaces: crates/customize
           shared-key: windows-customize
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
@@ -204,11 +206,11 @@ jobs:
 
       - name: Check the app icon
         if: github.event_name != 'pull_request'
-        run: ..\windows\scripts\check-icon.ps1 target\release\deepfield-settings.exe
+        run: ..\crates\windows\scripts\check-icon.ps1 target\release\deepfield-settings.exe
 
       - name: Check the Media Foundation imports
         if: github.event_name != 'pull_request'
-        run: ..\windows\scripts\check-imports.ps1 target\release\deepfield-settings.exe
+        run: ..\crates\windows\scripts\check-imports.ps1 target\release\deepfield-settings.exe
 
       # Runs the helpers that don't need the window (supervise.rs). Not on pull requests, which
       # only type-check this crate; after the build so it reuses the release artifacts.

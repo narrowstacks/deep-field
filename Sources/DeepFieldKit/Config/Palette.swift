@@ -1,6 +1,6 @@
 /// A color as saved: the sRGB color the element shows where it's typically lit (a pick), or for
 /// a few faint tints the color used as is. The core turns picks into shader light
-/// (`core/src/palette.rs`).
+/// (`crates/core/src/palette.rs`).
 package struct RGB: Codable, Equatable {
     package var r: Float, g: Float, b: Float
     package init(_ r: Float, _ g: Float, _ b: Float) { self.r = r; self.g = g; self.b = b }

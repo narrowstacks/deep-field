@@ -6,7 +6,7 @@ import simd
 /// Real clouds for past moments, so a frozen date shows that day's weather and a time-lapse shows
 /// the clouds moving: NASA GIBS's 10-minute infrared over North America and the Pacific for the
 /// last 2.5 months, NOAA GridSat-B1 every 3 hours since 1980 elsewhere (see
-/// core/src/cloud_history.rs). Between two frames the shader carries each frame's clouds along
+/// crates/core/src/cloud_history.rs). Between two frames the shader carries each frame's clouds along
 /// the motion between them, so they drift the way they really moved.
 ///
 /// The core's store (`CloudStore`) picks the source, fetches, caches, retries and trims; this

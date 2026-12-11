@@ -42,7 +42,7 @@ Wallpaper**. After that Deep Field lives in the menu bar.
 Run the installer. It installs for your account alone, without an administrator prompt, and can
 start Deep Field when you sign in. Deep Field lives in the tray instead of the menu bar, and
 everything works except Focus filters, Shortcuts and Live Photo exports, which are Mac-only.
-[`windows/README.md`](windows/README.md) covers the details.
+[`crates/windows/README.md`](crates/windows/README.md) covers the details.
 
 ### Linux
 
@@ -108,7 +108,7 @@ git clone https://github.com/narrowstacks/deep-field.git && cd deep-field
 ```
 
 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) covers the code layout, how rendering works and the
-dev command line, and [`windows/README.md`](windows/README.md) the Windows build. [`CONTRIBUTING.md`](CONTRIBUTING.md) says what a pull request needs.
+dev command line, and [`crates/windows/README.md`](crates/windows/README.md) the Windows build. [`CONTRIBUTING.md`](CONTRIBUTING.md) says what a pull request needs.
 Before your first pull request is merged, you'll be asked to sign the
 [Contributor License Agreement](CLA.md), which lets the maintainer keep Deep Field open source
 while also using contributions in other editions of the app, such as versions for iPhone and

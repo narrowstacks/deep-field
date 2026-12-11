@@ -1,0 +1,33 @@
+[package]
+name = "deepfield-linux"
+version = "0.1.0"
+edition = "2021"
+description = "Deep Field's Linux host: the wallpaper behind the desktop icons on X11, the tray icon, the control socket, the autostart entry and the rest of Linux's side"
+license-file = "../../LICENSE"
+
+# Empty off Linux (src/lib.rs is cfg(target_os = "linux")), so the workspace still builds there.
+[lib]
+name = "deepfield_linux"
+path = "src/lib.rs"
+
+[dependencies]
+deepfield-core = { path = "../core" }
+deepfield-render = { path = "../render-wgpu" }
+deepfield-desktop = { path = "../desktop" }
+wgpu.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+raw-window-handle = "0.6"
+
+# The wallpaper's desktop windows over XCB (wgpu draws to them through Vulkan), the tray icon as a
+# StatusNotifierItem over D-Bus (GNOME's AppIndicator extension, KDE and most panels show it; no
+# GTK), and the socket and lock files the programs share. The schedule runs on the system's time
+# zone (the core's system-calendar).
+[target.'cfg(target_os = "linux")'.dependencies]
+deepfield-core = { path = "../core", features = ["system-calendar"] }
+x11rb = { version = "0.13", features = ["allow-unsafe-code", "randr", "shape"] }
+ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
+# whether the screen is locked (the desktop's screensaver service), the version ksni brings
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+libc = "0.2"
+png.workspace = true

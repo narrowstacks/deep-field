@@ -3,7 +3,7 @@ import Foundation
 /// Part of `--check-customization`: a smoke test of the bridge that switches scenes and reads
 /// their traits. The rules themselves (each scene keeps its own tilt and image settings through
 /// switches, saves, presets, resets and the command line) are the core's, and its tests check
-/// them (`tilt_check` and the tests beside it in core/src/config.rs); this checks that the Mac
+/// them (`tilt_check` and the tests beside it in crates/core/src/config.rs); this checks that the Mac
 /// reaches them whole, and the Swift that reads tilts (thumbnails, the bake key, the reset help).
 package enum TiltCheck {
     private static let all = SceneKind.allCases, tilted = all.filter(\.hasTilt)

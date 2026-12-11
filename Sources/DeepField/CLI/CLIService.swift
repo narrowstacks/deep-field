@@ -19,7 +19,7 @@ final class CLIOutput: Codable {
 }
 
 /// The commands that read or change the wallpaper's state. The core runs them
-/// (`core/src/cli/service.rs`, shared with Windows): their arguments, checks and messages are
+/// (`crates/core/src/cli/service.rs`, shared with Windows): their arguments, checks and messages are
 /// its, and it asks this app, through `CLIApp`, for what only the app knows or can do. `inApp`
 /// is true inside the running app, where changes show at once (and can transition); otherwise
 /// they're saved for its next launch, and commands that need the live wallpaper fail.

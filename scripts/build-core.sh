@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds the Rust core's C interface (ffi/) as the static library the Swift package links:
+# Builds the Rust core's C interface (crates/ffi/) as the static library the Swift package links:
 # target/apple/libdeepfield_ffi.a. build.sh runs it; run it yourself before a bare `swift build`.
 #
 # UNIVERSAL=1 builds arm64 and x86_64 into one library, for `swift build --arch arm64 --arch x86_64`.

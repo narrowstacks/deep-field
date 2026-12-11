@@ -7,7 +7,7 @@ dev command line; read it before touching rendering or adding a scene.
 ## Build and check
 
 - `./build.sh` makes `build/DeepField.app`; `swift build -c release` is the quick compile, after
-  `scripts/build-core.sh` has built the Rust core the app links (`ffi/`, needs rustup).
+  `scripts/build-core.sh` has built the Rust core the app links (`crates/ffi/`, needs rustup).
 - Don't set `MACOSX_DEPLOYMENT_TARGET` for cargo here: rustc then writes proc-macro dylibs that
   dyld on this macOS refuses ("mis-aligned LINKEDIT string pool").
 - The Swift is two targets: `Sources/DeepFieldKit`, shared with future iOS and tvOS apps (no
@@ -23,32 +23,32 @@ dev command line; read it before touching rendering or adding a scene.
   it on the line that runs the binary, or render with `build/DeepField.app` instead.
 - Scene events fire even with `--no-events` (that flag only stops the shared sky events). Pick a
   calm time with `--list-events`, or force one with `--demo <id>:<start>`.
-- The Windows and Linux apps are one app crate (`app/`: the command line, dev flags and entry
-  points) and the Customize window (`customize/`, its own workspace), over a host crate per
-  platform (`windows/`, `linux/`). They reach the platform only through
+- The Windows and Linux apps are one app crate (`crates/app/`: the command line, dev flags and entry
+  points) and the Customize window (`crates/customize/`, its own workspace), over a host crate per
+  platform (`crates/windows/`, `crates/linux/`). They reach the platform only through
   `deepfield_desktop::host::Host`; add what a new feature needs from the OS there, not a `cfg`.
   Check the Windows host from Linux with `cargo check --target x86_64-pc-windows-gnu`.
 - The Windows and Linux ports run the same shaders, translated from the Metal to WGSL at build
   time, so write each shader once, in Metal, within the subset the translator takes (listed in
-  `render-wgpu/wgsl/README.md`). `cargo run --features check -- --check` in `shaders/msl2wgsl`
+  `crates/render-wgpu/wgsl/README.md`). `cargo run --features check -- --check` in `crates/msl2wgsl`
   checks that a shader change translates and validates (CI runs it too). When a change alters the
   WGSL, run `DEEPFIELD_BLESS=1 cargo test --test golden` there and commit the golden files.
   When a change to a scene's physics, events or config alters what it hands the GPU, run
-  `DEEPFIELD_BLESS=1 cargo test -p deepfield-core golden` and commit `core/src/golden_frames/`.
-- Both apps render from the Rust core's scene physics, camera and events (`core/src/`;
-  `core/src/frame.rs` fills every buffer the GPU reads), so write them once, in Rust. The config
-  is still modeled on both sides (Swift's `WallpaperConfig` and `core/src/config.rs`), but its
+  `DEEPFIELD_BLESS=1 cargo test -p deepfield-core golden` and commit `crates/core/src/golden_frames/`.
+- Both apps render from the Rust core's scene physics, camera and events (`crates/core/src/`;
+  `crates/core/src/frame.rs` fills every buffer the GPU reads), so write them once, in Rust. The config
+  is still modeled on both sides (Swift's `WallpaperConfig` and `crates/core/src/config.rs`), but its
   defaults live only in the core, which Swift's `WallpaperConfig()` reads; after changing it,
   run `--check-core` and `scripts/parity/compare.py` (CI runs both).
 - The buffers the shaders read (`FrameParams`, `SceneParamsGPU` and the rest) are defined once, in
   `shaders/gpu_layouts.def`. Change a layout there and run `shaders/generate_layouts.py`, which
   writes the Metal structs, `DeepFieldKit/Rendering/GPULayouts.swift` and
-  `core/src/gpu_types.rs`; never edit those by hand (CI checks they match).
+  `crates/core/src/gpu_types.rs`; never edit those by hand (CI checks they match).
 - `--benchmark --defaults --scene <kind>`: keep frame GPU time under about 2 ms. Claim a speed-up
   or slow-down only from `scripts/bench/ab.py` (interleaved runs, a noise verdict and `--pixels`),
   never from two single runs; see "Comparing performance" in `docs/DEVELOPMENT.md`.
 - `--check-customization` checks per-scene reset and image settings. A scene's new config keys
-  need its prefix (or an entry in `own_keys` in `core/src/customization.rs`) for Reset to cover
+  need its prefix (or an entry in `own_keys` in `crates/core/src/customization.rs`) for Reset to cover
   them.
 - Focus filters and Shortcuts actions need the App Intents metadata `build.sh` extracts; test them
   with `build/DeepField.app`, not the `.build/release` binary.
@@ -57,17 +57,17 @@ dev command line; read it before touching rendering or adding a scene.
 
 Copy the shape of an existing one, for example the Gas Giant Storms commit (`git log --grep
 "Gas Giant Storms scene"`): a `shaders/metal/<name>.metal` file (listed in `shaders/metal/order.txt`), its `SceneKind` case, its
-render recipe (`core/src/render_recipe.rs`: the fragment function, plus the bake kernel and slots
+render recipe (`crates/core/src/render_recipe.rs`: the fragment function, plus the bake kernel and slots
 if it doesn't bake flat; both renderers read it) and that fragment in the translator's `MODULES`
-(`shaders/msl2wgsl/src/lib.rs`; a render-wgpu test checks the two match), `SceneParams` builder (`core/src/scenes/<name>.rs`), config fields on both sides, event `Kind` (in
-`core/src/events.rs`, its id in `DeepFieldKit/Scenes/Events.swift`), color presets (`core/src/color_presets.rs`),
+(`crates/msl2wgsl/src/lib.rs`; a render-wgpu test checks the two match), `SceneParams` builder (`crates/core/src/scenes/<name>.rs`), config fields on both sides, event `Kind` (in
+`crates/core/src/events.rs`, its id in `DeepFieldKit/Scenes/Events.swift`), color presets (`crates/core/src/color_presets.rs`),
 and the Customize UI. `SceneKind::shader_index`
-(`core/src/config.rs`) and event ids must be unique; check the existing ones.
+(`crates/core/src/config.rs`) and event ids must be unique; check the existing ones.
 
 - Use `sq(x)` for squares. Metal's `pow(x, 2.0)` is undefined for negative `x` and once blacked
   out half a scene; keep the base of any other `pow` non-negative.
-- Picked colors go through `Tuned` and `level` in `core/src/palette.rs` so a pick shows as picked.
-- A scene can add or subtract glow with `SceneKind::extra_bloom` (`core/src/config.rs`, which holds the
+- Picked colors go through `Tuned` and `level` in `crates/core/src/palette.rs` so a pick shows as picked.
+- A scene can add or subtract glow with `SceneKind::extra_bloom` (`crates/core/src/config.rs`, which holds the
   scene traits both apps read).
 - Add the scene to `SCENES` in `Design/Brand/media.py` (a moment that shows it well) and a gallery
   cell to `docs/gallery.md`; the media script stops if a listed scene is missing.
