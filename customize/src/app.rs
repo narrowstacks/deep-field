@@ -117,7 +117,7 @@ pub struct Settings {
     pub slot: PreviewSlot,
     pub preview_error: Option<String>,
     /// what the last preview request was for, so a change sends a new one
-    preview_sent: Option<(WallpaperConfig, (u32, u32), bool)>,
+    preview_sent: Option<(WallpaperConfig, (u32, u32), bool, bool)>,
     pub actual_pixels: bool,
     paused: bool,
     retired: Vec<Arc<RenderImage>>,
@@ -163,6 +163,8 @@ pub struct Settings {
     pub login_item: bool,
     /// each display's refresh rate, for the frame rates offered
     pub display_rates: Vec<i64>,
+    /// the system's reduce motion setting, checked with the files below rather than per render
+    pub system_reduce_motion: bool,
     pub confirm_reset_until: Option<Instant>,
     status: Option<(String, Instant)>,
     focus: FocusHandle,
@@ -247,6 +249,7 @@ impl Settings {
             camera_collapsed: false,
             login_item: platform::login_item().is_some(),
             display_rates: platform::display_rates(),
+            system_reduce_motion: platform::reduce_motion(),
             confirm_reset_until: None,
             status,
         }
@@ -580,6 +583,12 @@ impl Settings {
                 self.schedule_state = deepfield::schedule::ScheduleState::load_from(&path);
                 changed = true;
             }
+            // the system's reduce motion, turned on or off while the window is open
+            let reduce_motion = platform::reduce_motion();
+            if reduce_motion != self.system_reduce_motion {
+                self.system_reduce_motion = reduce_motion;
+                changed = true;
+            }
             let starting = self.started_wallpaper.is_some_and(|t| t.elapsed() < START_GRACE);
             let running = platform::wallpaper_running() || starting;
             if running != self.wallpaper_running {
@@ -649,9 +658,11 @@ impl Settings {
         let shown = self.preview_device_size(window);
         // the guide always shows the whole screen
         let actual = self.actual_pixels && self.guide.is_none();
-        let want = (self.store.config.clone(), shown, actual);
+        let reduce_motion = self.system_reduce_motion;
+        let want = (self.store.config.clone(), shown, actual, reduce_motion);
         if self.preview_sent.as_ref() != Some(&want) {
-            let _ = self.jobs.send(Job::Preview { config: self.store.config.clone(), screen: self.screen, shown, actual });
+            let _ = self.jobs.send(Job::Preview { config: self.store.config.clone(), screen: self.screen, shown, actual,
+                                                  reduce_motion });
             self.preview_sent = Some(want);
         }
 

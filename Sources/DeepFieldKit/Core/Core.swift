@@ -226,6 +226,34 @@ package final class CoreConfig {
     }
 }
 
+/// What the wallpaper does about the system's reduce motion setting now (`Motion` in
+/// core/src/motion.rs): the scene clock's rate, whether frames are calmed (no sudden
+/// brightenings, twinkles or blinking pulsars, and transitions dissolve) and whether it holds a
+/// still.
+package struct ReducedMotion: Equatable {
+    package var rate: Double
+    package var calm: Bool
+    package var still: Bool
+
+    package static let full = ReducedMotion(rate: 1, calm: false, still: false)
+
+    /// For `c` while the system's setting is `systemReduceMotion`; full motion if the core
+    /// couldn't read `c`.
+    package static func effective(_ c: WallpaperConfig, systemReduceMotion: Bool) -> ReducedMotion {
+        CoreConfig.with(c) { h in
+            guard let h else { return .full }
+            let m = df_motion(h, systemReduceMotion)
+            return ReducedMotion(rate: m.rate, calm: m.calm, still: m.still)
+        }
+    }
+
+    /// Whether anything is changed, for the Customize window's note.
+    package var inEffect: Bool { self != .full }
+
+    /// A transition of `seconds` real seconds on the slowed clock (`Motion::transition_seconds`).
+    package func transitionSeconds(_ seconds: Double) -> Double { seconds * rate }
+}
+
 /// The core's event schedule for one view: the same seed gives the same events as the Swift one.
 package final class CoreEvents {
     let seed: UInt64
@@ -373,10 +401,11 @@ extension Core {
     /// The frame's buffers from the core. If the core panics, the last frame built over `bake`
     /// is drawn again, so the wallpaper holds still rather than the app quitting; nil if there's
     /// none yet. `wallClock` is now (Unix seconds), read once for the frame; `earthTimeLapse` is
-    /// Live Earth's Earth seconds per scene second (0: real time).
+    /// Live Earth's Earth seconds per scene second (0: real time); `calm` is reduced motion's
+    /// (`ReducedMotion.calm`).
     package static func frame(_ c: CoreConfig, elapsed: Double, clockBase: Double = 0, width: Int, height: Int, bake: CoreBake,
                               events: CoreEvents, demo: [UInt64: Double], orbitTime: Double?, bloomOn: Bool,
-                              wallClock: Double, earthTimeLapse: Double) -> FrameBuffers? {
+                              wallClock: Double, earthTimeLapse: Double, calm: Bool = false) -> FrameBuffers? {
         let ids = Array(demo.keys), starts = ids.map { demo[$0]! }
         let f = ids.withUnsafeBufferPointer { idp in
             starts.withUnsafeBufferPointer { sp in
@@ -385,7 +414,7 @@ extension Core {
                                          width: UInt32(max(width, 1)), height: UInt32(max(height, 1)), events: events.handle,
                                          demo_ids: idp.baseAddress, demo_starts: sp.baseAddress, demo_count: ids.count,
                                          orbit_time: orbitTime ?? -1, wall_clock: wallClock,
-                                         earth_time_lapse: earthTimeLapse, bloom_on: bloomOn)
+                                         earth_time_lapse: earthTimeLapse, bloom_on: bloomOn, calm: calm)
                 return df_frame(c.handle, bake.handle, &input)
             }
         }

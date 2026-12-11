@@ -32,6 +32,7 @@ pub mod live_earth_feeds;
 #[macro_use]
 pub mod log;
 pub mod math;
+pub mod motion;
 pub mod palette;
 pub mod phone;
 pub mod planets;

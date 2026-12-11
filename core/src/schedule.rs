@@ -1484,6 +1484,7 @@ mod tests {
             c.config.fps = 60;
             c.config.lock_screen_still = true;
             c.config.lock_screen_smooth = true;
+            c.config.reduce_motion = crate::config::ReduceMotion::Still;
             c.config.home_from_device = true;
             c.config.home_latitude = 12.34;
             c.config.home_longitude = 56.78;

@@ -9,6 +9,7 @@ use deepfield_core::catalog::{self, Detection};
 use deepfield_core::config::WallpaperConfig;
 use deepfield_core::scenes::eclipse::EclipseAirPreset;
 use deepfield_core::sliders::{self, SLIDERS};
+use deepfield_core::motion::Motion;
 use deepfield_core::transition::TransitionStyle;
 use deepfield_core::tweaks;
 use serde_json::json;
@@ -172,6 +173,19 @@ pub unsafe extern "C" fn df_transition_resolved(style: *const c_char) -> *mut c_
     })
 }
 
+/// `df_transition_resolved`, calmed for reduced motion when `calm` (`Motion::transition_style`:
+/// a style that moves the picture dissolves instead); NULL for no such style.
+///
+/// # Safety
+/// `style` is a NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn df_transition_for_motion(style: *const c_char, calm: bool) -> *mut c_char {
+    guard("df_transition_for_motion", || {
+        let motion = if calm { Motion { calm: true, ..Motion::FULL } } else { Motion::FULL };
+        out(arg(style).and_then(TransitionStyle::from_raw).map(|t| motion.transition_style(t).raw().to_string()))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::ffi::{CStr, CString};
@@ -247,6 +261,13 @@ mod tests {
         assert!(t != "random" && TransitionStyle::from_raw(&t).is_some());
         let warp = CString::new("warp").unwrap();
         assert_eq!(text(unsafe { df_transition_resolved(warp.as_ptr()) }).unwrap(), "warp");
+        // calmed for reduced motion, a warp dissolves and Random never picks a moving style
+        assert_eq!(text(unsafe { df_transition_for_motion(warp.as_ptr(), false) }).unwrap(), "warp");
+        assert_eq!(text(unsafe { df_transition_for_motion(warp.as_ptr(), true) }).unwrap(), "dissolve");
+        let calm = text(unsafe { df_transition_for_motion(random.as_ptr(), true) }).unwrap();
+        assert!(calm == "dissolve" || calm == "crossfade", "{calm}");
+        let nope = CString::new("nope").unwrap();
+        assert!(unsafe { df_transition_for_motion(nope.as_ptr(), true) }.is_null());
     }
 
     #[test]

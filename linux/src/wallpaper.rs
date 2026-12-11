@@ -25,6 +25,7 @@ use crate::events::EventSchedule;
 use crate::presets::PresetStore;
 use crate::renderer::Renderer;
 use crate::schedule::{self, ScheduleState, ScheduleStore, SystemCalendar};
+use deepfield_core::motion::Motion;
 use crate::transition::TransitionStyle;
 
 use super::control::{Request, Server};
@@ -82,6 +83,9 @@ pub fn run() -> Result<(), String> {
     tray.update_schedule(schedules.schedule());
     tray.set_problem(Problem::Schedule, schedules.problem().as_deref());
     let mut paused = false;
+    // the system's reduce motion setting, read again each idle tick, and how the screens last drew for it
+    let mut shown_motion = Motion::FULL;
+    let mut system_reduce_motion = crate::host::reduce_motion();
     let mut next = Instant::now();
     let mut last_config_check = Instant::now();
     let mut demos = crate::demo::DemoWatcher::default();
@@ -221,6 +225,7 @@ pub fn run() -> Result<(), String> {
         }
         if last_config_check.elapsed() >= IDLE_TICK {
             last_config_check = Instant::now();
+            system_reduce_motion = crate::host::reduce_motion();
             match store.reload_if_changed() {
                 Ok(true) => {
                     tray.set_problem(Problem::Config, store.kept_note().as_deref());
@@ -279,6 +284,18 @@ pub fn run() -> Result<(), String> {
         let stopped = deepfield_desktop::supervise::stopped();
         tray.set_problem(Problem::Bug, bug_note(tick.bug_stopped, &stopped).as_deref());
         tray.set_problem(Problem::LastRun, last_run_note(crashed_last_time, launched.elapsed()));
+        // reduced motion as the config meets it: the renderer's clock and calm follow it, and Show
+        // a Still holds the frame as a pause does, without being the user's pause
+        let motion = Motion::effective(&store.config, system_reduce_motion);
+        if let Some(r) = &r {
+            r.set_motion(motion);
+        }
+        // a change draws once, so a still taken up mid-twinkle is drawn again calmed
+        if motion != shown_motion {
+            shown_motion = motion;
+            screens.redraw();
+        }
+        let held = paused || motion.still;
 
         if woke && !drawing {
             next = Instant::now();
@@ -298,23 +315,23 @@ pub fn run() -> Result<(), String> {
             if let Some(r) = &r {
                 desktop_clock(|k| k.seen(r.elapsed(), shows, hidden));
             }
-            if paused_look.changed(paused, &store.config) {
+            if paused_look.changed(held, &store.config) {
                 screens.redraw();
             }
-            let draw_on = r.as_ref().filter(|_| !hidden && screens.wants_frame(paused));
+            let draw_on = r.as_ref().filter(|_| !hidden && screens.wants_frame(held));
             drawing = draw_on.is_some();
             if let Some(r) = draw_on {
                 next = next_frame(next, now, frame_interval(store.config.fps, fastest_display, r.software()));
                 demos.poll(r.elapsed());
                 let demo = demos.demo(r.elapsed());
-                let pass = screens.draw_pass(r, &store, &events, r.elapsed(), &demo, paused, None);
+                let pass = screens.draw_pass(r, &store, &events, r.elapsed(), &demo, held, None);
                 frames += pass.frames;
                 if pass.frames > 0 {
                     frame_gaps.presented(Instant::now());
                 }
             } else {
                 frame_gaps.stopped();
-                next = now + idle_wait(hidden, paused, screens.len());
+                next = now + idle_wait(hidden, held, screens.len());
             }
         }
         display.flush();

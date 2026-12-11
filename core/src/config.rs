@@ -287,6 +287,17 @@ impl Frequency {
     }
 }
 
+raw_enum!(ReduceMotion { Calm = "calm", Still = "still", Ignore = "ignore" });
+impl ReduceMotion {
+    pub fn title(self) -> &'static str {
+        match self {
+            ReduceMotion::Calm => "Calm the scene",
+            ReduceMotion::Still => "Show a still",
+            ReduceMotion::Ignore => "Ignore",
+        }
+    }
+}
+
 raw_enum!(ProtoDiskLook { Scattered = "scattered", Blend = "blend", Alma = "alma" });
 impl ProtoDiskLook {
     pub fn weights(self) -> [f32; 3] {
@@ -665,6 +676,8 @@ config_struct! {
 
     lock_screen_still: bool = false,
     lock_screen_smooth: bool = false,
+    /// What the wallpaper does while the system's reduce motion setting is on (`motion::effective`).
+    reduce_motion: ReduceMotion = ReduceMotion::Calm,
 
     // Camera
     /// The active scene's, in degrees above the disk / orbital plane. A scene that doesn't use it

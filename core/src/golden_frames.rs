@@ -156,7 +156,7 @@ fn dump(case: &Case, layouts: &BTreeMap<String, Vec<(String, usize)>>, bad: &mut
     // Live Earth is frozen at EARTH_DATE, so the wall clock is never read
     let input = FrameInput {
         elapsed: case.t, clock_base: case.base, width: w, height: h, events: &events, demo: &case.demo, orbit_time: None,
-        bloom_on: c.bloom > 0.0, wall_clock: 0.0, earth_time_lapse: 0.0,
+        bloom_on: c.bloom > 0.0, wall_clock: 0.0, earth_time_lapse: 0.0, calm: false,
     };
     let f = frame(c, &b, &input);
     let mut out = format!("== {}\n", case.name);

@@ -61,6 +61,8 @@ package struct WallpaperConfig: Codable, Equatable {
     package var lockScreenStill: Bool
     /// Render that still in smooth full color instead of the wallpaper's dithered pixel look.
     package var lockScreenSmooth: Bool
+    /// What the wallpaper does while the system's Reduce motion setting is on.
+    package var reduceMotion: ReduceMotion
 
     // Camera
     /// The active scene's, in degrees above the disk / orbital plane. A scene that doesn't use it

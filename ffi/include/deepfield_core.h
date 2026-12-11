@@ -396,6 +396,9 @@ char *df_slider_text(const char *id, double value);
 char *df_sliders_hidden(const DFConfig *config);
 /// The style a switch draws for `style` (Random picks one of the others), as a raw name.
 char *df_transition_resolved(const char *style);
+/// `df_transition_resolved`, and with `calm` (reduced motion, `df_motion`) a style that moves the
+/// picture becomes a dissolve.
+char *df_transition_for_motion(const char *style, bool calm);
 
 // Still plans (ffi/src/still.rs): the phone export's and the lock screen still's, as JSON, for a
 // config handle.
@@ -440,6 +443,17 @@ bool df_config_needs_shells(const DFConfig *c);
 /// The camera's elevation in degrees for the config's scene: its tilt, the galaxy's or tidal
 /// disruption's viewing angle, or the default for a scene without one; NaN for NULL.
 double df_config_camera_tilt(const DFConfig *c);
+
+/// What the wallpaper does about the system's reduced motion setting (core/src/motion.rs).
+typedef struct {
+    double rate;    // scene seconds per real second
+    bool calm;      // no sudden brightenings, twinkles or blinking pulsars (DFFrameInput.calm)
+    bool still;     // hold one frame, as a paused wallpaper does
+} DFMotion;
+
+/// The adjustments for config `c` while the system's reduce motion setting is
+/// `system_reduce_motion`; full motion (rate 1, neither calm nor still) for NULL.
+DFMotion df_motion(const DFConfig *c, bool system_reduce_motion);
 
 /// An event schedule; `enabled` false stops the shared sky events only.
 DFEvents *df_events_new(uint64_t seed, bool enabled);
@@ -491,6 +505,7 @@ typedef struct {
     double wall_clock;          // now, as Unix seconds, read once for the frame (Live Earth)
     double earth_time_lapse;    // Live Earth's Earth seconds per scene second; 0: real time
     bool bloom_on;              // whether the bloom passes run
+    bool calm;                  // reduced motion's calm: no sudden brightenings, twinkles or blinking pulsars
 } DFFrameInput;
 
 /// The frame `input` describes, over `bake`. NULL if `c`, `bake`, `input` or `input->events` is

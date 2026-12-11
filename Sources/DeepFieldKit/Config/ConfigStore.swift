@@ -46,11 +46,14 @@ package final class ConfigStore: ObservableObject {
     package private(set) var transition: Transition?
 
     /// Switches to `new`, transitioning from the current look over `seconds` (0 cuts straight over).
+    /// While reduced motion calms the wallpaper, a moving style dissolves instead, timed on the
+    /// slowed clock so it still takes `seconds`.
     package func transition(to new: WallpaperConfig, seconds: Double, style: TransitionStyle = .dissolve) {
         guard new != config else { return }
         if seconds > 0 {
-            transition = Transition(id: (transition?.id ?? 0) + 1, from: config,
-                                    start: Renderer.shared.elapsed, duration: seconds, style: style.resolved)
+            let motion = Renderer.shared.motion
+            transition = Transition(id: (transition?.id ?? 0) + 1, from: config, start: Renderer.shared.elapsed,
+                                    duration: motion.transitionSeconds(seconds), style: style.resolved(calm: motion.calm))
         }
         config = new
     }

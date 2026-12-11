@@ -19,7 +19,7 @@ extern crate deepfield_core;
 // lock screen still, tray menu, render command, location provider) is deepfield-desktop.
 pub use deepfield_core::{
     app_state, astronomy, camera, catalog, color_presets, config, config_store, customization, demo, diagnostics, events, frame,
-    gpu_types, log, math, palette, planets, presets, scene_params, scenes, schedule, sky_cover, sky_planets, sliders, star_system,
+    gpu_types, log, math, motion, palette, planets, presets, scene_params, scenes, schedule, sky_cover, sky_planets, sliders, star_system,
     store, transition, tweaks,
 };
 pub use deepfield_desktop::{location, lock_screen};
@@ -74,6 +74,7 @@ Deep Field: developer flags (`deepfield help` lists the commands)
       [--transition-from SCENE:PROGRESS[:STYLE]]
                                  a frame partway (0 to 1) through a schedule transition from SCENE
       [--no-events] [--demo NAME:START,...]
+      [--reduce-motion]          as drawn with the system's reduce motion on (no flashes or twinkles)
       [--lock-screen | --lock-screen-smooth]
                                  the lock screen still as it would be set (smooth style with the second)
       [--uniforms OUT.json]      also the buffers the frame bound, for scripts/parity/compare.py

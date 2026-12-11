@@ -170,6 +170,20 @@ pub fn set_login_item(on: bool) -> Result<(), String> {
 }
 
 /// Each display's refresh rate, for the frame rates offered.
+/// Whether the system asks apps to reduce motion, which the wallpaper meets as the config says.
+pub fn reduce_motion() -> bool {
+    host().reduce_motion()
+}
+
+/// Where the user finds the system setting `reduce_motion` reads.
+pub fn reduce_motion_setting() -> &'static str {
+    if cfg!(windows) {
+        "Animation effects off (Settings > Accessibility > Visual effects)"
+    } else {
+        "Reduce Animation on (GNOME's Settings > Accessibility)"
+    }
+}
+
 pub fn display_rates() -> Vec<i64> {
     host().display_rates()
 }

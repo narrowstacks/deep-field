@@ -101,6 +101,12 @@ package final class SceneLayerDriver {
 
         observers.append(NotificationCenter.default.addObserver(
             forName: ConfigStore.changed, object: nil, queue: .main) { [weak self] _ in self?.configChanged() })
+        // reduced motion changed: a still stops the ticks, and a frame is drawn (calmed) at once
+        observers.append(NotificationCenter.default.addObserver(
+            forName: Renderer.motionChanged, object: nil, queue: .main) { [weak self] _ in
+                self?.updateRunning()
+                self?.layoutDrawable()
+            })
     }
 
     deinit {
@@ -126,6 +132,8 @@ package final class SceneLayerDriver {
     }
 
     private func configChanged() {
+        // the config's Reduce Motion choice decides what the system's setting does
+        Renderer.shared.updateMotion()
         updateRunning()
         if let t = ConfigStore.shared.transition, t.id != seenTransition {
             seenTransition = t.id
@@ -233,7 +241,11 @@ package final class SceneLayerDriver {
         return host.windowVisible || RenderFlags.ignoreOcclusion
     }
 
-    private var shouldRun: Bool { isOnScreen && !userPaused }
+    /// Paused, or the wallpaper holding a still for reduced motion. The preview keeps animating,
+    /// calmed, since it has to show the settings.
+    private var held: Bool { userPaused || (previewOf == nil && Renderer.shared.motion.still) }
+
+    private var shouldRun: Bool { isOnScreen && !held }
 
     /// Starts or stops the host's ticks for what can be seen now, at the preferred frame rate.
     package func updateRunning() {
@@ -250,12 +262,12 @@ package final class SceneLayerDriver {
             host.ticksPaused = !shouldRun
             Log.detail(String(format: "%@ rendering on %@ (occlusion visible=%d, paused=%d)",
                               shouldRun ? "resume" : "stop", host.debugName,
-                              isOnScreen ? 1 : 0, userPaused ? 1 : 0))
+                              isOnScreen ? 1 : 0, held ? 1 : 0))
             if shouldRun { lastFrame = 0; render() }
         }
         // Paused partway through a transition: end on the new look. Out of sight this waits until
         // the window shows again, so nothing is drawn that can't be seen.
-        if userPaused, isOnScreen, fade != nil {
+        if held, isOnScreen, fade != nil {
             fade = nil
             render()
         }
@@ -293,21 +305,22 @@ package final class SceneLayerDriver {
         let r = Renderer.shared
         guard let drawable = layer.nextDrawable(), let cb = r.queue.makeCommandBuffer() else { return }
         let now = r.elapsed
+        let calm = r.motion.calm
         // a frame the core failed with nothing to fall back on draws nothing: the screen keeps
         // what it showed rather than an unwritten drawable
         if let f = fade, let progress = fadeProgress(f, now: now), let (a, b) = fadeTargets(for: drawable.texture) {
             // one clock read, so both looks show Live Earth at the same moment
             let wall = Date().timeIntervalSince1970
             guard r.encodeFrame(cb, target: a, baked: f.baked, elapsed: now, clockBase: f.clockBase, config: f.config,
-                                events: events, wallClock: wall),
+                                events: events, wallClock: wall, calm: calm),
                   r.encodeFrame(cb, target: b, baked: baked, elapsed: now, clockBase: clock.base, config: config,
-                                events: events, wallClock: wall) else { return }
+                                events: events, wallClock: wall, calm: calm) else { return }
             r.encodeTransition(cb, target: drawable.texture, from: a, to: b, progress: progress, seed: f.seed,
                                style: f.style, fromConfig: f.config, toConfig: config)
         } else {
             fade = nil
             guard r.encodeFrame(cb, target: drawable.texture, baked: baked, elapsed: now, clockBase: clock.base,
-                                config: config, events: events) else { return }
+                                config: config, events: events, calm: calm) else { return }
         }
         cb.present(drawable)
         cb.commit()

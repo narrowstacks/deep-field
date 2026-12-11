@@ -73,6 +73,9 @@ pub struct FrameInput<'a> {
     /// Earth seconds per second of the scene's clock (`--earth-timelapse`, `render` videos of
     /// Live Earth); 0 for real time.
     pub earth_time_lapse: f64,
+    /// Reduced motion's calm (`motion::Motion::calm`): the frame is drawn from `motion::calmed`,
+    /// without the sudden brightenings, twinkles and blinking pulsars.
+    pub calm: bool,
 }
 
 impl FrameInput<'_> {
@@ -85,6 +88,13 @@ impl FrameInput<'_> {
 /// The frame `input` describes, drawn over `bake` (its camera is reused while the target keeps
 /// the bake's shape; a lensed scene baked without the orbit shells shows no planets).
 pub fn frame(c: &WallpaperConfig, bake: &Bake, input: &FrameInput) -> Frame {
+    let calmed;
+    let c = if input.calm {
+        calmed = crate::motion::calmed(c);
+        &calmed
+    } else {
+        c
+    };
     let FrameInput { elapsed, clock_base, width, height, events, demo, orbit_time, bloom_on, .. } = *input;
     let aspect = width as f64 / height as f64;
     let camera = if bake.camera.aspect == aspect { bake.camera } else { Camera::new(c, aspect) };
@@ -151,7 +161,7 @@ mod tests {
         move |t, base| {
             let input = FrameInput {
                 elapsed: t, clock_base: base, width: SIZE.0, height: SIZE.1, events: &events, demo: &demo,
-                orbit_time: None, bloom_on: false, wall_clock: 0.0, earth_time_lapse: 0.0,
+                orbit_time: None, bloom_on: false, wall_clock: 0.0, earth_time_lapse: 0.0, calm: false,
             };
             frame(c, &b, &input)
         }

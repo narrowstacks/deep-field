@@ -100,6 +100,22 @@ extension TransitionStyle {
         }
         return style
     }
+
+    /// `resolved`, and while reduced motion calms the wallpaper (`ReducedMotion.calm`) a style that
+    /// moves the picture becomes a dissolve (`Motion::transition_style`). Logged, and a dissolve,
+    /// if the core couldn't answer.
+    func resolved(calm: Bool) -> TransitionStyle {
+        guard calm else { return resolved }
+        guard let raw = CoreCall.optionalText(rawValue.withCString { df_transition_for_motion($0, true) },
+                                              "transition \(rawValue) calmed") else {
+            return .dissolve
+        }
+        guard let style = TransitionStyle(rawValue: raw), style != .random else {
+            Log.error("the core calmed the transition \(rawValue) to \(raw)")
+            return .dissolve
+        }
+        return style
+    }
 }
 
 extension ScheduleStatus {

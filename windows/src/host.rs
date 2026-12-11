@@ -175,6 +175,10 @@ impl Host for Windows {
         wallpaper::monitor_aspects()
     }
 
+    fn reduce_motion(&self) -> bool {
+        wallpaper::reduce_motion()
+    }
+
     /// Media Foundation's.
     fn open_mp4(&self, path: &Path, width: u32, height: u32, fps: u32, bit_rate: u32, codec: Codec)
                 -> Result<Box<dyn Mp4Writer>, String> {

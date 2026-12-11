@@ -106,6 +106,7 @@ impl UserPreset {
         c.fps = current.fps;
         c.lock_screen_still = current.lock_screen_still;
         c.lock_screen_smooth = current.lock_screen_smooth;
+        c.reduce_motion = current.reduce_motion;
         c.phone_framing = None;
         c.sanitized()
     }

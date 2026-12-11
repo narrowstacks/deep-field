@@ -268,6 +268,7 @@ enum CustomizationCheck {
         expect(due(d, d, after: 0.25) == [.liveEarth], "only Live Earth shows the time")
         expectDue([], "settings no still shows") {
             $0.fps = 60; $0.pixelSize = 6; $0.lockScreenStill = true; $0.lockScreenSmooth = true; $0.homeFromDevice = true
+            $0.reduceMotion = .still
             $0.supernovae = .rare; $0.comets = .rare; $0.wormholeEvents = .rare; $0.scene = .eclipse
         }
         var ownImage = d

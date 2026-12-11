@@ -7,6 +7,7 @@ struct SystemTab: View {
     @State private var confirmReset = false
     @State private var displayRates = NSScreen.screens.map(\.maximumFramesPerSecond)
     @AppStorage(Settings.dockWhileCustomizingKey) private var dockWhileCustomizing = false
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     private var rates: [Int] { FrameRate.choices(displays: displayRates, current: store.config.fps) }
 
@@ -14,6 +15,21 @@ struct SystemTab: View {
         Picker("Frame rate", selection: $store.config.fps) {
             ForEach(rates, id: \.self) { Text("\($0) fps").tag($0) }
         }
+    }
+
+    /// Whether the system asks apps to reduce motion now, and what the wallpaper does about it, so
+    /// a calmer wallpaper doesn't look like a bug.
+    private var reduceMotionNote: String {
+        let now: String
+        switch (systemReduceMotion || RenderFlags.reduceMotion, store.config.reduceMotion) {
+        case (false, _): now = "It's off now, so the wallpaper moves as usual."
+        case (true, .calm): now = "It's on now, so the wallpaper is calmed."
+        case (true, .still): now = "It's on now, so the wallpaper holds a still."
+        case (true, .ignore): now = "It's on now, and the wallpaper moves as usual."
+        }
+        return now + " The system asks apps to reduce motion with Reduce motion (System Settings > Accessibility > Display)."
+            + " Calm slows the scene to a quarter speed, turns off flashes such as supernovae, flares and lightning, and"
+            + " twinkles, and schedule changes dissolve."
     }
 
     var body: some View {
@@ -35,6 +51,16 @@ struct SystemTab: View {
             } footer: {
                 GroupFooter("Rendering pauses when the desktop is covered or the display sleeps. Low Power Mode limits it to 12 fps. Higher rates use more power.")
                     .help("Larger pixels and lower frame rates use less power.")
+            }
+            Section {
+                Picker("When Reduce Motion is on", selection: $store.config.reduceMotion) {
+                    ForEach(ReduceMotion.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } header: {
+                GroupHeader(title: "Reduce Motion")
+            } footer: {
+                GroupFooter(reduceMotionNote)
             }
             Section {
                 Toggle("Use a still of this scene for the lock screen", isOn: $store.config.lockScreenStill)
