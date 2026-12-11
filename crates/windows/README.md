@@ -361,6 +361,15 @@ with the same EdDSA key and `sign_update` as the Mac's appcast
 key (`src/updater.rs`). WinSparkle asks the wallpaper to quit, then runs the setup silently,
 which starts the new version when it's done. A Windows failure doesn't hold up the Mac release.
 
+To rehearse an update without a special build, install the release candidate's setup, then point
+that copy at a test feed: set `DEEPFIELD_APPCAST_URL` in the terminal that starts it, or the
+string value `AppcastURL` under `HKCU\Software\DeepField` (what a copy started at sign-in
+reads; the variable wins if both are set). Serve an appcast that offers a higher version
+(`scripts/release/appcast-windows.sh` makes one) over http(s), then choose Check for Updates.
+The log says when an override is in use, and a value that isn't an http(s) URL is ignored with a
+log line. The feed is still checked against the same EdDSA key, so sign the test installer with
+`sign_update`. Delete the override afterwards to go back to the release feed.
+
 To try all of that before a tag, run the Release workflow by hand (`gh workflow run release.yml
 --ref BRANCH`): it builds the installer and signs its appcast for that branch's `VERSION`, and
 keeps both as the run's artifacts (`windows-installer`, `windows-appcast`) without making a

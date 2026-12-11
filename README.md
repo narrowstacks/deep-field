@@ -44,6 +44,9 @@ start Deep Field when you sign in. Deep Field lives in the tray instead of the m
 everything works except Focus filters, Shortcuts and Live Photo exports, which are Mac-only.
 [`crates/windows/README.md`](crates/windows/README.md) covers the details.
 
+Each release lists the SHA-256 of every download, also as `SHA256SUMS.txt`, so you can check
+yours with `Get-FileHash <file>` in PowerShell.
+
 ### Linux
 
 This is an early preview for **X11 sessions only**. Desktops that run only on Wayland, such as

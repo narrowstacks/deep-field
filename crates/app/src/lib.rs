@@ -109,6 +109,9 @@ pub fn dev_usage() -> &'static str {
 /// isn't, and `crashed` gets its message before the process exits.
 pub fn run_with_big_stack(f: fn() -> i32, crashed: fn(&str)) -> ! {
     install_panic_hook();
+    if let Some(hint) = host().no_gpu_hint() {
+        deepfield_render::no_gpu::set_hint(hint);
+    }
     let code = match std::thread::Builder::new().stack_size(64 << 20).spawn(f).expect("main thread").join() {
         Ok(code) => code,
         Err(payload) => {

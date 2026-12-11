@@ -19,6 +19,7 @@ pub mod http;
 pub mod live_earth_feeds;
 pub mod lock_screen;
 pub mod mobile_export;
+pub mod no_gpu;
 pub mod recovery;
 pub mod renderer;
 pub mod shader;

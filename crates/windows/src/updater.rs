@@ -25,6 +25,39 @@ pub const APPCAST_URL: &str = "https://github.com/narrowstacks/deep-field/releas
 /// The Mac's SUPublicEDKey: one key signs both platforms' updates.
 pub const PUBLIC_ED_KEY: &str = "zZlAdBsH5Y6Gn563Ep70h1K1jL8lw43UkvZDo0fV7c8=";
 
+/// The feed to read: `APPCAST_URL`, unless the update rehearsal (a test feed offering a higher
+/// version, no special build needed) set `DEEPFIELD_APPCAST_URL` or the registry value
+/// `HKCU\Software\DeepField\AppcastURL`, which a copy started at sign-in sees too. Whichever
+/// feed is read, WinSparkle still checks its entries against `PUBLIC_ED_KEY`.
+fn appcast_url() -> String {
+    use deepfield_desktop::appcast::{choose, Source};
+    let env = std::env::var("DEEPFIELD_APPCAST_URL").ok();
+    let (url, source, rejected) = choose(env.as_deref(), registry_appcast().as_deref(), APPCAST_URL);
+    for r in rejected {
+        let from = if r.source == Source::Env { "DEEPFIELD_APPCAST_URL" } else { "the AppcastURL registry value" };
+        log_warn!("ignoring {from} ({:?}): it is not an http(s) URL", r.value);
+    }
+    match source {
+        Source::Env => log_warn!("update feed overridden by DEEPFIELD_APPCAST_URL: {url}"),
+        Source::Registry => log_warn!("update feed overridden by HKCU\\Software\\DeepField\\AppcastURL: {url}"),
+        Source::Default => {}
+    }
+    url
+}
+
+/// `AppcastURL` under HKCU\Software\DeepField, when it is set.
+fn registry_appcast() -> Option<String> {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+    let key = HSTRING::from(r"Software\DeepField");
+    let mut buf = [0u16; 2048];
+    let mut size = (buf.len() * 2) as u32;
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, &key, &HSTRING::from("AppcastURL"), RRF_RT_REG_SZ, None,
+                     Some(buf.as_mut_ptr().cast()), Some(&mut size))
+    };
+    r.is_ok().then(|| String::from_utf16_lossy(&buf[..(size as usize / 2).saturating_sub(1)]))
+}
+
 /// Set from WinSparkle's thread when it's about to run an installer.
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 static MAIN_THREAD: AtomicU32 = AtomicU32::new(0);
@@ -89,7 +122,7 @@ impl Updater {
                 let check: VoidFn = proc(dll, s!("win_sparkle_check_update_with_ui"))?;
                 let cleanup: VoidFn = proc(dll, s!("win_sparkle_cleanup"))?;
 
-                let url = format!("{APPCAST_URL}\0");
+                let url = format!("{}\0", appcast_url());
                 set_url(url.as_ptr());
                 let key = format!("{PUBLIC_ED_KEY}\0");
                 if set_key(key.as_ptr()) != 1 {

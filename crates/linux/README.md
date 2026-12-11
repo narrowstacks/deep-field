@@ -51,9 +51,10 @@ desktop stacks the window.
   ([#285](https://github.com/narrowstacks/deep-field/issues/285) covers Cinnamon, MATE and Plasma).
   Unlike Windows, there is no `deepfield lock-screen` command.
 - **Pausing while locked on every desktop.** The wallpaper stops drawing while the screen is
-  locked by following the `ActiveChanged` signal of the `org.gnome.ScreenSaver` service, else the
-  freedesktop one (`org.freedesktop.ScreenSaver`), on the session bus. A desktop with neither
-  keeps drawing under its lock screen ([#284](https://github.com/narrowstacks/deep-field/issues/284)).
+  locked, following the first screensaver service that answers on the session bus (GNOME's,
+  Cinnamon's, MATE's, then the freedesktop one), and also logind's `LockedHint` for the session,
+  which most lockers set (light-locker, xfce4-screensaver, KDE's). A locker that does neither keeps
+  the wallpaper drawing under it.
 
 It also stops drawing a display while windows cover all of it, as the Mac and Windows do
 (`src/visibility.rs`). The tray's Troubleshooting menu has Draw Under Covering Windows, and
