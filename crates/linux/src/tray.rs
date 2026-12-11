@@ -1,6 +1,6 @@
 //! The tray icon and its menu, as a StatusNotifierItem on the session bus (`ksni`): KDE, Xfce, most
-//! panels, and GNOME with its AppIndicator extension (Ubuntu's default) show it. The menu's items
-//! and what they do are `deepfield_desktop::tray_menu`'s, as on Windows. ksni serves the menu from
+//! panels, and GNOME with its AppIndicator extension (Ubuntu's default) show it. The menu is
+//! `deepfield_desktop::tray_menu::tree`, as on Windows, translated to ksni's. ksni serves it from
 //! a thread of its own; a click sends its `TrayAction` to the loop and wakes it.
 //!
 //! The menu is described whole each time it changes, from `Model`, which the loop keeps current;
@@ -12,10 +12,9 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::menu::{CheckmarkItem, MenuItem, StandardItem, SubMenu};
 
-use deepfield_desktop::update_check;
-use deepfield_desktop::tray_menu::{self as model, Item, PresetsMenu, Problem, Problems, TrayAction, PRESET_REQUESTS};
+use deepfield_desktop::tray_menu::{self as model, Features, MenuState, Node, Problem, Problems, TrayAction, Updates};
 
-use crate::config::{SceneKind, WallpaperConfig};
+use crate::config::WallpaperConfig;
 use crate::presets::PresetStore;
 use crate::schedule::WallpaperSchedule;
 
@@ -24,23 +23,12 @@ use super::Waker;
 /// What the menu and icon show.
 #[derive(Clone, PartialEq)]
 struct Model {
-    scene: SceneKind,
-    pixel_size: i64,
-    lock_screen: bool,
-    paused: bool,
-    on_desktop: bool,
-    verbose: bool,
-    ignore_occlusion: bool,
-    schedule_on: bool,
-    schedule_title: &'static str,
-    skip: bool,
-    presets: PresetsMenu,
+    menu: MenuState,
     tooltip: String,
-    /// Check for Updates Automatically
-    auto_update: bool,
-    /// A newer version a check found, offered as an item that opens its release page.
-    update: Option<String>,
 }
+
+/// The Linux tray's items: its own update check, and no Copy Diagnostics yet.
+const FEATURES: Features = Features { copy_diagnostics: false, updates: Updates::Checker };
 
 struct LinuxTray {
     model: Model,
@@ -57,26 +45,25 @@ impl LinuxTray {
     }
 }
 
-fn standard(label: &str, enabled: bool, action: impl Fn() -> TrayAction + Send + 'static) -> MenuItem<LinuxTray> {
-    StandardItem { label: label.into(), enabled, activate: Box::new(move |t: &mut LinuxTray| t.send(action())), ..Default::default() }
-        .into()
-}
-
-fn check(label: &str, checked: bool, action: impl Fn() -> TrayAction + Send + 'static) -> MenuItem<LinuxTray> {
-    CheckmarkItem { label: label.into(), checked, activate: Box::new(move |t: &mut LinuxTray| t.send(action())), ..Default::default() }
-        .into()
-}
-
-fn item(i: Item, enabled: bool) -> MenuItem<LinuxTray> {
-    standard(i.title(), enabled, move || i.action())
-}
-
-fn check_item(i: Item, checked: bool) -> MenuItem<LinuxTray> {
-    check(i.title(), checked, move || i.action())
-}
-
-fn submenu(label: &str, items: Vec<MenuItem<LinuxTray>>) -> MenuItem<LinuxTray> {
-    SubMenu { label: label.into(), submenu: items, ..Default::default() }.into()
+/// `tray_menu`'s tree as ksni's menu.
+fn native(nodes: Vec<Node>) -> Vec<MenuItem<LinuxTray>> {
+    nodes
+        .into_iter()
+        .map(|n| match n {
+            Node::Separator => MenuItem::Separator,
+            Node::Submenu { title, children } => SubMenu { label: title.into(), submenu: native(children), ..Default::default() }.into(),
+            Node::Entry(e) => {
+                let activate: Box<dyn Fn(&mut LinuxTray) + Send> = match e.action {
+                    Some(a) => Box::new(move |t: &mut LinuxTray| t.send(a.clone())),
+                    None => Box::new(|_: &mut LinuxTray| {}),
+                };
+                match e.checked {
+                    Some(checked) => CheckmarkItem { label: e.title, enabled: e.enabled, checked, activate, ..Default::default() }.into(),
+                    None => StandardItem { label: e.title, enabled: e.enabled, activate, ..Default::default() }.into(),
+                }
+            }
+        })
+        .collect()
 }
 
 impl ksni::Tray for LinuxTray {
@@ -98,65 +85,8 @@ impl ksni::Tray for LinuxTray {
         ksni::ToolTip { title: self.model.tooltip.clone(), ..Default::default() }
     }
 
-    /// The Windows menu's order (the Mac's, with the Scene and Pixel Size submenus).
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let m = &self.model;
-        let scenes = model::scenes()
-            .into_iter()
-            .map(|s| check(s.title(), s == m.scene, move || TrayAction::Scene(s)))
-            .collect();
-        let sizes = model::pixel_sizes().map(|(n, title)| check(&title, n == m.pixel_size, move || TrayAction::PixelSize(n))).collect();
-        let mut presets: Vec<MenuItem<Self>> = if m.presets.presets.is_empty() {
-            vec![StandardItem { label: model::NO_PRESETS.into(), enabled: false, ..Default::default() }.into()]
-        } else {
-            m.presets.presets.iter().map(|(id, name)| {
-                let id = id.clone();
-                check(name, m.presets.current.as_ref() == Some(&id), move || TrayAction::Preset(id.clone()))
-            }).collect()
-        };
-        if let Some(problem) = &m.presets.problem {
-            presets.push(StandardItem { label: problem.clone(), enabled: false, ..Default::default() }.into());
-        }
-        presets.push(MenuItem::Separator);
-        presets.extend(PRESET_REQUESTS.iter().map(|&(request, title)| standard(title, true, move || TrayAction::Request(request))));
-
-        let mut menu = vec![
-            check_item(Item::ShowOnDesktop, m.on_desktop),
-            standard(model::pause_title(m.paused), m.on_desktop, || TrayAction::TogglePause),
-            item(Item::Customize, true),
-            MenuItem::Separator,
-            submenu("Scene", scenes),
-            submenu("Presets", presets),
-            check(m.schedule_title, m.schedule_on, || TrayAction::ToggleSchedule),
-        ];
-        if m.skip {
-            menu.push(item(Item::Skip, true));
-        }
-        menu.extend([
-            submenu("Pixel Size", sizes),
-            MenuItem::Separator,
-            check_item(Item::LockScreen, m.lock_screen),
-            MenuItem::Separator,
-            item(Item::Guide, true),
-            item(Item::EditSettings, true),
-            submenu("Troubleshooting", vec![
-                item(Item::ShowLogs, true),
-                check_item(Item::Verbose, m.verbose),
-                check_item(Item::IgnoreOcclusion, m.ignore_occlusion),
-            ]),
-        ]);
-        // the Windows tray's Check for Updates, with the daily check's switch the Mac keeps in
-        // Sparkle's settings, and the newer version once one is out
-        if let Some(v) = &m.update {
-            menu.push(standard(&update_check::available_title(v), true, || TrayAction::OpenUpdate));
-        }
-        menu.extend([
-            item(Item::CheckForUpdates, true),
-            check(update_check::AUTO_TITLE, m.auto_update, || TrayAction::ToggleAutoUpdateCheck),
-            MenuItem::Separator,
-            item(Item::Quit, true),
-        ]);
-        menu
+        native(model::tree(&self.model.menu, FEATURES))
     }
 
     fn watcher_offline(&self, reason: ksni::OfflineReason) -> bool {
@@ -207,22 +137,10 @@ impl Tray {
     /// Customize window still reach it.
     pub fn start(c: &WallpaperConfig, wake: Waker) -> Tray {
         let (tx, rx) = channel();
-        let model = Model {
-            scene: c.scene,
-            pixel_size: c.pixel_size,
-            lock_screen: c.lock_screen_still,
-            paused: false,
-            on_desktop: true,
-            verbose: crate::log::verbose(),
-            ignore_occlusion: super::visibility::ignore_occlusion(),
-            schedule_on: false,
-            schedule_title: Item::Schedule.title(),
-            skip: false,
-            presets: PresetsMenu::default(),
-            tooltip: "Deep Field".into(),
-            auto_update: super::update::Updates::automatic(),
-            update: super::update::Updates::remembered(),
-        };
+        let mut menu = MenuState::new(c, crate::log::verbose(), super::visibility::ignore_occlusion());
+        menu.auto_update = super::update::Updates::automatic();
+        menu.update = super::update::Updates::remembered();
+        let model = Model { menu, tooltip: "Deep Field".into() };
         let tray = LinuxTray { model: model.clone(), actions: tx, wake, icons: icons() };
         let handle = match tray.assume_sni_available(true).spawn() {
             Ok(h) => Some(h),
@@ -255,47 +173,42 @@ impl Tray {
 
     pub fn update(&self, c: &WallpaperConfig, paused: bool) {
         self.change(|m| {
-            m.scene = c.scene;
-            m.pixel_size = c.pixel_size;
-            m.lock_screen = c.lock_screen_still;
-            m.paused = paused;
+            m.menu.apply(&model::TrayCommand::checks(c, paused));
         });
     }
 
     pub fn update_desktop(&self, on: bool) {
-        self.change(|m| m.on_desktop = on);
+        self.change(|m| m.menu.on_desktop = on);
     }
 
     pub fn update_verbose(&self, on: bool) {
-        self.change(|m| m.verbose = on);
+        self.change(|m| m.menu.verbose = on);
     }
 
     pub fn update_ignore_occlusion(&self) {
-        self.change(|m| m.ignore_occlusion = super::visibility::ignore_occlusion());
+        self.change(|m| m.menu.ignore_occlusion = super::visibility::ignore_occlusion());
     }
 
     pub fn update_auto_update(&self, on: bool) {
-        self.change(|m| m.auto_update = on);
+        self.change(|m| m.menu.auto_update = on);
     }
 
     /// The newer version to offer, or None to take the item away.
     pub fn update_available(&self, version: Option<String>) {
-        self.change(|m| m.update = version);
+        self.change(|m| m.menu.update = version);
     }
 
     pub fn update_schedule(&self, s: &WallpaperSchedule) {
         self.change(|m| {
-            m.schedule_on = s.enabled;
-            m.schedule_title = model::schedule_title(s);
-            m.skip = model::shows_skip(s);
+            m.menu.apply(&model::TrayCommand::schedule(s));
         });
     }
 
     /// The Presets submenu and its check.
     pub fn update_presets(&self, store: &PresetStore, c: &WallpaperConfig) {
-        if let model::TrayCommand::Presets(p) = model::TrayCommand::presets(store, c) {
-            self.change(|m| m.presets = p);
-        }
+        self.change(|m| {
+            m.menu.apply(&model::TrayCommand::presets(store, c));
+        });
     }
 
     pub fn set_problem(&self, kind: Problem, problem: Option<&str>) {
