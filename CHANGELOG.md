@@ -25,6 +25,7 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 - Command line: `reset` puts a color back exactly, `render --config` also takes a file, and `render --size` refuses a side above 16384 pixels with a clear message.
 - Command line: `--demo` refuses a start time that isn't a number, and `~name/` in a path no longer means another user's home folder.
 - Running the app with `--help` lists the commands, and an unknown option prints an error instead of starting the app.
+- Windows and Linux: every control in Customize and the welcome guide can be reached with the keyboard. Tab now stops at the segmented pickers, steppers, color presets, the Planets and Camera headers, the scene gallery and the guide's looks, a ring shows which one has the focus, Space or Enter presses it, and the arrow keys pick within a picker or the gallery and step a stepper.
 
 ## [0.4.10] - 2026-11-25
 

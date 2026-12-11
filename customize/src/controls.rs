@@ -169,6 +169,145 @@ fn label(id: SharedString, title: SharedString, help: Option<&'static str>) -> A
     }
 }
 
+/// Builds its element when it renders, with the window at hand: a control that draws its own
+/// focus ring has to ask the window whether it has the focus.
+#[derive(IntoElement)]
+pub struct WithWindow(Box<Build>);
+
+type Build = dyn FnOnce(&mut Window, &mut App) -> AnyElement;
+
+/// Picks item `i` of a `KeyGroup`.
+pub type Pick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+impl WithWindow {
+    pub fn new(build: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static) -> WithWindow {
+        WithWindow(Box::new(build))
+    }
+}
+
+impl RenderOnce for WithWindow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        (self.0)(window, cx)
+    }
+}
+
+/// `n` focus handles for the control keyed `key`, kept for as long as it keeps rendering, so
+/// focus stays on an item while the view draws it again.
+pub fn focus_handles(key: impl Into<SharedString>, n: usize, window: &mut Window, cx: &mut App) -> Rc<[FocusHandle]> {
+    let key: SharedString = key.into();
+    let state = window.use_keyed_state(ElementId::Name(format!("{key}-focus").into()), cx, |_, _| Vec::<FocusHandle>::new());
+    state.update(cx, |handles, cx| {
+        handles.truncate(n);
+        while handles.len() < n {
+            handles.push(cx.focus_handle());
+        }
+    });
+    state.read(cx).iter().cloned().collect()
+}
+
+/// A focus handle for the lone control keyed `key`, a Tab stop in the window's order.
+pub fn tab_stop(key: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> FocusHandle {
+    focus_handles(key, 1, window, cx)[0].clone().tab_index(0).tab_stop(true)
+}
+
+const RING_W: f32 = 2.0;
+
+/// Rings `el` in the accent while `handle` has the focus and the keyboard put it there, so Tab
+/// shows where it landed and a click leaves no ring behind. `radius` and `border` are the
+/// element's own; the ring sits `gap` px outside its edge, or inside it when negative, where a
+/// scroll view around it would clip a ring outside.
+pub fn focus_ring<E: ParentElement>(el: E, handle: &FocusHandle, radius: f32, border: f32, gap: f32, window: &Window) -> E {
+    if !handle.is_focused(window) || !window.last_input_was_keyboard() {
+        return el;
+    }
+    // an absolute child is placed from its parent's padding box, inside the border
+    let o = -(border + gap + RING_W);
+    el.child(
+        div()
+            .absolute()
+            .top(px(o))
+            .left(px(o))
+            .right(px(o))
+            .bottom(px(o))
+            .border_2()
+            .border_color(theme::accent())
+            .rounded(px((radius + gap + RING_W).max(0.0))),
+    )
+}
+
+/// The item an arrow key, Home or End moves to from item `i` of `n`, laid out `columns` to a
+/// row (0 for one line, where Up and Down step like Left and Right). A radio group wraps around
+/// at its ends, as Windows' do; a list stays at its end.
+pub fn arrow_target(key: &str, i: usize, n: usize, columns: usize, wrap: bool) -> Option<usize> {
+    if n == 0 {
+        return None;
+    }
+    let step = match (key, columns) {
+        ("left", _) => -1,
+        ("right", _) => 1,
+        ("up", 0) => -1,
+        ("down", 0) => 1,
+        ("up", c) => -(c as isize),
+        ("down", c) => c as isize,
+        ("home", _) => return Some(0),
+        ("end", _) => return Some(n - 1),
+        _ => return None,
+    };
+    let j = i as isize + step;
+    if wrap {
+        Some(j.rem_euclid(n as isize) as usize)
+    } else {
+        Some(if (0..n as isize).contains(&j) { j as usize } else { i })
+    }
+}
+
+/// A group of items the keyboard moves through with the arrow keys, picking as it goes (a radio
+/// group, a row of tabs, the scene list). Only the picked item is a Tab stop, so Tab passes over
+/// the group in one step, as it does over a Windows radio group.
+pub struct KeyGroup {
+    pub handles: Rc<[FocusHandle]>,
+    /// the item Tab lands on: the picked one, or the first when none is
+    pub stop: usize,
+    pub columns: usize,
+    pub wrap: bool,
+    pub pick: Pick,
+}
+
+impl KeyGroup {
+    pub fn new(key: impl Into<SharedString>, n: usize, picked: Option<usize>, window: &mut Window, cx: &mut App,
+               pick: Pick) -> KeyGroup {
+        KeyGroup { handles: focus_handles(key, n, window, cx), stop: picked.unwrap_or(0), columns: 0, wrap: true, pick }
+    }
+
+    /// Item `i`, focusable and ringed (`radius`, `border` and `gap` as `focus_ring` takes them).
+    /// Space and Enter click it, which GPUI does for any focused element with a click handler.
+    pub fn item(&self, el: Stateful<Div>, i: usize, radius: f32, border: f32, gap: f32, window: &Window) -> Stateful<Div> {
+        let handle = self.handle(i);
+        focus_ring(self.focusable(el, i), &handle, radius, border, gap, window)
+    }
+
+    /// Item `i`'s focus handle, a Tab stop when it's the picked item.
+    pub fn handle(&self, i: usize) -> FocusHandle {
+        self.handles[i].clone().tab_index(0).tab_stop(i == self.stop)
+    }
+
+    /// Item `i` focusable and stepped by the arrow keys, for a caller that rings a part of it.
+    pub fn focusable(&self, el: Stateful<Div>, i: usize) -> Stateful<Div> {
+        let (handles, pick, columns, wrap) = (self.handles.clone(), self.pick.clone(), self.columns, self.wrap);
+        el.track_focus(&self.handle(i)).on_key_down(move |e: &KeyDownEvent, window, cx| {
+            if e.keystroke.modifiers.modified() {
+                return;
+            }
+            let Some(j) = arrow_target(&e.keystroke.key, i, handles.len(), columns, wrap) else { return };
+            cx.stop_propagation();
+            if j != i {
+                pick(j, window, cx);
+                handles[j].focus(window, cx);
+            }
+        })
+    }
+}
+
 /// A segmented picker; `on_select` gets the index picked. To a screen reader it's a group of
 /// radio buttons named `label`, which is what the Mac's segmented Picker reads as.
 pub fn segmented(id: &'static str, label: impl Into<SharedString>, items: Vec<(SharedString, bool)>, small: bool,
@@ -187,49 +326,57 @@ fn segments(id: &'static str, label: SharedString, items: Vec<(SharedString, boo
             on_select: impl Fn(&usize, &mut Window, &mut App) + 'static) -> AnyElement {
     let on_select = Rc::new(on_select);
     let count = items.len();
-    div()
-        .id(id)
-        .role(if tabs { Role::TabList } else { Role::RadioGroup })
-        .aria_label(label)
-        .w_full()
-        .flex()
-        .p(px(2.0))
-        .gap(px(2.0))
-        .rounded(px(6.0))
-        .bg(theme::control_bg())
-        .border_1()
-        .border_color(theme::white(0.06))
-        .children(items.into_iter().enumerate().map(move |(i, (title, selected))| {
-            let on_select = on_select.clone();
-            let item = div()
-                .id(SharedString::from(format!("{id}-{i}")))
-                .aria_label(title.clone())
-                .aria_position_in_set(i + 1)
-                .aria_size_of_set(count);
-            // a tab says it's selected (and its Ctrl+1 to Ctrl+6 key, since only the section picker
-            // is tabs); a radio button says it's checked, which Windows reads as the selected item
-            // of its group
-            let item = if tabs {
-                item.role(Role::Tab).aria_selected(selected).aria_keyshortcuts(format!("Control+{}", i + 1))
-            } else {
-                item.role(Role::RadioButton).aria_toggled(if selected { Toggled::True } else { Toggled::False })
-            };
-            item
-                .flex_1()
-                .min_w(px(0.0))
-                .h(px(if small { 20.0 } else { 24.0 }))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.0))
-                .text_size(px(if small { 11.0 } else { 12.5 }))
-                .whitespace_nowrap()
-                .when(selected, |d| d.bg(theme::control_selected()).text_color(theme::text()).font_weight(FontWeight::MEDIUM))
-                .when(!selected, |d| d.text_color(theme::white(0.75)).hover(|s| s.bg(theme::white(0.05))).cursor_pointer())
-                .child(title)
-                .on_click(move |_, window, cx| on_select(&i, window, cx))
-        }))
-        .into_any_element()
+    let picked = items.iter().position(|(_, selected)| *selected);
+    WithWindow::new(move |window, cx| {
+        let pick = on_select.clone();
+        let keys = KeyGroup::new(id, count, picked, window, cx, Rc::new(move |i, window, cx| pick(&i, window, cx)));
+        div()
+            .id(id)
+            .role(if tabs { Role::TabList } else { Role::RadioGroup })
+            .aria_label(label)
+            .w_full()
+            .flex()
+            .p(px(2.0))
+            .gap(px(2.0))
+            .rounded(px(6.0))
+            .bg(theme::control_bg())
+            .border_1()
+            .border_color(theme::white(0.06))
+            .children(items.into_iter().enumerate().map(|(i, (title, selected))| {
+                let on_select = on_select.clone();
+                let item = div()
+                    .id(SharedString::from(format!("{id}-{i}")))
+                    .aria_label(title.clone())
+                    .aria_position_in_set(i + 1)
+                    .aria_size_of_set(count);
+                // a tab says it's selected (and its Ctrl+1 to Ctrl+6 key, since only the section
+                // picker is tabs); a radio button says it's checked, which Windows reads as the
+                // selected item of its group
+                let item = if tabs {
+                    item.role(Role::Tab).aria_selected(selected).aria_keyshortcuts(format!("Control+{}", i + 1))
+                } else {
+                    item.role(Role::RadioButton).aria_toggled(if selected { Toggled::True } else { Toggled::False })
+                };
+                let item = item
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h(px(if small { 20.0 } else { 24.0 }))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .text_size(px(if small { 11.0 } else { 12.5 }))
+                    .whitespace_nowrap()
+                    .when(selected, |d| d.bg(theme::control_selected()).text_color(theme::text()).font_weight(FontWeight::MEDIUM))
+                    .when(!selected, |d| d.text_color(theme::white(0.75)).hover(|s| s.bg(theme::white(0.05))).cursor_pointer())
+                    .child(title)
+                    .on_click(move |_, window, cx| on_select(&i, window, cx));
+                // the ring hugs the segment, inside the picker's own padding
+                keys.item(item, i, 4.0, 0.0, 0.0, window)
+            }))
+            .into_any_element()
+    })
+    .into_any_element()
 }
 
 /// A popup button's accessible name: the row's title, then the choice it shows, the order
@@ -465,8 +612,9 @@ impl Settings {
         let deepfield::sliders::StepperSpec { lo, hi, .. } = *deepfield::sliders::stepper(key);
         // "Gaps: 3" is the row's label; the number is the stepper's value
         let noun = label_text.split(':').next().unwrap_or(&label_text).trim().to_string();
-        // GPUI-base's plain button, which tells a screen reader when it's disabled; it stays out
-        // of Tab order as before, screen readers and Voice Access reaching it by its name
+        // GPUI-base's plain button, which tells a screen reader when it's disabled. It stays out
+        // of Tab order: the keyboard steps the spin button around it with the arrow keys, as a
+        // Windows spin box does, and screen readers and Voice Access reach it by its name.
         let button = |id: String, text: &'static str, name: String, enabled: bool, delta: i64, cx: &mut Context<Self>| {
             gpui_kit::base::Button::new(SharedString::from(id))
                 .accessibility_label(name)
@@ -486,29 +634,55 @@ impl Settings {
         // a spin button, as the Mac's Stepper reads: assistive technology steps it with its
         // Increment and Decrement actions as well as through the two buttons
         let view = cx.entity().downgrade();
-        let step = move |delta: i64| {
+        let to = move |target: i64| {
             let view = view.clone();
-            move |_: Option<&gpui_kit::accesskit::ActionData>, _: &mut Window, cx: &mut App| {
-                let _ = view.update(cx, |this, cx| this.edit(cx, |c| set(c, (value + delta).clamp(lo, hi))));
+            move |cx: &mut App| {
+                let _ = view.update(cx, |this, cx| this.edit(cx, |c| set(c, target.clamp(lo, hi))));
             }
         };
-        let control = div()
-            .id(SharedString::from(format!("{key}-stepper")))
-            .role(Role::SpinButton)
-            .aria_label(noun.clone())
-            .aria_numeric_value(value as f64)
-            .aria_min_numeric_value(lo as f64)
-            .aria_max_numeric_value(hi as f64)
-            .aria_numeric_value_step(1.0)
-            .on_a11y_action(AccessibleAction::Increment, step(1))
-            .on_a11y_action(AccessibleAction::Decrement, step(-1))
-            .flex()
-            .items_center()
-            .rounded(px(5.0))
-            .bg(theme::control_bg())
-            .child(button(format!("{key}-minus"), "\u{2212}", format!("Decrease {noun}"), value > lo, -1, cx))
-            .child(div().w(px(1.0)).h(px(14.0)).bg(theme::white(0.12)))
-            .child(button(format!("{key}-plus"), "+", format!("Increase {noun}"), value < hi, 1, cx));
+        let step = |delta: i64| {
+            let to = to(value + delta);
+            move |_: Option<&gpui_kit::accesskit::ActionData>, _: &mut Window, cx: &mut App| to(cx)
+        };
+        let (increment, decrement) = (step(1), step(-1));
+        let (up, down, first, last) = (to(value + 1), to(value - 1), to(lo), to(hi));
+        let minus = button(format!("{key}-minus"), "\u{2212}", format!("Decrease {noun}"), value > lo, -1, cx);
+        let plus = button(format!("{key}-plus"), "+", format!("Increase {noun}"), value < hi, 1, cx);
+        let control = WithWindow::new(move |window, cx| {
+            let handle = tab_stop(format!("{key}-stepper"), window, cx);
+            let el = div()
+                .id(SharedString::from(format!("{key}-stepper")))
+                .role(Role::SpinButton)
+                .aria_label(noun.clone())
+                .aria_numeric_value(value as f64)
+                .aria_min_numeric_value(lo as f64)
+                .aria_max_numeric_value(hi as f64)
+                .aria_numeric_value_step(1.0)
+                .on_a11y_action(AccessibleAction::Increment, increment)
+                .on_a11y_action(AccessibleAction::Decrement, decrement)
+                .track_focus(&handle)
+                .on_key_down(move |e: &KeyDownEvent, _, cx| {
+                    if e.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    match e.keystroke.key.as_str() {
+                        "up" | "right" => up(cx),
+                        "down" | "left" => down(cx),
+                        "home" => first(cx),
+                        "end" => last(cx),
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                })
+                .flex()
+                .items_center()
+                .rounded(px(5.0))
+                .bg(theme::control_bg())
+                .child(minus)
+                .child(div().w(px(1.0)).h(px(14.0)).bg(theme::white(0.12)))
+                .child(plus);
+            focus_ring(el, &handle, 5.0, 0.0, 1.0, window).into_any_element()
+        });
         row(label_text, help, control)
     }
 
@@ -547,59 +721,70 @@ impl Settings {
     /// the one the colors match checked.
     pub fn swatch_grid(&mut self, key: &'static str, items: Vec<Swatch>, cx: &mut Context<Self>) -> AnyElement {
         let count = items.len();
-        let cells: Vec<AnyElement> = items
-            .into_iter()
-            .enumerate()
-            .map(|(i, item)| {
-                let apply = item.apply.clone();
-                div()
-                    .id(SharedString::from(format!("{key}-swatch-{i}")))
-                    .role(Role::RadioButton)
-                    .aria_label(format!("{} colors", item.name))
-                    .aria_toggled(if item.selected { Toggled::True } else { Toggled::False })
-                    .aria_position_in_set(i + 1)
-                    .aria_size_of_set(count)
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .bg(theme::white(0.06))
-                    .border_color(if item.selected { theme::accent() } else { theme::white(0.1) })
-                    // the thicker selected border takes from the padding, so nothing shifts
-                    .when(item.selected, |d| d.border_2().p(px(5.0)))
-                    .when(!item.selected, |d| d.border_1().p(px(6.0)).hover(|s| s.bg(theme::white(0.1))))
-                    .cursor_pointer()
-                    .child(div().flex().flex_none().children(
-                        item.colors.iter().map(|c| div().w(px(10.0)).h(px(10.0)).bg(to_hsla(*c))),
-                    ))
-                    .child(div().text_size(px(11.0)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(item.name))
-                    .on_click(cx.listener(move |this: &mut Settings, _: &ClickEvent, _, cx| {
-                        let apply = apply.clone();
-                        this.edit(cx, move |c| apply(c));
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-        let mut rows = Vec::new();
-        let mut it = cells.into_iter().peekable();
-        while it.peek().is_some() {
-            let mut row: Vec<AnyElement> = it.by_ref().take(3).collect();
-            while row.len() < 3 {
-                row.push(div().flex_1().into_any_element());
+        let picked = items.iter().position(|item| item.selected);
+        let apply = Rc::new(cx.listener(|this: &mut Settings, apply: &Rc<dyn Fn(&mut WallpaperConfig)>, _, cx| {
+            let apply = apply.clone();
+            this.edit(cx, move |c| apply(c));
+        }));
+        WithWindow::new(move |window, cx| {
+            let applies: Vec<_> = items.iter().map(|item| item.apply.clone()).collect();
+            let pick = apply.clone();
+            let keys = KeyGroup::new(format!("{key}-swatches"), count, picked, window, cx,
+                                     Rc::new(move |i, window, cx| pick(&applies[i], window, cx)));
+            let cells: Vec<AnyElement> = items
+                .into_iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    let apply = apply.clone();
+                    let preset = item.apply.clone();
+                    let cell = div()
+                        .id(SharedString::from(format!("{key}-swatch-{i}")))
+                        .role(Role::RadioButton)
+                        .aria_label(format!("{} colors", item.name))
+                        .aria_toggled(if item.selected { Toggled::True } else { Toggled::False })
+                        .aria_position_in_set(i + 1)
+                        .aria_size_of_set(count)
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .bg(theme::white(0.06))
+                        .border_color(if item.selected { theme::accent() } else { theme::white(0.1) })
+                        // the thicker selected border takes from the padding, so nothing shifts
+                        .when(item.selected, |d| d.border_2().p(px(5.0)))
+                        .when(!item.selected, |d| d.border_1().p(px(6.0)).hover(|s| s.bg(theme::white(0.1))))
+                        .cursor_pointer()
+                        .child(div().flex().flex_none().children(
+                            item.colors.iter().map(|c| div().w(px(10.0)).h(px(10.0)).bg(to_hsla(*c))),
+                        ))
+                        .child(div().text_size(px(11.0)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(item.name))
+                        .on_click(move |_, window, cx| apply(&preset, window, cx));
+                    // a pixel clear of the swatch, so it reads apart from the picked one's border
+                    keys.item(cell, i, 0.0, if item.selected { 2.0 } else { 1.0 }, 1.0, window).into_any_element()
+                })
+                .collect();
+            let mut rows = Vec::new();
+            let mut it = cells.into_iter().peekable();
+            while it.peek().is_some() {
+                let mut row: Vec<AnyElement> = it.by_ref().take(3).collect();
+                while row.len() < 3 {
+                    row.push(div().flex_1().into_any_element());
+                }
+                rows.push(div().flex().gap(px(6.0)).children(row));
             }
-            rows.push(div().flex().gap(px(6.0)).children(row));
-        }
-        div()
-            .id(SharedString::from(format!("{key}-swatches")))
-            .role(Role::RadioGroup)
-            .aria_label("Color presets")
-            .py(px(8.0))
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .children(rows)
-            .into_any_element()
+            div()
+                .id(SharedString::from(format!("{key}-swatches")))
+                .role(Role::RadioGroup)
+                .aria_label("Color presets")
+                .py(px(8.0))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .children(rows)
+                .into_any_element()
+        })
+        .into_any_element()
     }
 
     /// Live Earth's frozen moment, picked as a local date and time, with Now beside it.
@@ -737,5 +922,30 @@ impl Settings {
             .child(div().flex().items_center().justify_between().child(title).child(button))
             .child(seg)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::arrow_target;
+
+    #[test]
+    fn arrows_step_a_radio_group_around_its_ends() {
+        assert_eq!(arrow_target("right", 0, 3, 0, true), Some(1));
+        assert_eq!(arrow_target("down", 2, 3, 0, true), Some(0));
+        assert_eq!(arrow_target("left", 0, 3, 0, true), Some(2));
+        assert_eq!(arrow_target("end", 0, 3, 0, true), Some(2));
+        assert_eq!(arrow_target("tab", 0, 3, 0, true), None);
+        assert_eq!(arrow_target("right", 0, 0, 0, true), None);
+    }
+
+    #[test]
+    fn arrows_move_through_a_grid_and_stop_at_its_edges() {
+        // 7 cells, 5 to a row
+        assert_eq!(arrow_target("down", 1, 7, 5, false), Some(6));
+        assert_eq!(arrow_target("down", 3, 7, 5, false), Some(3));
+        assert_eq!(arrow_target("up", 6, 7, 5, false), Some(1));
+        assert_eq!(arrow_target("left", 0, 7, 5, false), Some(0));
+        assert_eq!(arrow_target("home", 4, 7, 5, false), Some(0));
     }
 }
