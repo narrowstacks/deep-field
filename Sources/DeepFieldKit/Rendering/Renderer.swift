@@ -108,8 +108,15 @@ package final class Renderer {
     /// Seconds on the scenes' clock: since the renderer started, slowed while reduced motion calms
     /// the wallpaper. The clock carries on from where it is when the rate changes, as the core's
     /// `MotionClock` does, so nothing jumps; until then it reads real time exactly.
-    package var elapsed: Double { clockAnchor.scene + (CACurrentMediaTime() - start - clockAnchor.real) * clockAnchor.rate }
+    package var elapsed: Double {
+        clockLock.lock(); defer { clockLock.unlock() }
+        return sceneTime(CACurrentMediaTime() - start)
+    }
     private var clockAnchor = (real: 0.0, scene: 0.0, rate: 1.0)
+    // the anchor's three numbers change together on the main thread; the lock keeps a reader on
+    // another thread from seeing half of a change
+    private let clockLock = NSLock()
+    private func sceneTime(_ real: Double) -> Double { clockAnchor.scene + (real - clockAnchor.real) * clockAnchor.rate }
 
     /// Posted on the main thread when `motion` changes.
     package static let motionChanged = Notification.Name("DeepFieldReducedMotionChanged")
@@ -125,10 +132,12 @@ package final class Renderer {
     package func updateMotion() {
         let m = ReducedMotion.effective(ConfigStore.shared.config, systemReduceMotion: systemReduceMotion)
         guard m != motion else { return }
+        clockLock.lock()
         if m.rate != clockAnchor.rate {
             let real = CACurrentMediaTime() - start
-            clockAnchor = (real: real, scene: elapsed, rate: m.rate)
+            clockAnchor = (real: real, scene: sceneTime(real), rate: m.rate)
         }
+        clockLock.unlock()
         motion = m
         NotificationCenter.default.post(name: Self.motionChanged, object: nil)
     }
