@@ -2,7 +2,7 @@ import CDeepFieldCore
 import Foundation
 
 /// The settings, presets and schedule the Mac keeps in UserDefaults follow the core's rule for a
-/// saved document (`core/src/saved.rs`, `ffi/src/saved.rs`), as Windows' files do: the app hands
+/// saved document (`crates/core/src/saved.rs`, `crates/ffi/src/saved.rs`), as Windows' files do: the app hands
 /// over the stored bytes, the core says what they hold and what a save stores, and the app stores it.
 package enum SavedCore {
     enum Kind: String { case config, presets, schedule }
@@ -85,7 +85,7 @@ package enum SavedCore {
         var (k, f) = (key, file)
         if taken(k, f) {
             // a stamped copy holding these bytes already is reused, so a save that keeps failing
-            // doesn't add one per try (as SavedFile does in core/src/saved.rs)
+            // doesn't add one per try (as SavedFile does in crates/core/src/saved.rs)
             let fileSuffixes = ((try? fm.contentsOfDirectory(atPath: file.deletingLastPathComponent().path)) ?? []).compactMap { name -> String? in
                 let stripped = ext.isEmpty ? name : (name.hasSuffix(".\(ext)") ? String(name.dropLast(ext.count + 1)) : nil)
                 return stripped.flatMap { $0.hasPrefix(base + "-") ? String($0.dropFirst(base.count)) : nil }

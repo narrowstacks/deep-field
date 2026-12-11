@@ -1,6 +1,6 @@
 import Foundation
 
-/// The log for bug reports, written by the core (core/src/log.rs) to
+/// The log for bug reports, written by the core (crates/core/src/log.rs) to
 /// ~/Library/Logs/DeepField/deepfield.log, where the core's own panics go too. Simple logging
 /// keeps errors, warnings and notable events; Verbose Logging adds detail. Errors, warnings and
 /// events also go to the system log, as they always have.

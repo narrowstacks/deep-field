@@ -1,7 +1,7 @@
 import CDeepFieldCore
 import Foundation
 
-/// User presets' logic runs in the Rust core (`core/src/presets.rs`), which the Windows port
+/// User presets' logic runs in the Rust core (`crates/core/src/presets.rs`), which the Windows port
 /// shares, so both apps apply presets and read and write `.deepfield` files the same way. Presets
 /// cross as their saved JSON, the current settings as a `CoreConfig` handle.
 enum PresetCore {

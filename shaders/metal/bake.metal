@@ -55,7 +55,7 @@ static float3 accel(float3 p, float h2) {
 }
 
 // ---------- bake: tidal disruption (star, stream and jets, traced with the black hole) ----------
-// T is `bake_params` in core/src/scenes/tidal_disruption.rs: a = (star center, radius), b = (near
+// T is `bake_params` in crates/core/src/scenes/tidal_disruption.rs: a = (star center, radius), b = (near
 // axis, far axis, stream start angle, stream end), c = (stream start radius, merge radius,
 // winding, 0), d = (widths).
 

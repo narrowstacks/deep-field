@@ -18,7 +18,7 @@ enum RenderCommand {
                        flags: ["--defaults", "--smooth", "--no-events", "--open", "--quiet", "--loop"])
     }
 
-    /// What to render, worked out by the core (`core/src/cli/render.rs`, shared with Windows). It
+    /// What to render, worked out by the core (`crates/core/src/cli/render.rs`, shared with Windows). It
     /// crosses as JSON read by JSONDecoder, which keeps every digit of a number.
     struct Plan: Decodable {
         struct Motion: Decodable {

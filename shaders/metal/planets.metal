@@ -1,7 +1,7 @@
 // ---------- per-frame: planets (lensed scenes and star systems) ----------
 
 // What a planet is made of, unpacked from Planet.misc.w = kind * 8 + ring outer radius (in
-// planet radii, 0 = no rings); see `PlanetSpec::gpu` in core/src/planets.rs. Kinds: 0 gas giant,
+// planet radii, 0 = no rings); see `PlanetSpec::gpu` in crates/core/src/planets.rs. Kinds: 0 gas giant,
 // 1 ice giant, 2 rocky with oceans and clouds, 3 lava world. The spin axis leans by an angle taken from the
 // seed, mostly toward or away from the camera so rings open up rather than lie edge-on.
 struct PlanetLook {

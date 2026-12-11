@@ -2,7 +2,7 @@ import AppKit
 import DeepFieldKit
 import SwiftUI
 
-/// One of the core's sliders (`core/src/sliders.rs`), by id: its title, range, value text, help
+/// One of the core's sliders (`crates/core/src/sliders.rs`), by id: its title, range, value text, help
 /// and whether it shows come from there; where it sits is the layout's. One the config can hide
 /// needs `.sliderVisibility(for:)` on its form.
 struct SliderRow: View {

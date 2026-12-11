@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 
-/// Runs the schedule: asks the core (`WallpaperSchedule.evaluate`, `core/src/schedule.rs`) which
+/// Runs the schedule: asks the core (`WallpaperSchedule.evaluate`, `crates/core/src/schedule.rs`) which
 /// entry is due and whether to switch to it, switches with a transition, and sets a timer for the
 /// next switch. Each switch happens once, when its slot begins, so changes made by hand in between
 /// stay until the next one. A Focus filter takes precedence: nothing switches while one is on.

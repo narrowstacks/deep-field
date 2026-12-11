@@ -1,6 +1,6 @@
 // ---------- per-frame: galaxy ----------
 
-// Mirrors `velocity` in core/src/scenes/galaxy.rs: flat rotation curve with a dark matter halo,
+// Mirrors `velocity` in crates/core/src/scenes/galaxy.rs: flat rotation curve with a dark matter halo,
 // falling (Keplerian) curve from visible mass alone.
 static float galaxyVelocity(float r, bool darkMatter) {
     if (darkMatter) return 1.0 - exp(-r / 0.12);

@@ -2,7 +2,7 @@ import Foundation
 
 package struct WallpaperConfig: Codable, Equatable {
     /// The default settings, which the core holds (`WallpaperConfig::default` in
-    /// core/src/config.rs), with the colors tuned in shader light already turned into picks.
+    /// crates/core/src/config.rs), with the colors tuned in shader light already turned into picks.
     package init() { self = Self.defaults }
 
     /// Read once. Nothing its decode reaches calls `WallpaperConfig()`: `ImageSettings` falls back
@@ -264,7 +264,7 @@ package struct WallpaperConfig: Codable, Equatable {
     package var mergerHot: RGB
     package var mergerCool: RGB
 
-    // Black hole merger (the defaults are GW150914; see `Detection` in core/src/catalog.rs)
+    // Black hole merger (the defaults are GW150914; see `Detection` in crates/core/src/catalog.rs)
     package var bbhModel: BlackHoleMergerModel
     package var bbhMassRatio: Double           // lighter over heavier
     package var bbhSpin: Double                // the remnant's spin, 0 to 1

@@ -54,7 +54,7 @@ package enum Frequency: String, Codable, CaseIterable, Identifiable, CatalogTitl
 }
 
 /// What the wallpaper does while the system asks apps to reduce motion (`ReduceMotion` in
-/// core/src/config.rs; what each does is the core's, `Motion::effective` in core/src/motion.rs).
+/// crates/core/src/config.rs; what each does is the core's, `Motion::effective` in crates/core/src/motion.rs).
 package enum ReduceMotion: String, Codable, CaseIterable, Identifiable, CatalogTitled {
     case calm, still, ignore
     package var id: String { rawValue }

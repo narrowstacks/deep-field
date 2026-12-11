@@ -1,0 +1,15 @@
+[package]
+name = "deepfield-ffi"
+version = "0.1.0"
+edition = "2021"
+description = "The C interface the Mac app calls deepfield-core through (crates/ffi/include/deepfield_core.h)"
+license-file = "../../LICENSE"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+deepfield-core = { path = "../core" }
+serde_json.workspace = true
+bytemuck.workspace = true
+glam.workspace = true

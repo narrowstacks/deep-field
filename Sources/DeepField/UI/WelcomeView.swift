@@ -193,7 +193,7 @@ struct WelcomeView: View {
 
 /// One example tweak: a name, what it does, and how to turn it on and back off. Off puts the
 /// fields it touches back to what they were when the guide opened. The tweaks and what they do
-/// are the core's (`core/src/tweaks.rs`); the symbols are the Mac's.
+/// are the core's (`crates/core/src/tweaks.rs`); the symbols are the Mac's.
 struct Tweak: Identifiable {
     let id: String
     let title: String

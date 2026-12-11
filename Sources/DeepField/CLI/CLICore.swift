@@ -2,7 +2,7 @@ import CDeepFieldCore
 import DeepFieldKit
 import Foundation
 
-/// The core's command line (`core/src/cli/`, shared with Windows) crosses as JSON; these make the
+/// The core's command line (`crates/core/src/cli/`, shared with Windows) crosses as JSON; these make the
 /// calls and read and write it. A call the core can't answer is logged by `CoreCall` and comes
 /// back nil, which each command reports as a command line that couldn't be read.
 enum CLICore {

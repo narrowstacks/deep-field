@@ -2,7 +2,7 @@ import CDeepFieldCore
 import Foundation
 
 /// Which saved settings belong to which scene comes from the Rust core
-/// (`core/src/customization.rs`), which the Windows port shares. Configs go in as `CoreConfig`
+/// (`crates/core/src/customization.rs`), which the Windows port shares. Configs go in as `CoreConfig`
 /// handles and come back as JSON. Scene names come from `SceneKind`, so the core always answers
 /// (--check-core); if it ever doesn't, `CoreCall` logs it and each call falls back to leaving
 /// things as they are.

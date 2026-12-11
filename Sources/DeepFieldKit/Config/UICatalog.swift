@@ -2,7 +2,7 @@ import Foundation
 
 /// The settings windows' words and named choices: option titles, scene blurbs and notes, the black
 /// hole merger's detections, the eclipse air presets, the welcome guide's tweaks and the
-/// schedule's transitions. They come from the Rust core (`core/src/catalog.rs`), which the Windows
+/// schedule's transitions. They come from the Rust core (`crates/core/src/catalog.rs`), which the Windows
 /// port shares, read once. `--check-core` decodes the catalog and checks every case the Mac shows
 /// has its entry, so a failure here is a bug.
 package struct UICatalog: Decodable {
@@ -27,7 +27,7 @@ package struct UICatalog: Decodable {
         package let shaderIndex: Float
     }
 
-    /// A slider (`core/src/sliders.rs`); its value text and whether it shows come from the core
+    /// A slider (`crates/core/src/sliders.rs`); its value text and whether it shows come from the core
     /// apart, as they change with the config.
     package struct Slider: Decodable {
         package let id: String
@@ -41,7 +41,7 @@ package struct UICatalog: Decodable {
         package let conditional: Bool
     }
 
-    /// A whole-number setting's stepper range (`core/src/sliders.rs`), by its saved key.
+    /// A whole-number setting's stepper range (`crates/core/src/sliders.rs`), by its saved key.
     struct Stepper: Decodable {
         let key: String
         package let lo: Int

@@ -1,6 +1,6 @@
 import Foundation
 
-/// A named color look for one scene, from the Rust core (`core/src/color_presets.rs`), which the
+/// A named color look for one scene, from the Rust core (`crates/core/src/color_presets.rs`), which the
 /// Windows port shares. The black hole, wormhole and disk-colored TDE use the shared palette
 /// presets instead (`PaletteConfig.presets`).
 package struct ColorPreset: Decodable {

@@ -437,9 +437,14 @@ def main(argv=None):
     a_shaders, b_shaders, a_bind, b_bind = o.a_shaders, o.b_shaders, None, None
     if o.base:
         base = scratch / "base"
-        extract(o.base, ["shaders", "render-wgpu/wgsl"], base)
-        a_shaders, a_bind = base / "shaders", base / "render-wgpu" / "wgsl"
-        b_shaders, b_bind = b_shaders or REPO / "shaders", REPO / "render-wgpu" / "wgsl"
+        # the WGSL bindings moved under crates/ in December 2026; older refs keep them at the root
+        bind = "crates/render-wgpu/wgsl"
+        if subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", f"{o.base}:{bind}"],
+                          capture_output=True).returncode != 0:
+            bind = "render-wgpu/wgsl"
+        extract(o.base, ["shaders", bind], base)
+        a_shaders, a_bind = base / "shaders", base / bind
+        b_shaders, b_bind = b_shaders or REPO / "shaders", REPO / "crates" / "render-wgpu" / "wgsl"
     a = Side("A", a_bin, a_shaders and a_shaders.resolve(), a_bind)
     b = Side("B", b_bin, b_shaders and b_shaders.resolve(), b_bind)
     print(f"A: {a.describe()}" + (f" (git {o.base})" if o.base else ""))

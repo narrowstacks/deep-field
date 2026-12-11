@@ -1,7 +1,7 @@
 import CDeepFieldCore
 import Foundation
 
-/// The schedule's logic runs in the Rust core (`core/src/schedule.rs`), which the Windows port
+/// The schedule's logic runs in the Rust core (`crates/core/src/schedule.rs`), which the Windows port
 /// shares; the schedule crosses as its saved JSON, and the local calendar (time zone, daylight
 /// saving, how a time reads) is this app's, through callbacks.
 extension WallpaperSchedule {

@@ -26,7 +26,7 @@ STAGE="$OUT/$NAME"
 step() { printf '==> %s\n' "$*"; }
 
 if [[ "${SKIP_BUILD:-0}" != 1 ]]; then
-  # the programs are the app crate's (app/), over the Linux host crate (linux/)
+  # the programs are the app crate's (crates/app/), over the Linux host crate (crates/linux/)
   step "Building deepfield and deepfield-wallpaper $VERSION for $ARCH"
   (cd app && cargo build --profile dist --locked)
   # the Customize window keeps its own workspace (GPUI's tree stays out of the wallpaper's)
@@ -37,7 +37,7 @@ fi
 step "Staging in $STAGE"
 rm -rf "$STAGE" "$OUT/$NAME.tar.gz"
 mkdir -p "$STAGE"
-install -m 755 target/dist/deepfield target/dist/deepfield-wallpaper customize/target/dist/deepfield-settings "$STAGE/"
+install -m 755 target/dist/deepfield target/dist/deepfield-wallpaper crates/customize/target/dist/deepfield-settings "$STAGE/"
 cp -R Resources/Earth "$STAGE/Earth"
 cp LICENSE "$STAGE/LICENSE"
 cat > "$STAGE/README.txt" <<TXT

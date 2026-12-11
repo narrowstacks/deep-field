@@ -94,7 +94,7 @@ enum CoreCheck {
     }
 
     /// The event calls: the kinds by name, Show Me's answer either side of an eclipse's totality
-    /// (as core/src/sky_cover.rs tests it), and the start list.
+    /// (as crates/core/src/sky_cover.rs tests it), and the start list.
     private static func events() -> [String] {
         var failures: [String] = []
         let named = EventSchedule.named
@@ -243,7 +243,7 @@ enum CoreCheck {
         }
     }
 
-    /// The settings' words (core/src/catalog.rs): the catalog decodes, and every case of every
+    /// The settings' words (crates/core/src/catalog.rs): the catalog decodes, and every case of every
     /// option enum the Mac shows, every scene, transition and tweak has its entry.
     private static func catalog() -> [String] {
         var failures: [String] = []

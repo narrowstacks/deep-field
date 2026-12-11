@@ -94,7 +94,7 @@ final class LockScreenStill: ObservableObject {
 
     // MARK: rendering
 
-    /// What the still depends on (from the core, `core/src/still.rs`): equal looks need no new still.
+    /// What the still depends on (from the core, `crates/core/src/still.rs`): equal looks need no new still.
     static func look(_ c: WallpaperConfig) -> WallpaperConfig { StillCore.lockLook(c) }
 
     private static let leftAlone = "Not updated: you chose another desktop picture. Use Set now to replace it."
