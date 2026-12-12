@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::config::WallpaperConfig;
+use crate::tr;
 use crate::config_store::dir;
 use crate::saved::{Format, OnInvalid, Reload, SaveError, Saved, SavedFile, State, Storage, Unreadable};
 
@@ -305,21 +306,20 @@ impl<S: Storage> PresetStore<S> {
             // a list kept aside by the next save is no reason to stop saving
             return Some(match (u, self.doc.on_invalid()) {
                 (Unreadable::Invalid { reason, .. }, OnInvalid::KeepCopy) => {
-                    format!("{} doesn't read ({reason}); the next preset change keeps a copy of it and replaces it", self.name())
+                    tr!("saved-presets-invalid", file = &self.name(), reason = &reason.to_string())
                 }
-                _ => format!("{} doesn't read ({}); presets aren't saved until it does", self.name(), u.reason()),
+                _ => tr!("saved-presets-blocked", file = &self.name(), reason = &u.reason().to_string()),
             });
         }
         match self.doc.value().unread.len() {
             0 => None,
-            1 => Some(format!("1 preset in {} can't be read by this version; it is kept as it is", self.name())),
-            n => Some(format!("{n} presets in {} can't be read by this version; they are kept as they are", self.name())),
+            n => Some(tr!("saved-presets-unread", count = n as f64, file = &self.name())),
         }
     }
 
     /// Why a save wrote nothing, as the menus and the command line show it.
     fn failed(&self, e: SaveError) -> String {
-        format!("couldn't save {}: {}", self.name(), e.describe("it"))
+        tr!("saved-presets-save-failed", file = &self.name(), error = &e.describe("it"))
     }
 
     /// An edit of the list as the file has it now (`Saved::edit`), so it lands on another
@@ -347,7 +347,7 @@ impl<S: Storage> PresetStore<S> {
             let trimmed = name.trim();
             let mut p = UserPreset::new(if trimmed.is_empty() { "Untitled" } else { trimmed }, config.clone());
             if list.unread_named(&p.name) {
-                return Err(format!("a preset called \u{201C}{}\u{201D} is saved but this version can't read it, so it isn't replaced", p.name));
+                return Err(tr!("saved-presets-unread-named", name = &p.name));
             }
             p.includes_place = include_place.unwrap_or(false);
             if let Some(i) = list.presets.iter().position(|q| same_name(&q.name, &p.name)) {
@@ -798,7 +798,7 @@ mod tests {
         let m = Memory::holding("{\"not\": \"a list\"}");
         let mut s = PresetStore::keeping_copies(m.clone());
         assert!(s.problem().unwrap().contains("keeps a copy"), "the note says what the next save does");
-        assert!(PresetStore::open(m.clone()).problem().unwrap().contains("aren't saved until"));
+        assert!(PresetStore::open(m.clone()).problem().unwrap().contains("does not save presets until"));
         assert_eq!(s.replace(vec![p.clone()]), Ok(()));
         assert_eq!(m.0.borrow().copy.as_deref(), Some(&b"{\"not\": \"a list\"}"[..]));
         assert_eq!(PresetStore::open(m.clone()).presets(), std::slice::from_ref(&p));

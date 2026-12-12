@@ -237,7 +237,7 @@ mod tests {
         let stored = json!([good, { "id": "B", "name": "Newer", "config": 7 }]).to_string();
         let r = call_read("presets", Some(stored.as_bytes()));
         assert_eq!((r["state"].as_str(), r["value"].as_array().unwrap().len()), (Some("read"), 1));
-        assert!(r["note"].as_str().unwrap().starts_with("1 preset in the saved preset list"));
+        assert!(r["note"].as_str().unwrap().contains("cannot read 1 preset in the saved preset list"));
         // every readable one deleted: the unread one stays
         let w = call_write("presets", Some(stored.as_bytes()), "[]", None);
         let written: Value = serde_json::from_str(w["write"].as_str().unwrap()).unwrap();
