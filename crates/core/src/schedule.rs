@@ -807,12 +807,12 @@ impl<S: Storage> ScheduleStore<S> {
     /// failed, or a file that doesn't read. None when all is well.
     pub fn problem(&self) -> Option<String> {
         if let Some(e) = &self.save_error {
-            return Some(format!("couldn't save the schedule: {e}"));
+            return Some(tr!("saved-schedule-save-failed", error = &e.to_string()));
         }
         match self.doc.unreadable()? {
-            Unreadable::Blocked(e) => Some(format!("can't read schedule.json ({e}); not saving over it until it reads")),
+            Unreadable::Blocked(e) => Some(tr!("saved-schedule-blocked", reason = &e.to_string())),
             Unreadable::Invalid { reason, .. } => {
-                Some(format!("schedule.json isn't valid ({reason}); the next change keeps a copy of it first"))
+                Some(tr!("saved-schedule-invalid", reason = &reason.to_string()))
             }
         }
     }
@@ -821,12 +821,11 @@ impl<S: Storage> ScheduleStore<S> {
     /// this version can't read, which are kept as they are.
     pub fn note(&self) -> Option<String> {
         if let Some(name) = &self.kept_copy {
-            return Some(format!("kept the schedule that didn't read as {name}"));
+            return Some(tr!("saved-schedule-kept-copy", file = &name.to_string()));
         }
         match self.doc.value().unread.len() {
             0 => None,
-            1 => Some("1 entry in schedule.json can't be read by this version; it is kept as it is".into()),
-            n => Some(format!("{n} entries in schedule.json can't be read by this version; they are kept as they are")),
+            n => Some(tr!("saved-schedule-unread", count = n as f64)),
         }
     }
 }
@@ -920,7 +919,7 @@ mod tests {
         assert_eq!(m.0.borrow().copy.as_deref(), Some(&b"{ \"entries\": ["[..]));
         assert_eq!(stored(&m)["entries"].as_array().unwrap().len(), 1);
         assert_eq!(store.problem(), None);
-        assert!(store.note().unwrap().ends_with("as copy"), "names the copy the storage made");
+        assert!(store.note().unwrap().ends_with("is in copy."), "names the copy the storage made");
         // entries that aren't a list don't make a schedule either
         assert!(ScheduleJson::decode(br#"{"entries": {"a": 1}}"#).is_err());
         assert_eq!(ScheduleJson::decode(b"  \n").unwrap().schedule.entries, Vec::new());
@@ -954,7 +953,7 @@ mod tests {
         // the readable ones run, and nothing is wrong, only noted
         assert_eq!(store.schedule().entries.len(), 2);
         assert_eq!(store.problem(), None);
-        assert!(store.note().unwrap().starts_with("1 entry"));
+        assert!(store.note().unwrap().contains("cannot read 1 entry in"));
         // an edit keeps it in its place
         let mut off = store.schedule().clone();
         off.enabled = false;
