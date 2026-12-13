@@ -210,11 +210,11 @@ jobs:
 
       - name: Check the app icon
         if: github.event_name != 'pull_request'
-        run: ..\crates\windows\scripts\check-icon.ps1 target\release\deepfield-settings.exe
+        run: ..\windows\scripts\check-icon.ps1 target\release\deepfield-settings.exe
 
       - name: Check the Media Foundation imports
         if: github.event_name != 'pull_request'
-        run: ..\crates\windows\scripts\check-imports.ps1 target\release\deepfield-settings.exe
+        run: ..\windows\scripts\check-imports.ps1 target\release\deepfield-settings.exe
 
       # Runs the helpers that don't need the window (supervise.rs). Not on pull requests, which
       # only type-check this crate; after the build so it reuses the release artifacts.
