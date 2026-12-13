@@ -210,7 +210,7 @@ jobs:
 
       - name: Check the app icon
         if: github.event_name != 'pull_request'
-        run: ..\crates\windows\scripts\check-icon.ps1 target\release\deepfield-settings.exe
+        run: ..\windows\scripts\check-icon.ps1 target\release\deepfield-settings.exe
 
       - name: Check the Media Foundation imports
         if: github.event_name != 'pull_request'
