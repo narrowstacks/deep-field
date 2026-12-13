@@ -1,0 +1,5 @@
+# The one Rust version for every build: local ones (rustup reads this file), CI, and the release
+# (through .github/actions/rust). A new stable release can then never change what ships by
+# itself. Bump it in a pull request of its own, so CI builds everything with it first.
+[toolchain]
+channel = "1.95.0"

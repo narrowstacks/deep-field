@@ -44,6 +44,10 @@ $hostArch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitect
 
 $WinSparkleVersion = '0.9.4'
 $WinSparkleSha256 = '6037df37fc263bd1650a1c4949681a9d40ffe991d01f35892a406cb5d103c976'
+# Azure Artifact Signing's signtool plugin (its x64 Azure.CodeSigning.Dlib.dll), from NuGet. To
+# move to a newer one, download its .nupkg and put its version and SHA-256 here.
+$SigningClientVersion = '1.0.95'
+$SigningClientSha256 = '3bfcf1e0a3cb42af1692f0a8ed45c15de070c2de86f28a59b2795d904d8a920f'
 
 function Step($text) { Write-Host "==> $text" -ForegroundColor Cyan }
 
@@ -133,11 +137,19 @@ function Invoke-Sign([string[]]$files) {
         } finally { Remove-Item $pfx -Force -ErrorAction SilentlyContinue }
     } elseif ($env:AZURE_SIGNING_ENDPOINT) {
         Step "Signing with Azure Artifact Signing: $($files | Split-Path -Leaf)"
-        $client = Join-Path $cache 'signing-client'
+        # A pinned release, checked by its hash before it is opened: this job holds the signing
+        # secrets, so a changed or substituted package must stop it, not run in it.
+        $client = Join-Path $cache "signing-client-$SigningClientVersion"
         if (-not (Test-Path $client)) {
             New-Item -ItemType Directory -Force $cache | Out-Null
-            $nupkg = Join-Path $cache 'signing-client.zip'
-            Invoke-WebRequest 'https://www.nuget.org/api/v2/package/Microsoft.Trusted.Signing.Client' -OutFile $nupkg
+            $nupkg = Join-Path $cache "signing-client-$SigningClientVersion.zip"
+            $id = 'microsoft.trusted.signing.client'
+            Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/$id/$SigningClientVersion/$id.$SigningClientVersion.nupkg" -OutFile $nupkg
+            $hash = (Get-FileHash $nupkg -Algorithm SHA256).Hash.ToLower()
+            if ($hash -ne $SigningClientSha256) {
+                Remove-Item $nupkg
+                throw "Microsoft.Trusted.Signing.Client $SigningClientVersion download has the wrong SHA-256 ($hash)"
+            }
             Expand-Archive $nupkg $client
         }
         $dlib = Get-ChildItem $client -Recurse -Filter 'Azure.CodeSigning.Dlib.dll' | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
@@ -166,13 +178,15 @@ function Invoke-Sign([string[]]$files) {
 if (-not $SkipBuild) {
     Step "Building deepfield and deepfield-wallpaper $Version for $Arch"
     # the programs are the app crate's (crates/app/), over the Windows host crate (crates/windows/)
-    Invoke-Checked cargo @('build', '--profile', 'dist', '--target', $triple) (Join-Path $repo 'crates\app')
+    # --locked, as CI builds: a Cargo.lock that no longer matches the manifests stops the release
+    # instead of resolving new versions on the day of the release
+    Invoke-Checked cargo @('build', '--profile', 'dist', '--locked', '--target', $triple) (Join-Path $repo 'crates\app')
     Step "Building deepfield-settings for $Arch"
-    Invoke-Checked cargo @('build', '--profile', 'dist', '--target', $triple) (Join-Path $repo 'crates\customize')
+    Invoke-Checked cargo @('build', '--profile', 'dist', '--locked', '--target', $triple) (Join-Path $repo 'crates\customize')
     if ($Arch -ne $hostArch) {
         # the ci profile (Cargo.toml) builds quickest, and this copy only renders the artwork
         Step "Building a $hostArch deepfield.exe to run here"
-        Invoke-Checked cargo @('build', '--profile', 'ci', '--bin', 'deepfield') (Join-Path $repo 'crates\app')
+        Invoke-Checked cargo @('build', '--profile', 'ci', '--locked', '--bin', 'deepfield') (Join-Path $repo 'crates\app')
     }
 }
 
