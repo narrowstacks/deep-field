@@ -19,6 +19,8 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'VERSION'
+      - 'rust-toolchain.toml'
+      - '.github/actions/rust/**'
       - '.github/workflows/windows.yml'
   pull_request:
     paths:
@@ -33,6 +35,8 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'VERSION'
+      - 'rust-toolchain.toml'
+      - '.github/actions/rust/**'
       - '.github/workflows/windows.yml'
   workflow_dispatch:
 
@@ -76,7 +80,7 @@ jobs:
             if ($debug -notmatch 'cargo test --workspace --lib' -or $debug -notmatch 'quit') { Fail "${shell}: -Test or -Run missing" $debug }
           }
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -186,7 +190,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
 
       - uses: Swatinem/rust-cache@v2
         with:

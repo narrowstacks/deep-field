@@ -15,12 +15,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  # One Rust version for every job here, so a new stable release can't break CI on its own.
-  # Bump it in a PR of its own. windows.yml and release.yml still track stable: move them to the
-  # same version (and add a rust-toolchain.toml) together.
-  RUST_TOOLCHAIN: "1.95.0"
-
 jobs:
   changes:
     # Decides which jobs a change needs. Skipped jobs count as passed for required checks, so
@@ -49,7 +43,7 @@ jobs:
           any() { grep -Eq "$1" <<<"$files" && echo true || echo false; }
           {
             # the Rust workspace; shaders/ is read by crates/render-wgpu/build.rs
-            echo "rust=$(any '^(crates|shaders|scripts/bench)/|^(Cargo\.(toml|lock)|VERSION|rust-toolchain\.toml|clippy\.toml|rustfmt\.toml)$|^\.cargo/|^\.github/workflows/ci\.yml$')"
+            echo "rust=$(any '^(crates|shaders|scripts/bench)/|^(Cargo\.(toml|lock)|VERSION|rust-toolchain\.toml|clippy\.toml|rustfmt\.toml)$|^\.cargo/|^\.github/(workflows/ci\.yml|actions/rust/)')"
             # the translator and the generated files (generate_layouts.py writes the layouts into the
             # Swift and the core; generate-config-fields.py writes the core's config fields into the Swift)
             echo "shaders=$(any '^(shaders|crates/render-wgpu|crates/msl2wgsl)/|^Sources/DeepFieldKit/Rendering/GPULayouts\.swift$|^crates/core/src/gpu_types\.rs$|^crates/core/src/config\.rs$|^Sources/DeepFieldKit/Config/WallpaperConfig\.swift$|^scripts/generate-config-fields\.py$|^\.github/workflows/ci\.yml$')"
@@ -83,9 +77,9 @@ jobs:
           echo "id=$(xcodebuild -version | awk '/Build version/ {print $3}')-$(swift --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
 
       # the Rust core the app links (scripts/build-core.sh), for the app's architectures
-      - uses: dtolnay/rust-toolchain@master
+      # the version in rust-toolchain.toml, as every workflow uses
+      - uses: ./.github/actions/rust
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: ${{ env.UNIVERSAL == '1' && 'aarch64-apple-darwin, x86_64-apple-darwin' || 'aarch64-apple-darwin' }}
 
       - uses: Swatinem/rust-cache@v2
@@ -258,9 +252,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: ./.github/actions/rust
 
       - name: The buffer layouts match their definition
         # shaders/gpu_layouts.def is written into the Metal, Swift and Rust by generate_layouts.py
@@ -289,9 +281,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@master
+      - uses: ./.github/actions/rust
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
 
       - uses: Swatinem/rust-cache@v2

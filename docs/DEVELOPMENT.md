@@ -4,6 +4,8 @@
 
 You need the Swift toolchain from Xcode or the Command Line Tools (`xcode-select --install`),
 and Rust ([rustup](https://rustup.rs)) for the core the app shares with the Windows port.
+`rust-toolchain.toml` names the Rust version; rustup installs it on the first build, and CI and
+the release build with the same one.
 
 ```bash
 git clone https://github.com/narrowstacks/deep-field.git && cd deep-field
