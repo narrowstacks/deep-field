@@ -12,6 +12,11 @@ name: Release
 # the Windows installers and the Linux archives, writes both signed appcasts for the VERSION on
 # that branch (with the Unreleased notes), and keeps them all as workflow artifacts, without
 # making a release or deploying the website.
+#
+# If the Windows or Linux half of a tag's run fails, the Mac release still ships, and the finish
+# job opens an issue. To publish the missing half, re-run the failed jobs of that same run
+# (Actions > the run > Re-run failed jobs, or `gh run rerun RUN_ID --failed`): a manual run of the
+# workflow is only a dry run and publishes nothing.
 on:
   push:
     tags: ['v*.*.*']
@@ -31,6 +36,7 @@ jobs:
     runs-on: macos-26
     outputs:
       version: ${{ steps.ver.outputs.version }}
+      prerelease: ${{ steps.ver.outputs.prerelease }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
     steps:
@@ -93,8 +99,9 @@ jobs:
           [[ -n "$IDENTITY" ]] || { echo "error: no Developer ID Application identity in the certificate" >&2; exit 1; }
           echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
 
-      # the Rust core the app links (scripts/build-core.sh); installs rustup on the runner if missing
-      - uses: dtolnay/rust-toolchain@stable
+      # the Rust core the app links (scripts/build-core.sh), built with the version in
+      # rust-toolchain.toml, as CI builds it; installs rustup on the runner if missing
+      - uses: ./.github/actions/rust
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
 
@@ -156,24 +163,6 @@ jobs:
             --title "Deep Field ${{ steps.ver.outputs.version }}" \
             --notes-file "${{ steps.ver.outputs.notes }}" "${FLAGS[@]}"
 
-      # The website reads releases at build time, and its Vercel builds are opt-in through a
-      # [deploy] marker in the commit subject. An empty commit with that marker on its main
-      # rebuilds it with this release. Made through the API, so nothing is cloned.
-      - name: Deploy the website
-        if: github.event_name == 'push' && steps.ver.outputs.prerelease == 'false'
-        env:
-          GH_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}
-          REPO: narrowstacks/deep-field-website
-          VERSION: ${{ steps.ver.outputs.version }}
-        run: |
-          [[ -n "$GH_TOKEN" ]] || { echo "error: WEBSITE_DEPLOY_TOKEN is not set" >&2; exit 1; }
-          HEAD_SHA=$(gh api "repos/$REPO/git/ref/heads/main" -q .object.sha)
-          TREE=$(gh api "repos/$REPO/git/commits/$HEAD_SHA" -q .tree.sha)
-          NEW=$(gh api "repos/$REPO/git/commits" -f message="chore: ship Deep Field $VERSION [deploy]" \
-            -f tree="$TREE" -f "parents[]=$HEAD_SHA" -q .sha)
-          gh api -X PATCH "repos/$REPO/git/refs/heads/main" -f sha="$NEW" >/dev/null
-          echo "Pushed $NEW to $REPO main"
-
       # A hosted runner is thrown away after the job, but remove everything secret we wrote anyway,
       # in case a later step (or a cache) would see it.
       - name: Scrub signing material
@@ -205,7 +194,7 @@ jobs:
           $v =$env:GITHUB_REF_NAME.Substring(1)
           if ($v -ne (Get-Content VERSION -Raw).Trim()) { throw "tag $env:GITHUB_REF_NAME does not match VERSION" }
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
         with:
           targets: ${{ matrix.arch == 'arm64' && 'aarch64-pc-windows-msvc' || 'x86_64-pc-windows-msvc' }}
 
@@ -276,7 +265,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -308,10 +297,17 @@ jobs:
           merge-multiple: true
           path: release-linux
 
+      # Each archive also goes up under a name without the version, so that
+      # releases/latest/download/DeepField-Linux-<arch>.tar.gz always serves the newest (the
+      # website links it), as DeepField.dmg does for the Mac.
       - name: Add to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" release-linux/DeepField-*-Linux-*.tar.gz --clobber --repo "$GITHUB_REPOSITORY"
+        run: |
+          for f in release-linux/DeepField-*-Linux-*.tar.gz; do
+            cp "$f" "release-linux/DeepField-Linux-${f##*-Linux-}"
+          done
+          gh release upload "$GITHUB_REF_NAME" release-linux/DeepField-*Linux-*.tar.gz --clobber --repo "$GITHUB_REPOSITORY"
 
   # Signs the installers for WinSparkle with the same EdDSA key and sign_update as the Mac's
   # appcast, then adds it and its appcast to the release the Mac job made. Separate from that
@@ -356,12 +352,18 @@ jobs:
           path: build/release-windows/appcast-windows.xml
           if-no-files-found: error
 
+      # Each installer also goes up under a name without the version, so that
+      # releases/latest/download/DeepField-Windows-<arch>.exe always serves the newest (the website
+      # links it). The appcast keeps the versioned names.
       - name: Add to the GitHub release
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "$GITHUB_REF_NAME" build/release-windows/DeepField-*-Windows-*.exe \
+          for f in build/release-windows/DeepField-*-Windows-*.exe; do
+            cp "$f" "build/release-windows/DeepField-Windows-${f##*-Windows-}"
+          done
+          gh release upload "$GITHUB_REF_NAME" build/release-windows/DeepField-*Windows-*.exe \
             build/release-windows/appcast-windows.xml --clobber
 
   # Lists each download's SHA-256 in the release notes and as a SHA256SUMS.txt asset, so a
@@ -389,3 +391,53 @@ jobs:
             gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file body.md
           fi
           gh release upload "$GITHUB_REF_NAME" assets/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+
+  # Last, once every publish job has finished, so the website rebuilds with the release's Windows
+  # and Linux files already in place. A Windows or Linux failure doesn't stop the deploy (the Mac
+  # release is out), but it opens an issue, since installed Windows copies find no appcast until
+  # the failed jobs are re-run (see the top of this file).
+  finish:
+    needs: [release, windows-publish, linux-publish, checksums]
+    if: always() && github.event_name == 'push' && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Report a missing half
+        if: needs.windows-publish.result != 'success' || needs.linux-publish.result != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WINDOWS: ${{ needs.windows-publish.result }}
+          LINUX: ${{ needs.linux-publish.result }}
+        run: |
+          echo "::error::Windows publish: $WINDOWS, Linux publish: $LINUX"
+          cat > body.md <<EOF
+          The release workflow for $GITHUB_REF_NAME published the Mac app, but not every other part:
+
+          - Windows installers and appcast: $WINDOWS
+          - Linux archives: $LINUX
+
+          Until the Windows half is published, installed Windows copies find no appcast-windows.xml, and the website's Windows or Linux download links for the missing files fail.
+
+          To finish the release, re-run the failed jobs of the same run: $RUN_URL (or \`gh run rerun $GITHUB_RUN_ID --failed\`). A manual run of the workflow is only a dry run and does not publish.
+          EOF
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "Release $GITHUB_REF_NAME: Windows or Linux files are missing" --body-file body.md
+
+      # The website reads releases at build time, and its Vercel builds are opt-in through a
+      # [deploy] marker in the commit subject. An empty commit with that marker on its main
+      # rebuilds it with this release. Made through the API, so nothing is cloned.
+      - name: Deploy the website
+        if: needs.release.outputs.prerelease == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}
+          REPO: narrowstacks/deep-field-website
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          [[ -n "$GH_TOKEN" ]] || { echo "error: WEBSITE_DEPLOY_TOKEN is not set" >&2; exit 1; }
+          HEAD_SHA=$(gh api "repos/$REPO/git/ref/heads/main" -q .object.sha)
+          TREE=$(gh api "repos/$REPO/git/commits/$HEAD_SHA" -q .tree.sha)
+          NEW=$(gh api "repos/$REPO/git/commits" -f message="chore: ship Deep Field $VERSION [deploy]" \
+            -f tree="$TREE" -f "parents[]=$HEAD_SHA" -q .sha)
+          gh api -X PATCH "repos/$REPO/git/refs/heads/main" -f sha="$NEW" >/dev/null
+          echo "Pushed $NEW to $REPO main"

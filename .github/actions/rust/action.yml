@@ -1,0 +1,28 @@
+name: Rust
+description: >-
+  Installs the Rust version that rust-toolchain.toml names, so CI and the release build with the
+  same compiler as each other and as a local build.
+inputs:
+  targets:
+    description: Extra targets to install, comma-separated
+    required: false
+    default: ''
+  components:
+    description: Extra components to install, comma-separated
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - id: version
+      shell: bash
+      run: |
+        V=$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' "$GITHUB_WORKSPACE/rust-toolchain.toml")
+        [[ -n "$V" ]] || { echo "error: rust-toolchain.toml names no channel" >&2; exit 1; }
+        echo "toolchain=$V" >> "$GITHUB_OUTPUT"
+
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: ${{ steps.version.outputs.toolchain }}
+        targets: ${{ inputs.targets }}
+        components: ${{ inputs.components }}

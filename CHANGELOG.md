@@ -13,10 +13,10 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 - Linux: the wallpaper stops drawing behind the lock screen on more desktops: Cinnamon and MATE, and any whose locker tells logind the session is locked (light-locker, xfce4-screensaver and others).
 - The Mac app now draws its scenes with the same core as the Windows app, so both look and behave the same.
 - Releases now list the SHA-256 of every download, also as `SHA256SUMS.txt`, so you can check what you downloaded.
+- The website offers the download for your system (Mac, Windows x64 or Arm, Linux x86_64 or arm64), and each release also has the Windows and Linux files under names without the version (`DeepField-Windows-x64.exe`, `DeepField-Linux-arm64.tar.gz` and so on), so a link to the newest one always works.
 - Mac: settings or presets that can't be read are no longer lost: they are copied to `config.invalid.json` or `presets.invalid.json` in `~/Library/Application Support/DeepField` before your next change replaces them (a later copy gets a timestamped name instead of replacing the first), individual presets that can't be read are kept as they are, and the menu says so.
 - Mac: one schedule entry this version can't read (a scene from a newer version, say) no longer empties the whole schedule; it is kept as it is through your edits. A saved schedule that can't be read at all is copied to `schedule.invalid.json` before your next change replaces it, and the Schedule section says so. Settings saved when a Focus began that can't be put back are kept the same way, in `focus-settings.invalid.json`.
 - Show Logs, Verbose Logging and Copy Diagnostics in the menu, and `deepfield logs` on the command line, for reporting a problem.
-- Windows: an error from the tray (the Customize window missing, the log folder or diagnostics unavailable) no longer stops the wallpaper while its message is up, so it keeps drawing and the command line and Customize window can still reach it.
 - Scenes no longer jump every 13 hours 20 minutes of running. A screen that stays in view for 16 hours dissolves briefly instead.
 - Dyson Swarm's rings and Rogue Planet's spin no longer turn in visible steps after weeks without a restart.
 - Comet's Rose colors stay Rose after Deep Field restarts.
