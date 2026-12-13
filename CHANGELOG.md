@@ -2,7 +2,7 @@
 
 All notable changes to Deep Field. Versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.5.0-rc.1] - 2026-12-13
 
 Deep Field now runs on Windows and Linux, and the Mac app now draws its scenes with the same Rust core as those versions, so all three look and behave the same.
 
