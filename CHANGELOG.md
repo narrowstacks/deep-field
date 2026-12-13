@@ -4,41 +4,39 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 
 ## [Unreleased]
 
-- The app's words are rewritten in Simplified Technical English (ASD-STE100): shorter sentences, one word for each thing, and no contractions or idioms, so they are easier to read if English is not your first language. Some menu items have new names: Show Scene on Lock Screen, Detailed Logs and Draw When Windows Cover the Desktop.
-- Deep Field now runs on Windows 10 and 11: every scene on every monitor, with Customize, presets, the schedule, the lock screen still, phone wallpapers and the same `deepfield` command line as the Mac. Download `DeepField-<version>-Windows-x64.exe` from the release; it updates itself.
-- Windows on Arm PCs get their own installer, `DeepField-<version>-Windows-arm64.exe`, which runs natively instead of emulated and updates itself the same way.
-- An early Linux version for X11, on x86_64 and arm64: `DeepField-<version>-Linux-x86_64.tar.gz` or `-Linux-arm64.tar.gz` in the release.
-- Linux: the wallpaper runs on Wayland too, on desktops whose compositor offers layer-shell (KDE Plasma, Sway, Hyprland, niri, COSMIC and others), sharp at any display scale. GNOME on Wayland still uses Xwayland.
-- Linux: on KDE Plasma the wallpaper is a Plasma wallpaper plugin, installed and selected for you, so the desktop's icons and widgets stay on top. Hiding the wallpaper or quitting puts your own wallpaper back, and your picture shows if Deep Field stops.
-- Linux: on Plasma the wallpaper stops drawing while windows cover the whole display, as on the Mac, Windows and X11.
-- Linux: a notification and a tray item tell you when a newer version is out, checked once a day or with Check for Updates in the tray. Check for Updates Automatically turns the daily check off.
-- Linux: a machine with no Vulkan driver now gets an error that names what is missing and what to install (Mesa's Vulkan drivers or the NVIDIA driver), says which GPU it did find through OpenGL, and links the Linux guide, in the command line, the log and the tray.
-- Linux: the wallpaper stops drawing behind the lock screen on more desktops: Cinnamon and MATE, and any whose locker tells logind the session is locked (light-locker, xfce4-screensaver and others).
-- The Mac app now draws its scenes with the same core as the Windows app, so both look and behave the same.
-- Releases now list the SHA-256 of every download, also as `SHA256SUMS.txt`, so you can check what you downloaded.
-- The website offers the download for your system (Mac, Windows x64 or Arm, Linux x86_64 or arm64), and each release also has the Windows and Linux files under names without the version (`DeepField-Windows-x64.exe`, `DeepField-Linux-arm64.tar.gz` and so on), so a link to the newest one always works.
-- Mac: settings or presets that can't be read are no longer lost: they are copied to `config.invalid.json` or `presets.invalid.json` in `~/Library/Application Support/DeepField` before your next change replaces them (a later copy gets a timestamped name instead of replacing the first), individual presets that can't be read are kept as they are, and the menu says so.
-- Mac: one schedule entry this version can't read (a scene from a newer version, say) no longer empties the whole schedule; it is kept as it is through your edits. A saved schedule that can't be read at all is copied to `schedule.invalid.json` before your next change replaces it, and the Schedule section says so. Settings saved when a Focus began that can't be put back are kept the same way, in `focus-settings.invalid.json`.
-- Show Logs, Verbose Logging and Copy Diagnostics in the menu, and `deepfield logs` on the command line, for reporting a problem.
-- Scenes no longer jump every 13 hours 20 minutes of running. A screen that stays in view for 16 hours dissolves briefly instead.
-- Dyson Swarm's rings and Rogue Planet's spin no longer turn in visible steps after weeks without a restart.
-- Comet's Rose colors stay Rose after Deep Field restarts.
-- Live Earth: past clouds repair themselves after a failed download, fill in a missing satellite when it comes back, and use at most 512 MB of disk.
-- Schedule: an entry set in the hour skipped when daylight saving starts now runs that much later (2:30 starts at 3:30, not 3:00).
-- `deepfield set` warns when a number is outside its slider's range and clamps one far outside it. Saved settings with such a value load clamped too.
-- `deepfield set` accepts a color that matches one of the old built-in colors, instead of refusing it.
-- Command line: completion of command names works in zsh, bash and fish, and bash and fish complete `customize --section`.
-- Command line: JSON output shows numbers short (0.3, not 0.29999999999999999), and `keys` no longer lists the Tidal Disruption cycle, which can't be set.
-- Command line: `--preset` and `preset apply` find a saved preset even when a folder has its name or the name has spaces around it, and read `.DEEPFIELD` and `.JSON` files whatever the case.
-- Command line: `reset` puts a color back exactly, `render --config` also takes a file, and `render --size` refuses a side above 16384 pixels with a clear message.
-- Command line: `--demo` refuses a start time that isn't a number, and `~name/` in a path no longer means another user's home folder.
-- Running the app with `--help` lists the commands, and an unknown option prints an error instead of starting the app.
-- Windows and Linux: every control in Customize and the welcome guide can be reached with the keyboard. Tab now stops at the segmented pickers, steppers, color presets, the Planets and Camera headers, the scene gallery and the guide's looks, a ring shows which one has the focus, Space or Enter presses it, and the arrow keys pick within a picker or the gallery and step a stepper.
-- Windows and Linux: Live Earth's clouds and aurora now download on school and work networks, in Customize's previews and exports too. They trust the certificates your system trusts and follow `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`, and on Windows the proxy set in Settings (a proxy that needs a PAC script or auto-detection still needs `HTTPS_PROXY`).
-- The wallpaper follows the system's reduce motion setting (Reduce motion on a Mac, Animation effects off on Windows, Reduce Animation on GNOME). By default it calms the scene: a quarter speed, no supernovae, flares, lightning or twinkles, and schedule changes dissolve. System > Reduce Motion can show a still instead, or ignore the setting, and says when it's in effect.
-- Black Hole, Wormhole (with planets) and Eclipse take about 10% less GPU time per frame: pixels far from every planet skip the planet work, and Eclipse no longer shades the sky behind its ground.
-- The frame rate picker offers only rates your displays divide evenly (on a 60 Hz display: 10, 12, 15, 20, 30 and 60 fps), so every frame stays on screen equally long, and the default is now 30 fps. A rate you already chose stays as it is.
-- Mac: a frame rate the display doesn't divide evenly (24 fps on 60 Hz) now draws that many frames a second; 24 drew 30 before. 8 fps (when the Mac runs hot) is exact too.
+Deep Field now runs on Windows and Linux, and the Mac app now draws its scenes with the same Rust core as those versions, so all three look and behave the same.
+
+- Added: Deep Field for Windows 10 and 11, with every scene on every monitor, Customize, presets, the schedule, the lock screen still, phone wallpapers and the same `deepfield` command line as the Mac. Download `DeepField-Windows-x64.exe`, or `DeepField-Windows-arm64.exe` for Arm PCs (it runs natively, not emulated). The installers are signed, and the app updates itself.
+- Added: Deep Field for Linux, on x86_64 and arm64: `DeepField-Linux-x86_64.tar.gz` or `DeepField-Linux-arm64.tar.gz`. It runs on X11, and on Wayland where the compositor offers layer-shell (KDE Plasma, Sway, Hyprland, niri, COSMIC and others). GNOME on Wayland uses Xwayland.
+- Added: On KDE Plasma, Deep Field installs and selects a Plasma wallpaper plugin, so desktop icons and widgets stay on top. Hiding the wallpaper or quitting puts your own wallpaper back.
+- Added: On Linux, the wallpaper stops drawing while the screen is locked (including Cinnamon, MATE, and lockers that report to logind, such as light-locker and xfce4-screensaver) and while windows cover the whole display.
+- Added: On Linux, a notification and a tray item tell you when a newer version is out. Deep Field checks once a day, or when you choose Check for Updates; Check for Updates Automatically turns the daily check off.
+- Added: On Linux, a computer with no Vulkan driver gets an error that says what to install (Mesa's Vulkan drivers or the NVIDIA driver) and links the Linux guide.
+- Added: On Windows and Linux, every control in Customize and the welcome guide works from the keyboard: Tab moves between them, a ring shows which has focus, Space or Enter presses it, and the arrow keys pick within a picker or the gallery.
+- Added: On Windows and Linux, Live Earth's clouds and aurora download on school and work networks. They trust your system's certificates and follow `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`, plus the proxy set in Windows Settings (a PAC script or auto-detected proxy still needs `HTTPS_PROXY`).
+- Added: The wallpaper follows the system's reduce motion setting (Reduce motion on a Mac, Animation effects off on Windows, Reduce Animation on GNOME). By default it runs at a quarter speed with no supernovae, flares, lightning or twinkles, and schedule changes dissolve. System > Reduce Motion can show a still instead, or ignore the setting.
+- Added: Show Logs, Detailed Logs and Copy Diagnostics in the menu, and `deepfield logs` on the command line, to help you report a problem.
+- Added: Each release lists the SHA-256 of every download, also in `SHA256SUMS.txt`, so you can check what you downloaded.
+- Added: The website offers the download for your system, and links ending in `releases/latest/download/` plus a fixed file name (`DeepField.dmg`, `DeepField-Windows-x64.exe`, `DeepField-Linux-arm64.tar.gz` and so on) always get the newest version.
+- Changed: The app's words are rewritten in Simplified Technical English (ASD-STE100), with shorter sentences and no contractions or idioms, so they are easier to read if English is not your first language. Some menu items have new names: Show Scene on Lock Screen, Detailed Logs and Draw When Windows Cover the Desktop.
+- Changed: The frame rate picker offers only rates your displays divide evenly (on a 60 Hz display: 10, 12, 15, 20, 30 and 60 fps), so every frame stays on screen equally long. The default is now 30 fps; a rate you already chose stays as it is.
+- Changed: Black Hole, Wormhole (with planets) and Eclipse use about 10% less GPU time per frame.
+- Changed: `deepfield set` warns when a number is outside its slider's range and clamps one far outside it. Saved settings with such a value load clamped too.
+- Changed: Running the app with `--help` lists the commands, and an unknown option prints an error instead of starting the app.
+- Fixed: On the Mac, settings or presets that cannot be read are no longer lost. They are copied to `config.invalid.json` or `presets.invalid.json` in `~/Library/Application Support/DeepField` before your next change replaces them, single unreadable presets are kept as they are, and the menu says so.
+- Fixed: On the Mac, one schedule entry that this version cannot read (such as a scene from a newer version) no longer empties the whole schedule. A schedule that cannot be read at all is copied to `schedule.invalid.json`, and the Schedule section says so; settings saved when a Focus began are kept the same way, in `focus-settings.invalid.json`.
+- Fixed: Scenes no longer jump every 13 hours 20 minutes. A screen that stays in view for 16 hours dissolves briefly instead.
+- Fixed: Dyson Swarm's rings and Rogue Planet's spin no longer turn in visible steps after weeks without a restart.
+- Fixed: Comet's Rose colors stay Rose after Deep Field restarts.
+- Fixed: Live Earth's past clouds repair themselves after a failed download, fill in a missing satellite when it comes back, and use at most 512 MB of disk.
+- Fixed: Schedule: an entry set in the hour skipped when daylight saving starts now runs that much later (2:30 starts at 3:30, not 3:00).
+- Fixed: On the Mac, a frame rate the display does not divide evenly now draws that many frames a second (24 fps on a 60 Hz display drew 30 before), and 8 fps, used when the Mac runs hot, is exact too.
+- Fixed: `deepfield set` accepts a color that matches one of the old built-in colors, instead of refusing it.
+- Fixed: Command line: completion of command names works in zsh, bash and fish, and bash and fish complete `customize --section`.
+- Fixed: Command line: JSON output shows numbers short (0.3, not 0.29999999999999999), and `keys` no longer lists the Tidal Disruption cycle, which cannot be set.
+- Fixed: Command line: `--preset` and `preset apply` find a saved preset even when a folder has its name or the name has spaces around it, and read `.DEEPFIELD` and `.JSON` files in any case.
+- Fixed: Command line: `reset` puts a color back exactly, `render --config` also takes a file, and `render --size` refuses a side above 16384 pixels with a clear message.
+- Fixed: Command line: `--demo` refuses a start time that is not a number, and `~name/` in a path no longer means another user's home folder.
 
 ## [0.4.10] - 2026-11-25
 
