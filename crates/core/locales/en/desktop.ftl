@@ -57,6 +57,7 @@ tooltip-bug-stopped = A bug stopped {$what}
 # $latest is the newer version, $current this copy's, $item the tray-update-available line
 update-available = Deep Field {$latest} is available
 update-available-body = You have version {$current}. Download the new version from its release page, or use the "{$item}" item in the tray menu.
+update-available-body-homebrew = You have version {$current}. To install the new version, run "brew upgrade deep-field" in a terminal.
 update-up-to-date = Deep Field is up to date
 update-up-to-date-body = {$current} is the newest version.
 update-failed = Cannot check for updates

@@ -50,7 +50,10 @@ desktop stacks the window.
 - **GNOME on Wayland**: a Shell extension
   ([#261](https://github.com/narrowstacks/deep-field/issues/261)), and a periodic still until
   then ([#287](https://github.com/narrowstacks/deep-field/issues/287)).
-- **Updating itself**: there is no updater, so download the new archive. The tray says when one
+- **Updating itself**: there is no updater, so download the new archive, or install with
+  Homebrew (`brew install --cask narrowstacks/deep-field/deep-field`) and run `brew upgrade`. A
+  Homebrew copy's notification says to run `brew upgrade`, and its login entry names Homebrew's
+  link in its `bin` folder, which stays across upgrades. The tray says when one
   is out: once a day (and from **Check for Updates...**) the wallpaper reads the newest stable
   release's `appcast.xml`, and a newer version shows a notification and a **Version x.y.z is
   available...** item that opens its release page. **Check for Updates Automatically** in the

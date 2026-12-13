@@ -28,6 +28,7 @@ pub mod control;
 mod kwin;
 pub mod plasma;
 mod ffmpeg;
+mod homebrew;
 mod host;
 pub mod lock_screen;
 pub mod rect;
@@ -290,6 +291,8 @@ pub fn set_login_item(on: bool) -> Result<(), String> {
         };
     }
     let exe = program("deepfield-wallpaper").ok_or(deepfield_core::text::text("host-linux-wallpaper-missing"))?;
+    // a Homebrew copy's own folder goes with the next upgrade; its link in Homebrew's bin stays
+    let exe = homebrew::lasting_path(&exe);
     // the Exec key quotes a path with spaces; backslashes and quotes inside are escaped
     let quoted = format!("\"{}\"", exe.display().to_string().replace('\\', "\\\\").replace('"', "\\\""));
     let entry = format!(

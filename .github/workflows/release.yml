@@ -392,6 +392,49 @@ jobs:
           fi
           gh release upload "$GITHUB_REF_NAME" assets/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
 
+  # Updates the Homebrew cask (narrowstacks/homebrew-deep-field, Casks/deep-field.rb) to this
+  # release: the Mac DMG and both Linux archives, with the checksums the checksums job listed. A
+  # stable release only, so `brew upgrade` never offers a release candidate. It needs the Linux
+  # archives, so a failed Linux half holds it back; re-running the failed jobs runs it too. Pushes
+  # with HOMEBREW_TAP_TOKEN, a fine-grained token with Contents read and write on the tap alone.
+  homebrew:
+    needs: [release, linux-publish, checksums]
+    if: >-
+      always() && github.event_name == 'push' && needs.release.outputs.prerelease == 'false' &&
+      needs.release.result == 'success' && needs.linux-publish.result == 'success' &&
+      needs.checksums.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Write the cask
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS.txt --dir "$RUNNER_TEMP"
+          scripts/release/homebrew.sh "$VERSION" "$RUNNER_TEMP/SHA256SUMS.txt" > "$RUNNER_TEMP/deep-field.rb"
+          ruby -c "$RUNNER_TEMP/deep-field.rb"
+          cat "$RUNNER_TEMP/deep-field.rb"
+
+      - name: Push it to the tap
+        env:
+          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          [[ -n "$TOKEN" ]] || { echo "error: HOMEBREW_TAP_TOKEN is not set" >&2; exit 1; }
+          git clone --depth 1 "https://x-access-token:$TOKEN@github.com/narrowstacks/homebrew-deep-field.git" tap
+          mkdir -p tap/Casks
+          cp "$RUNNER_TEMP/deep-field.rb" tap/Casks/deep-field.rb
+          cd tap
+          git add Casks/deep-field.rb
+          # a rerun finds the cask already at this version
+          if git diff --cached --quiet; then echo "The tap already has $VERSION"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "deep-field $VERSION"
+          git push -q origin HEAD
+          echo "Pushed deep-field $VERSION to narrowstacks/homebrew-deep-field"
+
   # Last, once every publish job has finished, so the website rebuilds with the release's Windows
   # and Linux files already in place. A Windows or Linux failure doesn't stop the deploy (the Mac
   # release is out), but it opens an issue, since installed Windows copies find no appcast until
