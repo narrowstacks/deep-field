@@ -1,13 +1,13 @@
-//! Deep Field's Linux host, after the Windows one: the wallpaper's windows behind the desktop
-//! icons (`x11`, `screens`), its loop (`wallpaper`), the tray icon (`tray`), the socket the
+//! Deep Field's Linux host, after the Windows one: the wallpaper's surfaces behind every window
+//! (`backend`, with `wayland` and `x11` under it, and `screens`), its loop (`wallpaper`), the tray icon (`tray`), the socket the
 //! command line and the Customize window reach it through (`control`), the lock screen picture
 //! (`lock_screen`), and ffmpeg for video (`ffmpeg`). What it shares with Windows is
 //! `deepfield_desktop`'s; `Linux` hands the rest to the app crate (`crates/app/`) and the Customize
 //! window (`crates/customize/`) through `deepfield_desktop::host::Host`.
 //!
-//! This first cut is for X11 sessions (GNOME, KDE, Xfce and the rest on Xorg). A Wayland session
-//! has no window type a client can put behind the icons; there the compositor's own layer-shell
-//! protocol (KDE, Sway, Hyprland) or a GNOME Shell extension would be the way in.
+//! On Wayland it draws through the compositor's wlr-layer-shell protocol (KDE, Sway, Hyprland,
+//! niri, COSMIC and the rest); on X11 (Xfce, MATE, Cinnamon and others on Xorg) and on GNOME's
+//! Wayland, which has no layer-shell, through a desktop-type X11 window.
 //!
 //! The three programs share `$XDG_RUNTIME_DIR/DeepField` (`runtime_dir`): the control socket and
 //! the lock files that keep one copy of each running.
@@ -23,16 +23,21 @@ extern crate deepfield_core;
 pub use deepfield_core::{app_state, config, config_store, demo, events, log, presets, transition};
 pub use deepfield_render::{renderer, view};
 
+pub mod backend;
 pub mod control;
+mod kwin;
+pub mod plasma;
 mod ffmpeg;
 mod host;
 pub mod lock_screen;
+pub mod rect;
 pub mod schedule;
 pub mod screens;
 pub mod tray;
 mod update;
 pub mod visibility;
 pub mod wallpaper;
+pub mod wayland;
 pub mod x11;
 
 use std::fs::File;

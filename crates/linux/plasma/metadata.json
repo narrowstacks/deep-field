@@ -1,0 +1,19 @@
+{
+    "KPackageStructure": "Plasma/Wallpaper",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Deep Field"
+            }
+        ],
+        "Category": "",
+        "Description": "{DESCRIPTION}",
+        "Icon": "preferences-desktop-wallpaper",
+        "Id": "org.deepfield.wallpaper",
+        "License": "GPL-3.0",
+        "Name": "Deep Field",
+        "Version": "{VERSION}",
+        "Website": "https://github.com/narrowstacks/deep-field"
+    },
+    "X-KDE-ParentApp": "org.kde.plasmashell"
+}
