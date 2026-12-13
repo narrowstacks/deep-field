@@ -31,6 +31,18 @@ each platform:
 
 The Mac and Windows versions update themselves.
 
+### Homebrew
+
+On macOS and Linux you can also install Deep Field with [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask narrowstacks/deep-field/deep-field
+```
+
+That also puts the `deepfield` command on your PATH. On Linux, `brew upgrade` is how you get new
+versions. On the Mac, Deep Field keeps updating itself as before, and `brew upgrade --greedy`
+updates it too.
+
 ### macOS
 
 Open the DMG and drag Deep Field to Applications. The first time you open it, a short guide lets
@@ -53,7 +65,8 @@ This is an early preview. It runs on Wayland desktops whose compositor offers th
 protocol (KDE Plasma, Sway, Hyprland, niri, COSMIC and others) and on X11. GNOME on Wayland isn't
 supported yet: there it falls back to Xwayland, where the wallpaper may not stay behind your
 windows. On Plasma it installs a Plasma wallpaper plugin, so your icons and widgets stay on top. It needs a Vulkan driver and
-glibc 2.35 or newer (Ubuntu 22.04 or later, or similar), and it doesn't update itself yet.
+glibc 2.35 or newer (Ubuntu 22.04 or later, or similar). It doesn't update itself yet, so
+[Homebrew](#homebrew) is the easiest way to keep it up to date; it tells you when a new version is out.
 
 ```bash
 tar xzf DeepField-*-Linux-*.tar.gz && cd DeepField-*/

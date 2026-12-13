@@ -106,7 +106,13 @@ impl Updates {
         self.checking = false;
         let current = deepfield_desktop::version();
         let state = AppState::load();
-        let out = check::outcome(&found, current, state.latest_version.as_deref(), manual);
+        let mut out = check::outcome(&found, current, state.latest_version.as_deref(), manual);
+        // a Homebrew copy updates through brew, not from the release page
+        if let (Found::Latest(_), Some(_), Some((_, body))) = (&found, &out.available, &mut out.notify) {
+            if super::homebrew::installed() {
+                *body = deepfield_core::tr!("update-available-body-homebrew", current = current);
+            }
+        }
         match &found {
             Found::Latest(v) => {
                 log_info!("update check: the newest version is {v} (this is {current})");
