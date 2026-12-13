@@ -1,15 +1,13 @@
-//! The wallpaper's windows, one per display, and what keeps them showing: the Linux side of
-//! Windows' `screens`, with the same recovery (`deepfield_desktop::recovery`) deciding when the
-//! windows and the renderer are made again.
+//! The wallpaper's surfaces, one per display (X11 windows or Wayland layer surfaces, `backend`),
+//! and what keeps them showing: the Linux side of Windows' `screens`, with the same recovery
+//! (`deepfield_desktop::recovery`) deciding when the surfaces and the renderer are made again.
 //!
-//! Unlike Windows, nothing has to be put back when the windows go: the desktop's own background is
-//! under them all along, so taking them down shows it.
+//! Unlike Windows, nothing has to be put back when the surfaces go: the desktop's own background
+//! is under them all along, so taking them down shows it.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-
-use x11rb::protocol::xproto::Window;
 
 use deepfield_desktop::frame_loop::{draw_pass, FramePanics, Pane, Pass, PassScreen};
 use deepfield_desktop::recovery::{check_placement, plan_screens, Inputs, Recovery, Step, Trouble};
@@ -22,35 +20,44 @@ use crate::events::{DemoMap, EventSchedule};
 use crate::renderer::Renderer;
 use crate::view::View;
 
-use super::x11::{Display, Rect};
+use super::backend::{Backend, Happening};
+use super::rect::Rect;
 
-/// One display's wallpaper: its window, and the pane that draws to it.
+/// One display's wallpaper: its surface, and the pane that draws to it.
 struct Screen {
     monitor: Rect,
     pane: Pane,
     shown: bool,
     alive: bool,
-    /// After `pane`, so its surface is dropped before the window it draws to is destroyed.
-    window: OwnedWindow,
+    /// After `pane`, so its GPU surface is dropped before the surface it draws to is destroyed.
+    surface: OwnedSurface,
 }
 
 impl Screen {
-    fn new(r: &Renderer, display: &Rc<Display>, m: Rect) -> Option<Screen> {
-        let win = display
-            .make_wallpaper_window(m)
-            .map_err(|e| log_warn!("no wallpaper window for the display at {},{}: {e}", m.x, m.y))
+    fn new(r: &Renderer, backend: &Rc<Backend>, m: Rect) -> Option<Screen> {
+        let made = backend
+            .make_surface(m)
+            .map_err(|e| log_warn!("no wallpaper surface for the display at {},{}: {e}", m.x, m.y))
             .ok()?;
+        let id = made.id;
         // destroyed if anything below fails or panics, rather than left black over the display
-        let window = OwnedWindow(display.clone(), win);
-        let target = display.surface_target(win)?;
-        let surface = unsafe { r.instance.create_surface_unsafe(target) }
-            .map_err(|e| log_warn!("no GPU surface for the display at {},{}: {e}", m.x, m.y))
-            .ok()?;
-        let view = View::new(r, surface, (m.w, m.h))
-            .map_err(|e| log_warn!("the display at {},{} can't show the wallpaper: {e}", m.x, m.y))
-            .ok()?;
-        log_info!("wallpaper window 0x{win:x} on the display at {},{} ({}x{})", m.x, m.y, m.w, m.h);
-        Some(Screen { monitor: m, pane: Pane::new(view), shown: false, alive: true, window })
+        let surface = OwnedSurface(backend.clone(), id);
+        let view = match made.target {
+            Some(target) => {
+                let gpu_surface = unsafe { r.instance.create_surface_unsafe(target) }
+                    .map_err(|e| log_warn!("no GPU surface for the display at {},{}: {e}", m.x, m.y))
+                    .ok()?;
+                View::new(r, gpu_surface, made.size)
+                    .map_err(|e| log_warn!("the display at {},{} can't show the wallpaper: {e}", m.x, m.y))
+                    .ok()?
+            }
+            // the plugin's: drawn at the shaded size and read back (`Screens::draw_pass`)
+            None => View::offscreen(made.size),
+        };
+        if backend.is_x11() {
+            log_info!("wallpaper window 0x{id:x} on the display at {},{} ({}x{})", m.x, m.y, m.w, m.h);
+        }
+        Some(Screen { monitor: m, pane: Pane::new(view), shown: false, alive: true, surface })
     }
 }
 
@@ -77,12 +84,12 @@ impl PassScreen for Screen {
     }
 }
 
-/// A window destroyed when dropped, including partway through making a screen.
-struct OwnedWindow(Rc<Display>, Window);
+/// A surface destroyed when dropped, including partway through making a screen.
+struct OwnedSurface(Rc<Backend>, u32);
 
-impl Drop for OwnedWindow {
+impl Drop for OwnedSurface {
     fn drop(&mut self) {
-        self.0.destroy_window(self.1);
+        self.0.destroy_surface(self.1);
     }
 }
 
@@ -95,7 +102,7 @@ pub struct Tick {
 
 /// Every display's screen, and what decides when they are made again.
 pub struct Screens {
-    display: Rc<Display>,
+    backend: Rc<Backend>,
     list: Vec<Screen>,
     built: Option<Vec<Rect>>,
     recovery: Recovery,
@@ -109,13 +116,9 @@ pub struct Screens {
 const RESTACK_ATTEMPTS: u32 = 5;
 
 impl Screens {
-    pub fn new(display: Rc<Display>) -> Screens {
-        Screens { display, list: Vec::new(), built: None, recovery: Recovery::starting(), frame_panics: FramePanics::default(),
+    pub fn new(backend: Rc<Backend>) -> Screens {
+        Screens { backend, list: Vec::new(), built: None, recovery: Recovery::starting(), frame_panics: FramePanics::default(),
                   restacks: 0 }
-    }
-
-    pub fn display(&self) -> &Display {
-        &self.display
     }
 
     /// The displays changed: the screens are all made again once they have settled.
@@ -128,7 +131,7 @@ impl Screens {
         if !self.recovery.settled(now) {
             return false;
         }
-        log_info!("the displays changed; making the wallpaper windows again");
+        log_info!("the displays changed; making the wallpaper surfaces again");
         self.list.clear();
         self.built = None;
         true
@@ -138,8 +141,9 @@ impl Screens {
         self.recovery.settle_wait(now)
     }
 
-    /// Show on Desktop: a window per display, or none.
+    /// Show on Desktop: a surface per display, or none.
     pub fn set_on_desktop(&mut self, on: bool) {
+        self.backend.set_on_desktop(on);
         self.recovery.fresh_start();
         self.frame_panics.reset();
         if !on {
@@ -149,7 +153,7 @@ impl Screens {
 
     fn take_down(&mut self) {
         self.list.clear();
-        // the desktop's own background is under the windows: nothing to put back
+        // the desktop's own background is under the surfaces: nothing to put back
         self.recovery.take_restore();
     }
 
@@ -157,18 +161,33 @@ impl Screens {
         self.recovery.gpu_failed();
     }
 
-    /// A window the X server says is gone (`DestroyNotify`) that we didn't destroy ourselves.
-    pub fn window_gone(&mut self, win: Window) {
-        for s in self.list.iter_mut().filter(|s| s.window.1 == win) {
-            log_warn!("the wallpaper window 0x{win:x} was destroyed");
-            s.alive = false;
-        }
-    }
-
-    /// A window's contents were lost (`Expose`): a paused screen draws once more.
-    pub fn exposed(&mut self, win: Window) {
-        for s in self.list.iter_mut().filter(|s| s.window.1 == win) {
-            s.pane.needs_draw = true;
+    /// What the backend says happened to the displays or the surfaces.
+    pub fn happened(&mut self, h: Happening, now: Instant) {
+        match h {
+            Happening::DisplaysChanged => self.displays_changed(now),
+            // one we didn't destroy ourselves (X11's `DestroyNotify`, a closed layer surface), or
+            // a layer surface whose size changed
+            Happening::Gone(id) => {
+                for s in self.list.iter_mut().filter(|s| s.surface.1 == id) {
+                    if self.backend.is_x11() {
+                        log_warn!("the wallpaper window 0x{id:x} was destroyed");
+                    }
+                    s.alive = false;
+                }
+            }
+            // contents lost (X11's `Expose`): a paused screen draws once more
+            Happening::Exposed(id) => {
+                for s in self.list.iter_mut().filter(|s| s.surface.1 == id) {
+                    s.pane.needs_draw = true;
+                }
+            }
+            Happening::Shown(id) => {
+                for s in self.list.iter_mut().filter(|s| s.surface.1 == id) {
+                    log_debug!("resume drawing on the display at {},{} (shown again)", s.monitor.x, s.monitor.y);
+                    s.pane.needs_draw = true;
+                    s.pane.uncovered = true;
+                }
+            }
         }
     }
 
@@ -227,9 +246,9 @@ impl Screens {
         trouble.map(|t| wallpaper_note(t, !self.list.is_empty()))
     }
 
-    /// Gives each display a window and surface, keeping the screens whose display is still there.
+    /// Gives each display a surface, keeping the screens whose display is still there.
     fn build(&mut self, r: &Renderer) {
-        let monitors = self.display.monitors();
+        let monitors = self.backend.monitors();
         let have: Vec<_> = self.list.iter().map(|s| (s.monitor, s.alive)).collect();
         let plan = plan_screens(&monitors, &have);
         let mut keep = plan.keep.iter();
@@ -242,8 +261,8 @@ impl Screens {
         if plan.make.is_empty() {
             return;
         }
-        let display = self.display.clone();
-        match catch_unwind(AssertUnwindSafe(|| plan.make.iter().filter_map(|m| Screen::new(r, &display, *m)).collect::<Vec<_>>())) {
+        let backend = self.backend.clone();
+        match catch_unwind(AssertUnwindSafe(|| plan.make.iter().filter_map(|m| Screen::new(r, &backend, *m)).collect::<Vec<_>>())) {
             Ok(made) => {
                 if made.len() < plan.make.len() {
                     log_warn!("{} of {} displays have no wallpaper; trying again later", plan.make.len() - made.len(),
@@ -255,21 +274,21 @@ impl Screens {
                 self.list.extend(made);
             }
             Err(_) => {
-                log_error!("making the wallpaper windows failed");
+                log_error!("making the wallpaper surfaces failed");
                 self.recovery.gpu_failed();
             }
         }
     }
 
-    fn windows(&self) -> Vec<Window> {
-        self.list.iter().map(|s| s.window.1).collect()
+    fn surface_ids(&self) -> Vec<u32> {
+        self.list.iter().map(|s| s.surface.1).collect()
     }
 
     /// The periodic look: which screens windows cover, whether ours are still under the icons, and
     /// whether they still sit on their displays.
     pub fn cover_check(&mut self, now: Instant, on_desktop: bool) {
-        let ours = self.windows();
-        if !ours.is_empty() && self.restacks < RESTACK_ATTEMPTS && self.display.keep_below(&ours) {
+        let ours = self.surface_ids();
+        if !ours.is_empty() && self.restacks < RESTACK_ATTEMPTS && self.backend.keep_below(&ours) {
             self.restacks += 1;
             if self.restacks == RESTACK_ATTEMPTS {
                 log_warn!("the window manager keeps the wallpaper above the desktop icons' window; the icons are hidden, \
@@ -278,29 +297,28 @@ impl Screens {
                 log_info!("another desktop window is under the wallpaper; asking for the wallpaper to go below it");
             }
         }
-        self.update_uncovered(&ours);
+        self.update_uncovered();
         let Some(built) = &self.built else { return };
-        let display = &self.display;
+        let backend = &self.backend;
         let list = &self.list;
         let check = || {
-            let windows: Vec<_> = list.iter().map(|s| (s.monitor, display.window_rect(s.window.1))).collect();
-            check_placement(&display.monitors(), built, &windows)
+            let windows: Vec<_> = list.iter().map(|s| (s.monitor, backend.surface_rect(s.surface.1, s.monitor))).collect();
+            check_placement(&backend.monitors(), built, &windows)
         };
         if let Some(off) = self.recovery.placement(now, on_desktop, check) {
-            log_info!("{} wallpaper window(s) not on their display; making them again", off.iter().filter(|&&o| o).count());
+            log_info!("{} wallpaper surface(s) not on their display; making them again", off.iter().filter(|&&o| o).count());
             let mut off = off.into_iter();
             self.list.retain(|_| !off.next().unwrap_or(false));
         }
     }
 
-    fn update_uncovered(&mut self, ours: &[Window]) {
+    fn update_uncovered(&mut self) {
         if super::visibility::ignore_occlusion() || self.list.is_empty() {
             self.list.iter_mut().for_each(|s| s.pane.uncovered = true);
             return;
         }
-        let monitors: Vec<Rect> = self.list.iter().map(|s| s.monitor).collect();
-        let covering = self.display.covering_windows(ours);
-        for (s, shows) in self.list.iter_mut().zip(super::visibility::uncovered(&monitors, &covering)) {
+        let screens: Vec<(u32, Rect, bool)> = self.list.iter().map(|s| (s.surface.1, s.monitor, s.shown)).collect();
+        for (s, shows) in self.list.iter_mut().zip(self.backend.uncovered(&screens)) {
             if s.pane.uncovered != shows {
                 let m = s.monitor;
                 log_debug!("{} drawing on the display at {},{} (covered: {})", if shows { "resume" } else { "stop" }, m.x, m.y,
@@ -314,8 +332,16 @@ impl Screens {
     #[allow(clippy::too_many_arguments)]
     pub fn draw_pass(&mut self, r: &Renderer, store: &ConfigStore, events: &EventSchedule, elapsed: f64, demo: &DemoMap,
                      paused: bool, record: Option<&mut Running>) -> Pass {
+        let backend = &self.backend;
         let pass = draw_pass(&mut self.list, paused, &mut self.recovery, &mut self.frame_panics, Instant::now(),
-                             &store.config, record, |s| s.pane.draw_guarded(r, store, events, elapsed, demo));
+                             &store.config, record, |s| {
+            let drawn = s.pane.draw_guarded(r, store, events, elapsed, demo);
+            // an offscreen frame goes to the plugin
+            if let (Ok(true), Some(cells)) = (&drawn, s.pane.view.cells().filter(|_| !backend.is_presenting())) {
+                backend.publish(s.surface.1, cells.width(), cells.height(), &r.read_rgba(cells));
+            }
+            drawn
+        });
         if pass.stop {
             self.take_down();
         }
@@ -348,6 +374,6 @@ impl Screens {
 
     /// The primary display's size, for the lock screen still.
     pub fn primary_size(&self) -> (u32, u32) {
-        self.display.monitors().first().map_or((1920, 1080), |m| (m.w, m.h))
+        self.backend.primary_size().unwrap_or((1920, 1080))
     }
 }

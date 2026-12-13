@@ -20,6 +20,8 @@ use x11rb::protocol::Event;
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::xcb_ffi::XCBConnection;
 
+pub use super::rect::Rect;
+
 x11rb::atom_manager! {
     pub Atoms: AtomsCookie {
         _NET_WM_WINDOW_TYPE,
@@ -46,46 +48,6 @@ x11rb::atom_manager! {
         _NET_WM_OPAQUE_REGION,
         _GTK_FRAME_EXTENTS,
         UTF8_STRING,
-    }
-}
-
-/// A display's rectangle in root window pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Rect {
-    pub x: i32,
-    pub y: i32,
-    pub w: u32,
-    pub h: u32,
-}
-
-impl Rect {
-    fn right(&self) -> i32 {
-        self.x + self.w as i32
-    }
-
-    fn bottom(&self) -> i32 {
-        self.y + self.h as i32
-    }
-
-    /// What's left of `self` with `cut` taken out: up to four rectangles.
-    pub fn minus(&self, cut: &Rect) -> Vec<Rect> {
-        let (l, t) = (cut.x.max(self.x), cut.y.max(self.y));
-        let (r, b) = (cut.right().min(self.right()), cut.bottom().min(self.bottom()));
-        if l >= r || t >= b {
-            return vec![*self];
-        }
-        let mut out = Vec::new();
-        let mut push = |x: i32, y: i32, right: i32, bottom: i32| {
-            if right > x && bottom > y {
-                out.push(Rect { x, y, w: (right - x) as u32, h: (bottom - y) as u32 });
-            }
-        };
-        // the bands above and below the cut, full width, then left and right of it between them
-        push(self.x, self.y, self.right(), t);
-        push(self.x, b, self.right(), self.bottom());
-        push(self.x, t, l, b);
-        push(r, t, self.right(), b);
-        out
     }
 }
 
@@ -132,8 +94,8 @@ impl Display {
         );
         conn.flush().map_err(err)?;
         if std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland") {
-            log_warn!("this is a Wayland session: the wallpaper runs through Xwayland, where the compositor may not keep it \
-                       behind other windows");
+            log_warn!("this is a Wayland session without wlr-layer-shell (or DEEPFIELD_BACKEND=x11): the wallpaper runs \
+                       through Xwayland, where the compositor may not keep it behind other windows");
         }
         Ok(Display { conn, screen, root, atoms, black, randr })
     }
@@ -433,28 +395,4 @@ pub fn activate_titled(titles: &[&str]) -> bool {
 pub fn titled_hidden(titles: &[&str]) -> bool {
     let Ok(d) = Display::connect() else { return false };
     d.find_titled(titles).is_some_and(|w| d.is_hidden(w))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn r(x: i32, y: i32, w: u32, h: u32) -> Rect {
-        Rect { x, y, w, h }
-    }
-
-    fn area(rs: &[Rect]) -> u64 {
-        rs.iter().map(|r| r.w as u64 * r.h as u64).sum()
-    }
-
-    #[test]
-    fn taking_a_rectangle_out_leaves_the_rest_without_overlap() {
-        let screen = r(0, 0, 100, 100);
-        assert_eq!(screen.minus(&r(200, 0, 10, 10)), vec![screen]);
-        assert!(screen.minus(&r(-10, -10, 200, 200)).is_empty());
-        let left = screen.minus(&r(25, 25, 50, 50));
-        assert_eq!(area(&left), 100 * 100 - 50 * 50);
-        // a window half off the screen takes only its part
-        assert_eq!(area(&screen.minus(&r(50, -20, 100, 200))), 50 * 100);
-    }
 }

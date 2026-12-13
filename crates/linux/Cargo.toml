@@ -31,3 +31,10 @@ ksni = { version = "0.3", default-features = false, features = ["blocking", "asy
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 libc = "0.2"
 png.workspace = true
+# The wallpaper on Wayland: a wlr-layer-shell surface per output on the background layer (sctk),
+# drawn at physical pixels through the fractional scale and viewporter protocols. libwayland-client
+# is opened when a Wayland session asks for it (dlopen), so X11-only systems need nothing more.
+smithay-client-toolkit = { version = "0.21", default-features = false }
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }

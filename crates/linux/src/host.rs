@@ -13,7 +13,7 @@ use deepfield_desktop::control::{Request, Sending, Sent};
 use deepfield_desktop::host::{Host, CUSTOMIZE_TITLES};
 use deepfield_desktop::mp4::{Codec, Mp4Writer};
 
-use crate::{control, x11, InstanceLock};
+use crate::{backend, control, x11, InstanceLock};
 
 /// Deep Field's Linux side.
 pub struct Linux;
@@ -137,15 +137,15 @@ impl Host for Linux {
     }
 
     fn display_size(&self) -> Option<(u32, u32)> {
-        x11::primary_size()
+        backend::primary_size()
     }
 
     fn display_rates(&self) -> Vec<i64> {
-        x11::display_rates()
+        backend::display_rates()
     }
 
     fn monitor_aspects(&self) -> Vec<f64> {
-        let a = x11::monitor_aspects();
+        let a = backend::monitor_aspects();
         if a.is_empty() { vec![16.0 / 9.0] } else { a }
     }
 

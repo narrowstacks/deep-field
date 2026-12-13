@@ -26,8 +26,8 @@ each platform:
 | macOS 14 or later | `DeepField.dmg` | Universal (Apple silicon and Intel), signed and notarized |
 | Windows 10 and 11, x64 | `DeepField-<version>-Windows-x64.exe` | Signed installer |
 | Windows on Arm | `DeepField-<version>-Windows-arm64.exe` | Signed installer, runs natively |
-| Linux x86_64 | `DeepField-<version>-Linux-x86_64.tar.gz` | Early preview, X11 only |
-| Linux arm64 | `DeepField-<version>-Linux-arm64.tar.gz` | Early preview, X11 only |
+| Linux x86_64 | `DeepField-<version>-Linux-x86_64.tar.gz` | Early preview, Wayland (not GNOME) and X11 |
+| Linux arm64 | `DeepField-<version>-Linux-arm64.tar.gz` | Early preview, Wayland (not GNOME) and X11 |
 
 The Mac and Windows versions update themselves.
 
@@ -49,10 +49,11 @@ yours with `Get-FileHash <file>` in PowerShell.
 
 ### Linux
 
-This is an early preview for **X11 sessions only**. Desktops that run only on Wayland, such as
-Plasma 6.8 and GNOME 49 and later, aren't supported yet; under Xwayland the wallpaper may not
-stay behind your windows. It needs a Vulkan driver and glibc 2.35 or newer (Ubuntu 22.04 or
-later, or similar), and it doesn't update itself yet.
+This is an early preview. It runs on Wayland desktops whose compositor offers the layer-shell
+protocol (KDE Plasma, Sway, Hyprland, niri, COSMIC and others) and on X11. GNOME on Wayland isn't
+supported yet: there it falls back to Xwayland, where the wallpaper may not stay behind your
+windows. On Plasma it installs a Plasma wallpaper plugin, so your icons and widgets stay on top. It needs a Vulkan driver and
+glibc 2.35 or newer (Ubuntu 22.04 or later, or similar), and it doesn't update itself yet.
 
 ```bash
 tar xzf DeepField-*-Linux-*.tar.gz && cd DeepField-*/

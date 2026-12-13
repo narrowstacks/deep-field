@@ -1,16 +1,15 @@
-//! The live wallpaper's loop on Linux, after Windows' `wallpaper::run`: the X events, the tray,
+//! The live wallpaper's loop on Linux, after Windows' `wallpaper::run`: the display server's
+//! events (X11 or Wayland, `super::backend`), the tray,
 //! the command line's socket, the settings files, the schedule and the frames. What a tray click,
 //! a request or a settings file changing does is `deepfield_desktop::wallpaper_loop`'s, and this
 //! carries out its effects; what each screen draws and when, transitions, pacing and the pause
-//! policy are `deepfield_desktop::frame_loop`'s; the windows are `super::screens`'s.
+//! policy are `deepfield_desktop::frame_loop`'s; the surfaces are `super::screens`'s.
 //!
-//! The loop waits in `poll` on the X connection and a wake socket (the tray, the command line),
-//! with the next frame's time as the timeout.
+//! The loop waits in `poll` on the display server's connection and a wake socket (the tray, the
+//! command line), with the next frame's time as the timeout.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-
-use x11rb::protocol::Event;
 
 use deepfield_desktop::frame_loop::{
     desktop_clock, frame_interval, gpu_name, idle_wait, make_renderer, next_frame, software_note,
@@ -30,7 +29,7 @@ use super::control::{Reply, Request, Server};
 use super::screens::Screens;
 use super::tray::Tray;
 use super::update::Updates;
-use super::x11::Display;
+use super::backend::Backend;
 use super::{InstanceLock, WALLPAPER_LOCK};
 
 pub fn run() -> Result<(), String> {
@@ -59,10 +58,12 @@ pub fn run() -> Result<(), String> {
     }
     let on_desktop = crate::app_state::AppState::load().wallpaper_enabled;
     let mut app_state = crate::app_state::Watcher::new();
-    let display = Rc::new(Display::connect()?);
+    let backend = Rc::new(Backend::connect(&wake)?);
     super::visibility::watch_lock();
     quit_on_signals(wake.clone());
     let mut lp = WallpaperLoop::load(on_desktop, SystemCalendar);
+    // with the Plasma plugin, selecting it is what makes its displays ask for frames
+    backend.set_on_desktop(lp.on_desktop);
     let tray = Tray::start(&lp.store.config, wake.clone());
     let mut updates = Updates::new(wake.clone());
     tray.set_problem(Problem::LastRun, last_run_note(crashed_last_time, launched.elapsed()));
@@ -72,7 +73,7 @@ pub fn run() -> Result<(), String> {
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
     let events = EventSchedule::new(seed);
     let mut r: Option<Renderer> = None;
-    let mut screens = Screens::new(display.clone());
+    let mut screens = Screens::new(backend.clone());
     tray.update_desktop(lp.on_desktop);
     tray.update(&lp.store.config, false);
     tray.update_presets(&lp.presets, &lp.store.config);
@@ -85,7 +86,7 @@ pub fn run() -> Result<(), String> {
     let mut next = Instant::now();
     let mut last_config_check = Instant::now();
     let mut demos = crate::demo::DemoWatcher::default();
-    let mut fastest_display = display.refresh_rates().into_iter().max().unwrap_or(60);
+    let mut fastest_display = backend.refresh_rates().into_iter().max().unwrap_or(60);
     let mut last_cover_check = Instant::now() - COVER_CHECK;
     let mut desktop_was_hidden = false;
     let mut drawing = true;
@@ -104,30 +105,31 @@ pub fn run() -> Result<(), String> {
         }};
     }
 
-    'run: loop {
+    let outcome: Result<(), String> = 'run: loop {
         let mut woke = woke_in_wait;
-        // X events: displays changing, our windows lost or exposed
-        while let Some(event) = display.poll_event() {
-            woke = true;
-            match event {
-                Event::RandrScreenChangeNotify(_) | Event::RandrNotify(_) => screens.displays_changed(Instant::now()),
-                Event::ConfigureNotify(e) if e.window == display.root => screens.displays_changed(Instant::now()),
-                Event::DestroyNotify(e) => screens.window_gone(e.window),
-                Event::Expose(e) if e.count == 0 => screens.exposed(e.window),
-                _ => {}
+        // displays changing, our surfaces lost, exposed or shown again
+        let happenings = match backend.poll_events() {
+            Ok(h) => h,
+            Err(e) => {
+                log_error!("lost the connection to the compositor: {e}");
+                break 'run Err(deepfield_core::tr!("host-linux-compositor-lost", error = &e));
             }
+        };
+        for h in happenings {
+            woke = true;
+            screens.happened(h, Instant::now());
         }
         if QUIT.load(std::sync::atomic::Ordering::SeqCst) {
             log_info!("asked to stop by a signal");
-            break 'run;
+            break 'run Ok(());
         }
         if screens.settled(Instant::now()) {
-            fastest_display = display.refresh_rates().into_iter().max().unwrap_or(60);
+            fastest_display = backend.refresh_rates().into_iter().max().unwrap_or(60);
             woke = true;
         }
         while let Some(action) = tray.poll() {
             if step!(Step::Tray(action), None) {
-                break 'run;
+                break 'run Ok(());
             }
         }
         if let Some(available) = updates.poll() {
@@ -138,7 +140,7 @@ pub fn run() -> Result<(), String> {
         }
         while let Some((request, reply)) = control.try_next() {
             if step!(Step::Request(request), Some(reply)) {
-                break 'run;
+                break 'run Ok(());
             }
         }
         if last_config_check.elapsed() >= IDLE_TICK {
@@ -231,33 +233,33 @@ pub fn run() -> Result<(), String> {
                 next = now + idle_wait(hidden, held, screens.len());
             }
         }
-        display.flush();
+        backend.flush();
         let now = Instant::now();
         let mut wait = next.saturating_duration_since(now);
         if let Some(settle) = screens.settle_wait(now) {
             wait = wait.min(settle);
         }
-        woke_in_wait = wait_for(&display, &woken, wait);
+        woke_in_wait = wait_for(&backend, &woken, wait);
         wakeups += 1;
         if wakeup_log.elapsed() >= Duration::from_secs(1) {
             let gaps = frame_gaps.take().map(|g| format!(", gaps {g}")).unwrap_or_default();
             log_debug!("loop: {wakeups} wakeups, {frames} frames in the last second{gaps} (drawing: {drawing})");
             (wakeups, frames, wakeup_log) = (0, 0, Instant::now());
         }
-    }
+    };
     drop(screens);
     drop(tray);
     drop(control);
     // the record of this run goes: it ended by quitting
     drop(running);
     log_info!("quit");
-    Ok(())
+    outcome
 }
 
-/// Waits up to `wait` for an X event or a wake; whether one came.
-fn wait_for(display: &Display, woken: &super::WakeReceiver, wait: Duration) -> bool {
+/// Waits up to `wait` for the display server or a wake; whether one came.
+fn wait_for(backend: &Backend, woken: &super::WakeReceiver, wait: Duration) -> bool {
     let mut fds = [
-        libc::pollfd { fd: display.fd(), events: libc::POLLIN, revents: 0 },
+        libc::pollfd { fd: backend.fd(), events: libc::POLLIN, revents: 0 },
         libc::pollfd { fd: woken.fd(), events: libc::POLLIN, revents: 0 },
     ];
     // rounded up, so a frame a fraction of a millisecond away isn't a busy loop of zero timeouts

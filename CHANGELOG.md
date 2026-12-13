@@ -8,6 +8,9 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 - Deep Field now runs on Windows 10 and 11: every scene on every monitor, with Customize, presets, the schedule, the lock screen still, phone wallpapers and the same `deepfield` command line as the Mac. Download `DeepField-<version>-Windows-x64.exe` from the release; it updates itself.
 - Windows on Arm PCs get their own installer, `DeepField-<version>-Windows-arm64.exe`, which runs natively instead of emulated and updates itself the same way.
 - An early Linux version for X11, on x86_64 and arm64: `DeepField-<version>-Linux-x86_64.tar.gz` or `-Linux-arm64.tar.gz` in the release.
+- Linux: the wallpaper runs on Wayland too, on desktops whose compositor offers layer-shell (KDE Plasma, Sway, Hyprland, niri, COSMIC and others), sharp at any display scale. GNOME on Wayland still uses Xwayland.
+- Linux: on KDE Plasma the wallpaper is a Plasma wallpaper plugin, installed and selected for you, so the desktop's icons and widgets stay on top. Hiding the wallpaper or quitting puts your own wallpaper back, and your picture shows if Deep Field stops.
+- Linux: on Plasma the wallpaper stops drawing while windows cover the whole display, as on the Mac, Windows and X11.
 - Linux: a notification and a tray item tell you when a newer version is out, checked once a day or with Check for Updates in the tray. Check for Updates Automatically turns the daily check off.
 - Linux: a machine with no Vulkan driver now gets an error that names what is missing and what to install (Mesa's Vulkan drivers or the NVIDIA driver), says which GPU it did find through OpenGL, and links the Linux guide, in the command line, the log and the tray.
 - Linux: the wallpaper stops drawing behind the lock screen on more desktops: Cinnamon and MATE, and any whose locker tells logind the session is locked (light-locker, xfce4-screensaver and others).

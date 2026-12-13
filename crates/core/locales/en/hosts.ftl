@@ -46,7 +46,15 @@ host-linux-no-ffmpeg = this needs ffmpeg, but Deep Field cannot find it. Install
 # $encoder is an ffmpeg encoder name such as libx264
 host-linux-ffmpeg-no-encoder = this ffmpeg has no {$encoder} encoder. Install a build of ffmpeg that has this encoder
 # $error is the connection's reason
-host-linux-wayland = cannot connect to an X server ({$error}). This session uses Wayland, and the wallpaper needs X11 at this time
+host-linux-wayland = cannot connect to an X server ({$error}). The wallpaper needs the Wayland layer-shell protocol or X11, and this desktop has neither
+# $error is the compositor's reason (DEEPFIELD_BACKEND=wayland asks for Wayland only)
+host-linux-no-layer-shell = cannot show the wallpaper with Wayland: {$error}. The compositor must have the wlr-layer-shell protocol
+# $error is the connection's reason
+host-linux-compositor-lost = cannot read from the Wayland compositor: {$error}
+# the Plasma wallpaper plugin's description in Plasma's wallpaper list
+host-linux-plasma-plugin-description = Shows the live Deep Field scene on the desktop.
+# the plugin's page in Plasma's wallpaper settings
+host-linux-plasma-plugin-settings = Deep Field controls this wallpaper. Open Customize from the Deep Field tray menu to change the scene and its settings.
 host-linux-no-x-server = cannot connect to the X server: {$error}
 # $why is gsettings' own message
 host-linux-lock-screen-not-set = gsettings cannot set the lock screen picture: {$why}

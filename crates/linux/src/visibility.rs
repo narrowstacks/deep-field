@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
-use super::x11::Rect;
+use super::rect::Rect;
 
 /// Draw When Windows Cover the Desktop, from the tray's Troubleshooting menu (kept in the app state) or
 /// `DEEPFIELD_IGNORE_OCCLUSION=1`.
