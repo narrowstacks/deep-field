@@ -12,6 +12,14 @@
 #ifndef Version
   #error Pass the version: /DVersion=x.y.z
 #endif
+; Windows file versions are numbers only, so a prerelease such as 0.5.0-rc.1 stamps the installer
+; 0.5.0 (AppVersion, which people see, keeps the whole version)
+#define Dash Pos("-", Version)
+#if Dash > 0
+  #define NumericVersion Copy(Version, 1, Dash - 1)
+#else
+  #define NumericVersion Version
+#endif
 #ifndef Stage
   #define Stage "..\dist\stage"
 #endif
@@ -35,7 +43,7 @@ AppPublisher=narrowstacks
 AppPublisherURL=https://github.com/narrowstacks/deep-field
 AppSupportURL=https://github.com/narrowstacks/deep-field/issues
 AppUpdatesURL=https://github.com/narrowstacks/deep-field/releases
-VersionInfoVersion={#Version}
+VersionInfoVersion={#NumericVersion}
 DefaultDirName={localappdata}\Programs\Deep Field
 DisableDirPage=auto
 DefaultGroupName=Deep Field
