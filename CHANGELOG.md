@@ -2,6 +2,10 @@
 
 All notable changes to Deep Field. Versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+- Changed: On Windows, Deep Field limits the wallpaper to 12 frames per second on battery power. It keeps a lower rate if you set one.
+
 ## [0.5.1] - 2026-12-13
 
 - Fixed: On the Mac, the section tabs at the top of Customize stay in the window when you change sections. Before, the first and last tabs were cut off.
