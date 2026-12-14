@@ -58,15 +58,17 @@ package enum Benchmark {
             }
             // the scene-state part of encoding on its own, repeated so microseconds don't drown in noise
             let reps = 20
-            let s0 = CACurrentMediaTime()
+            var stateTimes: [Double] = []
             for i in 0..<frames {
                 let t = startTime + Double(i) / 24
+                let s0 = CACurrentMediaTime()
                 for _ in 0..<reps { sceneState(c, elapsed: t, width: w, height: h, baked: baked, events: events) }
+                stateTimes.append((CACurrentMediaTime() - s0) * 1000 / Double(reps))
             }
-            let stateMicros = (CACurrentMediaTime() - s0) * 1e6 / Double(frames * reps)
+            let stateMicros = mean(stateTimes) * 1000
             runs.append(["scene": scene.rawValue, "size": [size.width, size.height], "shaded": [w, h],
                          "time": startTime, "warmup": warmUp, "bake_ms": mean(bakeTimes),
-                         "gpu_ms": gpuTimes, "wall_ms": cpuTimes])
+                         "gpu_ms": gpuTimes, "wall_ms": cpuTimes, "state_ms": stateTimes])
             print(pad(scene.rawValue, 16)
                   + pad(String(format: "%.2f", mean(bakeTimes)), 10)
                   + pad(String(format: "%.3f", mean(gpuTimes)), 14)

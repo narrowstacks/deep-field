@@ -414,7 +414,10 @@ candidate (B) in a way that survives that:
 - It runs A and B in turns, each in a fresh process, alternating which goes first (AB, BA, AB...),
   after one untimed run of each, so a slow patch on the GPU hits both alike.
 - Each run drops `--warmup` frames (30 by default) and times `--frames` more (120); the run counts
-  as their median GPU time (`--metric wall` for wall time where the GPU has no timestamps).
+  as their median GPU time. On wgpu, `--metric wall` measures wall time with the GPU drained.
+  On the Mac, `--metric wall` measures CPU encoding time, and `--metric state` isolates the CPU
+  work to build the scene buffers. Each state sample averages 20 calls at one scene time.
+  Both Mac builds must write `state_ms` to compare that metric.
 - Each round pairs an A run with the B run beside it. The verdict comes from the rounds' B/A
   changes: their median, with a 95% interval that assumes nothing about the noise (the sign
   test's, which needs at least 6 rounds; 10 is the default). B counts as faster or slower only when
