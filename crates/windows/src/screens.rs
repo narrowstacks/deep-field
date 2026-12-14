@@ -105,12 +105,57 @@ fn monitor_keys() -> Vec<RectKey> {
     keys
 }
 
+/// Distribute a slower monitor's frames across the shared loop without rounding
+/// fractional intervals to a whole number of ticks.
+#[derive(Default)]
+struct Cadence {
+    limit: i64,
+    rate: i64,
+    credit: i64,
+}
+
+impl Cadence {
+    fn set_limit(&mut self, limit: i64) {
+        if self.limit != limit {
+            self.limit = limit;
+            self.credit = 0;
+            self.rate = 0;
+        }
+    }
+
+    fn due(&mut self, rate: i64) -> bool {
+        if self.rate != rate || self.limit >= rate {
+            self.rate = rate;
+            self.credit = 0;
+            return true;
+        }
+        self.credit += self.limit;
+        if self.credit < rate { return false; }
+        self.credit -= rate;
+        true
+    }
+}
+
+#[test]
+fn slower_monitor_keeps_its_own_rate() {
+    let mut c = Cadence::default();
+    for (rate, limit) in [(30, 3), (12, 6), (24, 15), (12, 15), (8, 3)] {
+        c.set_limit(limit);
+        let frames = (0..rate).filter(|_| c.due(rate)).count();
+        assert_eq!(frames as i64, rate.min(limit));
+    }
+    c.set_limit(i64::MAX);
+    assert!(c.due(30));
+}
+
 /// One monitor's wallpaper: its window, and the pane that draws to it (its view, and whether a
 /// frame is due).
 struct Screen {
     /// the monitor's rectangle in virtual-screen pixels, for whether windows cover it
     monitor: RECT,
     pane: Pane,
+    cadence: Cadence,
+    due_this_tick: bool,
     /// It presented a frame since it was made (`Recovery::screens_shown`).
     shown: bool,
     /// After `pane`, so its surface is dropped before the window it draws to is destroyed.
@@ -160,7 +205,8 @@ impl Screen {
             // shown only now that it can draw, so a display that can't isn't given a window that
             // flashes up and goes at every attempt
             let _ = ShowWindow(hwnd, SW_SHOWNA);
-            Some(Screen { monitor: rect, pane: Pane::new(view), shown: false, window })
+            Some(Screen { monitor: rect, pane: Pane::new(view), shown: false,
+                      cadence: Cadence { limit: i64::MAX, ..Default::default() }, due_this_tick: true, window })
         }
     }
 
@@ -184,7 +230,8 @@ impl PassScreen for Screen {
     /// Paused partway through a transition: end on the new look. A covered screen waits until it
     /// shows again.
     fn due(&mut self, paused: bool) -> bool {
-        !paused || self.pane.end_fade() || self.pane.needs_draw
+        if paused { return self.pane.end_fade() || self.pane.needs_draw; }
+        self.pane.needs_draw || self.due_this_tick
     }
 
     fn presented(&mut self) {
@@ -443,11 +490,17 @@ impl Screens {
     /// maximized or full-screen window, or a stack of them, stops drawing.
     fn update_uncovered(&mut self) {
         if crate::visibility::ignore_occlusion() {
-            self.list.iter_mut().for_each(|s| s.pane.uncovered = true);
+            for s in &mut self.list {
+                s.pane.needs_draw |= !s.pane.uncovered;
+                s.pane.uncovered = true;
+                s.cadence.set_limit(i64::MAX);
+            }
             return;
         }
         let rects: Vec<RECT> = self.list.iter().map(|s| s.monitor).collect();
-        for (s, shows) in self.list.iter_mut().zip(crate::visibility::uncovered(&rects)) {
+        for (s, limit) in self.list.iter_mut().zip(crate::visibility::frame_limits(&rects)) {
+            let shows = limit > 0;
+            s.cadence.set_limit(limit);
             if s.pane.uncovered != shows {
                 let m = s.monitor;
                 log_debug!("{} drawing on the display at {},{} (covered: {})", if shows { "resume" } else { "stop" }, m.left,
@@ -457,6 +510,16 @@ impl Screens {
             s.pane.needs_draw |= shows && !s.pane.uncovered;
             s.pane.uncovered = shows;
         }
+    }
+
+    /// Pace the loop at the highest rate any visible monitor needs.
+    pub fn pace(&mut self, requested: i64) -> i64 {
+        let fastest = self.list.iter().filter(|s| s.pane.uncovered).map(|s| s.cadence.limit).max().unwrap_or(1);
+        let rate = requested.min(fastest).max(1);
+        for s in &mut self.list {
+            s.due_this_tick = s.pane.uncovered && s.cadence.due(rate);
+        }
+        rate
     }
 
     /// One pass of frames over the screens (`frame_loop::draw_pass`, which marks the restore owed

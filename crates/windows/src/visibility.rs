@@ -213,10 +213,57 @@ unsafe extern "system" fn subtract_window(hwnd: HWND, data: LPARAM) -> BOOL {
     if left == NULLREGION { FALSE } else { TRUE }
 }
 
-/// For each monitor rectangle (virtual-screen pixels), whether some of it is still uncovered by
-/// other windows. One pass over the windows per monitor; a few hundred windows take well under a
-/// millisecond.
-pub fn uncovered(monitors: &[RECT]) -> Vec<bool> {
+fn area(r: &RECT) -> u64 {
+    u64::from(r.right.abs_diff(r.left)) * u64::from(r.bottom.abs_diff(r.top))
+}
+
+/// GDI lists disjoint rectangles, so a window covering the middle of a display
+/// leaves two strips whose areas add up even when their bounding box fills the screen.
+fn visible_limit(monitor: &RECT, rects: &[RECT]) -> i64 {
+    let total = area(monitor);
+    if total == 0 { return i64::MAX; }
+    let visible: u64 = rects.iter().map(area).sum();
+    match visible {
+        0 => 0,
+        n if n <= total / 10 => 3,
+        n if n <= total / 4 => 6,
+        n if n <= total / 2 => 15,
+        _ => i64::MAX,
+    }
+}
+
+#[test]
+fn disjoint_strips_and_thresholds() {
+    let strip = |x, width| RECT { left: x, top: -50, right: x + width, bottom: 50 };
+    let m = strip(-100, 100);
+    assert_eq!(visible_limit(&m, &[]), 0);
+    assert_eq!(visible_limit(&m, &[strip(-100, 5), strip(-5, 5)]), 3);
+    for (width, fps) in [(11, 6), (25, 6), (26, 15), (50, 15), (51, i64::MAX), (100, i64::MAX)] {
+        assert_eq!(visible_limit(&m, &[strip(-100, width)]), fps);
+    }
+}
+
+/// A fixed buffer bounds the work per monitor. Fall back to normal speed if the
+/// region is too complex or GDI cannot describe it.
+fn region_limit(m: &RECT, region: HRGN) -> i64 {
+    #[repr(C)]
+    struct Data {
+        header: RGNDATAHEADER,
+        rects: [RECT; 256],
+    }
+    let mut data = Data { header: RGNDATAHEADER::default(), rects: [RECT::default(); 256] };
+    let size = std::mem::size_of::<Data>() as u32;
+    // RGNDATA's variable buffer starts immediately after RGNDATAHEADER.
+    let bytes = unsafe { GetRegionData(region, size, Some(std::ptr::addr_of_mut!(data).cast())) };
+    let count = data.header.nCount as usize;
+    if count == 0 || count > data.rects.len() || (bytes as usize) < std::mem::size_of::<RGNDATAHEADER>() + count * std::mem::size_of::<RECT>() {
+        return i64::MAX;
+    }
+    visible_limit(m, &data.rects[..count])
+}
+
+/// Per-monitor fps ceilings. Zero means fully covered, i64::MAX means unrestricted.
+pub fn frame_limits(monitors: &[RECT]) -> Vec<i64> {
     monitors
         .iter()
         .map(|m| unsafe {
@@ -224,8 +271,9 @@ pub fn uncovered(monitors: &[RECT]) -> Vec<bool> {
             let _ = EnumWindows(Some(subtract_window), LPARAM(&mut c as *mut Coverage as isize));
             let mut b = RECT::default();
             let kind = GetRgnBox(c.region, &mut b);
+            let limit = if kind == NULLREGION { 0 } else { region_limit(m, c.region) };
             let _ = DeleteObject(c.region);
-            kind != NULLREGION
+            limit
         })
         .collect()
 }
@@ -247,6 +295,20 @@ mod tests {
         assert_eq!(session_start(WTSDisconnected, WTS_SESSIONSTATE_UNLOCK as i32), (false, true));
     }
 
+    #[test]
+    fn gdi_counts_both_sides_of_a_centered_window() {
+        let m = RECT { left: -100, top: 0, right: 0, bottom: 100 };
+        unsafe {
+            let region = CreateRectRgn(-100, 0, 0, 100);
+            let center = CreateRectRgn(-95, 0, -5, 100);
+            let _ = CombineRgn(region, region, center, RGN_DIFF);
+            let limit = region_limit(&m, region);
+            let _ = DeleteObject(center);
+            let _ = DeleteObject(region);
+            assert_eq!(limit, 3);
+        }
+    }
+
     /// Prints whether each monitor shows any desktop right now; run it with windows maximized
     /// and not: `cargo test --lib -- --ignored --nocapture desktop_coverage`
     #[test]
@@ -264,10 +326,10 @@ mod tests {
             let _ = EnumDisplayMonitors(HDC::default(), None, Some(add), LPARAM(&mut rects as *mut Vec<RECT> as isize));
         }
         let t = std::time::Instant::now();
-        let shows = uncovered(&rects);
+        let shows = frame_limits(&rects);
         println!("checked in {:?}", t.elapsed());
         for (r, s) in rects.iter().zip(shows) {
-            println!("{}x{} at {},{}: {}", r.right - r.left, r.bottom - r.top, r.left, r.top, if s { "desktop shows" } else { "covered" });
+            println!("{}x{} at {},{}: {}", r.right - r.left, r.bottom - r.top, r.left, r.top, s);
         }
     }
 }

@@ -39,7 +39,7 @@ use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CON
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use deepfield_desktop::frame_loop::{
-    desktop_clock, frame_interval, gpu_name, idle_wait, loop_sleep, make_renderer, next_frame,
+    desktop_clock, target_fps, gpu_name, idle_wait, loop_sleep, make_renderer, next_frame,
     software_note, start_transition, FrameGaps, PausedLook, COVER_CHECK, IDLE_TICK,
 };
 use deepfield_desktop::supervise::{bug_note, last_run_note};
@@ -626,8 +626,10 @@ pub fn run() -> Result<(), String> {
                 // command line and what's clicked in the tray menu (the menu itself runs on the
                 // tray's thread), so it gets the power-saving rate to leave time for them
                 let slow = save_power || r.software();
-                fine_pacing = !slow;
-                next = next_frame(next, now, frame_interval(lp.store.config.fps, fastest_display, slow));
+                let requested = target_fps(lp.store.config.fps, fastest_display, slow);
+                let rate = screens.pace(requested);
+                fine_pacing = !slow && rate > 12;
+                next = next_frame(next, now, Duration::from_secs_f64(1.0 / rate as f64));
                 // Show Me in the Customize window: a stat of demo.json a frame is cheap next to a frame
                 demos.poll(r.elapsed());
                 let demo = demos.demo(r.elapsed());
