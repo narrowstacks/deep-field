@@ -75,8 +75,8 @@ mod tests {
 
     #[test]
     fn a_failed_renderer_says_whether_it_will_try_again() {
-        assert!(failure_text("no adapter", false).ends_with("Starting it again."));
-        assert!(failure_text("no adapter", true).contains("Closing and opening Customize"));
+        assert!(failure_text("no adapter", false).ends_with("Starting the renderer again."));
+        assert!(failure_text("no adapter", true).contains("close Customize and open it again"));
         assert!(export_unavailable("no adapter").contains("no adapter"));
     }
 
