@@ -27,11 +27,7 @@ struct CustomizeView: View {
                 .background(Theme.stageBackground)
             Divider()
             VStack(alignment: .trailing, spacing: 12) {
-                Picker(tr("customize-section"), selection: $section) {
-                    ForEach(CustomizeSection.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                SectionPicker(selection: $section)
                 PresetsMenu()
                 inspector
             }

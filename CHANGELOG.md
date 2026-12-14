@@ -2,6 +2,10 @@
 
 All notable changes to Deep Field. Versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+- Fixed: On the Mac, the section tabs at the top of Customize stay in the window when you change sections. Before, the first and last tabs were cut off.
+
 ## [0.5.0] - 2026-12-13
 
 Deep Field now runs on Windows and Linux, and the Mac app now draws its scenes with the same Rust core as those versions, so all three look and behave the same.
