@@ -2,7 +2,7 @@
 
 All notable changes to Deep Field. Versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.5.1] - 2026-12-13
 
 - Fixed: On the Mac, the section tabs at the top of Customize stay in the window when you change sections. Before, the first and last tabs were cut off.
 
