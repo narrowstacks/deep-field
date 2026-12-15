@@ -84,9 +84,13 @@ show it, and commit the new media with the change. Check the output by eye befor
 
 ## Screenshots and videos in PRs and issues
 
-- A PR or issue that adds a scene, changes how one looks or moves, or fixes a visual bug must
-  include screenshots: renders from `--snapshot` (before and after for changes and fixes), or a
-  `--capture-ui` image for Customize window changes.
+- Every PR that changes anything a user can see must show it in the PR body: a scene's look or
+  motion, a visual bug fix, the Customize window, the menu, or the Windows and Linux apps. Show
+  before and after for changes and fixes: `--snapshot` renders for scenes, `--capture-ui` images
+  for the Customize window. A visual PR without screenshots is not ready for review.
+- Every issue that reports a visual bug or proposes a visual change must include a screenshot: the
+  bug as it looks now, or the current look next to a mockup or reference for a proposal. Attach one
+  when you open such an issue, and ask for one when you triage an issue that lacks it.
 - When a still can't show it (motion, timing, an event, an animation bug), also attach a short
   video or GIF, for example from `Design/Brand/loops.py` or a screen recording.
 - Upload with the `uploading-attachments` skill, so images don't land in the repo.
