@@ -189,6 +189,7 @@ const AU_VIEW_LAT: f32 = 0.75049;
 const AU_MAP_SOUTH: f32 = -1.5707963;
 const AU_TEXEL: f32 = 7.6699e-4;
 const LE_ATMO: f32 = 0.06;
+const LE_AURORA_FLOOR: f32 = 0.03;
 const LE_SCALE_H: f32 = 0.0075;
 const LE_SUN_R: f32 = 0.00465;
 const LE_RAYLEIGH: vec3<f32> = vec3<f32>(0.17, 0.42, 1.0);
@@ -3141,20 +3142,20 @@ fn skyPlanets_skyP(col_in: vec3<f32>, rd: vec3<f32>, pixAng: f32, count: i32, sc
     return col;
 }
 
-// liveEarth.metal:31
+// liveEarth.metal:32
 fn leUV(n: vec3<f32>) -> vec2<f32> {
     let lat = asin(clamp(n.z, -1.0, 1.0));
     let lon = atan2(n.y, n.x);
     return vec2<f32>(lon / (2.0 * 3.14159265358979) + 0.5, 0.5 - lat / 3.14159265358979);
 }
 
-// liveEarth.metal:39
+// liveEarth.metal:40
 fn leSunColor(mu: f32) -> vec3<f32> {
     let airmass = 1.0 / max(mu + 0.12, 0.04);
     return exp(-LE_RAYLEIGH * 0.09 * airmass) * smoothstep(-0.12, 0.02, mu);
 }
 
-// liveEarth.metal:45
+// liveEarth.metal:46
 fn leSphere(ro: vec3<f32>, rd: vec3<f32>, c: vec3<f32>, r: f32) -> vec2<f32> {
     let oc = ro - c;
     let b = dot(oc, rd);
@@ -3167,7 +3168,7 @@ fn leSphere(ro: vec3<f32>, rd: vec3<f32>, c: vec3<f32>, r: f32) -> vec2<f32> {
     return vec2<f32>(-b - h, -b + h);
 }
 
-// liveEarth.metal:56
+// liveEarth.metal:57
 fn leEclipse(p: vec3<f32>, s: vec3<f32>, moon: vec3<f32>, rm: f32) -> f32 {
     let v = moon - p;
     let dv = length(v);
@@ -3181,7 +3182,7 @@ fn leEclipse(p: vec3<f32>, s: vec3<f32>, moon: vec3<f32>, rm: f32) -> f32 {
     return covered * min(sq(am / LE_SUN_R), 1.0);
 }
 
-// liveEarth.metal:71
+// liveEarth.metal:72
 fn leAuroraMap_auroraTex(n: vec3<f32>) -> f32 {
     let lat = asin(clamp(n.z, -1.0, 1.0)) * (180.0 / 3.14159265358979);
     let lon = atan2(n.y, n.x) * (180.0 / 3.14159265358979);
@@ -3189,11 +3190,11 @@ fn leAuroraMap_auroraTex(n: vec3<f32>) -> f32 {
     return textureSampleLevel(auroraTex, mipRepeat, uv, 0.0).r;
 }
 
-// liveEarth.metal:84
+// liveEarth.metal:85
 fn leAuroraEmit_auroraTex(p: vec3<f32>, a: f32, T: f32, s: vec3<f32>) -> vec3<f32> {
     let n = p / (1.0 + a);
     let chance = leAuroraMap_auroraTex(n);
-    if (chance < 0.01) {
+    if (chance < LE_AURORA_FLOOR) {
         return vec3<f32>(0.0);
     }
     let mu = dot(n, s);
@@ -3211,7 +3212,7 @@ fn leAuroraEmit_auroraTex(p: vec3<f32>, a: f32, T: f32, s: vec3<f32>) -> vec3<f3
     let arcs = mix(smoothstep(0.3, 0.92, arcRaw), smoothstep(0.35, 0.85, glow), 0.2);
     let rays = 0.45 + 0.55 * noise3(vec3<f32>(lon * 260.0 - T * 0.25, latA * 20.0, T * 0.7));
     let surge = 0.55 + 0.9 * smoothstep(0.2, 1.0, sin(lon * 14.0 - T * 0.45 + 3.0 * fold));
-    let strength = smoothstep(0.0, 0.25, chance) * (0.4 + chance) * dark;
+    let strength = smoothstep(LE_AURORA_FLOOR, 0.25, chance) * (0.4 + chance) * dark;
     let sharp = (0.15 + 1.8 * arcs * rays * surge) * strength;
     let soft = (0.08 + 1.2 * mix(smoothstep(0.15, 0.9, arcRaw), glow, 0.25) * surge) * strength;
     let green = exp(-sq((a - 0.019) / 0.006)) + 0.3 * exp(-max(a - 0.019, 0.0) / 0.008) * step(0.017, a);
@@ -3221,7 +3222,7 @@ fn leAuroraEmit_auroraTex(p: vec3<f32>, a: f32, T: f32, s: vec3<f32>) -> vec3<f3
     return sharp * (vec3<f32>(0.12, 1.0, 0.38) * green * 1.9 + vec3<f32>(0.85, 0.2, 1.0) * fringe) + soft * (vec3<f32>(1.0, 0.1, 0.32) * red + vec3<f32>(0.5, 0.3, 1.0) * sunlitTop);
 }
 
-// liveEarth.metal:126
+// liveEarth.metal:130
 fn leSky_starTex_milkyTex(rd: vec3<f32>, pixAng: f32) -> vec3<f32> {
     let c = vec3<f32>(dot(S.k.xyz, rd), dot(S.l.xyz, rd), dot(S.m.xyz, rd));
     let dec = asin(clamp(c.z, -1.0, 1.0));
@@ -3264,7 +3265,7 @@ fn leSky_starTex_milkyTex(rd: vec3<f32>, pixAng: f32) -> vec3<f32> {
     return col + acc * S.n.x * 4.0;
 }
 
-// liveEarth.metal:169
+// liveEarth.metal:173
 fn leMoonColor(q: vec3<f32>, mc: vec3<f32>, rTrue: f32, s: vec3<f32>, mapped: bool) -> vec3<f32> {
     let n = normalize(q - mc);
     let xm = normalize(-mc);
@@ -3294,7 +3295,7 @@ fn leMoonColor(q: vec3<f32>, mc: vec3<f32>, rTrue: f32, s: vec3<f32>, mapped: bo
     return vec3<f32>(1.0, 0.97, 0.92) * alb * (ndl * 1.6 * lit + earthshine);
 }
 
-// liveEarth.metal:199
+// liveEarth.metal:203
 fn liveEarthScene_earthLights_earthGround(in: VOut, T: f32) -> vec3<f32> {
     let p = vec2<u32>(in.pos.xy);
     let rdw = octDecode(textureLoad(dirTex, vec2<i32>(p), 0).xy);
@@ -3435,7 +3436,7 @@ fn liveEarthScene_earthLights_earthGround(in: VOut, T: f32) -> vec3<f32> {
     return col;
 }
 
-// liveEarth.metal:345
+// liveEarth.metal:349
 @fragment
 fn liveEarthFragment(in: VOut) -> @location(0) vec4<f32> {
     var col = vec3<f32>(0.0);
