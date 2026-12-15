@@ -34,7 +34,7 @@ pub struct UserPreset {
 /// A fresh random (version 4) UUID in Swift's uppercase form.
 pub fn new_id() -> String {
     let mut b = [0u8; 16];
-    if getrandom::getrandom(&mut b).is_err() {
+    if getrandom::fill(&mut b).is_err() {
         // only if the OS has no randomness to give: the clock is unique enough for a list kept
         // on one machine
         let n = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);

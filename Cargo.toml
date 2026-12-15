@@ -24,12 +24,12 @@ pollster = "1.0"
 glam = { version = "0.34", features = ["serde"] }
 naga = { version = "30", features = ["wgsl-in"] }
 bytemuck = { version = "1", features = ["derive"] }
-png = "0.17"
+png = "0.18"
 jpeg-decoder = { version = "0.3", default-features = false }
-ureq = "2"
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "gzip"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
-getrandom = "0.2"
+getrandom = "0.4"
 
 [profile.release]
 opt-level = 3

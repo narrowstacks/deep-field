@@ -24,37 +24,41 @@ pub fn set_system_proxy_resolver(resolver: impl Fn() -> Option<String> + Send + 
 /// network's own root certificate works once installed, and nothing that worked before breaks if
 /// the system store is empty or can't be read (rustls-native-certs reads only what Windows has
 /// loaded so far, which can lack a public root it would fetch on first use).
-fn tls_config() -> Arc<rustls::ClientConfig> {
-    static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+fn tls_config() -> ureq::tls::TlsConfig {
+    static CONFIG: OnceLock<ureq::tls::TlsConfig> = OnceLock::new();
     CONFIG
         .get_or_init(|| {
-            let mut roots = rustls::RootCertStore::empty();
-            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
             let native = rustls_native_certs::load_native_certs().unwrap_or_else(|e| {
                 deepfield_core::log_warn!("loading the system root certificates: {e}");
                 Vec::new()
             });
-            // a certificate that doesn't parse is skipped; the rest still count
-            let (added, skipped) = roots.add_parsable_certificates(native);
+            // counted here only for the log: ureq skips a certificate that doesn't parse the same
+            // way, and the rest still count
+            let (added, skipped) = rustls::RootCertStore::empty().add_parsable_certificates(native.iter().cloned());
             if skipped > 0 {
                 deepfield_core::log_warn!("{skipped} system root certificates could not be read ({added} added)");
             }
-            // ring is the provider ureq's own rustls is built with
+            let roots = webpki_root_certs::TLS_SERVER_ROOT_CERTS
+                .iter()
+                .chain(native.iter())
+                .map(|der| ureq::tls::Certificate::from_der(der.as_ref()).to_owned());
+            // ring, not ureq's default aws-lc-rs, which needs a C toolchain and assembler for
+            // every target the release cross-compiles (rustls deprecates ring's provider only for
+            // lacking post-quantum key exchange, which the public feeds don't offer anyway)
+            #[allow(deprecated)]
             let provider = Arc::new(rustls::crypto::ring::default_provider());
-            let config = rustls::ClientConfig::builder_with_provider(provider)
-                .with_safe_default_protocol_versions()
-                .expect("ring supports the default TLS versions")
-                .with_root_certificates(roots)
-                .with_no_client_auth();
-            Arc::new(config)
+            ureq::tls::TlsConfig::builder()
+                .root_certs(ureq::tls::RootCerts::from(roots))
+                .unversioned_rustls_crypto_provider(provider)
+                .build()
         })
         .clone()
 }
 
 /// The proxy for `url` as the environment and system name it, unchecked: the environment's
 /// (HTTPS_PROXY for https, HTTP_PROXY for http, either falling back to ALL_PROXY, unless
-/// NO_PROXY lists the host), else `system`'s. ureq 2 has no NO_PROXY, which is why this is done
-/// here and not by its `proxy-from-env`.
+/// NO_PROXY lists the host), else `system`'s. Done here rather than by ureq's `Proxy::try_from_env`,
+/// which knows nothing of the system proxy.
 fn proxy_for(url: &str, env: impl Fn(&str) -> Option<String>, system: impl Fn() -> Option<String>) -> Option<(String, String)> {
     let get = |k: &str| {
         let nonempty = |v: String| (!v.trim().is_empty()).then_some(v);
@@ -112,7 +116,7 @@ fn proxy_to_use(url: &str) -> Option<ureq::Proxy> {
     static WARNED: OnceLock<()> = OnceLock::new();
     let system = || SYSTEM_PROXY.get().and_then(|f| f());
     let (from, raw) = proxy_for(url, |k| std::env::var(k).ok(), system)?;
-    match usable_proxy(&raw).and_then(|p| ureq::Proxy::new(p).map_err(|e| e.to_string())) {
+    match usable_proxy(&raw).and_then(|p| ureq::Proxy::new(&p).map_err(|e| e.to_string())) {
         Ok(p) => Some(p),
         Err(why) => {
             if WARNED.set(()).is_ok() {
@@ -136,16 +140,21 @@ impl Fetch for Http {
 /// A longer body is refused as soon as the limit is passed (or from its Content-Length), without
 /// reading the rest.
 pub fn download(url: &str, timeout: Duration, max_bytes: usize) -> Result<Vec<u8>, FetchError> {
-    let mut builder = ureq::AgentBuilder::new().timeout(timeout).user_agent(USER_AGENT).try_proxy_from_env(false).tls_config(tls_config());
-    if let Some(proxy) = proxy_to_use(url) {
-        builder = builder.proxy(proxy);
-    }
-    let agent = builder.build();
+    // the proxy is always set, None included, since ureq would otherwise read the environment's
+    // itself
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .user_agent(USER_AGENT)
+        .proxy(proxy_to_use(url))
+        .tls_config(tls_config())
+        .build()
+        .into();
     let resp = agent.get(url).call().map_err(|e| FetchError::Failed(e.to_string()))?;
-    if resp.header("Content-Length").and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|n| n > max_bytes as u64) {
+    let announced = resp.headers().get("Content-Length").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
+    if announced.is_some_and(|n| n > max_bytes as u64) {
         return Err(FetchError::TooLarge(max_bytes));
     }
-    read_limited(resp.into_reader(), max_bytes)
+    read_limited(resp.into_body().into_reader(), max_bytes)
 }
 
 /// Everything `reader` gives, or an error once it has given more than `max_bytes` (reading one

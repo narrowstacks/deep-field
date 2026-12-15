@@ -739,7 +739,7 @@ fn norm(s: &str) -> String {
 /// A number that differs from run to run, for `random`.
 fn random_index(n: usize) -> usize {
     let mut b = [0u8; 8];
-    if getrandom::getrandom(&mut b).is_err() {
+    if getrandom::fill(&mut b).is_err() {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         b = (nanos as u64).to_le_bytes();
     }

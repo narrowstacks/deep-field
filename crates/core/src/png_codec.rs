@@ -11,7 +11,7 @@ pub fn decode(bytes: &[u8], color: bool) -> Option<(u32, u32, Vec<u8>)> {
     if !crate::download_limits::image_size_ok(header.width, header.height) {
         return None;
     }
-    let mut buf = vec![0; reader.output_buffer_size()];
+    let mut buf = vec![0; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut buf).ok()?;
     let (w, h) = (info.width as usize, info.height as usize);
     let bpp = match info.color_type {
