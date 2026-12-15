@@ -305,7 +305,6 @@ fn customize_window() -> Option<HWND> {
 }
 
 fn save_dialog(owner: isize, dir: &Path, suggested: &str, label: &str, ext: &str) -> Result<Option<PathBuf>, String> {
-    use windows::core::HRESULT;
     use windows::Win32::Foundation::ERROR_CANCELLED;
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
@@ -332,8 +331,8 @@ fn save_dialog(owner: isize, dir: &Path, suggested: &str, label: &str, ext: &str
             if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir.as_os_str()), None::<&IBindCtx>) {
                 let _ = dialog.SetFolder(&folder);
             }
-            if let Err(e) = dialog.Show(HWND(owner as *mut core::ffi::c_void)) {
-                return if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) { Ok(None) } else { Err(e) };
+            if let Err(e) = dialog.Show(Some(HWND(owner as *mut core::ffi::c_void))) {
+                return if e.code() == ERROR_CANCELLED.to_hresult() { Ok(None) } else { Err(e) };
             }
             let item = dialog.GetResult()?;
             let picked = item.GetDisplayName(SIGDN_FILESYSPATH)?;

@@ -7,12 +7,13 @@
 use std::sync::OnceLock;
 
 use windows::core::{w, HSTRING, PCSTR, PCWSTR};
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, WPARAM};
+use windows::core::BOOL;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, EnumThreadWindows, RegisterClassW, HMENU, WM_SETTINGCHANGE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, EnumThreadWindows, RegisterClassW, WM_SETTINGCHANGE,
     WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
@@ -127,7 +128,7 @@ impl Follower {
             // a second tray (Explorer was slow to start) finds the class already there
             RegisterClassW(&class);
             CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("DeepFieldTrayTheme"), w!("Deep Field"), WS_POPUP,
-                            0, 0, 0, 0, HWND::default(), HMENU::default(), instance, None)
+                            0, 0, 0, 0, None, None, Some(instance.into()), None)
         };
         let hwnd = hwnd.map_err(|e| log_warn!("the tray menu won't follow dark mode changes: {e}")).ok();
         allow_thread_windows(ux);

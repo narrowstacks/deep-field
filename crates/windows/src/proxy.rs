@@ -27,7 +27,7 @@ fn take(p: PWSTR) -> Option<String> {
     // SAFETY: WinHTTP returns a NUL-terminated string allocated with GlobalAlloc.
     let s = unsafe { p.to_string().ok() };
     unsafe {
-        let _ = GlobalFree(HGLOBAL(p.0 as _));
+        let _ = GlobalFree(Some(HGLOBAL(p.0 as _)));
     }
     s
 }

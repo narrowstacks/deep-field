@@ -91,7 +91,7 @@ fn run(welcome: bool) {
             app_id: Some("DeepField.Settings".into()),
             ..Default::default()
         };
-        let opened = gpui_kit::open_window(options, cx, |window, cx| {
+        let opened = gpui_kit::open_window(options, cx, move |window, cx| {
             let settings = cx.new(|cx| {
                 let mut s = app::Settings::new(window, cx);
                 if welcome {
@@ -101,15 +101,22 @@ fn run(welcome: bool) {
             });
             cx.new(|cx| preview::Shell::new(settings, cx))
         });
-        if let Err(e) = opened {
-            platform::error_box(&deepfield::tr!("customize-open-failed", error = &e.to_string()));
-            cx.quit();
-            return;
-        }
-        platform::dark_title_bar();
-        // closing the window ends the app; the view saves any pending change as it goes
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
-        cx.activate(true);
+        // the window opens asynchronously; the rest waits for it, since the title bar is styled
+        // on the window it finds
+        cx.spawn(async move |cx| {
+            if let Err(e) = opened.await {
+                platform::error_box(&deepfield::tr!("customize-open-failed", error = &e.to_string()));
+                cx.update(|cx| cx.quit());
+                return;
+            }
+            cx.update(|cx| {
+                platform::dark_title_bar();
+                // closing the window ends the app; the view saves any pending change as it goes
+                cx.on_window_closed(|cx, _| cx.quit()).detach();
+                cx.activate(true);
+            });
+        })
+        .detach();
     });
 }
 

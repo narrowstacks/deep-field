@@ -109,15 +109,15 @@ fn icons() -> Vec<ksni::Icon> {
             if !(16..=128).contains(&w) {
                 return None;
             }
-            let mut decoder = png::Decoder::new(ICO.get(at..at + size)?);
+            let mut decoder = png::Decoder::new(std::io::Cursor::new(ICO.get(at..at + size)?));
             decoder.set_transformations(png::Transformations::EXPAND);
             let mut reader = decoder.read_info().ok()?;
-            let mut buf = vec![0; reader.output_buffer_size()];
+            let mut buf = vec![0; reader.output_buffer_size()?];
             let frame = reader.next_frame(&mut buf).ok()?;
             if frame.color_type != png::ColorType::Rgba || frame.width as i32 != w || frame.height as i32 != h {
                 return None;
             }
-            let data = buf[..frame.buffer_size()].chunks_exact(4).flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
+            let data = buf[..frame.buffer_size()].as_chunks::<4>().0.iter().flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
             Some(ksni::Icon { width: w, height: h, data })
         })
         .collect()

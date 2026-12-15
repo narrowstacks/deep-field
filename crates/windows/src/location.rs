@@ -29,7 +29,7 @@ pub fn locate() -> Result<(f64, f64), String> {
     }
     // Asks the first time on Windows 11 24H2 and later, which prompt desktop apps too; earlier
     // versions answer from the privacy settings.
-    let access = Geolocator::RequestAccessAsync().and_then(|op| op.get()).map_err(failed)?;
+    let access = Geolocator::RequestAccessAsync().and_then(|op| op.join()).map_err(failed)?;
     if access == GeolocationAccessStatus::Denied {
         return Err(deepfield_core::text::text("host-windows-location-off").to_string());
     }
@@ -38,8 +38,8 @@ pub fn locate() -> Result<(f64, f64), String> {
     let _ = g.SetDesiredAccuracy(PositionAccuracy::Default);
     // a fix up to ten minutes old will do; give up after 30 seconds (TimeSpan is in 100 ns)
     let pos = g
-        .GetGeopositionAsyncWithAgeAndTimeout(TimeSpan { Duration: 600 * 10_000_000 }, TimeSpan { Duration: 30 * 10_000_000 })
-        .and_then(|op| op.get())
+        .GetGeopositionAsyncWithAgeAndTimeout(TimeSpan { duration: 600 * 10_000_000 }, TimeSpan { duration: 30 * 10_000_000 })
+        .and_then(|op| op.join())
         .and_then(|p| p.Coordinate())
         .and_then(|c| c.Point())
         .and_then(|p| p.Position())

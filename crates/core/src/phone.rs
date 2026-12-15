@@ -189,7 +189,7 @@ pub fn dissolve(a: &mut [u8], b: &[u8], w: u32, weight: f64, cells: bool) {
         }
         // a cell switches to b once the weight passes its threshold
         let level = (weight * 64.0) as u8;
-        for (i, (pa, pb)) in a.chunks_exact_mut(4).zip(b.chunks_exact(4)).enumerate() {
+        for (i, (pa, pb)) in a.as_chunks_mut::<4>().0.iter_mut().zip(b.as_chunks::<4>().0).enumerate() {
             let (x, y) = (i as u32 % w, i as u32 / w);
             if BAYER8[((y & 7) * 8 + (x & 7)) as usize] < level {
                 pa[..3].copy_from_slice(&pb[..3]);
@@ -254,8 +254,8 @@ mod tests {
         let mut a = vec![0u8; 8 * 8 * 4];
         let b = vec![200u8; 8 * 8 * 4];
         dissolve(&mut a, &b, 8, 0.5, true);
-        let switched = a.chunks_exact(4).filter(|p| p[0] == 200).count();
+        let switched = a.as_chunks::<4>().0.iter().filter(|p| p[0] == 200).count();
         assert_eq!(switched, 32, "half the cells");
-        assert!(a.chunks_exact(4).all(|p| p[0] == 0 || p[0] == 200), "a cell between colors");
+        assert!(a.as_chunks::<4>().0.iter().all(|p| p[0] == 0 || p[0] == 200), "a cell between colors");
     }
 }

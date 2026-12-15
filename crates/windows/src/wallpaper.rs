@@ -27,6 +27,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR};
+use windows::core::BOOL;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -68,7 +69,7 @@ pub fn display_rates() -> Vec<i64> {
         if !unsafe { EnumDisplayDevicesW(PCWSTR::null(), i, &mut dd, 0) }.as_bool() {
             break;
         }
-        if dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP == 0 {
+        if (dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP).0 == 0 {
             continue;
         }
         let mut dm = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
@@ -220,7 +221,7 @@ unsafe extern "system" fn hide_screen(hwnd: HWND, _: LPARAM) -> BOOL {
 /// rather than destroyed: their GPU surfaces still point at them until the loop drops the screens.
 fn hide_screens() {
     unsafe {
-        let _ = EnumChildWindows(GetDesktopWindow(), Some(hide_screen), LPARAM(0));
+        let _ = EnumChildWindows(Some(GetDesktopWindow()), Some(hide_screen), LPARAM(0));
     }
 }
 
@@ -488,7 +489,7 @@ pub fn run() -> Result<(), String> {
         let mut woke = woke_in_wait;
         unsafe {
             let mut msg = MSG::default();
-            while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 woke = true;
                 if msg.message == WM_QUIT {
                     break 'run;
@@ -731,7 +732,7 @@ fn wait_for_tray(wait: Duration, control: &crate::control::Server) -> bool {
     loop {
         unsafe {
             let mut msg = MSG::default();
-            while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 if msg.message == WM_QUIT {
                     return false;
                 }
@@ -765,7 +766,7 @@ unsafe extern "system" fn ask_to_quit(hwnd: HWND, found: LPARAM) -> BOOL {
     let mut class = [0u16; 64];
     let n = GetClassNameW(hwnd, &mut class) as usize;
     if String::from_utf16_lossy(&class[..n]) == "DeepFieldWallpaper" {
-        let _ = PostMessageW(hwnd, WM_DEEPFIELD_QUIT, WPARAM(0), LPARAM(0));
+        let _ = PostMessageW(Some(hwnd), WM_DEEPFIELD_QUIT, WPARAM(0), LPARAM(0));
         *(found.0 as *mut bool) = true;
     }
     TRUE
@@ -776,7 +777,7 @@ unsafe extern "system" fn ask_to_quit(hwnd: HWND, found: LPARAM) -> BOOL {
 pub fn quit_running() -> bool {
     let mut found = false;
     unsafe {
-        let _ = EnumChildWindows(GetDesktopWindow(), Some(ask_to_quit), LPARAM(&mut found as *mut bool as isize));
+        let _ = EnumChildWindows(Some(GetDesktopWindow()), Some(ask_to_quit), LPARAM(&mut found as *mut bool as isize));
     }
     found
 }

@@ -66,7 +66,7 @@ mod winrt {
             let stream = LockScreen::GetImageStream()?;
             let size = stream.Size()? as u32;
             let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
-            reader.LoadAsync(size)?.get()?;
+            reader.LoadAsync(size)?.join()?;
             let mut buf = vec![0u8; size as usize];
             reader.ReadBytes(&mut buf)?;
             Ok(buf)
@@ -76,8 +76,8 @@ mod winrt {
 
     pub fn set_image(path: &std::path::Path) -> Result<(), String> {
         let set = || -> windows::core::Result<()> {
-            let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str()))?.get()?;
-            LockScreen::SetImageFileAsync(&file)?.get()
+            let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str()))?.join()?;
+            LockScreen::SetImageFileAsync(&file)?.join()
         };
         set().map_err(|e| e.message().to_string())
     }

@@ -130,13 +130,13 @@ unsafe fn record_crash() {
     let mut len = 0;
     let flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
     if GetModuleHandleExW(flags, PCWSTR(address as *const u16), &mut module).is_ok() {
-        len = GetModuleFileNameW(module, &mut name) as usize;
+        len = GetModuleFileNameW(Some(module), &mut name) as usize;
     }
     let offset = address.wrapping_sub(module.0 as usize);
     let mut line = [0u8; 200];
     let n = unclean_exit::crash_line(CODE.load(Ordering::SeqCst), &name[..len.min(name.len())], address, offset, &mut line);
     let opened = CreateFileW(PCWSTR(path.as_ptr()), FILE_APPEND_DATA.0, FILE_SHARE_READ, None, OPEN_ALWAYS,
-                             FILE_ATTRIBUTE_NORMAL, HANDLE::default());
+                             FILE_ATTRIBUTE_NORMAL, None);
     // Whether a frame is behind the icons right now, which the loop's line may be a pass behind
     // on; the record's last such line counts. Both are static strings, so no heap.
     let state = if crate::wallpaper::restore_owed() { unclean_exit::SHOWING } else { unclean_exit::NOT_SHOWING };
@@ -155,7 +155,7 @@ unsafe fn start_helper() -> bool {
     let Some(&line) = HELPER.get() else { return false };
     let startup = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, ..Default::default() };
     let mut started = PROCESS_INFORMATION::default();
-    let made = CreateProcessW(PCWSTR::null(), PWSTR(line as *mut u16), None, None, false, PROCESS_CREATION_FLAGS(0), None,
+    let made = CreateProcessW(PCWSTR::null(), Some(PWSTR(line as *mut u16)), None, None, false, PROCESS_CREATION_FLAGS(0), None,
                               PCWSTR::null(), &startup, &mut started);
     if made.is_ok() {
         let _ = CloseHandle(started.hThread);

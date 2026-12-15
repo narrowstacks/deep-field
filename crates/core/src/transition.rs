@@ -60,7 +60,7 @@ impl TransitionStyle {
         // the OS's randomness, not the clock: clock nanoseconds come in steps of 1000 on macOS and
         // 100 on Windows, so taking them modulo 6 would only ever reach some of the styles
         let mut b = [0u8; 4];
-        if getrandom::getrandom(&mut b).is_err() {
+        if getrandom::fill(&mut b).is_err() {
             return TransitionStyle::Dissolve;
         }
         Self::CONCRETE[u32::from_le_bytes(b) as usize % Self::CONCRETE.len()]

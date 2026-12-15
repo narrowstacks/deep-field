@@ -12,4 +12,4 @@ wgpu.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # `deepfield render` to an animated GIF
-gif = "0.13"
+gif = "0.14"

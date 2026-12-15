@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use tray_icon::menu::{CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, WPARAM};
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentThreadId, SetEvent, INFINITE};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetGUIThreadInfo, MsgWaitForMultipleObjects, PeekMessageW, PostMessageW, PostThreadMessageW,
@@ -276,7 +276,7 @@ fn close_menu(thread: u32) {
     unsafe {
         let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
         if GetGUIThreadInfo(thread, &mut info).is_ok() && info.flags.0 & GUI_INMENUMODE.0 != 0 {
-            let _ = PostMessageW(info.hwndMenuOwner, WM_CANCELMODE, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(Some(info.hwndMenuOwner), WM_CANCELMODE, WPARAM(0), LPARAM(0));
         }
     }
 }
@@ -309,7 +309,7 @@ fn run_tray(c: &WallpaperConfig, updates: bool, loop_thread: u32, wake: &Wake, c
         // click's WM_COMMAND becomes a MenuEvent
         unsafe {
             let mut msg = MSG::default();
-            while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 if msg.message == WM_QUIT {
                     return;
                 }
@@ -545,7 +545,7 @@ pub fn close_customize() {
             .is_ok()
             && String::from_utf16_lossy(&name[..len as usize]).to_ascii_lowercase().ends_with("\\deepfield-settings.exe");
         if ours {
-            let _ = unsafe { PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
             if unsafe { WaitForSingleObject(process, 3000) } == WAIT_TIMEOUT {
                 let _ = unsafe { TerminateProcess(process, 0) };
                 let _ = unsafe { WaitForSingleObject(process, 2000) };
@@ -587,14 +587,13 @@ fn in_background(f: impl FnOnce() + Send + 'static) {
 /// `open`, on this thread, which has COM set up.
 fn open_here(path: &std::ffi::OsStr) {
     use windows::core::{w, HSTRING, PCWSTR};
-    use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     // what ShellExecuteW returns (an error when 32 or under) for a file type with no app
     const SE_ERR_NOASSOC: isize = 31;
     let file = HSTRING::from(path);
     let run = |verb: PCWSTR| unsafe {
-        ShellExecuteW(HWND::default(), verb, &file, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL).0 as isize
+        ShellExecuteW(None, verb, &file, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL).0 as isize
     };
     let code = match run(PCWSTR::null()) {
         SE_ERR_NOASSOC => run(w!("openas")),

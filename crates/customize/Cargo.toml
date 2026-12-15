@@ -19,12 +19,12 @@ embed-resource = "3"
 
 [dependencies]
 deepfield = { path = "../app" }
-gpui-kit = "0.10.0"
+gpui-kit = "1.0.0"
 # the same version the GPUI and deepfield crates already pull in
 image = { version = "0.25", default-features = false }
 serde_json = "1"
 # Live Earth's moment in local time, for GPUI's date picker (the version GPUI already pulls in)
-chrono = "0.4"
+jiff = "1"
 # the Save dialog runs on a thread of its own and answers through a channel; its owner is the
 # window's handle (the versions GPUI already pulls in)
 futures = "0.3"

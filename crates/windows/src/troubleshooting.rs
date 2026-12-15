@@ -5,7 +5,7 @@ use deepfield_core::config::WallpaperConfig;
 use deepfield_core::diagnostics::{self, Report};
 use deepfield_core::log;
 use windows::core::HSTRING;
-use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND};
+use windows::Win32::Foundation::{GlobalFree, HANDLE};
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
@@ -108,21 +108,21 @@ fn copy(text: &str) -> Result<(), String> {
         let mem = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2).map_err(|e| e.to_string())?;
         let p = GlobalLock(mem) as *mut u16;
         if p.is_null() {
-            let _ = GlobalFree(mem);
+            let _ = GlobalFree(Some(mem));
             return Err("no memory for the text".into());
         }
         std::ptr::copy_nonoverlapping(wide.as_ptr(), p, wide.len());
         let _ = GlobalUnlock(mem);
-        if let Err(e) = OpenClipboard(HWND::default()) {
-            let _ = GlobalFree(mem);
+        if let Err(e) = OpenClipboard(None) {
+            let _ = GlobalFree(Some(mem));
             return Err(e.to_string());
         }
         let _ = EmptyClipboard();
         // the clipboard owns the memory once this works
-        let set = SetClipboardData(CF_UNICODETEXT, HANDLE(mem.0));
+        let set = SetClipboardData(CF_UNICODETEXT, Some(HANDLE(mem.0)));
         let _ = CloseClipboard();
         if let Err(e) = set {
-            let _ = GlobalFree(mem);
+            let _ = GlobalFree(Some(mem));
             return Err(e.to_string());
         }
     }
