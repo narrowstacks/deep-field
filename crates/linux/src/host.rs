@@ -74,9 +74,21 @@ impl Host for Linux {
         crate::error_box(msg);
     }
 
-    /// zenity's Save dialog (or kdialog's), which asks before replacing a file.
+    /// The desktop portal's Save dialog, else zenity's (or kdialog's). Each asks before
+    /// replacing a file.
     fn save_dialog(&self, _owner: isize, dir: &Path, suggested: &str, label: &str, ext: &str)
                    -> Result<Option<PathBuf>, String> {
+        match crate::portal::file_dialog(label, dir, label, &[ext], crate::portal::Ask::Save { suggested }) {
+            Ok(picked) => {
+                return Ok(picked.and_then(|p| p.into_iter().next()).map(|mut path| {
+                    if path.extension().is_none() {
+                        path.set_extension(ext);
+                    }
+                    path
+                }))
+            }
+            Err(e) => log_info!("no portal Save dialog ({e}); trying zenity and kdialog"),
+        }
         let start = dir.join(suggested);
         let zenity = std::process::Command::new("zenity")
             .args(["--file-selection", "--save", "--confirm-overwrite", "--title=Save"])
@@ -105,6 +117,43 @@ impl Host for Linux {
             path.set_extension(ext);
         }
         Ok(Some(path))
+    }
+
+    /// The desktop portal's Open dialog with a file type filter, which GPUI's can't set, else
+    /// zenity's (or kdialog's). Err with none of them, and Customize uses GPUI's.
+    fn open_dialog(&self, _owner: isize, dir: &Path, label: &str, exts: &[&str], multiple: bool)
+                   -> Result<Option<Vec<PathBuf>>, String> {
+        match crate::portal::file_dialog(label, dir, label, exts, crate::portal::Ask::Open { multiple }) {
+            Ok(picked) => return Ok(picked),
+            Err(e) => log_info!("no portal Open dialog ({e}); trying zenity and kdialog"),
+        }
+        let globs: Vec<String> = exts.iter().map(|e| format!("*.{e}")).collect();
+        // zenity takes a trailing slash as "start in this folder"
+        let start = format!("{}/", dir.display());
+        let mut zenity = std::process::Command::new("zenity");
+        zenity.args(["--file-selection", "--separator=\n"]).arg(format!("--filename={start}"))
+            .arg(format!("--file-filter={label} | {}", globs.join(" ")));
+        if multiple {
+            zenity.arg("--multiple");
+        }
+        let out = match zenity.output() {
+            Ok(out) => out,
+            Err(_) => {
+                let mut kdialog = std::process::Command::new("kdialog");
+                kdialog.arg("--getopenfilename").arg(dir).arg(format!("{}|{label}", globs.join(" ")));
+                if multiple {
+                    kdialog.args(["--multiple", "--separate-output"]);
+                }
+                kdialog.output().map_err(|_| "neither zenity nor kdialog is installed".to_string())?
+            }
+        };
+        // both exit 1 when cancelled
+        if !out.status.success() {
+            return Ok(None);
+        }
+        let paths: Vec<PathBuf> =
+            String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect();
+        Ok((!paths.is_empty()).then_some(paths))
     }
 
     fn documents_dir(&self) -> PathBuf {
@@ -192,6 +241,8 @@ impl Host for Linux {
     }
 
     fn run_wallpaper(&self) -> Result<(), String> {
+        // off the wallpaper's own start: it may run the desktop's cache tools
+        std::thread::spawn(crate::file_type::register);
         crate::wallpaper::run()
     }
 

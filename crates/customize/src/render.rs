@@ -36,12 +36,15 @@ pub enum Job {
     Phone { plan: Plan, shown: (u32, u32), generation: u64 },
     /// A phone export, written to `path`: the still as a PNG, or the loop as an MP4.
     Export { plan: Plan, path: PathBuf, movie: bool },
+    /// A still of a preset read from a file, for the dialog that asks whether to apply or add it.
+    PresetStill { config: WallpaperConfig, cells: (u32, u32), shown: (u32, u32), generation: u64 },
 }
 
 pub enum Output {
     Preview(Frame),
     Thumbnail { kind: SceneKind, frame: Frame, generation: u64 },
     Phone { frame: Frame, generation: u64 },
+    PresetStill { frame: Frame, generation: u64 },
     /// how far a phone export has got, 0 to 1
     Progress(f64),
     /// a phone export finished: the file, or what went wrong
@@ -158,6 +161,7 @@ fn worker(rx: &Receiver<Job>, out: &Sender<Output>, restarted: bool) -> Exit {
     let none = HashMap::new();
     let mut thumbs: Vec<Job> = Vec::new();
     let mut phone: Option<(Plan, (u32, u32), u64)> = None;
+    let mut preset_still: Option<(WallpaperConfig, (u32, u32), (u32, u32), u64)> = None;
     let mut exports: Vec<(Plan, PathBuf, bool)> = Vec::new();
     let mut next_frame = Instant::now();
     let mut warmed = false;
@@ -168,7 +172,7 @@ fn worker(rx: &Receiver<Job>, out: &Sender<Output>, restarted: bool) -> Exit {
             return Exit::Failed("the GPU device was lost".into());
         }
         // wait for work, or for the next preview frame
-        let timeout = if !thumbs.is_empty() || phone.is_some() || !exports.is_empty() {
+        let timeout = if !thumbs.is_empty() || phone.is_some() || preset_still.is_some() || !exports.is_empty() {
             Duration::ZERO
         } else if preview.is_some() && !paused {
             next_frame.saturating_duration_since(Instant::now())
@@ -203,6 +207,8 @@ fn worker(rx: &Receiver<Job>, out: &Sender<Output>, restarted: bool) -> Exit {
                 // only the newest phone preview counts
                 Job::Phone { plan, shown, generation } => phone = Some((plan, shown, generation)),
                 Job::Export { plan, path, movie } => exports.push((plan, path, movie)),
+                // only the newest preset counts
+                Job::PresetStill { config, cells, shown, generation } => preset_still = Some((config, cells, shown, generation)),
             }
         }
 
@@ -283,6 +289,15 @@ fn worker(rx: &Receiver<Job>, out: &Sender<Output>, restarted: bool) -> Exit {
             let still = deepfield::mobile_export::render_still(&r, &plan);
             let frame = fit(&still, plan.width, plan.height, shown);
             if out.send(Output::Phone { frame, generation }).is_err() {
+                return Exit::Closed;
+            }
+        }
+
+        // before the gallery: someone waits on the dialog
+        if let Some((config, cells, shown, generation)) = preset_still.take() {
+            let rgba = deepfield::capture::render_cells(&r, &config, cells.0, cells.1, 300.0, false, &none);
+            let frame = nearest(&rgba, cells.0, cells.1, shown);
+            if out.send(Output::PresetStill { frame, generation }).is_err() {
                 return Exit::Closed;
             }
         }

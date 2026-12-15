@@ -136,7 +136,7 @@ pub struct Settings {
     preview_sent: Option<(WallpaperConfig, (u32, u32), bool, bool)>,
     pub actual_pixels: bool,
     paused: bool,
-    retired: Vec<Arc<RenderImage>>,
+    pub(crate) retired: Vec<Arc<RenderImage>>,
 
     thumbs: HashMap<SceneKind, Arc<RenderImage>>,
     /// what each scene's last still request showed (`customization::still_keys`), at what size,
@@ -146,6 +146,9 @@ pub struct Settings {
     pub thumbs_due: Option<Instant>,
     /// the Phone section's options, preview and exports
     pub phone: crate::phone_tab::PhoneState,
+    /// a preset read from a file, shown in a dialog before it is applied or added
+    pub preset_preview: Option<crate::presets_menu::PresetPreview>,
+    pub preset_preview_generation: u64,
     /// what the wallpaper last did with the lock screen still
     pub lock_state: deepfield::lock_screen::LockState,
     /// how the wallpaper's last request for this PC's location went
@@ -256,6 +259,8 @@ impl Settings {
             schedule_state_stamp: std::fs::metadata(deepfield::schedule::ScheduleState::path()).and_then(|m| m.modified()).ok(),
             shown_minute: 0,
             phone: Default::default(),
+            preset_preview: None,
+            preset_preview_generation: 0,
             screen: platform::screen_size(),
             sliders: HashMap::new(),
             colors: HashMap::new(),
@@ -513,6 +518,15 @@ impl Settings {
                         changed = true;
                     }
                 }
+                Output::PresetStill { frame, generation } => {
+                    if let Some(p) = self.preset_preview.as_mut().filter(|p| p.generation == generation) {
+                        if let Some(old) = p.image.replace(to_image(frame)) {
+                            self.retired.push(old);
+                        }
+                        // the dialog is drawn by the window's root, not this view
+                        window.refresh();
+                    }
+                }
                 Output::Progress(p) => {
                     self.phone.progress = Some(p);
                     changed = true;
@@ -639,9 +653,14 @@ impl Settings {
                 let _ = std::fs::remove_file(&request);
                 match r.trim() {
                     "save-preset" => self.prompt_save_preset(window, cx),
-                    "import-preset" => self.prompt_import_presets(cx),
+                    "import-preset" => self.prompt_import_presets(window, cx),
                     "export-preset" => self.prompt_export_preset(None, window, cx),
                     "welcome" => self.open_guide(false, window, cx),
+                    // a .deepfield file opened from the file manager
+                    other if other.starts_with(OPEN_PRESET) => {
+                        let path = std::path::PathBuf::from(&other[OPEN_PRESET.len()..]);
+                        self.open_preset_file(path, window, cx);
+                    }
                     // the tray's Schedule item, and `deepfield customize --section NAME`
                     other => {
                         if let Some(s) = other.strip_prefix("show-").and_then(|name| {
@@ -796,7 +815,7 @@ impl Settings {
 
     /// The settings the stills start from, without the phone's framing and the computer's own
     /// settings, which they don't show.
-    fn still_base(&self) -> WallpaperConfig {
+    pub(crate) fn still_base(&self) -> WallpaperConfig {
         let mut c = self.store.config.clone();
         c.phone_framing = None;
         c.fps = 24;
@@ -1148,6 +1167,10 @@ impl Render for Settings {
             .child(inspector)
     }
 }
+
+/// A request to show the preset in a file (`open-preset PATH`), which a second start of this
+/// window leaves for the first, as the tray's requests do.
+pub const OPEN_PRESET: &str = "open-preset ";
 
 /// A rendered frame as a GPUI image (which keeps BGRA).
 fn to_image(frame: Frame) -> Arc<RenderImage> {

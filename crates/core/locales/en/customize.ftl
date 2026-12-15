@@ -124,6 +124,17 @@ preset-save-as = Save As…
 preset-applied = Applied “{$name}”
 preset-saved = Saved “{$name}”
 preset-exported = Exported “{$name}”
+preset-added = Added “{$name}”
+# The name of the file type in Open and Save dialogs, and in the file manager
+preset-file-type = Deep Field preset
+# The dialog that shows a preset from a file before it is added. $scene is a scene's name.
+preset-open-title = Preset “{$name}”
+preset-open-scene = Scene: {$scene}
+preset-open-place = This preset includes a place for Live Earth.
+preset-open-note = If you select Apply, Deep Field adds this preset and shows its look on the desktop. Add to Presets does not change your current look.
+preset-open-apply = Apply
+preset-open-add = Add to Presets
+preset-preview-label = Still image of the preset “{$name}”
 # $error is the reason, $files the file names that didn't import
 preset-save-failed = Cannot save the preset: {$error}
 preset-rename-failed = Cannot rename the preset: {$error}

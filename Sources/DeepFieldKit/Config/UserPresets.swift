@@ -36,7 +36,11 @@ package struct UserPreset: Codable, Identifiable, Equatable {
 package final class PresetStore: ObservableObject {
     package static let shared = PresetStore()
     package static let fileExtension = "deepfield"
-    package static var fileType: UTType { UTType(filenameExtension: fileExtension, conformingTo: .json) ?? .json }
+    /// The type the app's Info.plist declares (build.sh), so Finder opens these files in Deep
+    /// Field; by extension where it isn't declared (the command line, a test).
+    package static var fileType: UTType {
+        UTType("com.narrowstacks.deepfield.preset") ?? UTType(filenameExtension: fileExtension, conformingTo: .json) ?? .json
+    }
 
     private let key = "userPresets"
     private let defaults: UserDefaults
@@ -251,11 +255,24 @@ package final class PresetStore: ObservableObject {
     /// Reads a `.deepfield` file and adds it (a name already in use gets a number).
     @discardableResult
     package func importFile(_ url: URL) throws -> UserPreset {
+        try add(Self.read(url))
+    }
+
+    /// The preset in a `.deepfield` (or JSON) file, without adding it.
+    package static func read(_ url: URL) throws -> UserPreset {
         let data = try Data(contentsOf: url)
         guard let dict = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              var preset = Self.preset(from: dict) else {
+              let preset = preset(from: dict) else {
             throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: url.path])
         }
+        return preset
+    }
+
+    /// Adds a preset read from a file as a new one (a name already in use gets a number), and
+    /// returns it as saved.
+    @discardableResult
+    package func add(_ read: UserPreset) throws -> UserPreset {
+        var preset = read
         preset.id = UUID()
         preset.name = unusedName(preset.name)
         guard commit(presets + [preset]) else {

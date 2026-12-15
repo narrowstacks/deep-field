@@ -117,6 +117,19 @@ pub fn save_dialog(owner: isize, dir: PathBuf, suggested: String, label: &'stati
     rx
 }
 
+/// Asks for files to open, in the platform's Open dialog for some file types (`exts` without the
+/// dot, `label` their name in the type list), on a thread of its own as `save_dialog` does: one,
+/// or several with `multiple`. Ok(None) when the user cancels, Err when the system has no such
+/// dialog.
+pub fn open_dialog(owner: isize, dir: PathBuf, label: &'static str, exts: &'static [&'static str], multiple: bool)
+                   -> futures::channel::oneshot::Receiver<Result<Option<Vec<PathBuf>>, String>> {
+    let (tx, rx) = futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(host().open_dialog(owner, &dir, label, exts, multiple));
+    });
+    rx
+}
+
 /// Opens a folder or file with its default app.
 pub fn open(path: &Path) {
     host().open(path)

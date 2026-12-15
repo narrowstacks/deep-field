@@ -27,6 +27,16 @@ fn main() {
     deepfield::use_system_proxy();
     let asked = std::env::args().any(|a| a == "--welcome");
     let request = platform::customize_request_path();
+    // a .deepfield file opened from the file manager: the window shows it once it runs, whether
+    // this start becomes the window or the one already open does
+    let file = std::env::args_os().skip(1).map(std::path::PathBuf::from).find(|p| p.is_file());
+    if let Some(file) = &file {
+        // the settings folder may not be there yet, on the first start
+        if let Some(dir) = request.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&request, format!("{}{}", app::OPEN_PRESET, file.display()));
+    }
     if !platform::claim_single_instance() {
         // the running window, now brought forward, opens the guide when it next looks
         if asked {

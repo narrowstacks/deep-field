@@ -108,6 +108,12 @@ impl Host for Windows {
         save_dialog(owner, dir, suggested, label, ext)
     }
 
+    /// Windows' own Open dialog, which GPUI's can't limit to a file type.
+    fn open_dialog(&self, owner: isize, dir: &Path, label: &str, exts: &[&str], multiple: bool)
+                   -> Result<Option<Vec<PathBuf>>, String> {
+        open_dialog(owner, dir, label, exts, multiple)
+    }
+
     fn documents_dir(&self) -> PathBuf {
         profile("Documents")
     }
@@ -339,6 +345,56 @@ fn save_dialog(owner: isize, dir: &Path, suggested: &str, label: &str, ext: &str
             let path = picked.to_string();
             CoTaskMemFree(Some(picked.0 as _));
             Ok(path.ok().map(PathBuf::from))
+        })();
+        if initialized {
+            CoUninitialize();
+        }
+        shown.map_err(|e| e.message().to_string())
+    }
+}
+
+fn open_dialog(owner: isize, dir: &Path, label: &str, exts: &[&str], multiple: bool) -> Result<Option<Vec<PathBuf>>, String> {
+    use windows::Win32::Foundation::ERROR_CANCELLED;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST,
+        FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH,
+    };
+
+    unsafe {
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let shown = (|| -> windows::core::Result<Option<Vec<PathBuf>>> {
+            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
+            let mut options = dialog.GetOptions()? | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM;
+            if multiple {
+                options |= FOS_ALLOWMULTISELECT;
+            }
+            dialog.SetOptions(options)?;
+            let name = HSTRING::from(label);
+            let spec = HSTRING::from(exts.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";"));
+            dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(spec.as_ptr()) }])?;
+            dialog.SetFileTypeIndex(1)?;
+            // a folder that can't be opened just leaves the dialog where Windows puts it
+            if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir.as_os_str()), None::<&IBindCtx>) {
+                let _ = dialog.SetFolder(&folder);
+            }
+            if let Err(e) = dialog.Show(Some(HWND(owner as *mut core::ffi::c_void))) {
+                return if e.code() == ERROR_CANCELLED.to_hresult() { Ok(None) } else { Err(e) };
+            }
+            let items = dialog.GetResults()?;
+            let mut paths = Vec::new();
+            for i in 0..items.GetCount()? {
+                let picked = items.GetItemAt(i)?.GetDisplayName(SIGDN_FILESYSPATH)?;
+                let path = picked.to_string();
+                CoTaskMemFree(Some(picked.0 as _));
+                if let Ok(path) = path {
+                    paths.push(PathBuf::from(path));
+                }
+            }
+            Ok(Some(paths))
         })();
         if initialized {
             CoUninitialize();

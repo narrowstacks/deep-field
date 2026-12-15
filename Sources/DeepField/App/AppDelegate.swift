@@ -21,6 +21,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         return false
     }
 
+    /// A `.deepfield` preset opened from Finder (Info.plist declares the type): shown first, as
+    /// Import shows one.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard !Settings.capturingUI else { return }
+        let presets = urls.filter { $0.pathExtension.caseInsensitiveCompare(PresetStore.fileExtension) == .orderedSame }
+        guard !presets.isEmpty else { return }
+        // after launching finishes when this opened the app, so the menu bar item is there first
+        DispatchQueue.main.async { PresetStore.shared.open(presets) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // a UI capture never touches desktop pictures or the network
         if !Settings.capturingUI { Updater.start() }

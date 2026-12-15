@@ -112,10 +112,17 @@ the Customize window's System section has the same switch. Move the folder and y
 To uninstall, run `deepfield login off` and `deepfield install --remove`, quit the wallpaper from
 the tray (or `deepfield quit`), and delete the folder. Your settings stay in the folders below.
 
-Saving videos and the JPEG, TIFF and BMP stills uses `ffmpeg`, and the Customize window's Save
-dialog uses `zenity` or `kdialog`, when they're installed (`deepfield render` writes PNG, JPEG,
-TIFF and BMP stills, H.264 or HEVC MP4 and animated GIFs; HEIC and QuickTime are Mac-only).
-Error dialogs use `zenity`, `kdialog` or `xmessage`.
+Each time the wallpaper starts, it registers `.deepfield` presets as a file type for you
+(`application/x-deepfield-preset`): `$XDG_DATA_HOME/mime/packages/deepfield.xml` and a hidden
+`$XDG_DATA_HOME/applications/deepfield-settings.desktop` (`~/.local/share` by default), so a
+double-click in the file manager opens the preset in Customize. To uninstall, delete those two
+files too.
+
+Saving videos and the JPEG, TIFF and BMP stills uses `ffmpeg`, and the Customize window's Open
+and Save dialogs use `zenity` or `kdialog`, when they're installed (`deepfield render` writes PNG,
+JPEG, TIFF and BMP stills, H.264 or HEVC MP4 and animated GIFs; HEIC and QuickTime are Mac-only).
+Without either, presets are imported and exported through the desktop portal's dialog, which
+shows every file. Error dialogs use `zenity`, `kdialog` or `xmessage`.
 
 ## Where things are
 
