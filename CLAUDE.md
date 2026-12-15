@@ -93,7 +93,8 @@ show it, and commit the new media with the change. Check the output by eye befor
   when you open such an issue, and ask for one when you triage an issue that lacks it.
 - When a still can't show it (motion, timing, an event, an animation bug), also attach a short
   video or GIF, for example from `Design/Brand/loops.py` or a screen recording.
-- Upload with the `uploading-attachments` skill, so images don't land in the repo.
+- Upload with the `uploading-attachments` skill (`.claude/skills/uploading-attachments/`, gh's
+  `--attach`), so images don't land in the repo.
 
 ## Look and feel
 
