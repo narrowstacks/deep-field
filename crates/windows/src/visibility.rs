@@ -11,6 +11,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use windows::core::w;
+use windows::core::BOOL;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::*;
@@ -108,13 +109,13 @@ pub fn watch_system() -> Option<HWND> {
             w!("Deep Field"),
             WS_POPUP,
             0, 0, 0, 0,
-            HWND::default(),
-            HMENU::default(),
-            instance,
+            None,
+            None,
+            Some(instance.into()),
             None,
         )
         .ok()?;
-        let _ = RegisterPowerSettingNotification(hwnd, &GUID_SESSION_DISPLAY_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
+        let _ = RegisterPowerSettingNotification(HANDLE(hwnd.0), &GUID_SESSION_DISPLAY_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
         let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
         // session changes come only as they happen, so a copy started while the session is
         // locked or disconnected reads how it is now (after registering, so none is missed)
@@ -132,7 +133,7 @@ fn session_now() -> Option<(WTS_CONNECTSTATE_CLASS, i32)> {
     unsafe {
         let mut buf = windows::core::PWSTR::null();
         let mut bytes = 0u32;
-        WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut buf, &mut bytes)
+        WTSQuerySessionInformationW(Some(WTS_CURRENT_SERVER_HANDLE), WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut buf, &mut bytes)
             .map_err(|e| log_warn!("couldn't read whether the session is locked: {e}"))
             .ok()?;
         let info = (bytes as usize >= std::mem::size_of::<WTSINFOEXW>())
@@ -207,8 +208,8 @@ unsafe extern "system" fn subtract_window(hwnd: HWND, data: LPARAM) -> BOOL {
         return TRUE;
     }
     let w = CreateRectRgn(r.left, r.top, r.right, r.bottom);
-    let left = CombineRgn(c.region, c.region, w, RGN_DIFF);
-    let _ = DeleteObject(w);
+    let left = CombineRgn(Some(c.region), Some(c.region), Some(w), RGN_DIFF);
+    let _ = DeleteObject(w.into());
     // nothing left of the monitor: no need to look further down
     if left == NULLREGION { FALSE } else { TRUE }
 }
@@ -272,7 +273,7 @@ pub fn frame_limits(monitors: &[RECT]) -> Vec<i64> {
             let mut b = RECT::default();
             let kind = GetRgnBox(c.region, &mut b);
             let limit = if kind == NULLREGION { 0 } else { region_limit(m, c.region) };
-            let _ = DeleteObject(c.region);
+            let _ = DeleteObject(c.region.into());
             limit
         })
         .collect()
@@ -301,10 +302,10 @@ mod tests {
         unsafe {
             let region = CreateRectRgn(-100, 0, 0, 100);
             let center = CreateRectRgn(-95, 0, -5, 100);
-            let _ = CombineRgn(region, region, center, RGN_DIFF);
+            let _ = CombineRgn(Some(region), Some(region), Some(center), RGN_DIFF);
             let limit = region_limit(&m, region);
-            let _ = DeleteObject(center);
-            let _ = DeleteObject(region);
+            let _ = DeleteObject(center.into());
+            let _ = DeleteObject(region.into());
             assert_eq!(limit, 3);
         }
     }
@@ -323,7 +324,7 @@ mod tests {
             TRUE
         }
         unsafe {
-            let _ = EnumDisplayMonitors(HDC::default(), None, Some(add), LPARAM(&mut rects as *mut Vec<RECT> as isize));
+            let _ = EnumDisplayMonitors(None, None, Some(add), LPARAM(&mut rects as *mut Vec<RECT> as isize));
         }
         let t = std::time::Instant::now();
         let shows = frame_limits(&rects);

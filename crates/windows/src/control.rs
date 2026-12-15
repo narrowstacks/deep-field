@@ -160,7 +160,7 @@ unsafe fn user_sid(process: HANDLE) -> Option<String> {
     let mut text = PWSTR::null();
     ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;
     let sid = text.to_string().ok();
-    let _ = LocalFree(HLOCAL(text.0.cast()));
+    let _ = LocalFree(Some(HLOCAL(text.0.cast())));
     sid
 }
 
@@ -227,7 +227,7 @@ fn create(name: &HSTRING, sd: usize, first: bool) -> windows::core::Result<HANDL
                          PIPE_UNLIMITED_INSTANCES, 1 << 16, 1 << 16, 0, attrs.as_ref().map(|a| a as *const _))
     };
     if pipe.is_invalid() {
-        return Err(windows::core::Error::from_win32());
+        return Err(windows::core::Error::from_thread());
     }
     Ok(pipe)
 }

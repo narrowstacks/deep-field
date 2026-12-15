@@ -43,7 +43,7 @@ pub fn spawn_detached(exe: &std::path::Path, args: &[&str]) -> std::io::Result<(
 
 fn open_key(path: &str, access: REG_SAM_FLAGS) -> Option<HKEY> {
     let mut key = HKEY::default();
-    let ok = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), 0, access, &mut key) };
+    let ok = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), Some(0), access, &mut key) };
     ok.is_ok().then_some(key)
 }
 
@@ -56,7 +56,7 @@ fn win_err(e: WIN32_ERROR) -> String {
 /// caller that edits the value never mistakes "couldn't read it" for "empty".
 fn read_string(path: &str, value: &str) -> Result<Option<(String, REG_VALUE_TYPE)>, String> {
     let mut key = HKEY::default();
-    let opened = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), 0, KEY_READ, &mut key) };
+    let opened = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), Some(0), KEY_READ, &mut key) };
     if opened == ERROR_FILE_NOT_FOUND {
         return Ok(None);
     }
@@ -106,7 +106,7 @@ fn write_string(path: &str, value: &str, text: &str, kind: REG_VALUE_TYPE) -> Re
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let result = unsafe {
         let bytes = std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
-        RegSetValueExW(key, &HSTRING::from(value), 0, kind, Some(bytes)).ok().map_err(|e| e.to_string())
+        RegSetValueExW(key, &HSTRING::from(value), Some(0), kind, Some(bytes)).ok().map_err(|e| e.to_string())
     };
     unsafe {
         let _ = RegCloseKey(key);

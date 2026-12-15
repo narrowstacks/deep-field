@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
 use windows::core::{w, PCWSTR};
+use windows::core::BOOL;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -36,8 +37,8 @@ struct DesktopHost {
 
 unsafe extern "system" fn find_worker(top: HWND, out: LPARAM) -> BOOL {
     // the WorkerW that matters is the one right after the top-level window holding the icons
-    if let Ok(_view) = FindWindowExW(top, HWND::default(), w!("SHELLDLL_DefView"), PCWSTR::null()) {
-        if let Ok(worker) = FindWindowExW(HWND::default(), top, w!("WorkerW"), PCWSTR::null()) {
+    if let Ok(_view) = FindWindowExW(Some(top), None, w!("SHELLDLL_DefView"), PCWSTR::null()) {
+        if let Ok(worker) = FindWindowExW(None, Some(top), w!("WorkerW"), PCWSTR::null()) {
             *(out.0 as *mut HWND) = worker;
         }
     }
@@ -51,8 +52,8 @@ fn find_desktop_host() -> Option<DesktopHost> {
         let mut result = 0usize;
         SendMessageTimeoutW(progman, 0x052C, WPARAM(0xD), LPARAM(0x1), SMTO_NORMAL, 1000, Some(&mut result));
         // Windows 11 24H2+: the icon view and the WorkerW are both children of Progman
-        if let Ok(view) = FindWindowExW(progman, HWND::default(), w!("SHELLDLL_DefView"), PCWSTR::null()) {
-            if FindWindowExW(progman, HWND::default(), w!("WorkerW"), PCWSTR::null()).is_ok() {
+        if let Ok(view) = FindWindowExW(Some(progman), None, w!("SHELLDLL_DefView"), PCWSTR::null()) {
+            if FindWindowExW(Some(progman), None, w!("WorkerW"), PCWSTR::null()).is_ok() {
                 return Some(DesktopHost { parent: progman, below: Some(view) });
             }
         }
@@ -77,7 +78,7 @@ unsafe extern "system" fn collect_monitor(m: HMONITOR, _: HDC, _: *mut RECT, out
 pub fn monitors() -> Vec<RECT> {
     let mut rects: Vec<RECT> = Vec::new();
     unsafe {
-        let _ = EnumDisplayMonitors(HDC::default(), None, Some(collect_monitor), LPARAM(&mut rects as *mut Vec<RECT> as isize));
+        let _ = EnumDisplayMonitors(None, None, Some(collect_monitor), LPARAM(&mut rects as *mut Vec<RECT> as isize));
     }
     rects
 }
@@ -168,7 +169,7 @@ impl Screen {
             let instance = GetModuleHandleW(None).ok()?;
             // the host's client coordinates start at the virtual screen's top left
             let mut pts = [POINT { x: rect.left, y: rect.top }];
-            MapWindowPoints(HWND::default(), host.parent, &mut pts);
+            MapWindowPoints(None, Some(host.parent), &mut pts);
             let (w, h) = ((rect.right - rect.left) as u32, (rect.bottom - rect.top) as u32);
             let hwnd = CreateWindowExW(
                 WS_EX_NOACTIVATE,
@@ -176,9 +177,9 @@ impl Screen {
                 w!("Deep Field"),
                 WS_CHILD | WS_CLIPSIBLINGS,
                 pts[0].x, pts[0].y, w as i32, h as i32,
-                host.parent,
-                HMENU::default(),
-                instance,
+                Some(host.parent),
+                None,
+                Some(instance.into()),
                 None,
             )
             .map_err(|e| log_warn!("no wallpaper window for the display at {},{}: {e}", rect.left, rect.top))
@@ -187,7 +188,7 @@ impl Screen {
             let window = OwnedWindow(hwnd);
             if let Some(view) = host.below {
                 // just below the icons, above Explorer's own wallpaper layer
-                let _ = SetWindowPos(hwnd, view, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                let _ = SetWindowPos(hwnd, Some(view), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
             let mut handle = Win32WindowHandle::new(std::num::NonZeroIsize::new(hwnd.0 as isize)?);
             handle.hinstance = std::num::NonZeroIsize::new(instance.0 as isize);
@@ -220,7 +221,7 @@ impl Screen {
 impl PassScreen for Screen {
     /// False once its window is gone: Explorer took it down with the desktop window it was in.
     fn alive(&self) -> bool {
-        unsafe { IsWindow(self.window.0).as_bool() }
+        unsafe { IsWindow(Some(self.window.0)).as_bool() }
     }
 
     fn uncovered(&self) -> bool {
