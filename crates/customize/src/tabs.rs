@@ -938,9 +938,7 @@ pub fn system_tab(s: &mut Settings, _w: &mut Window, cx: &mut Context<Settings>)
     // the rates follow the displays, often too many for the row's segments
     let menu = s.menu_button("fps", text("customize-frame-rate"), tr!("customize-fps", fps = c.fps), items, move |c, i| c.fps = picked[i], cx);
     let fps = row(text("customize-frame-rate"), None, menu);
-    let performance = Group::titled(text("customize-performance")).row(fps).footer(
-        text("customize-performance-note"),
-    );
+    let performance = Group::titled(text("customize-performance")).row(fps).footer(platform::performance_note());
 
     let motion = reduce_motion_group(s, &c, cx);
     let lock_screen = lock_screen_group(s, &c, cx);
