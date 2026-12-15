@@ -120,6 +120,27 @@ extension WallpaperConfig {
         let image: ImageSettings
         /// Live Earth also shows the time, and maps that load in the background, so its stills never match.
         let time: Double?
+
+        /// Whether a still saved by an earlier run can stand for this one: not when it shows the
+        /// time, which has moved on since.
+        package var lasts: Bool { time == nil }
+
+        /// One hash of everything a saved still depends on (the time aside, see `lasts`): these settings, the app's `version` (a
+        /// release can change any scene's look) and the still's size. Sorted keys keep equal
+        /// settings equal across runs. FNV-1a, since Swift's own hasher is seeded per process.
+        package func cacheKey(version: String, width: Int, height: Int) -> String? {
+            var dict: [String: Any] = ["saved": saved, "version": version, "size": "\(width)x\(height)"]
+            if let data = try? JSONEncoder().encode(image), let i = try? JSONSerialization.jsonObject(with: data) {
+                dict["image"] = i
+            }
+            guard let data = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]) else { return nil }
+            var h: UInt64 = 0xcbf2_9ce4_8422_2325
+            for b in data {
+                h ^= UInt64(b)
+                h = h &* 0x0000_0100_0000_01b3
+            }
+            return String(format: "%016llx", h)
+        }
     }
 
     /// `StillSettings` for each of `kinds`, empty if the config can't be encoded or the core can't
