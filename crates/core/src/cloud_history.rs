@@ -156,7 +156,7 @@ pub fn map_file_ok(bytes: &[u8]) -> bool {
 /// little-endian float32.
 pub fn flow_file_ok(bytes: &[u8]) -> bool {
     bytes.len() == FLOW_WIDTH * FLOW_HEIGHT * 8
-        && bytes.chunks_exact(4).all(|c| f32::from_le_bytes(c.try_into().unwrap()).is_finite())
+        && bytes.as_chunks::<4>().0.iter().all(|c| f32::from_le_bytes(*c).is_finite())
 }
 
 // MARK: choosing a source

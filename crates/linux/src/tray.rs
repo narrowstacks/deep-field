@@ -117,7 +117,7 @@ fn icons() -> Vec<ksni::Icon> {
             if frame.color_type != png::ColorType::Rgba || frame.width as i32 != w || frame.height as i32 != h {
                 return None;
             }
-            let data = buf[..frame.buffer_size()].chunks_exact(4).flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
+            let data = buf[..frame.buffer_size()].as_chunks::<4>().0.iter().flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
             Some(ksni::Icon { width: w, height: h, data })
         })
         .collect()
