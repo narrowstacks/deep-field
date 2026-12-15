@@ -170,6 +170,12 @@ impl Plasma {
         }
     }
 
+    /// Keep at most one unconsumed animation frame per display. The server advances
+    /// served when it takes the frame, before writing it to the socket.
+    pub fn frame_pending(&self, id: u32) -> bool {
+        self.shared.slots().iter().any(|s| s.surface == Some(id) && s.seq > s.served && s.frame.is_some())
+    }
+
     /// A frame drawn for screen `id`: `w`x`h` cells of RGBA, already gamma encoded.
     pub fn publish(&self, id: u32, w: u32, h: u32, rgba: &[u8]) {
         let ppm = Arc::new(ppm(w, h, rgba));

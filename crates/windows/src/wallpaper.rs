@@ -39,7 +39,7 @@ use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CON
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use deepfield_desktop::frame_loop::{
-    desktop_clock, frame_interval, gpu_name, idle_wait, loop_sleep, make_renderer, next_frame,
+    desktop_clock, target_fps, gpu_name, idle_wait, loop_sleep, make_renderer, next_frame,
     software_note, start_transition, FrameGaps, PausedLook, COVER_CHECK, IDLE_TICK,
 };
 use deepfield_desktop::supervise::{bug_note, last_run_note};
@@ -324,10 +324,25 @@ pub fn restore_desktop() {
     crate::desktop_picture::restore();
 }
 
-/// Battery saver on: the frame rate caps at 12, like Low Power Mode on a Mac.
+fn limit_power(ac_line: u8, battery: u8, saver: u8) -> bool {
+    // ACLineStatus 0 means offline. BatteryFlag 128 means no battery and 255 means unknown.
+    saver == 1 || (ac_line == 0 && battery != 128 && battery != 255)
+}
+
+#[test]
+fn battery_or_saver_limits_the_wallpaper() {
+    assert!(limit_power(0, 1, 0));
+    assert!(limit_power(0, 0, 0));
+    assert!(limit_power(1, 128, 1));
+    assert!(!limit_power(1, 1, 0));
+    assert!(!limit_power(255, 1, 0));
+    assert!(!limit_power(0, 128, 0));
+    assert!(!limit_power(0, 255, 0));
+}
+
 fn power_saving() -> bool {
     let mut s = SYSTEM_POWER_STATUS::default();
-    unsafe { GetSystemPowerStatus(&mut s).is_ok() && s.SystemStatusFlag == 1 }
+    unsafe { GetSystemPowerStatus(&mut s).is_ok() && limit_power(s.ACLineStatus, s.BatteryFlag, s.SystemStatusFlag) }
 }
 
 /// Settings > Accessibility > Visual effects > Animation effects off: the system asks apps to
@@ -431,6 +446,7 @@ pub fn run() -> Result<(), String> {
     // the system's reduce motion setting, read again each idle tick, and how the screens last drew for it
     let mut shown_motion = Motion::FULL;
     let mut system_reduce_motion = reduce_motion();
+    let mut save_power = power_saving();
     let mut next = Instant::now();
     let mut last_config_check = Instant::now();
     let mut demos = crate::demo::DemoWatcher::default();
@@ -510,6 +526,7 @@ pub fn run() -> Result<(), String> {
         if last_config_check.elapsed() >= IDLE_TICK {
             last_config_check = Instant::now();
             system_reduce_motion = reduce_motion();
+            save_power = power_saving();
             step!(Step::FilesTick, None);
             // Live Earth's place following this PC's location
             let mut placed = lp.store.config.clone();
@@ -608,9 +625,11 @@ pub fn run() -> Result<(), String> {
                 // a CPU adapter draws on this thread, which also answers the system's messages, the
                 // command line and what's clicked in the tray menu (the menu itself runs on the
                 // tray's thread), so it gets the power-saving rate to leave time for them
-                let slow = power_saving() || r.software();
-                fine_pacing = !slow;
-                next = next_frame(next, now, frame_interval(lp.store.config.fps, fastest_display, slow));
+                let slow = save_power || r.software();
+                let requested = target_fps(lp.store.config.fps, fastest_display, slow);
+                let rate = screens.pace(requested);
+                fine_pacing = !slow && rate > 12;
+                next = next_frame(next, now, Duration::from_secs_f64(1.0 / rate as f64));
                 // Show Me in the Customize window: a stat of demo.json a frame is cheap next to a frame
                 demos.poll(r.elapsed());
                 let demo = demos.demo(r.elapsed());

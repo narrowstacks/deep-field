@@ -316,15 +316,19 @@ pub fn idle_wait(hidden: bool, paused: bool, screens: usize) -> Duration {
     if hidden || paused || screens == 0 { IDLE_TICK } else { COVER_CHECK }
 }
 
-/// The time between frames: the frame rate setting, never above the fastest display's refresh
+/// The target fps is the frame rate setting, never above the fastest display's refresh
 /// rate (the Mac's display link never ticks faster than its display, and with Mailbox nothing
 /// else holds frames back), and at most 12 with power saving on, like Low Power Mode on a Mac.
-pub fn frame_interval(fps: i64, fastest_display: i64, power_saving: bool) -> Duration {
-    let mut fps = fps.clamp(1, fastest_display.max(1)) as u32;
+pub fn target_fps(fps: i64, fastest_display: i64, power_saving: bool) -> i64 {
+    let mut fps = fps.clamp(1, fastest_display.max(1));
     if power_saving {
         fps = fps.min(12);
     }
-    Duration::from_secs_f64(1.0 / fps as f64)
+    fps
+}
+
+pub fn frame_interval(fps: i64, fastest_display: i64, power_saving: bool) -> Duration {
+    Duration::from_secs_f64(1.0 / target_fps(fps, fastest_display, power_saving) as f64)
 }
 
 /// When the frame after one due at `next` is due. A loop that fell behind (sleep, a slow bake)
