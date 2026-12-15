@@ -256,7 +256,9 @@ def bench_once(side, scene, o, config, scratch, tag):
     metric = o.metric
     if metric == "gpu" and not run.get("gpu_ms"):
         raise SystemExit(f"{d['device']} has no GPU timestamps; use --metric wall")
-    samples = run["gpu_ms"] if metric == "gpu" else run["wall_ms"]
+    if metric == "state" and not run.get("state_ms"):
+        raise SystemExit(f"{side.name}: --metric state needs a Mac build with scene state samples")
+    samples = run[f"{metric}_ms"]
     if median(samples) <= 0:
         raise SystemExit(f"{side.name}: {d['device']} reported frames taking no time; try --metric wall")
     return d, run, samples
@@ -290,9 +292,8 @@ def benchmark(a, b, scene, o, config, scratch):
           f"by {r['pair_noise_pct']:.1f}%")
     print(f"  {r['summary']}")
     if r["a_drift_pct"] > 10:
-        print(f"  Note: A's own runs spread over {r['a_drift_pct']:.0f}%, so the GPU's speed moved during the "
-              "test (another app on it, heat or clock changes). Pairing keeps the comparison fair, but close "
-              "other GPU work for a tighter interval.")
+        print(f"  Note: A's own runs spread over {r['a_drift_pct']:.0f}%. "
+              "Close other busy apps and repeat the test for a tighter interval.")
     return r
 
 
@@ -404,8 +405,8 @@ def main(argv=None):
     ap.add_argument("--warmup", type=int, default=30, help="dropped frames at the start of each run")
     ap.add_argument("--warmup-runs", type=int, default=1, help="untimed runs of each side before the rounds")
     ap.add_argument("--rounds", type=int, default=10, help="A and B runs side by side, alternating order")
-    ap.add_argument("--metric", choices=["gpu", "wall"], default="gpu",
-                    help="GPU timestamps, or wall time with the GPU drained (wgpu builds only)")
+    ap.add_argument("--metric", choices=["gpu", "wall", "state"], default="gpu",
+                    help="GPU timestamps, wall (wgpu drained or Mac CPU encode), or state (Mac CPU scene work)")
     ap.add_argument("--min-effect", type=float, default=1.0,
                     help="percent a change must clear to count as faster or slower (default 1)")
     ap.add_argument("--config", help="JSON settings both sides start from (on top of the defaults)")
@@ -457,6 +458,7 @@ def main(argv=None):
     for scene in scenes:
         entry = {"scene": scene}
         if not o.pixels_only:
+            entry["metric"] = o.metric
             entry["timing"] = benchmark(a, b, scene, o, config, scratch)
         if o.pixels or o.pixels_only:
             entry["pixel_failures"] = pixel_check(a, b, scene, o, config, scratch)

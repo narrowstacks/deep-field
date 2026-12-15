@@ -138,14 +138,19 @@ pub fn eclipse_offset(u: f64) -> DVec2 {
 /// A sky body in front of the sun (`body`: its center and radius, sun radii) also hides the
 /// part of each stretch that crosses its disk.
 pub fn eclipse_exposure(o: DVec2, body: Option<DVec3>) -> (f64, DVec2) {
-    let n = 720;
+    // The moon translates without rotating. Each direction and mountain height stays fixed
+    // while the sun and any second disk move relative to the moon.
+    const N: usize = 720;
+    static LIMB: OnceLock<[(DVec2, f64); N]> = OnceLock::new();
+    let limb = LIMB.get_or_init(|| std::array::from_fn(|i| {
+        let a = i as f64 / N as f64 * 2.0 * PI;
+        (DVec2::new(a.cos(), a.sin()), ECLIPSE_OCCLUDER + ECLIPSE_MOUNT * eclipse_limb(a))
+    }));
     let mut area = 0.0;
     let mut moment = DVec2::ZERO;
     let oo = o.dot(o);
     let w = body.map(|b| o - DVec2::new(b.x, b.y)).unwrap_or(DVec2::ZERO);
-    for i in 0..n {
-        let a = i as f64 / n as f64 * 2.0 * PI;
-        let u = DVec2::new(a.cos(), a.sin());
+    for &(u, radius) in limb {
         let b = o.dot(u);
         let disc = b * b - oo + 1.0;
         if !(disc > 0.0) {
@@ -153,7 +158,7 @@ pub fn eclipse_exposure(o: DVec2, body: Option<DVec3>) -> (f64, DVec2) {
         }
         let t2 = -b + disc.sqrt();
         let t1 = (-b - disc.sqrt()).max(0.0);
-        let t0 = t1.max(ECLIPSE_OCCLUDER + ECLIPSE_MOUNT * eclipse_limb(a));
+        let t0 = t1.max(radius);
         if !(t2 > t0) {
             continue;
         }
@@ -174,7 +179,7 @@ pub fn eclipse_exposure(o: DVec2, body: Option<DVec3>) -> (f64, DVec2) {
         area += a2;
         moment += o * a2 + u * a3;
     }
-    let da = 2.0 * PI / n as f64;
+    let da = 2.0 * PI / N as f64;
     area *= da;
     moment *= da;
     if area <= 1e-12 {
