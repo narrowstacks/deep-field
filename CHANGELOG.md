@@ -6,6 +6,7 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 
 - Changed: On Windows, the wallpaper slows down when other windows cover half or more of a display. Each display adjusts separately.
 - Changed: On Windows, Deep Field limits the wallpaper to 12 frames per second on battery power. It keeps a lower rate if you set one.
+- Fixed: In Live Earth, a thin line of aurora does not show across the equator now. Very low values in the NOAA aurora forecast caused this line.
 
 ## [0.5.1] - 2026-12-13
 

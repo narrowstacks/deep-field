@@ -24,6 +24,7 @@
 // splatted into a map, 19 the Milky Way (see EarthMaps, LiveEarthFeeds).
 
 constant float LE_ATMO = 0.06;          // the air and the aurora above it, up to ~380 km
+constant float LE_AURORA_FLOOR = 0.03;  // forecast chance below which no aurora shows
 constant float LE_SCALE_H = 0.0075;     // its scale height (~48 km, real is 8)
 constant float LE_SUN_R = 0.00465;      // the sun's angular radius
 constant float3 LE_RAYLEIGH = float3(0.17, 0.42, 1.0);   // ~ 1 / wavelength^4 for 680, 550, 440 nm
@@ -84,7 +85,10 @@ static float leAuroraMap(float3 n, texture2d<float> tex) {
 static float3 leAuroraEmit(float3 p, float a, float T, texture2d<float> tex, float3 s) {
     float3 n = p / (1.0 + a);
     float chance = leAuroraMap(n, tex);
-    if (chance < 0.01) return float3(0.0);
+    // OVATION's grid carries stray 1-2% readings far from the ovals (a row along the equator,
+    // one at the pole), which the long path through the shell drew as a thin line across the
+    // globe, so the glow starts at 3% and fades in up to 25%
+    if (chance < LE_AURORA_FLOOR) return float3(0.0);
     // only where it's dark below: the sky has to be past twilight for the glow to show
     float mu = dot(n, s);
     float dark = smoothstep(0.05, -0.2, mu);
@@ -105,7 +109,7 @@ static float3 leAuroraEmit(float3 p, float a, float T, texture2d<float> tex, flo
     float arcs = mix(smoothstep(0.3, 0.92, arcRaw), smoothstep(0.35, 0.85, glow), 0.2);
     float rays = 0.45 + 0.55 * noise3(float3(lon * 260.0 - T * 0.25, latA * 20.0, T * 0.7));
     float surge = 0.55 + 0.9 * smoothstep(0.2, 1.0, sin(lon * 14.0 - T * 0.45 + 3.0 * fold));
-    float strength = smoothstep(0.0, 0.25, chance) * (0.4 + chance) * dark;
+    float strength = smoothstep(LE_AURORA_FLOOR, 0.25, chance) * (0.4 + chance) * dark;
     // the green and the nitrogen fringe follow the sharp arcs and their rays; the red, slow to
     // emit, spreads into a softer glow round them
     float sharp = (0.15 + 1.8 * arcs * rays * surge) * strength;
