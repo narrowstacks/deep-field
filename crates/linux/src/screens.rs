@@ -71,7 +71,17 @@ impl PassScreen for Screen {
     }
 
     fn due(&mut self, paused: bool) -> bool {
-        !paused || self.pane.end_fade() || self.pane.needs_draw
+        if paused {
+            return self.pane.end_fade() || self.pane.needs_draw;
+        }
+        // Check before encoding and synchronous readback. Preserve first frames,
+        // explicit redraws and transitions. Other screens keep their own cadence.
+        if self.shown && !self.pane.needs_draw && self.pane.view.fading_config().is_none() {
+            if let Backend::Plasma(plugin) = self.surface.0.as_ref() {
+                return !plugin.frame_pending(self.surface.1);
+            }
+        }
+        true
     }
 
     fn presented(&mut self) {
