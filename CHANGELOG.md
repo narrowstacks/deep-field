@@ -2,7 +2,7 @@
 
 All notable changes to Deep Field. Versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.5.2] - 2026-12-14
 
 - Changed: On Windows, the wallpaper slows down when other windows cover half or more of a display. Each display adjusts separately.
 - Changed: On Windows, Deep Field limits the wallpaper to 12 frames per second on battery power. It keeps a lower rate if you set one.
