@@ -56,6 +56,7 @@ package final class SceneLayerDriver {
     }
     private var fade: Fade?
     private var seenTransition = 0
+    private var layoutPending = false
     /// Where the look's shader clock counts from, shared by the desktop's screens so they stay in
     /// step (a preview keeps its own). The core restarts it only where nobody sees the jump.
     private let clock: CoreClock
@@ -187,6 +188,15 @@ package final class SceneLayerDriver {
     /// the look changed, and draws a frame.
     package func layoutDrawable() {
         guard let host, let geometry = host.layerGeometry, geometry.size.width > 0 else { return }
+        #if os(macOS)
+        // Settings and Space changes can request layout even with the display link stopped.
+        // Leave the old drawable intact and apply only the latest settings on reveal.
+        if previewOf == nil && !isOnScreen {
+            layoutPending = true
+            return
+        }
+        #endif
+        layoutPending = false
         let scale = geometry.scale
         let px = CGFloat(config.pixelSize)
         let w: Int, h: Int
@@ -258,12 +268,22 @@ package final class SceneLayerDriver {
         if layer.maximumDrawableCount != drawables { layer.maximumDrawableCount = drawables }
         let shouldRun = shouldRun
         clock.seen(self, onScreen: isOnScreen, asleep: displayHidden, now: Renderer.shared.elapsed)
+        let applyLayout = layoutPending && isOnScreen
         if ticksPaused == shouldRun {
             host.ticksPaused = !shouldRun
             Log.detail(String(format: "%@ rendering on %@ (occlusion visible=%d, paused=%d)",
                               shouldRun ? "resume" : "stop", host.debugName,
                               isOnScreen ? 1 : 0, held ? 1 : 0))
-            if shouldRun { pacer.reset(); render() }
+            if shouldRun {
+                pacer.reset()
+                if !applyLayout { render() }
+            }
+        }
+        // A paused wallpaper also needs one fresh still when uncovered.
+        if applyLayout {
+            if held { fade = nil }
+            layoutDrawable()
+            return
         }
         // Paused partway through a transition: end on the new look. Out of sight this waits until
         // the window shows again, so nothing is drawn that can't be seen.
