@@ -31,7 +31,9 @@ pub enum Job {
     Preview { config: WallpaperConfig, screen: (u32, u32), shown: (u32, u32), actual: bool, reduce_motion: bool },
     /// Stop animating the preview (the window is minimized).
     Pause(bool),
-    Thumbnail { kind: SceneKind, config: WallpaperConfig, cells: (u32, u32), shown: (u32, u32), generation: u64 },
+    /// A gallery still, saved to the thumbnail cache folder (`thumbnail_cache`) under its key once
+    /// rendered, so the next window shows it at once.
+    Thumbnail { kind: SceneKind, config: WallpaperConfig, cells: (u32, u32), shown: (u32, u32), generation: u64, save: (PathBuf, String) },
     /// The Phone section's preview: the portrait still at its export size, fitted to `shown`.
     Phone { plan: Plan, shown: (u32, u32), generation: u64 },
     /// A phone export, written to `path`: the still as a PNG, or the loop as an MP4.
@@ -304,13 +306,14 @@ fn worker(rx: &Receiver<Job>, out: &Sender<Output>, restarted: bool) -> Exit {
 
         // one thumbnail per pass, so the preview keeps its pace while the gallery fills in
         if !thumbs.is_empty() {
-            let Job::Thumbnail { kind, config, cells, shown, generation } = thumbs.remove(0) else { continue };
+            let Job::Thumbnail { kind, config, cells, shown, generation, save } = thumbs.remove(0) else { continue };
             // a newer request for the same scene replaces this one
             if thumbs.iter().any(|j| matches!(j, Job::Thumbnail { kind: k, .. } if *k == kind)) {
                 continue;
             }
             let rgba = deepfield::capture::render_cells(&r, &config, cells.0, cells.1, 300.0, false, &none);
             let frame = nearest(&rgba, cells.0, cells.1, shown);
+            deepfield::thumbnail_cache::save(&save.0, kind, cells, &save.1, &rgba);
             if out.send(Output::Thumbnail { kind, frame, generation }).is_err() {
                 return Exit::Closed;
             }
@@ -319,7 +322,7 @@ fn worker(rx: &Receiver<Job>, out: &Sender<Output>, restarted: bool) -> Exit {
 }
 
 /// Upscales with nearest-neighbor, keeping the wallpaper's square pixels.
-fn nearest(src: &[u8], w: u32, h: u32, shown: (u32, u32)) -> Frame {
+pub(crate) fn nearest(src: &[u8], w: u32, h: u32, shown: (u32, u32)) -> Frame {
     let (dw, dh) = (shown.0.max(1), shown.1.max(1));
     let mut rgba = vec![0u8; (dw * dh * 4) as usize];
     for y in 0..dh {
