@@ -406,35 +406,51 @@ fn close(a: Rgb, b: Rgb) -> bool {
 
 /// Live Earth's moment (Unix seconds) as the picker's local date and time, to the minute.
 mod moment {
-    use chrono::{Local, NaiveDateTime, TimeZone as _, Timelike as _, Weekday};
+    use jiff::civil::{DateTime, Weekday};
+    use jiff::tz::{Disambiguation, TimeZone};
+    use jiff::Timestamp;
 
-    pub fn local(unix: f64) -> Option<NaiveDateTime> {
-        let t = Local.timestamp_opt(unix.floor() as i64, 0).single()?.naive_local();
-        t.with_second(0)
+    /// Unix seconds as a local date and time, to the minute (the picker works in minutes).
+    pub fn local(unix: f64) -> Option<DateTime> {
+        let t = Timestamp::from_second(unix.floor() as i64).ok()?.to_zoned_datetime(TimeZone::system()).datetime();
+        t.with().second(0).subsec_nanosecond(0).build().ok()
     }
 
     /// A local time back as Unix seconds. One in the hour skipped in spring moves on by the
     /// gap, as the schedule's times do; one in the repeated autumn hour is its first time.
-    pub fn unix(t: NaiveDateTime) -> Option<f64> {
-        let at = |t: NaiveDateTime| Local.from_local_datetime(&t).earliest();
-        at(t).or_else(|| at(t + chrono::Duration::hours(1))).map(|d| d.timestamp() as f64)
+    pub fn unix(t: DateTime) -> Option<f64> {
+        let zoned = TimeZone::system().to_ambiguous_zoned_datetime(t).disambiguate(Disambiguation::Compatible).ok()?;
+        Some(zoned.timestamp().as_second() as f64)
     }
 
-    /// The schedule's day number (1 = Sunday) as chrono's.
+    /// The schedule's day number (1 = Sunday) as jiff's.
     pub fn weekday(day: i64) -> Weekday {
-        [Weekday::Sun, Weekday::Mon, Weekday::Tue, Weekday::Wed, Weekday::Thu, Weekday::Fri, Weekday::Sat]
+        [Weekday::Sunday, Weekday::Monday, Weekday::Tuesday, Weekday::Wednesday, Weekday::Thursday, Weekday::Friday, Weekday::Saturday]
             [((day - 1).rem_euclid(7)) as usize]
     }
 
     #[cfg(test)]
     mod tests {
+        use jiff::civil::date;
+        use jiff::tz::{Disambiguation, TimeZone};
+
         #[test]
         fn a_moment_comes_back_to_the_minute() {
             // 2024-03-20 12:00:42 UTC, away from any zone's clock change
             let t = 1_710_936_042.0;
             assert_eq!(super::unix(super::local(t).unwrap()), Some(t - 42.0));
-            assert_eq!(super::weekday(1), chrono::Weekday::Sun);
-            assert_eq!(super::weekday(7), chrono::Weekday::Sat);
+            assert_eq!(super::weekday(1), jiff::civil::Weekday::Sunday);
+            assert_eq!(super::weekday(7), jiff::civil::Weekday::Saturday);
+        }
+
+        #[test]
+        fn a_skipped_time_moves_on_and_a_repeated_one_is_its_first() {
+            // the same rule unix() applies, in a zone with known changes: New York skipped
+            // 2:00 to 3:00 on 2024-03-10 and repeated 1:00 to 2:00 on 2024-11-03
+            let ny = TimeZone::get("America/New_York").unwrap();
+            let at = |d| ny.to_ambiguous_zoned_datetime(d).disambiguate(Disambiguation::Compatible).unwrap();
+            assert_eq!(at(date(2024, 3, 10).at(2, 30, 0, 0)).datetime(), date(2024, 3, 10).at(3, 30, 0, 0));
+            assert_eq!(at(date(2024, 11, 3).at(1, 30, 0, 0)).offset().seconds(), -4 * 3600);
         }
     }
 }

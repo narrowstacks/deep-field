@@ -63,7 +63,7 @@ pub fn time_of_day(minute: i64) -> String {
 /// Today as a phone's Lock Screen writes it above the time, "Thursday, November 26": in the
 /// user's language where the system says it, else in English.
 pub fn lock_screen_date() -> String {
-    host().lock_screen_date().unwrap_or_else(|| chrono::Local::now().format("%A, %B %-d").to_string())
+    host().lock_screen_date().unwrap_or_else(|| jiff::ZonedDateTime::now().strftime("%A, %B %-d").to_string())
 }
 
 /// Holds the window's single instance for the life of the process. When another copy already
