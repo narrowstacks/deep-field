@@ -56,17 +56,95 @@ extension PresetStore {
         panel.message = tr("preset-import-prompt")
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK else { return }
+        open(panel.urls)
+    }
+
+    /// One file is shown first (`showFile`); several are added as they are.
+    func open(_ urls: [URL]) {
+        if urls.count == 1, let url = urls.first { return showFile(url) }
         var failed: [String] = []
-        var last: UserPreset?
-        for url in panel.urls {
-            do { last = try importFile(url) } catch { failed.append(url.lastPathComponent) }
+        for url in urls {
+            do { try importFile(url) } catch { failed.append(url.lastPathComponent) }
         }
-        if panel.urls.count == 1, let last { apply(last) }
         if !failed.isEmpty {
             let alert = NSAlert()
             alert.messageText = tr("mac-import-failed", ["files": failed.joined(separator: ", ")])
             alert.informativeText = tr("mac-preset-dialogs-that-file-isn-t-a")
             alert.runModal()
+        }
+    }
+
+    /// How wide the still in the open-preset alert is, in points.
+    private static let previewWidth: CGFloat = 360
+
+    /// Shows the preset in `url` (Import with one file, or a file opened from Finder) with a still
+    /// of its look over the current settings, and asks whether to apply it, only add it to the
+    /// presets, or do neither. The still is made first, so the alert opens with it.
+    func showFile(_ url: URL) {
+        let preset: UserPreset
+        do {
+            preset = try Self.read(url)
+        } catch {
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = tr("mac-import-failed", ["files": url.lastPathComponent])
+            alert.informativeText = tr("mac-preset-dialogs-that-file-isn-t-a")
+            alert.runModal()
+            return
+        }
+        // the shape of the main display at the alert's width, one shaded pixel per point as the
+        // gallery's stills are
+        let screen = NSScreen.main?.frame.size ?? CGSize(width: 16, height: 10)
+        let size = CGSize(width: Self.previewWidth,
+                          height: min(Self.previewWidth, max(80, (Self.previewWidth * screen.height / max(screen.width, 1)).rounded())))
+        var c = preset.applied(over: ConfigStore.shared.config)
+        c.phoneFraming = nil
+        c.pixelSize = 1
+        SceneThumbnails.render(c, width: Int(size.width), height: Int(size.height)) { image in
+            DispatchQueue.main.async { self.askToAdd(preset, still: image, size: size) }
+        }
+    }
+
+    private func askToAdd(_ preset: UserPreset, still: CGImage?, size: CGSize) {
+        let alert = NSAlert()
+        alert.messageText = tr("preset-open-title", ["name": preset.name])
+        alert.informativeText = tr("preset-open-note")
+        let picture = NSImageView(frame: NSRect(origin: .zero, size: size))
+        picture.imageScaling = .scaleAxesIndependently
+        picture.wantsLayer = true
+        // black while there is no still, as the gallery's empty cells are
+        picture.layer?.backgroundColor = NSColor.black.cgColor
+        picture.layer?.cornerRadius = 4
+        picture.layer?.masksToBounds = true
+        // the dither's square pixels, not a blur
+        picture.layer?.magnificationFilter = .nearest
+        if let still { picture.image = NSImage(cgImage: still, size: size) }
+        picture.setAccessibilityLabel(tr("preset-preview-label", ["name": preset.name]))
+        var lines = [tr("preset-open-scene", ["scene": preset.config.scene.title])]
+        if preset.includesPlace { lines.append(tr("preset-open-place")) }
+        let caption = NSTextField(wrappingLabelWithString: lines.joined(separator: "\n"))
+        caption.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        caption.textColor = .secondaryLabelColor
+        caption.preferredMaxLayoutWidth = size.width
+        let stack = NSStackView(views: [picture, caption])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        picture.widthAnchor.constraint(equalToConstant: size.width).isActive = true
+        picture.heightAnchor.constraint(equalToConstant: size.height).isActive = true
+        stack.frame = NSRect(x: 0, y: 0, width: size.width, height: size.height + 8 + caption.fittingSize.height)
+        alert.accessoryView = stack
+        alert.addButton(withTitle: tr("preset-open-apply"))
+        alert.addButton(withTitle: tr("preset-open-add"))
+        alert.addButton(withTitle: tr("customize-cancel")).keyEquivalent = "\u{1b}"
+        NSApp.activate(ignoringOtherApps: true)
+        let answer = alert.runModal()
+        guard answer == .alertFirstButtonReturn || answer == .alertSecondButtonReturn else { return }
+        do {
+            let added = try add(preset)
+            if answer == .alertFirstButtonReturn { apply(added) }
+        } catch {
+            NSAlert(error: error).runModal()
         }
     }
 

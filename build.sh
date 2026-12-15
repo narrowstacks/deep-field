@@ -113,6 +113,28 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSLocationUsageDescription</key><string>Live Earth can keep your location in the middle of the view.</string>
     <key>NSLocationWhenInUseUsageDescription</key><string>Live Earth can keep your location in the middle of the view.</string>
     <key>NSPhotoLibraryUsageDescription</key><string>Deep Field only adds the phone wallpapers you export to Photos; it doesn't read your library.</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>Deep Field preset</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Owner</string>
+            <key>LSItemContentTypes</key><array><string>com.narrowstacks.deepfield.preset</string></array>
+        </dict>
+    </array>
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.narrowstacks.deepfield.preset</string>
+            <key>UTTypeDescription</key><string>Deep Field preset</string>
+            <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key><array><string>deepfield</string></array>
+                <key>public.mime-type</key><array><string>application/x-deepfield-preset</string></array>
+            </dict>
+        </dict>
+    </array>
     <key>SUFeedURL</key><string>https://github.com/narrowstacks/deep-field/releases/latest/download/appcast.xml</string>
     <key>SUPublicEDKey</key><string>zZlAdBsH5Y6Gn563Ep70h1K1jL8lw43UkvZDo0fV7c8=</string>
     <key>SUEnableAutomaticChecks</key><true/>

@@ -12,15 +12,36 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::{Sizable, WindowExt as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use deepfield::text::text;
 use deepfield::tr;
 
 use crate::app::Settings;
+use crate::render::Job;
 use crate::theme;
 
 const PLACE_TITLE: &str = "preset-include-place";
+
+/// The files Import offers: presets, and plain JSON, which the Mac offers too.
+const FILE_TYPES: &[&str] = &[FILE_EXTENSION, "json"];
+
+/// How wide the still in the open-preset dialog is, in points.
+const PREVIEW_W: f32 = 360.0;
+
+/// A preset read from a file, shown in a dialog before it is applied or added.
+pub struct PresetPreview {
+    pub preset: UserPreset,
+    /// its still, once the render thread has made it
+    pub image: Option<std::sync::Arc<RenderImage>>,
+    /// which request the still answers
+    pub generation: u64,
+}
+
+fn file_name(path: &std::path::Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
+}
 
 /// A dialog's body text.
 fn note(text: impl Into<SharedString>) -> Div {
@@ -95,7 +116,7 @@ impl Settings {
                 }
                 menu = menu.separator();
                 menu = menu.item(PopupMenuItem::new(text("preset-save-current")).on_click(act(Rc::new(|this, w, cx| this.prompt_save_preset(w, cx)))));
-                menu = menu.item(PopupMenuItem::new(text("preset-import")).on_click(act(Rc::new(|this, _, cx| this.prompt_import_presets(cx)))));
+                menu = menu.item(PopupMenuItem::new(text("preset-import")).on_click(act(Rc::new(|this, w, cx| this.prompt_import_presets(w, cx)))));
                 let (l, a) = (list.clone(), act.clone());
                 menu = menu.submenu(text("preset-export"), window, cx, move |mut m, _, _| {
                     m = m.item(PopupMenuItem::new(text("preset-export-current")).on_click(a(Rc::new(|this, w, cx| this.prompt_export_preset(None, w, cx)))));
@@ -325,39 +346,182 @@ impl Settings {
         });
     }
 
-    /// Adds the chosen `.deepfield` files; a single one is applied too, as on the Mac.
-    pub(crate) fn prompt_import_presets(&mut self, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some(text("preset-import-prompt").into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else { return };
-            let _ = this.update(cx, |this, cx| this.import_presets(paths, cx));
+    /// Asks for `.deepfield` files. One is shown in a dialog first (`open_preset_file`); several
+    /// are added as they are, as on the Mac.
+    pub(crate) fn prompt_import_presets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let owner = crate::platform::window_owner(window);
+        let dialog = crate::platform::open_dialog(owner, crate::platform::documents_dir(), text("preset-file-type"), FILE_TYPES, true);
+        cx.spawn_in(window, async move |this, cx| {
+            let paths = match dialog.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Ok(None)) | Err(_) => return,
+                // no dialog of the system's own: GPUI's, which can't limit the files to presets
+                Ok(Err(_)) => {
+                    let Ok(asked) = this.update(cx, |_, cx| {
+                        cx.prompt_for_paths(PathPromptOptions {
+                            files: true,
+                            directories: false,
+                            multiple: true,
+                            prompt: Some(text("preset-import-prompt").into()),
+                        })
+                    }) else {
+                        return;
+                    };
+                    let Ok(Ok(Some(paths))) = asked.await else { return };
+                    paths
+                }
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let [path] = &paths[..] {
+                    this.open_preset_file(path.clone(), window, cx);
+                } else {
+                    this.import_presets(paths, cx);
+                }
+            });
         })
         .detach();
     }
 
     fn import_presets(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let mut failed = Vec::new();
-        let mut last = None;
         for path in &paths {
-            match self.presets.import_file(path) {
-                Ok(p) => last = Some(p),
-                Err(e) => failed.push((path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()), e)),
-            }
-        }
-        if paths.len() == 1 {
-            if let Some(p) = last {
-                self.apply_preset(&p.id, cx);
+            if let Err(e) = self.presets.import_file(path) {
+                failed.push((file_name(path), e));
             }
         }
         if !failed.is_empty() {
             let names: Vec<_> = failed.iter().map(|f| f.0.as_str()).collect();
             // the first reason: a file that isn't a preset, or a list that can't be saved
             self.flash(tr!("preset-import-failed", files = &names.join(", "), error = &failed[0].1.to_string()));
+        }
+        cx.notify();
+    }
+
+    /// Shows the preset in `path` (Import with one file, or a file opened from the file manager)
+    /// with a still of its look over the current settings, and asks whether to apply it, only add
+    /// it to the presets, or do neither.
+    pub(crate) fn open_preset_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let preset = match deepfield::presets::read_file(&path) {
+            Ok(p) => p,
+            Err(e) => {
+                self.flash(tr!("preset-import-failed", files = &file_name(&path), error = &e));
+                cx.notify();
+                return;
+            }
+        };
+        // a dialog already open for another file goes, and its still with it
+        if let Some(old) = self.preset_preview.take() {
+            self.retired.extend(old.image);
+            window.close_dialog(cx);
+        }
+        // the shape of the display, at the dialog's width, one shaded pixel per point as the
+        // gallery's stills are
+        let screen = (self.screen.0.max(1) as f32, self.screen.1.max(1) as f32);
+        let size = (PREVIEW_W, (PREVIEW_W * screen.1 / screen.0).round().clamp(80.0, PREVIEW_W));
+        let s = window.scale_factor();
+        let mut config = preset.applied(&self.still_base());
+        config.pixel_size = 1;
+        self.preset_preview_generation += 1;
+        let generation = self.preset_preview_generation;
+        let _ = self.jobs.send(Job::PresetStill {
+            config,
+            cells: (size.0 as u32, size.1 as u32),
+            shown: ((size.0 * s).round() as u32, (size.1 * s).round() as u32),
+            generation,
+        });
+        self.preset_preview = Some(PresetPreview { preset: preset.clone(), image: None, generation });
+
+        let view = cx.entity().downgrade();
+        // Apply, or Add to Presets: the preset is added either way, under a new name if its own is taken
+        let finish = move |apply: bool| -> Rc<dyn Fn(&mut Window, &mut App)> {
+            let view = view.clone();
+            Rc::new(move |window, cx| {
+                // before the dialog closes, since closing it lets the preset go (`on_close` below)
+                let _ = view.update(cx, |this, cx| this.finish_preset_preview(generation, apply, cx));
+                window.close_dialog(cx);
+            })
+        };
+        let (apply, add) = (finish(true), finish(false));
+        let view = cx.entity().downgrade();
+        // Cancel, Escape or the close button: nothing is added
+        let closed: Rc<dyn Fn(&mut App)> = {
+            let view = view.clone();
+            Rc::new(move |cx| {
+                let _ = view.update(cx, |this, _| {
+                    if let Some(p) = this.preset_preview.take_if(|p| p.generation == generation) {
+                        this.retired.extend(p.image);
+                    }
+                });
+            })
+        };
+        let title = tr!("preset-open-title", name = &preset.name);
+        let scene = tr!("preset-open-scene", scene = preset.config.scene.title());
+        let label = tr!("preset-preview-label", name = &preset.name);
+        let place = preset.includes_place;
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let image = view.upgrade().and_then(|v| v.read(cx).preset_preview.as_ref().filter(|p| p.generation == generation)?.image.clone());
+            let (cancel, add_button, apply_button) = (
+                Button::new("cancel").label(text("customize-cancel")).small().on_click({
+                    let closed = closed.clone();
+                    move |_, window, cx| {
+                        closed(cx);
+                        window.close_dialog(cx);
+                    }
+                }),
+                Button::new("add").label(text("preset-open-add")).small().on_click({
+                    let add = add.clone();
+                    move |_, window, cx| add(window, cx)
+                }),
+                Button::new("apply").label(text("preset-open-apply")).small().primary().on_click({
+                    let apply = apply.clone();
+                    move |_, window, cx| apply(window, cx)
+                }),
+            );
+            let on_close = closed.clone();
+            dialog
+                .title(title.clone())
+                .w(px(PREVIEW_W + 48.0))
+                .on_close(move |_, _, cx| on_close(cx))
+                .on_ok({
+                    let apply = apply.clone();
+                    move |_, window, cx| {
+                        apply(window, cx);
+                        false
+                    }
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(
+                            // black while the still is made, as the gallery's empty cells are
+                            div()
+                                .id("preset-preview")
+                                .w(px(size.0))
+                                .h(px(size.1))
+                                .bg(gpui_kit::black())
+                                .rounded(px(4.0))
+                                .overflow_hidden()
+                                .aria_label(label.clone())
+                                .when_some(image, |d, i| d.child(img(i).w(px(size.0)).h(px(size.1)))),
+                        )
+                        .child(note(scene.clone()))
+                        .when(place, |d| d.child(note(text("preset-open-place"))))
+                        .child(note(text("preset-open-note"))),
+                )
+                .footer(div().flex().justify_end().gap(px(8.0)).child(cancel).child(add_button).child(apply_button))
+        });
+    }
+
+    /// Adds the preset the dialog showed, and applies it with `apply`.
+    fn finish_preset_preview(&mut self, generation: u64, apply: bool, cx: &mut Context<Self>) {
+        let Some(shown) = self.preset_preview.take().filter(|p| p.generation == generation) else { return };
+        self.retired.extend(shown.image);
+        match self.presets.add(shown.preset) {
+            Ok(p) if apply => self.apply_preset(&p.id, cx),
+            Ok(p) => self.flash(tr!("preset-added", name = &p.name)),
+            Err(e) => self.flash(tr!("preset-save-failed", error = &e)),
         }
         cx.notify();
     }
@@ -380,7 +544,7 @@ impl Settings {
             Rc::new(move |window, cx| {
                 window.close_dialog(cx);
                 let (preset, place) = (preset.clone(), place.get());
-                let _ = view.update(cx, |this, cx| this.export_preset_to_file(preset, place, cx));
+                let _ = view.update(cx, |this, cx| this.export_preset_to_file(preset, place, window, cx));
             })
         };
         let title = tr!("preset-export-title", name = &preset.name);
@@ -411,14 +575,25 @@ impl Settings {
         });
     }
 
-    fn export_preset_to_file(&mut self, preset: UserPreset, include_place: bool, cx: &mut Context<Self>) {
+    fn export_preset_to_file(&mut self, preset: UserPreset, include_place: bool, window: &mut Window, cx: &mut Context<Self>) {
         let dir = crate::platform::documents_dir();
         // Windows file names can't hold these
         let safe: String = preset.name.chars().map(|ch| if r#"<>:"/\|?*"#.contains(ch) { '-' } else { ch }).collect();
         let suggested = format!("{safe}.{FILE_EXTENSION}");
-        let path = cx.prompt_for_new_path(&dir, Some(&suggested));
+        let owner = crate::platform::window_owner(window);
+        let dialog = crate::platform::save_dialog(owner, dir.clone(), suggested.clone(), text("preset-file-type"), FILE_EXTENSION);
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(mut path))) = path.await else { return };
+            let chosen = match dialog.await {
+                Ok(Ok(path)) => path,
+                Err(_) => return,
+                // no dialog of the system's own: GPUI's, which shows every file type
+                Ok(Err(_)) => {
+                    let Ok(asked) = this.update(cx, |_, cx| cx.prompt_for_new_path(&dir, Some(&suggested))) else { return };
+                    let Ok(Ok(path)) = asked.await else { return };
+                    path
+                }
+            };
+            let Some(mut path) = chosen else { return };
             if path.extension().is_none() {
                 path.set_extension(FILE_EXTENSION);
             }

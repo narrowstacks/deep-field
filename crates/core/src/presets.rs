@@ -425,8 +425,14 @@ impl<S: Storage> PresetStore<S> {
 
     /// Reads a `.deepfield` file and adds it (a name already in use gets a number).
     pub fn import_file(&mut self, path: &Path) -> Result<UserPreset, String> {
+        self.add(read_file(path)?)
+    }
+
+    /// Adds a preset read from a file (`read_file`), as a new one: a name already in use gets a
+    /// number. Returns it as saved.
+    pub fn add(&mut self, preset: UserPreset) -> Result<UserPreset, String> {
         self.edit(|list| {
-            let mut p = read_file(path)?;
+            let mut p = preset;
             p.id = new_id();
             p.name = list.unused_name(&p.name);
             list.presets.push(p.clone());

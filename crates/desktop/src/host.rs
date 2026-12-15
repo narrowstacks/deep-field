@@ -141,6 +141,15 @@ pub trait Host: Sync {
         Err("there is no Save dialog on this system".into())
     }
 
+    /// Asks for files of some types (`exts` without the dot, `label` their name in the type
+    /// list) to open, over the window `owner`; one, or several with `multiple`. Ok(None) when the
+    /// user cancels. Blocks until the dialog closes, so it runs on a thread of its own. Err when
+    /// the system has no such dialog, and the caller falls back to GPUI's, which shows every file.
+    fn open_dialog(&self, _owner: isize, _dir: &Path, _label: &str, _exts: &[&str], _multiple: bool)
+                   -> Result<Option<Vec<PathBuf>>, String> {
+        Err("there is no Open dialog on this system".into())
+    }
+
     /// Where an exported preset is offered to go.
     fn documents_dir(&self) -> PathBuf {
         self.home().join("Documents")

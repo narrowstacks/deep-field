@@ -80,6 +80,8 @@ SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
 ChangesEnvironment=yes
+; .deepfield files open in Customize (the [Registry] section)
+ChangesAssociations=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -106,6 +108,15 @@ Type: filesandordirs; Name: "{app}\Earth"
 [Icons]
 ; one entry, as on the Mac: opening it again while it runs opens Customize
 Name: "{autoprograms}\Deep Field"; Filename: "{app}\deepfield-wallpaper.exe"; IconFilename: "{app}\DeepField.ico"; Comment: "Animated space scenes as your desktop wallpaper"
+
+[Registry]
+; Double-clicking a .deepfield preset opens it in Customize, which shows it before adding it. For
+; this user only, as the install is; the uninstaller takes the keys away.
+Root: HKCU; Subkey: "Software\Classes\.deepfield"; ValueType: string; ValueName: ""; ValueData: "DeepField.Preset"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.deepfield"; ValueType: string; ValueName: "Content Type"; ValueData: "application/x-deepfield-preset"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\DeepField.Preset"; ValueType: string; ValueName: ""; ValueData: "Deep Field preset"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\DeepField.Preset\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\DeepField.ico"
+Root: HKCU; Subkey: "Software\Classes\DeepField.Preset\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\deepfield-settings.exe"" ""%1"""
 
 [Run]
 Filename: "{app}\deepfield.exe"; Parameters: "login on"; Flags: runhidden; Tasks: login
