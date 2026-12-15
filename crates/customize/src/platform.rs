@@ -185,6 +185,11 @@ pub fn reduce_motion_setting() -> &'static str {
     deepfield::text::text(if cfg!(windows) { "customize-reduce-motion-windows" } else { "customize-reduce-motion-gnome" })
 }
 
+/// The note under the frame rate. Only Windows limits the rate on battery power.
+pub fn performance_note() -> &'static str {
+    deepfield::text::text(if cfg!(windows) { "customize-performance-note-windows" } else { "customize-performance-note" })
+}
+
 pub fn display_rates() -> Vec<i64> {
     host().display_rates()
 }
