@@ -6,8 +6,12 @@ dev command line; read it before touching rendering or adding a scene.
 
 ## Build and check
 
-- `./build.sh` makes `build/DeepField.app`; `swift build -c release` is the quick compile, after
-  `scripts/build-core.sh` has built the Rust core the app links (`crates/ffi/`, needs rustup).
+- Commands go through [just](https://github.com/casey/just): `just` lists the recipes in
+  `justfile`, each of which names the script or command it runs. Add a recipe for a new script or
+  check (CI calls the recipes), and keep the script runnable on its own.
+- `just app` (`scripts/build-app.sh`) makes `build/DeepField.app`; `just swift` is the quick
+  compile: `scripts/build-core.sh` builds the Rust core the app links (`crates/ffi/`, needs rustup),
+  then `swift build -c release`.
 - Don't set `MACOSX_DEPLOYMENT_TARGET` for cargo here: rustc then writes proc-macro dylibs that
   dyld on this macOS refuses ("mis-aligned LINKEDIT string pool").
 - The Swift is two targets: `Sources/DeepFieldKit`, shared with future iOS and tvOS apps (no
@@ -16,44 +20,43 @@ dev command line; read it before touching rendering or adding a scene.
   Intents types stay in `DeepField`, since saved Focus filters and Shortcuts name its module.
 - Shaders are plain Metal in `shaders/metal`, compiled when the app starts, so a clean build says
   nothing about them. Render a snapshot of every scene you touched to prove the shader compiles
-  and looks right:
+  and looks right: `just snapshot <kind>` runs
   `.build/release/DeepField --snapshot out.png --defaults --scene <kind> --size 1720x720 --time 300`
 - The `.build/release` binary needs `DYLD_FRAMEWORK_PATH=$PWD/.build/out/Products/Release` for
   Sparkle. macOS strips `DYLD_*` when it passes through `/bin/sh` or a shim (xargs, pyenv), so set
-  it on the line that runs the binary, or render with `build/DeepField.app` instead.
+  it on the line that runs the binary (`just df <flags>` does), or render with `build/DeepField.app`.
 - Scene events fire even with `--no-events` (that flag only stops the shared sky events). Pick a
   calm time with `--list-events`, or force one with `--demo <id>:<start>`.
 - The Windows and Linux apps are one app crate (`crates/app/`: the command line, dev flags and entry
   points) and the Customize window (`crates/customize/`, its own workspace), over a host crate per
   platform (`crates/windows/`, `crates/linux/`). They reach the platform only through
   `deepfield_desktop::host::Host`; add what a new feature needs from the OS there, not a `cfg`.
-  Check the Windows host from Linux with `cargo check --target x86_64-pc-windows-gnu`.
+  Check the Windows host from Linux with `just check-windows`.
 - The Windows and Linux ports run the same shaders, translated from the Metal to WGSL at build
   time, so write each shader once, in Metal, within the subset the translator takes (listed in
-  `crates/render-wgpu/wgsl/README.md`). `cargo run --features check -- --check` in `crates/msl2wgsl`
-  checks that a shader change translates and validates (CI runs it too). When a change alters the
-  WGSL, run `DEEPFIELD_BLESS=1 cargo test --test golden` there and commit the golden files.
-  When a change to a scene's physics, events or config alters what it hands the GPU, run
-  `DEEPFIELD_BLESS=1 cargo test -p deepfield-core golden` and commit `crates/core/src/golden_frames/`.
+  `crates/render-wgpu/wgsl/README.md`). `just check-shaders` checks that a shader change
+  translates and validates (CI runs it too). When a change alters the WGSL, or a change to a
+  scene's physics, events or config alters what it hands the GPU, run `just bless` and commit the
+  golden files it rewrites (`crates/msl2wgsl/tests/golden/`, `crates/core/src/golden_frames/`).
 - Both apps render from the Rust core's scene physics, camera and events (`crates/core/src/`;
   `crates/core/src/frame.rs` fills every buffer the GPU reads), so write them once, in Rust. The config
   is still modeled on both sides (Swift's `WallpaperConfig` and `crates/core/src/config.rs`), but its
   fields are listed once, in the core's `config_struct!` (key, type, default, doc comment), and
   Swift's `WallpaperConfig()` reads the core's defaults. After adding, renaming or retyping a field
-  there, run `scripts/generate-config-fields.py`, which writes the Swift stored properties between
-  the markers in `WallpaperConfig.swift` (CI checks they match; never edit them by hand), then
-  `--check-core` and `scripts/parity/compare.py` (CI runs both).
+  there, run `just gen`, which writes the Swift stored properties between the markers in
+  `WallpaperConfig.swift` (`scripts/generate-config-fields.py`; CI checks they match; never edit
+  them by hand), then `just check-core` and `just parity` (CI runs both).
 - The buffers the shaders read (`FrameParams`, `SceneParamsGPU` and the rest) are defined once, in
-  `shaders/gpu_layouts.def`. Change a layout there and run `shaders/generate_layouts.py`, which
-  writes the Metal structs, `DeepFieldKit/Rendering/GPULayouts.swift` and
+  `shaders/gpu_layouts.def`. Change a layout there and run `just gen` (`shaders/generate_layouts.py`),
+  which writes the Metal structs, `DeepFieldKit/Rendering/GPULayouts.swift` and
   `crates/core/src/gpu_types.rs`; never edit those by hand (CI checks they match).
-- `--benchmark --defaults --scene <kind>`: keep frame GPU time under about 2 ms. Claim a speed-up
-  or slow-down only from `scripts/bench/ab.py` (interleaved runs, a noise verdict and `--pixels`),
+- `just benchmark <kind>` (`--benchmark --defaults --scene <kind>`): keep frame GPU time under
+  about 2 ms. Claim a speed-up or slow-down only from `just ab` (`scripts/bench/ab.py`, interleaved runs, a noise verdict and `--pixels`),
   never from two single runs; see "Comparing performance" in `docs/DEVELOPMENT.md`.
-- `--check-customization` checks per-scene reset and image settings. A scene's new config keys
+- `just check-customization` checks per-scene reset and image settings. A scene's new config keys
   need its prefix (or an entry in `own_keys` in `crates/core/src/customization.rs`) for Reset to cover
   them.
-- Focus filters and Shortcuts actions need the App Intents metadata `build.sh` extracts; test them
+- Focus filters and Shortcuts actions need the App Intents metadata `scripts/build-app.sh` extracts; test them
   with `build/DeepField.app`, not the `.build/release` binary.
 
 ## Adding a scene
@@ -78,7 +81,7 @@ its name, blurb and slider text (`crates/core/locales/en/`), and the Customize U
 ## README media
 
 Every image and loop in the README and `docs/gallery.md` is rendered by `Design/Brand/media.py` (see
-`Design/Brand/README.md`). When a scene's look or behavior changes substantially (new elements,
+`Design/Brand/README.md`; `just media` runs it and `brand.py`). When a scene's look or behavior changes substantially (new elements,
 colors, models, or a different default look), update its entries there, rerun the parts that
 show it, and commit the new media with the change. Check the output by eye before committing.
 

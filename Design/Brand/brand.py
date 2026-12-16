@@ -1,7 +1,7 @@
 """Deep Field brand art: wordmark, logo lockup, README banner, website heroes, social cards
 and favicons. Scene backgrounds come from the app (dfcli); everything else is drawn here.
 
-    python3 Design/Brand/brand.py        # needs build/DeepField.app (./build.sh)
+    python3 Design/Brand/brand.py        # needs build/DeepField.app (just app)
 """
 import os
 

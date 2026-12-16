@@ -37,9 +37,11 @@ Check for Updates. Uninstall from Settings > Apps; your settings in `%APPDATA%\D
 
 ## Build and run
 
-You need Rust (stable, MSVC toolchain).
+You need Rust (stable, MSVC toolchain), and [just](https://github.com/casey/just)
+(`winget install Casey.Just`) for the shortcuts in the repo's `justfile`.
 
 ```powershell
+just run                                 # the same as: crates\windows\scripts\dev.ps1 -Run
 crates\windows\scripts\dev.ps1 -Run      # build everything, restart the wallpaper (-DebugBuild, -Test too)
 ```
 

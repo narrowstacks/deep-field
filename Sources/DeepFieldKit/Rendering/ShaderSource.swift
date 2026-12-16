@@ -1,8 +1,9 @@
 // The Metal shaders, plain files in the repo's shaders/metal, compiled at runtime
-// (`MTLDevice.makeLibrary(source:)`), so the build needs no Metal toolchain. build.sh copies them
-// into the app's Resources/Shaders; a `swift build` binary finds the repo's copy by walking up from
-// its own path, like the Earth maps. `full` joins them in the order shaders/metal/order.txt lists
-// (Metal needs declarations before use), the same order the Windows port translates them in.
+// (`MTLDevice.makeLibrary(source:)`), so the build needs no Metal toolchain. scripts/build-app.sh
+// copies them into the app's Resources/Shaders; a `swift build` binary finds the repo's copy by
+// walking up from its own path, like the Earth maps. `full` joins them in the order
+// shaders/metal/order.txt lists (Metal needs declarations before use), the same order the Windows
+// port translates them in.
 //
 // They aren't in a SwiftPM target: Xcode's build system compiles any .metal file in a target with
 // the Metal toolchain, which the app doesn't need and CI's runners don't have.

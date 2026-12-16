@@ -6,8 +6,8 @@ Deep Field's shaders, written once in Metal and shared by every platform.
   declarations before use); a new file goes in that list too.
 - The Mac app compiles the joined source when it starts (`Rendering/ShaderSource.swift`, which
   also documents the two stages, bake then a fragment shader per frame, and the texture slots).
-  `build.sh` copies `metal/` into the app's `Resources/Shaders`; a `swift build` binary reads the
-  repo's copy. The files stay out of SwiftPM targets, since Xcode's build system compiles any
+  `scripts/build-app.sh` copies `metal/` into the app's `Resources/Shaders`; a `swift build` binary
+  reads the repo's copy. The files stay out of SwiftPM targets, since Xcode's build system compiles any
   `.metal` file in a target with the Metal toolchain, which the app doesn't need.
 - The Windows port translates the same files to WGSL when it builds (`msl2wgsl/` here), within
   the Metal subset listed in `crates/render-wgpu/wgsl/README.md`.
