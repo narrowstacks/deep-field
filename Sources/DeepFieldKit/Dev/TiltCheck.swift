@@ -78,8 +78,8 @@ package enum TiltCheck {
         for kind in all {
             expect(kind.hasTilt == WallpaperConfig.sceneKeys(kind).contains("tilt"), "\(kind): the slider and the reset disagree about tilt")
         }
-        expect(SceneKind.listed == all.filter { $0 != .nebula } && [SceneKind.galaxy, .tidalDisruption, .quasar, .liveEarth, .earthFromMoon].allSatisfy { !$0.hasTilt }
-               && all.filter(\.drawsRealSky) == [.liveEarth, .earthFromMoon] && all.filter(\.showsLiveEarth) == [.liveEarth, .earthFromMoon] && all.filter(\.hasPlanets) == [.blackHole, .wormhole, .binary, .trinary]
+        expect(SceneKind.listed == all.filter { $0 != .nebula } && [SceneKind.galaxy, .tidalDisruption, .quasar, .liveEarth, .earthFromMoon, .liveMoon].allSatisfy { !$0.hasTilt }
+               && all.filter(\.drawsRealSky) == [.liveEarth, .earthFromMoon, .liveMoon] && all.filter(\.showsLiveEarth) == [.liveEarth, .earthFromMoon] && all.filter(\.hasPlanets) == [.blackHole, .wormhole, .binary, .trinary]
                && (SceneKind.auroraOrbit.extraBloom, SceneKind.eclipse.extraBloom, SceneKind.comet.extraBloom) == (0.4, -0.22, 0)
                && (SceneKind.blackHole.lensing, SceneKind.wormhole.lensing, SceneKind.galaxy.lensing) == (1, 2, 0),
                "the core's scene traits")

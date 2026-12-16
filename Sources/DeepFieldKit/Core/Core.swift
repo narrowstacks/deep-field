@@ -200,6 +200,11 @@ package final class CoreConfig {
         return (SIMD3(p[0], p[1], p[2]), d)
     }
 
+    /// The Time footer for `c`'s scene (Live Earth, Earth from the Moon or Live Moon) at `now`.
+    package static func liveEarthSkyNote(_ c: WallpaperConfig, now: Date) -> String {
+        CoreCall.optionalText(with(c) { df_live_earth_sky_note($0, now.timeIntervalSince1970) }, "sky note", fallback: "")
+    }
+
     private static var recent: [CoreConfig] = []
     private static let lock = NSLock()
 

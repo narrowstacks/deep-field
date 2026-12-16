@@ -222,6 +222,10 @@ const EM_SCALE0: f32 = 6.5;
 const EM_SCALE1: f32 = 26.0;
 const EM_SCALE2: f32 = 105.0;
 const EM_SCALE3: f32 = 420.0;
+const LM_MOON_KM: f32 = 1737.4;
+const LM_RELIEF_KM: f32 = 4.2;
+const LM_MAP_W: f32 = 2048.0;
+const LM_RELIEF_GAIN: f32 = 2.5;
 
 // Metal's round: halves away from zero
 fn metal_round_vec2f32(x: vec2<f32>) -> vec2<f32> {
@@ -279,13 +283,13 @@ fn fbmLOD(p_in: vec3<f32>, fp: f32) -> f32 {
     var f = 1.0;
     for (var i = 0; i < 4; i++) {
         let keep = 1.0 - smoothstep(0.25, 0.6, fp * f);
-        var _t5: f32;
+        var _t6: f32;
         if (keep > 0.0) {
-            _t5 = mix(0.5, noise3(p), keep);
+            _t6 = mix(0.5, noise3(p), keep);
         } else {
-            _t5 = 0.5;
+            _t6 = 0.5;
         }
-        s += a * _t5;
+        s += a * _t6;
         p = p * 2.03 + 17.1;
         f *= 2.03;
         a *= 0.5;
@@ -297,8 +301,8 @@ fn fbmLOD(p_in: vec3<f32>, fp: f32) -> f32 {
 fn octDecode(e: vec2<f32>) -> vec3<f32> {
     var n = vec3<f32>(e.x, 1.0 - abs(e.x) - abs(e.y), e.y);
     if (n.y < 0.0) {
-        let _t4 = (1.0 - abs(n.zx)) * vec2<f32>(select(-1.0, 1.0, n.x >= 0.0), select(-1.0, 1.0, n.z >= 0.0));
-        n = vec3<f32>(_t4.x, n.y, _t4.y);
+        let _t2 = (1.0 - abs(n.zx)) * vec2<f32>(select(-1.0, 1.0, n.x >= 0.0), select(-1.0, 1.0, n.z >= 0.0));
+        n = vec3<f32>(_t2.x, n.y, _t2.y);
     }
     return normalize(n);
 }
@@ -841,13 +845,13 @@ fn tdeStarSurface(st: vec4<f32>, T: f32) -> vec3<f32> {
     let t = T;
     let gran = fbm(n * 16.0 + vec3<f32>(0.0, 0.0, t * 0.02));
     let cells = noise3(n * 45.0 + t * 0.02);
-    var _t30: f32;
+    var _t31: f32;
     if (S.a.w > 0.0) {
-        _t30 = smoothstep(0.7, 0.78, fbm(n * 5.0 + 5.3)) * S.a.w;
+        _t31 = smoothstep(0.7, 0.78, fbm(n * 5.0 + 5.3)) * S.a.w;
     } else {
-        _t30 = 0.0;
+        _t31 = 0.0;
     }
-    let spots = _t30;
+    let spots = _t31;
     let base = S.a.rgb;
     let tint = pow(max(max(base, vec3<f32>(0.001)), vec3<f32>(0.0)), vec3<f32>(4.0 - 3.0 * sqrt(mu)));
     var col = tint * (0.25 + 0.95 * pow(max(mu, 0.0), 0.7)) * (0.85 + 0.25 * gran + 0.1 * cells);
@@ -931,13 +935,13 @@ fn lensedScene(in: VOut, T: f32) -> vec3<f32> {
                 if (!planetsNearShellPoint(Xs, radii[s], s, count)) {
                     continue;
                 }
-                var _t31: vec4<f32>;
+                var _t32: vec4<f32>;
                 if (s == 0) {
-                    _t31 = textureLoad(shell0D, vec2<i32>(p), 0);
+                    _t32 = textureLoad(shell0D, vec2<i32>(p), 0);
                 } else {
-                    _t31 = textureLoad(shell1D, vec2<i32>(p), 0);
+                    _t32 = textureLoad(shell1D, vec2<i32>(p), 0);
                 }
-                let sd = _t31;
+                let sd = _t32;
                 let v = octDecode(select(sd.zw, sd.xy, k == 0));
                 let pc = shadePlanetsOnShell(Xs, v, s, count, lightCount);
                 if (pc.a > 0.0) {
@@ -980,13 +984,13 @@ fn lensedScene(in: VOut, T: f32) -> vec3<f32> {
             let v = E.objDir.xy;
             let along = dot(d, -v);
             let across = dot(d, vec2<f32>(-v.y, v.x));
-            var _t32: f32;
+            var _t33: f32;
             if (along > 0.0) {
-                _t32 = exp(-along / (sz * 7.0)) * exp(-across * across / (sz * sz * 0.6));
+                _t33 = exp(-along / (sz * 7.0)) * exp(-across * across / (sz * sz * 0.6));
             } else {
-                _t32 = 0.0;
+                _t33 = 0.0;
             }
-            let trail = _t32;
+            let trail = _t33;
             col += (vec3<f32>(1.0, 0.85, 0.6) * head * 2.5 + vec3<f32>(0.55, 0.75, 1.0) * trail * 0.7) * E.obj.z;
         }
     }
@@ -1693,13 +1697,13 @@ fn starFormingRegions(r: f32, phi: f32, time: f32, gate: f32, dm: bool, irregula
     let N = 30.0;
     let ri = floor(r * N);
     let rc = (ri + 0.5) / N;
-    var _t28: f32;
+    var _t29: f32;
     if (irregular) {
-        _t28 = G.motion.y * min(rc / 0.45, 1.0) * 0.8 / max(rc, 0.05);
+        _t29 = G.motion.y * min(rc / 0.45, 1.0) * 0.8 / max(rc, 0.05);
     } else {
-        _t28 = G.motion.y * galaxyVelocity(rc, dm) / max(rc, 0.01);
+        _t29 = G.motion.y * galaxyVelocity(rc, dm) / max(rc, 0.01);
     }
-    let om = _t28;
+    let om = _t29;
     let n = max(floor(6.2831853 * rc * N + 0.5), 3.0);
     let ca = fract((phi - om * time) / 6.2831853) * n;
     let ci = floor(ca);
@@ -1726,13 +1730,13 @@ fn satellite(ro: vec3<f32>, rd: vec3<f32>, R: f32, orbit: f32, incl: f32, node: 
     var w = ro + rd * (*tSat) - o;
     w.y /= 0.7;
     let s = length(w) / (size * R);
-    var _t29: f32;
+    var _t30: f32;
     if (compact) {
-        _t29 = exp(-5.0 * sqrt(s)) * 6.0 + exp(-s * s) * 0.05;
+        _t30 = exp(-5.0 * sqrt(s)) * 6.0 + exp(-s * s) * 0.05;
     } else {
-        _t29 = exp(-s * s * 0.7) * 0.07 + exp(-s * 2.5) * 0.12;
+        _t30 = exp(-s * s * 0.7) * 0.07 + exp(-s * 2.5) * 0.12;
     }
-    return _t29;
+    return _t30;
 }
 
 // galaxy.metal:65
@@ -1819,13 +1823,13 @@ fn galaxyScene(in: VOut, T: f32) -> vec3<f32> {
                 let spurs = 0.55 + 0.75 * fine;
                 let wave = 0.5 + 0.5 * cos(psi);
                 arm = (pow(max(wave, 0.0), 3.0) * 0.8 + pow(abs(wave), 12.0) * 0.5) * env * spurs;
-                var _t26: f32;
+                var _t27: f32;
                 if (type_ == 0) {
-                    _t26 = smoothstep(r0 * 0.3, r0 * 1.1, r);
+                    _t27 = smoothstep(r0 * 0.3, r0 * 1.1, r);
                 } else {
-                    _t26 = smoothstep(r0, r0 * 1.8, r);
+                    _t27 = smoothstep(r0, r0 * 1.8, r);
                 }
-                let laneIn = _t26;
+                let laneIn = _t27;
                 let lane = pow(abs(0.5 + 0.5 * cos(psi + 0.6)), 10.0) * laneIn * (1.0 - smoothstep(0.7, 1.05, r));
                 knotsBand = pow(abs(0.5 + 0.5 * cos(psi + 0.25)), 6.0) * env;
                 let filaments = 0.35 + 0.9 * fine;
@@ -1881,13 +1885,13 @@ fn galaxyScene(in: VOut, T: f32) -> vec3<f32> {
             let oldCol = select(G.core.rgb, mix(G.core.rgb, G.arms.rgb, 0.35), type_ == 3);
             let diskLight = oldCol * smoothDisk * (0.5 + 0.35 * clumps + 0.15 * fine) * 0.9 + G.core.rgb * bar * 1.3 + armCol * young * (0.3 + 0.8 * clumps) * exp(-r / 0.5) * 1.15 + G.nebula.rgb * knots * 1.1;
             emission = diskLight * mix(1.0, path, 0.35);
-            var _t27: f32;
+            var _t28: f32;
             if (type_ == 3) {
-                _t27 = irrGate;
+                _t28 = irrGate;
             } else {
-                _t27 = smoothstep(0.2, 0.75, knotsBand);
+                _t28 = smoothstep(0.2, 0.75, knotsBand);
             }
-            let gate = _t27;
+            let gate = _t28;
             if ((gate > 0.01) && (r > 0.1)) {
                 let sf = starFormingRegions(r, phi, T, gate, dm, type_ == 3);
                 emission += (G.nebula.rgb * sf.x * (0.55 + 0.6 * fine) * 1.1 + mix(G.arms.rgb, vec3<f32>(1.0), 0.6) * sf.y * 2.0) * mix(1.0, path, 0.35);
@@ -2368,13 +2372,13 @@ fn pnRimTexture(x: vec3<f32>, ax: vec3<f32>, R: f32, T: f32, seed: f32) -> f32 {
 fn pnRimColor(c: vec3<f32>, s: f32) -> vec3<f32> {
     let gold = c * vec3<f32>(1.0, 1.9, 0.55) + vec3<f32>(0.0, 0.03, 0.0);
     let deep = c * vec3<f32>(0.95, 0.5, 1.3);
-    var _t25: vec3<f32>;
+    var _t26: vec3<f32>;
     if (s < 0.45) {
-        _t25 = mix(gold, c, smoothstep(0.0, 0.45, s));
+        _t26 = mix(gold, c, smoothstep(0.0, 0.45, s));
     } else {
-        _t25 = mix(c, deep, smoothstep(0.45, 1.0, s));
+        _t26 = mix(c, deep, smoothstep(0.45, 1.0, s));
     }
-    return _t25;
+    return _t26;
 }
 
 // planetary.metal:60
@@ -2480,13 +2484,13 @@ fn pnKnots(X: vec3<f32>, v: vec3<f32>, ap: vec3<f32>, bp: vec3<f32>, sa: f32, R:
             let L = h * (2.0 + 6.0 * hash13(h3 + 2.2));
             let curl = (hash13(h3 + 31.1) - 0.5) * 1.2 / L;
             let pc = perp - curl * along * along;
-            var _t24: f32;
+            var _t25: f32;
             if (along > 0.0) {
-                _t24 = exp(-sq(pc / (h * (0.7 + 0.6 * along / L)))) * exp(-along / L);
+                _t25 = exp(-sq(pc / (h * (0.7 + 0.6 * along / L)))) * exp(-along / L);
             } else {
-                _t24 = 0.0;
+                _t25 = 0.0;
             }
-            let tail = _t24;
+            let tail = _t25;
             absorb = max(absorb, max(exp(-hd * hd * 1.2) * (0.35 + 0.4 * hB), tail * (0.2 + 0.35 * hA)));
         }
     }
@@ -2639,13 +2643,13 @@ fn rgRingTint(col: vec3<f32>, r: f32) -> vec3<f32> {
     let inner = col * vec3<f32>(0.7, 0.75, 0.85);
     let middle = col * vec3<f32>(1.05, 1.0, 0.9);
     let outer = col * vec3<f32>(0.92, 0.94, 0.98);
-    var _t23: vec3<f32>;
+    var _t24: vec3<f32>;
     if (r < 1.53) {
-        _t23 = mix(inner, middle, smoothstep(1.4, 1.6, r));
+        _t24 = mix(inner, middle, smoothstep(1.4, 1.6, r));
     } else {
-        _t23 = mix(middle, outer, smoothstep(1.9, 2.1, r));
+        _t24 = mix(middle, outer, smoothstep(1.9, 2.1, r));
     }
-    let c = _t23;
+    let c = _t24;
     let v = noise3(vec3<f32>(r * 30.0, 5.0, 0.5)) - 0.5;
     return c * (vec3<f32>(1.0) + v * vec3<f32>(0.18, 0.04, -0.16));
 }
@@ -2927,13 +2931,13 @@ fn auLightning(g: vec3<f32>, cloud: f32, T: f32, rate: f32, seed: f32) -> vec3<f
         }
         let slot = T * (2.2 + 2.0 * h) * rate + h * 40.0;
         let roll = hash13(vec3<f32>(c.xy, floor(slot)));
-        var _t22: f32;
+        var _t23: f32;
         if (roll > 0.86) {
-            _t22 = exp(-fract(slot) * 7.0) * (0.6 + 0.8 * fract(roll * 13.0));
+            _t23 = exp(-fract(slot) * 7.0) * (0.6 + 0.8 * fract(roll * 13.0));
         } else {
-            _t22 = 0.0;
+            _t23 = 0.0;
         }
-        let flash = _t22;
+        let flash = _t23;
         col += vec3<f32>(0.75, 0.82, 1.0) * flash * exp(-sq(dist / 0.012)) * (0.5 + cloud) * 2.2;
     }
     return col;
@@ -2987,13 +2991,13 @@ fn auroraScene(in: VOut, T: f32) -> vec3<f32> {
         var lon: f32;
         var cloud: f32;
         let g = auGeo(P, &lat, &lon);
-        var _t21: vec3<f32>;
+        var _t22: vec3<f32>;
         if (S.g.z > 0.5) {
-            _t21 = auEarth_earthLights_earthGround(lat, lon, g, fp, T, &cloud);
+            _t22 = auEarth_earthLights_earthGround(lat, lon, g, fp, T, &cloud);
         } else {
-            _t21 = auGround(g, fp, T, &cloud);
+            _t22 = auGround(g, fp, T, &cloud);
         }
-        col = _t21;
+        col = _t22;
         col += auLightning(g, cloud, T, S.f.w, S.g.y);
         let pole = vec3<f32>(0.0, cos(S.a.z), sin(S.a.z));
         let gam = acos(clamp(dot(P, pole), -1.0, 1.0));
@@ -3232,8 +3236,8 @@ fn leAuroraEmit_auroraTex(p: vec3<f32>, a: f32, T: f32, s: vec3<f32>) -> vec3<f3
     return sharp * (vec3<f32>(0.12, 1.0, 0.38) * green * 1.9 + vec3<f32>(0.85, 0.2, 1.0) * fringe) + soft * (vec3<f32>(1.0, 0.1, 0.32) * red + vec3<f32>(0.5, 0.3, 1.0) * sunlitTop);
 }
 
-// liveEarth.metal:130
-fn leSky_starTex_milkyTex(rd: vec3<f32>, pixAng: f32) -> vec3<f32> {
+// liveEarth.metal:131
+fn leSky_starTex_milkyTex(rd: vec3<f32>, pixAng: f32, floorTexels: f32) -> vec3<f32> {
     let c = vec3<f32>(dot(S.k.xyz, rd), dot(S.l.xyz, rd), dot(S.m.xyz, rd));
     let dec = asin(clamp(c.z, -1.0, 1.0));
     var ra = atan2(c.y, c.x);
@@ -3247,7 +3251,7 @@ fn leSky_starTex_milkyTex(rd: vec3<f32>, pixAng: f32) -> vec3<f32> {
     mw *= smoothstep(0.006, 0.04, dot(mw, vec3<f32>(0.3, 0.5, 0.2)));
     let col = mix(vec3<f32>(dot(mw, vec3<f32>(0.3, 0.5, 0.2))), mw, 0.6) * S.n.y * 0.06;
     let texel = 2.0 * 3.14159265358979 / f32(W);
-    let sigma = max(pixAng * 0.75, texel * 0.6);
+    let sigma = max(pixAng * 0.75, texel * floorTexels);
     let reach = 2.2 * sigma;
     let ny = min(i32(ceil(reach / texel)), 3);
     let nx = min(i32(ceil(reach / (texel * max(cos(dec), 0.05)))), 8);
@@ -3275,7 +3279,7 @@ fn leSky_starTex_milkyTex(rd: vec3<f32>, pixAng: f32) -> vec3<f32> {
     return col + acc * S.n.x * 4.0;
 }
 
-// liveEarth.metal:173
+// liveEarth.metal:174
 fn leMoonColor(q: vec3<f32>, mc: vec3<f32>, rTrue: f32, s: vec3<f32>, mapped: bool) -> vec3<f32> {
     let n = normalize(q - mc);
     let xm = normalize(-mc);
@@ -3283,13 +3287,13 @@ fn leMoonColor(q: vec3<f32>, mc: vec3<f32>, rTrue: f32, s: vec3<f32>, mapped: bo
     let ym = cross(zm, xm);
     let lat = asin(clamp(dot(n, zm), -1.0, 1.0));
     let lon = atan2(dot(n, ym), dot(n, xm));
-    var _t3: f32;
+    var _t5: f32;
     if (mapped) {
-        _t3 = sq(textureSampleLevel(moonTex, mipRepeat, vec2<f32>(lon / (2.0 * 3.14159265358979) + 0.5, 0.5 - lat / 3.14159265358979), 0.0).r) * 0.9;
+        _t5 = sq(textureSampleLevel(moonTex, mipRepeat, vec2<f32>(lon / (2.0 * 3.14159265358979) + 0.5, 0.5 - lat / 3.14159265358979), 0.0).r) * 0.9;
     } else {
-        _t3 = 0.18 + 0.1 * noise3(n * 6.0);
+        _t5 = 0.18 + 0.1 * noise3(n * 6.0);
     }
-    let alb = _t3;
+    let alb = _t5;
     let qt = mc + n * rTrue;
     let along = dot(qt, -s);
     var lit = vec3<f32>(1.0);
@@ -3305,7 +3309,7 @@ fn leMoonColor(q: vec3<f32>, mc: vec3<f32>, rTrue: f32, s: vec3<f32>, mapped: bo
     return vec3<f32>(1.0, 0.97, 0.92) * alb * (ndl * 1.6 * lit + earthshine);
 }
 
-// liveEarth.metal:207
+// liveEarth.metal:208
 fn leView_earthLights_earthGround(in: VOut, ro: vec3<f32>, rd: vec3<f32>, rdw: vec3<f32>, pixAng: f32, sunShow: f32, glare: f32, T: f32) -> vec3<f32> {
     let p = vec2<u32>(in.pos.xy);
     let s = S.e.xyz;
@@ -3381,21 +3385,21 @@ fn leView_earthLights_earthGround(in: VOut, ro: vec3<f32>, rd: vec3<f32>, rdw: v
             col = mix(col, vec3<f32>(1.0, 0.85, 0.55) * (0.08 + 0.4 * max(mu, 0.0)), ring * 0.8);
         }
     } else {
-        var _t1: vec3<f32>;
+        var _t3: vec3<f32>;
         if (S.j.z > 0.5) {
-            _t1 = leSky_starTex_milkyTex(rd, pixAng);
+            _t3 = leSky_starTex_milkyTex(rd, pixAng, 0.6);
         } else {
-            _t1 = skyColor(textureLoad(skyTex, vec2<i32>(p), 0), textureLoad(idTex, vec2<i32>(p), 0).r, rdw, false, T);
+            _t3 = skyColor(textureLoad(skyTex, vec2<i32>(p), 0), textureLoad(idTex, vec2<i32>(p), 0).r, rdw, false, T);
         }
-        col = _t1;
+        col = _t3;
         col = skyPlanets_skyP(col, rd, pixAng, i32(S.o.x), S.o.y);
-        var _t2: vec2<f32>;
+        var _t4: vec2<f32>;
         if (S.f.w > 0.0) {
-            _t2 = leSphere(ro, rd, moonC, S.f.w);
+            _t4 = leSphere(ro, rd, moonC, S.f.w);
         } else {
-            _t2 = vec2<f32>(1.0, 0.0);
+            _t4 = vec2<f32>(1.0, 0.0);
         }
-        let mh = _t2;
+        let mh = _t4;
         if ((mh.x < mh.y) && (mh.x > 0.0)) {
             let q = ro + rd * mh.x;
             let edge = smoothstep(0.0, 1.5, (S.f.w - length(cross(moonC - ro, rd))) / (pixAng * mh.x));
@@ -3445,7 +3449,7 @@ fn leView_earthLights_earthGround(in: VOut, ro: vec3<f32>, rd: vec3<f32>, rdw: v
     return col;
 }
 
-// liveEarth.metal:348
+// liveEarth.metal:349
 fn liveEarthScene_earthLights_earthGround(in: VOut, T: f32) -> vec3<f32> {
     let p = vec2<u32>(in.pos.xy);
     let rdw = octDecode(textureLoad(dirTex, vec2<i32>(p), 0).xy);
@@ -3458,7 +3462,7 @@ fn liveEarthScene_earthLights_earthGround(in: VOut, T: f32) -> vec3<f32> {
     return leView_earthLights_earthGround(in, S.a.xyz, rd, rdw, F.pixelAngle, show, show, T);
 }
 
-// liveEarth.metal:359
+// liveEarth.metal:360
 @fragment
 fn liveEarthFragment(in: VOut) -> @location(0) vec4<f32> {
     var col = vec3<f32>(0.0);
@@ -3646,13 +3650,13 @@ fn gasGiantScene(in: VOut, T: f32) -> vec3<f32> {
                 }
                 let slot = T * (0.5 + 0.8 * h) * S.f.w + h * 50.0;
                 let roll = hash13(vec3<f32>(cc.xy, floor(slot)));
-                var _t20: f32;
+                var _t21: f32;
                 if (roll > 0.9) {
-                    _t20 = exp(-fract(slot) * 8.0);
+                    _t21 = exp(-fract(slot) * 8.0);
                 } else {
-                    _t20 = 0.0;
+                    _t21 = 0.0;
                 }
-                let flash = _t20;
+                let flash = _t21;
                 col += vec3<f32>(0.7, 0.8, 1.0) * flash * exp(-sq(dist / 0.006)) * 2.5 * smoothstep(0.1, -0.15, nl);
             }
         }
@@ -3688,13 +3692,13 @@ fn gasGiantFragment(in: VOut) -> @location(0) vec4<f32> {
 
 // protoDisk.metal:26
 fn pdOutburst(a: f32) -> f32 {
-    var _t19: f32;
+    var _t20: f32;
     if (a <= 0.0) {
-        _t19 = 0.0;
+        _t20 = 0.0;
     } else {
-        _t19 = exp(-sq((a - 9.0) / 5.0)) + 0.12 * smoothstep(0.0, 12.0, a) * exp(-a / 45.0);
+        _t20 = exp(-sq((a - 9.0) / 5.0)) + 0.12 * smoothstep(0.0, 12.0, a) * exp(-a / 45.0);
     }
-    return _t19;
+    return _t20;
 }
 
 // protoDisk.metal:32
@@ -3987,13 +3991,13 @@ fn protoDiskScene(in: VOut, T: f32) -> vec3<f32> {
                 let od = kView * dens * ds;
                 let att = exp(-od);
                 let w = Tr * jS * ds * select(1.0, (1.0 - att) / od, od > 1e-3);
-                var _t17: f32;
+                var _t18: f32;
                 if (age >= 0.0) {
-                    _t17 = w * pdBoost(X, ro, age, echoV, amp);
+                    _t18 = w * pdBoost(X, ro, age, echoV, amp);
                 } else {
-                    _t17 = w;
+                    _t18 = w;
                 }
-                acc += _t17;
+                acc += _t18;
                 wPos += X * w;
                 wSum += w;
                 Tr *= att;
@@ -4064,13 +4068,13 @@ fn protoDiskScene(in: VOut, T: f32) -> vec3<f32> {
                 let lk = 0.012 * R + 0.02 * sk;
                 let bk = (0.4 + 1.2 * hk) * smoothstep(0.0, 0.15 * L, sk) * smoothstep(1.15 * L, 0.6 * L, sk);
                 let da = as_ - sk;
-                var _t18: f32;
+                var _t19: f32;
                 if (da > 0.0) {
-                    _t18 = exp(-sq(da / (0.4 * lk)));
+                    _t19 = exp(-sq(da / (0.4 * lk)));
                 } else {
-                    _t18 = exp(da / lk);
+                    _t19 = exp(da / lk);
                 }
-                let along = _t18;
+                let along = _t19;
                 let wk = wj * 1.6 + 0.4 * lk * saturate(-da / lk + 0.3);
                 knots += bk * along * exp(-sq(dJet / wk));
             }
@@ -4241,13 +4245,13 @@ fn neutronMergerScene(in: VOut, T: f32) -> vec3<f32> {
         let warm = vec3<f32>(1.2, 0.8, 0.4) * bright;
         let white = vec3<f32>(1.0, 0.97, 0.92) * bright * 1.3;
         let polarC = nsmMix(warm, nsmMix(hotCol, white, heat0 * 0.3), exp(-age / 24.0));
-        var _t14: vec3<f32>;
+        var _t15: vec3<f32>;
         if (heat0 > 0.5) {
-            _t14 = nsmMix(warm, white, heat0 * 2.0 - 1.0);
+            _t15 = nsmMix(warm, white, heat0 * 2.0 - 1.0);
         } else {
-            _t14 = nsmMix(coolCol, warm, heat0 * 2.0);
+            _t15 = nsmMix(coolCol, warm, heat0 * 2.0);
         }
-        let equatC = _t14;
+        let equatC = _t15;
         for (var i = 0; i < N; i++) {
             let ti = tc0 - half_ + (f32(i) + jitter) * dt;
             let x = ro + rd * ti;
@@ -4274,13 +4278,13 @@ fn neutronMergerScene(in: VOut, T: f32) -> vec3<f32> {
         col += acc * dt * lum * kfade * 0.6;
     }
     let u = select(n, sepV / max(sep, 1e-4), pair);
-    var _t15: f32;
+    var _t16: f32;
     if (pair) {
-        _t15 = smoothstep(2.2, 0.6, sep);
+        _t16 = smoothstep(2.2, 0.6, sep);
     } else {
-        _t15 = 0.0;
+        _t16 = 0.0;
     }
-    let close = _t15;
+    let close = _t16;
     if (close > 0.0) {
         if (tp > 0.0) {
             let x = ro + rd * tp;
@@ -4305,13 +4309,13 @@ fn neutronMergerScene(in: VOut, T: f32) -> vec3<f32> {
         let m = select(S.i.xyz, S.h.xyz, k == 0);
         let toward = select(-u, u, k == 0);
         let gain = select(1.0, remGlow, k == 0);
-        var _t16: vec3<f32>;
+        var _t17: vec3<f32>;
         if (k == 0) {
-            _t16 = nsmMix(glowCol, hotN * dot(glowCol, vec3<f32>(0.33)), 0.5 * saturate(remGlow - 1.0));
+            _t17 = nsmMix(glowCol, hotN * dot(glowCol, vec3<f32>(0.33)), 0.5 * saturate(remGlow - 1.0));
         } else {
-            _t16 = glowCol;
+            _t17 = glowCol;
         }
-        let sc = _t16;
+        let sc = _t17;
         let tcs = dot(c - ro, rd);
         let qv = ro + rd * tcs - c;
         let d = length(qv);
@@ -4577,13 +4581,13 @@ fn bbhAgn(X: vec3<f32>, nD: vec3<f32>, cA: vec3<f32>, rA: f32, cB: vec3<f32>, rB
     let tex = mix(t1, t2, abs(2.0 * f1 - 1.0));
     var dens = (0.25 + 1.1 * sq(tex)) * min(exp(P.y / 18.0), 1.6) * (1.0 - smoothstep(25.0, 60.0, R));
     let d = length(X - cA);
-    var _t13: f32;
+    var _t14: f32;
     if (rB > 0.0) {
-        _t13 = smoothstep(rB * 1.5, rB * 7.0, length(X - cB));
+        _t14 = smoothstep(rB * 1.5, rB * 7.0, length(X - cB));
     } else {
-        _t13 = 1.0;
+        _t14 = 1.0;
     }
-    let hollow = smoothstep(rA * 1.5, rA * 7.0, d) * _t13;
+    let hollow = smoothstep(rA * 1.5, rA * 7.0, d) * _t14;
     dens *= hollow;
     var em = nsmMix(coolCol, hotCol, saturate(0.15 + 0.45 * tex)) * dens * 0.1;
     em += hotCol * flare * exp(-d / 2.2) * (0.3 + 0.4 * tex) * smoothstep(rA * 1.2, rA * 3.0, d);
@@ -4758,13 +4762,13 @@ fn blackHoleMergerScene(in: VOut, T: f32, Tm: f32) -> vec3<f32> {
             let tg = select(-1.0, -dot(ro - O, nD) / dg, abs(dg) > 1e-4);
             if (tg > 0.0) {
                 let X = ro + rg * tg - O;
-                var _t10: vec4<f32>;
+                var _t11: vec4<f32>;
                 if (model == 2) {
-                    _t10 = bbhGas(X, rg, nD, cA - O, cB - O, rA, rB, cos(S.m.w) * e1 + sin(S.m.w) * e2, presence, sep, cavity, afterglow, hotCol, coolCol, Tm);
+                    _t11 = bbhGas(X, rg, nD, cA - O, cB - O, rA, rB, cos(S.m.w) * e1 + sin(S.m.w) * e2, presence, sep, cavity, afterglow, hotCol, coolCol, Tm);
                 } else {
-                    _t10 = bbhAgn(X + O, nD, cA, rA, cB, select(0.0, rB, pair), afterglow, S.p.xyz, hotCol, coolCol, Tm);
+                    _t11 = bbhAgn(X + O, nD, cA, rA, cB, select(0.0, rB, pair), afterglow, S.p.xyz, hotCol, coolCol, Tm);
                 }
-                let g = _t10;
+                let g = _t11;
                 if (dot(X, toCam) > 0.0) {
                     front = g;
                 } else {
@@ -4772,20 +4776,20 @@ fn blackHoleMergerScene(in: VOut, T: f32, Tm: f32) -> vec3<f32> {
                 }
             }
         }
-        var _t11: f32;
-        if (S.k.w > 0.0) {
-            _t11 = bbhJet(ro, rd, cA, S.k.xyz, Tm, pixW) * S.k.w;
-        } else {
-            _t11 = 0.0;
-        }
-        let jn = _t11;
         var _t12: f32;
-        if (S.l.w > 0.0) {
-            _t12 = bbhJet(ro, rd, cA, S.l.xyz, Tm, pixW) * S.l.w;
+        if (S.k.w > 0.0) {
+            _t12 = bbhJet(ro, rd, cA, S.k.xyz, Tm, pixW) * S.k.w;
         } else {
             _t12 = 0.0;
         }
-        let jo = _t12;
+        let jn = _t12;
+        var _t13: f32;
+        if (S.l.w > 0.0) {
+            _t13 = bbhJet(ro, rd, cA, S.l.xyz, Tm, pixW) * S.l.w;
+        } else {
+            _t13 = 0.0;
+        }
+        let jo = _t13;
         col += mix(hotCol, vec3<f32>(dot(hotCol, vec3<f32>(0.33))), 0.3) * (jn + jo) * 0.6;
         if ((model == 3) && (afterglow > 0.0)) {
             let d0 = length(cross(rd, cA - ro));
@@ -4999,13 +5003,13 @@ fn dysonScene(in: VOut, T: f32) -> vec3<f32> {
         let q = rd * tq - C;
         sd[i] = length(q);
         su[i] = q / max(sd[i], 1e-4);
-        var _t9: f32;
+        var _t10: f32;
         if ((tq > tStar) || (tq < 0.0) || (sd[i] < R) || (tc <= 0.0)) {
-            _t9 = 0.0;
+            _t10 = 0.0;
         } else {
-            _t9 = cos(th);
+            _t10 = cos(th);
         }
-        tr[i] = _t9;
+        tr[i] = _t10;
     }
     for (var k = N - 1; k >= 0; k--) {
         let g = dsRing(k, f32(N));
@@ -5600,13 +5604,13 @@ fn eclipseScene(in: VOut, T: f32) -> vec3<f32> {
     }
     let ground = S.e.w > 0.5;
     let Cm = vec3<f32>(0.0, -(1.0 + EC_HEIGHT), 0.0);
-    var _t6: vec2<f32>;
+    var _t7: vec2<f32>;
     if (ground) {
-        _t6 = sphereSpan(-Cm, rd, 1.0);
+        _t7 = sphereSpan(-Cm, rd, 1.0);
     } else {
-        _t6 = vec2<f32>(0.0);
+        _t7 = vec2<f32>(0.0);
     }
-    let gs = _t6;
+    let gs = _t7;
     let hitG = ground && (gs.x < gs.y) && (gs.x > 0.0);
     let sd = dot(rd, sunD);
     var d = vec2<f32>(dot(rd, sx), dot(rd, sy)) / max(sd, 1e-3) / ts;
@@ -5664,13 +5668,13 @@ fn eclipseScene(in: VOut, T: f32) -> vec3<f32> {
                     alb = mix(alb, alb * vec3<f32>(1.15, 0.95, 0.8), smoothstep(0.6, 0.85, bands) * 0.25);
                 }
             }
-            var _t7: f32;
+            var _t8: f32;
             if (body == 4) {
-                _t7 = smoothstep(-0.02, 0.1, nl) * saturate(nl + 0.05);
+                _t8 = smoothstep(-0.02, 0.1, nl) * saturate(nl + 0.05);
             } else {
-                _t7 = smoothstep(-0.06, 0.25, nl) * (0.35 + 0.65 * saturate(nl));
+                _t8 = smoothstep(-0.06, 0.25, nl) * (0.35 + 0.65 * saturate(nl));
             }
-            var day = _t7;
+            var day = _t8;
             if (body == 2) {
                 let den = dot(sunD, rn);
                 if (abs(den) > 1e-3) {
@@ -5902,13 +5906,13 @@ fn eclipseScene(in: VOut, T: f32) -> vec3<f32> {
         let relief = select(select(1.0, 0.6, world == 2), 0.5, world == 1);
         let sky_top = -dip + ecSkyline(az, relief);
         let edgeAA = pixA * 0.8;
-        var _t8: f32;
+        var _t9: f32;
         if (hitG) {
-            _t8 = 0.0;
+            _t9 = 0.0;
         } else {
-            _t8 = smoothstep(sky_top + edgeAA, sky_top - edgeAA, el);
+            _t9 = smoothstep(sky_top + edgeAA, sky_top - edgeAA, el);
         }
-        let ridge = _t8;
+        let ridge = _t9;
         let gcol = S.e.rgb;
         let Lpl = normalize(S.f.xyz + 0.6 * tp * normalize(sunD - S.f.xyz * dot(sunD, S.f.xyz)));
         let plI = select(0.0, S.i.w * 0.6 * adapt, tp > 0.0);
@@ -6522,6 +6526,135 @@ fn earthFromMoonFragment(in: VOut) -> @location(0) vec4<f32> {
     var col = vec3<f32>(0.0);
     for (var k = 0; k < clockPasses(); k++) {
         col += clockWeight(k) * earthFromMoonScene_earthLights_earthGround_auLut(in, clockTime(k));
+    }
+    return finalize(col, vec2<u32>(in.pos.xy));
+}
+
+// liveMoon.metal:28
+fn lmUV(n: vec3<f32>, X: vec3<f32>, Y: vec3<f32>, Z: vec3<f32>) -> vec2<f32> {
+    let lat = asin(clamp(dot(n, Z), -1.0, 1.0));
+    let lon = atan2(dot(n, Y), dot(n, X));
+    return vec2<f32>(lon / (2.0 * 3.14159265358979) + 0.5, 0.5 - lat / 3.14159265358979);
+}
+
+// liveMoon.metal:35
+fn lmHeight_cloudTex(uv: vec2<f32>, lod: f32) -> f32 {
+    return (textureSampleLevel(cloudTex, mipRepeat, uv, lod).r - 0.5) * 2.0 * LM_RELIEF_KM;
+}
+
+// liveMoon.metal:44
+fn lmSunSeen_cloudTex(n: vec3<f32>, s: vec3<f32>, h0: f32, lod: f32, X: vec3<f32>, Y: vec3<f32>, Z: vec3<f32>) -> f32 {
+    let mu0 = dot(n, s);
+    let T = normalize(s - n * mu0);
+    let tanE = mu0 / max(sqrt(1.0 - mu0 * mu0), 1e-4);
+    var seen = 1.0;
+    var d = 2.0;
+    for (var i = 0; i < 14; i++) {
+        let a = d / LM_MOON_KM;
+        let p = n * cos(a) + T * sin(a);
+        let h = lmHeight_cloudTex(lmUV(p, X, Y, Z), lod);
+        let clear = (h0 + d * tanE - d * d / (2.0 * LM_MOON_KM) - h) / d;
+        seen = min(seen, clear / 0.00465);
+        d *= 1.45;
+    }
+    return smoothstep(-1.0, 1.0, seen);
+}
+
+// liveMoon.metal:64
+fn liveMoonScene_cloudTex(in: VOut, T: f32) -> vec3<f32> {
+    let p = vec2<u32>(in.pos.xy);
+    let rdw = octDecode(textureLoad(dirTex, vec2<i32>(p), 0).xy);
+    let right = F.camRight.xyz;
+    let up = F.camUp.xyz;
+    let fwd = cross(right, up);
+    let l = vec3<f32>(dot(rdw, right), dot(rdw, up), dot(rdw, fwd));
+    let rd = normalize(l.x * S.b.xyz + l.y * S.c.xyz + l.z * S.d.xyz);
+    let pixAng = F.pixelAngle * S.a.w;
+    let s = S.e.xyz;
+    let mc = S.f.xyz;
+    let R = S.f.w;
+    let mapped = S.h.z > 0.5;
+    var _t1: vec3<f32>;
+    if (S.j.z > 0.5) {
+        _t1 = leSky_starTex_milkyTex(rd, pixAng, 0.0);
+    } else {
+        _t1 = skyColor(textureLoad(skyTex, vec2<i32>(p), 0), textureLoad(idTex, vec2<i32>(p), 0).r, rdw, false, T);
+    }
+    var col = _t1;
+    col = skyPlanets_skyP(col, rd, pixAng, i32(S.o.x), S.o.y);
+    let sunAng = acos(clamp(dot(rd, s), -1.0, 1.0));
+    if (sunAng < 0.2) {
+        let disk = smoothstep(LE_SUN_R + pixAng, LE_SUN_R - pixAng * 0.5, sunAng);
+        let corona = 0.6 * exp(-max(sunAng - LE_SUN_R, 0.0) / 0.0016) + 0.08 * exp(-sunAng / 0.012);
+        col += vec3<f32>(1.0, 0.96, 0.9) * (disk * 40.0 + corona);
+    }
+    let hit = leSphere(vec3<f32>(0.0), rd, mc, R);
+    if (!((hit.x < hit.y) && (hit.x > 0.0))) {
+        return col;
+    }
+    let q = rd * hit.x;
+    let n = normalize(q - mc);
+    let X = S.q.xyz;
+    let Y = S.r.xyz;
+    let Z = cross(X, Y);
+    let uv = lmUV(n, X, Y, Z);
+    let mu = max(dot(n, -rd), 0.0);
+    let fp = pixAng * hit.x / R / max(mu, 0.08);
+    let lod = max(log2(fp / (2.0 * 3.14159265358979 / LM_MAP_W)), 0.0);
+    var alb: f32;
+    var nn = n;
+    var h0 = 0.0;
+    if (mapped) {
+        alb = sq(textureSampleLevel(moonTex, mipRepeat, uv, lod).r);
+        let lat = asin(clamp(dot(n, Z), -1.0, 1.0));
+        let du = exp2(lod) / LM_MAP_W;
+        let dv = 2.0 * du;
+        h0 = lmHeight_cloudTex(uv, lod);
+        let he = lmHeight_cloudTex(uv + vec2<f32>(du, 0.0), lod) - lmHeight_cloudTex(uv - vec2<f32>(du, 0.0), lod);
+        let hn = lmHeight_cloudTex(uv - vec2<f32>(0.0, dv * 0.5), lod) - lmHeight_cloudTex(uv + vec2<f32>(0.0, dv * 0.5), lod);
+        let sx = he / (2.0 * du * 2.0 * 3.14159265358979 * LM_MOON_KM * max(cos(lat), 0.05));
+        let sy = hn / (dv * 3.14159265358979 * LM_MOON_KM);
+        let E = normalize(cross(Z, n) + 1e-6);
+        let N = cross(n, E);
+        nn = normalize(n - (sx * E + sy * N) * LM_RELIEF_GAIN * S.r.w);
+    } else {
+        alb = 0.03 + 0.03 * noise3(n * 6.0);
+    }
+    let mu0 = dot(nn, s);
+    let muv = max(dot(nn, -rd), 0.0);
+    let lambertLS = 2.0 * max(mu0, 0.0) / (max(mu0, 0.0) + muv + 1e-3);
+    var shade = mix(lambertLS, max(mu0, 0.0), 0.15) * smoothstep(-0.02, 0.04, dot(n, s));
+    let phase = acos(clamp(dot(s, -rd), -1.0, 1.0));
+    shade *= 1.0 + 0.35 * exp(-phase / 0.12);
+    if (mapped && (dot(n, s) > -0.02) && (dot(n, s) < 0.3) && (S.r.w > 0.0)) {
+        shade *= lmSunSeen_cloudTex(n, s, h0, lod, X, Y, Z);
+    }
+    var lit = vec3<f32>(1.0);
+    let along = dot(q, -s);
+    if (along > 0.0) {
+        let off = length(q + s * along);
+        let um = 1.02 - along * LE_SUN_R;
+        let pen = 1.02 + along * LE_SUN_R;
+        let f = smoothstep(um, pen, off);
+        let inner = clamp(off / um, 0.0, 1.0);
+        let red = vec3<f32>(0.1, 0.026, 0.007) * (0.3 + 0.7 * sq(inner));
+        let rim = vec3<f32>(0.01, 0.03, 0.035) * exp(-sq((off - um) / 0.06));
+        lit = mix(red, vec3<f32>(1.0), f * f) + rim;
+    }
+    let toEarth = normalize(-mc);
+    let earthLit = 0.5 * (1.0 + dot(s, normalize(mc)));
+    let earthshine = vec3<f32>(0.75, 0.85, 1.1) * max(dot(nn, toEarth), 0.0) * earthLit * S.q.w * 0.025;
+    let c = vec3<f32>(1.0, 0.96, 0.9) * alb * (shade * 1.6 * lit + earthshine);
+    let edge = smoothstep(0.0, 1.5, (R - length(cross(mc, rd))) / (pixAng * hit.x));
+    return mix(col, c, edge);
+}
+
+// liveMoon.metal:167
+@fragment
+fn liveMoonFragment(in: VOut) -> @location(0) vec4<f32> {
+    var col = vec3<f32>(0.0);
+    for (var k = 0; k < clockPasses(); k++) {
+        col += clockWeight(k) * liveMoonScene_cloudTex(in, clockTime(k));
     }
     return finalize(col, vec2<u32>(in.pos.xy));
 }

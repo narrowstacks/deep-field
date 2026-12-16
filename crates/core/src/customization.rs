@@ -41,6 +41,7 @@ pub fn own_keys(kind: SceneKind) -> (Vec<&'static str>, Vec<&'static str>, Vec<&
         LiveEarth => (vec!["earth"], vec![], vec![]),
         // Live Earth's settings for how Earth and the sky look, shared
         EarthFromMoon => (vec!["moonView"], EARTH_FROM_MOON_SHARED.to_vec(), vec![]),
+        LiveMoon => (vec!["liveMoon"], LIVE_MOON_SHARED.to_vec(), vec![]),
         GasGiant => (vec!["gas"], vec!["tilt"], vec![]),
         ProtoplanetaryDisk => (vec!["proto"], vec!["tilt"], vec![]),
         NeutronMerger => (vec!["merger"], vec!["tilt"], vec![]),
@@ -64,6 +65,11 @@ const EARTH_FROM_MOON_SHARED: [&str; 16] = [
     "earthMoonlight", "earthAtmosphere", "earthStars", "earthMilkyWay", "earthPlanets", "earthPlanetSize",
     "earthPlanetLabels", "earthMarker", "earthFreezeTime", "earthFrozenTime",
 ];
+
+/// The Live Earth settings Live Moon shows too: the sky behind the Moon and the time. Its
+/// planets are always at their true size.
+const LIVE_MOON_SHARED: [&str; 6] =
+    ["earthStars", "earthMilkyWay", "earthPlanets", "earthPlanetLabels", "earthFreezeTime", "earthFrozenTime"];
 
 pub fn owns(kind: SceneKind, key: &str) -> bool {
     let (prefixes, keys, _) = own_keys(kind);
@@ -329,6 +335,8 @@ mod tests {
         assert_eq!(changed(|c| c.gas_wind += 0.1), [SceneKind::GasGiant]);
         assert_eq!(changed(|c| c.earth_clouds = !c.earth_clouds), [SceneKind::LiveEarth, SceneKind::EarthFromMoon]);
         assert_eq!(changed(|c| c.moon_view_zoom = 2.0), [SceneKind::EarthFromMoon]);
+        assert_eq!(changed(|c| c.live_moon_southern = true), [SceneKind::LiveMoon]);
+        assert_eq!(changed(|c| c.earth_stars = 0.5), [SceneKind::LiveEarth, SceneKind::EarthFromMoon, SceneKind::LiveMoon]);
         assert_eq!(changed(|c| c.earth_distance = 6.0), [SceneKind::LiveEarth]);
         assert_eq!(changed(|c| c.pixel_size = 6), []);
         assert_eq!(changed(|c| c.comets = if c.comets == Frequency::ALL[0] { Frequency::ALL[1] } else { Frequency::ALL[0] }), []);

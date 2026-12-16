@@ -43,6 +43,7 @@ all). Back to the [README](../README.md).
   </tr>
   <tr>
     <td><img src="media/gallery/earthFromMoon.png" alt="Earth from the Moon"><br><b>Earth from the Moon</b><br><sub>Earth now, over the gray hills and craters of a mountain near the Moon's south pole.</sub></td>
+    <td><img src="media/gallery/liveMoon.png" alt="Live Moon"><br><b>Live Moon</b><br><sub>The Moon now, close up: its true phase, the craters along the terminator, earthshine and lunar eclipses.</sub></td>
   </tr>
 </table>
 

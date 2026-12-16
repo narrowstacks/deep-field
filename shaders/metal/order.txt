@@ -27,3 +27,4 @@ roguePlanet.metal
 eclipse.metal
 quasar.metal
 earthFromMoon.metal
+liveMoon.metal

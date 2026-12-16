@@ -51,6 +51,8 @@ SCENES = [
     ("quasar", "Quasar", 60, {}),
     # 2024-04-29: a half-lit Earth just over the sunlit hills
     ("earthFromMoon", "Earth from the Moon", 60, {"earthFreezeTime": True, "earthFrozenTime": 1714414400}),
+    # 2025-12-27: first quarter, with the craters' long shadows along the terminator
+    ("liveMoon", "Live Moon", 60, {"earthFreezeTime": True, "earthFrozenTime": 1766862600}),
 ]
 
 

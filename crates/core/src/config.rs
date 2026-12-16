@@ -80,7 +80,7 @@ raw_enum!(SceneKind {
     LiveEarth = "liveEarth", GasGiant = "gasGiant", ProtoplanetaryDisk = "protoplanetaryDisk",
     NeutronMerger = "neutronMerger", BlackHoleMerger = "blackHoleMerger", DysonSwarm = "dysonSwarm",
     RoguePlanet = "roguePlanet", Eclipse = "eclipse", Quasar = "quasar", Comet = "comet",
-    StellarSurface = "stellarSurface", EarthFromMoon = "earthFromMoon",
+    StellarSurface = "stellarSurface", EarthFromMoon = "earthFromMoon", LiveMoon = "liveMoon",
 });
 
 impl SceneKind {
@@ -108,6 +108,7 @@ impl SceneKind {
             AuroraOrbit => 12.0,
             LiveEarth => 21.0,
             EarthFromMoon => 22.0,
+            LiveMoon => 23.0,
             GasGiant => 13.0,
             ProtoplanetaryDisk => 14.0,
             NeutronMerger => 15.0,
@@ -140,10 +141,11 @@ impl SceneKind {
         }
     }
 
-    /// Draws the real sky, from a camera held over a place on Earth or standing on the Moon, so
-    /// the Sky section, the shared sky events and the camera tilt have nothing to act on.
+    /// Draws the real sky, from a camera held over a place on Earth, standing on the Moon or
+    /// locked on the Moon, so the Sky section, the shared sky events and the camera tilt have
+    /// nothing to act on.
     pub fn draws_real_sky(self) -> bool {
-        self.shows_live_earth()
+        self.shows_live_earth() || self == SceneKind::LiveMoon
     }
 
     /// Draws the real Earth as it is now, with Live Earth's maps, live clouds and aurora forecast,
@@ -417,6 +419,7 @@ impl PhoneFraming {
             AuroraOrbit => (0.35, -0.1, 0.0),
             LiveEarth => (0.3, 0.0, 0.0),
             EarthFromMoon => (0.3, 0.0, 0.0),
+            LiveMoon => (0.3, 0.0, 0.0),
             GasGiant => (0.3, -0.1, 0.0),
             ProtoplanetaryDisk => (0.42, -0.1, 0.0),
             NeutronMerger => (0.3, -0.12, 0.0),
@@ -867,6 +870,18 @@ config_struct! {
     moon_view_earth_x: f64 = 0.3,
     /// how brightly Earth lights the ground, most of all while the sun is down
     moon_view_earthshine: f64 = 1.0,
+
+    // Live Moon, which shares Live Earth's star, planet and time settings
+    /// the Moon's height on screen, 1 for three quarters of it
+    live_moon_size: f64 = 1.0,
+    /// where the Moon sits across the screen, in half-widths
+    live_moon_x: f64 = 0.0,
+    /// south up, as from the southern hemisphere, not north up
+    live_moon_southern: bool = false,
+    /// how brightly Earth lights the Moon's night side
+    live_moon_earthshine: f64 = 1.0,
+    /// how strongly the mountains and craters show, most of all near the line between day and night
+    live_moon_relief: f64 = 1.0,
 
     // Gas giant storms
     gas_wind: f64 = 1.0,
@@ -1876,7 +1891,7 @@ mod tests {
 
     #[test]
     fn scene_raw_values() {
-        assert_eq!(SceneKind::ALL.len(), 23);
+        assert_eq!(SceneKind::ALL.len(), 24);
         assert_eq!(serde_json::to_string(&SceneKind::BlackHole).unwrap(), "\"blackHole\"");
         assert_eq!(SceneKind::from_raw("gasGiant"), Some(SceneKind::GasGiant));
         assert_eq!(SceneKind::GasGiant.shader_index(), 13.0);

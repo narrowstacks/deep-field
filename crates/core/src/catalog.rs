@@ -287,7 +287,7 @@ pub fn control_shows(c: &WallpaperConfig, key: &str) -> bool {
 pub fn has_colors(c: &WallpaperConfig) -> bool {
     use SceneKind::*;
     match c.scene {
-        Binary | Trinary | StellarSurface | LiveEarth | EarthFromMoon => false,
+        Binary | Trinary | StellarSurface | LiveEarth | EarthFromMoon | LiveMoon => false,
         Pulsar => ["pulsarBeamColor", "pulsarFieldColor", "pulsarRingColor", "pulsarNebulaColor"].iter().any(|k| control_shows(c, k)),
         _ => true,
     }
@@ -321,7 +321,8 @@ pub fn length_title(seconds: f64) -> String {
 
 /// Live Earth's Time footer: whether the moment is live or frozen, day or night at the place,
 /// and the Moon's phase, for the moment it shows at `now` (Unix seconds; LiveEarthSections.swift's
-/// `skyNote`). For Earth from the Moon: day or night on the mountain, and Earth's phase.
+/// `skyNote`). For Earth from the Moon: day or night on the mountain, and Earth's phase. For Live
+/// Moon: how much of the Moon is lit, and whether that part grows or shrinks.
 pub fn live_earth_sky_note(c: &WallpaperConfig, now: f64) -> String {
     use crate::astronomy;
     let date = crate::scenes::live_earth::date(c, 0.0, now, 0.0);
@@ -331,6 +332,11 @@ pub fn live_earth_sky_note(c: &WallpaperConfig, now: f64) -> String {
         let place = text(if m::sun_up(date) { "sky-note-moon-day" } else { "sky-note-moon-night" });
         let earth = (m::earth_lit(date) * 100.0).round() as i64;
         return tr!("sky-note-moon", when = when, place = place, earth = earth);
+    }
+    if c.scene == SceneKind::LiveMoon {
+        let lit = (astronomy::moon_phase(date) * 100.0).round() as i64;
+        let trend = text(if crate::scenes::live_moon::waxing(date) { "sky-note-waxing" } else { "sky-note-waning" });
+        return tr!("sky-note-live-moon", when = when, lit = lit, trend = trend);
     }
     let home = astronomy::point(c.home_latitude, c.home_longitude);
     let up = home.dot(astronomy::sun(date)).clamp(-1.0, 1.0).asin().to_degrees();
@@ -511,6 +517,12 @@ mod tests {
         for step in 0..122 {
             moon.earth_frozen_time = 1_710_936_000.0 + step as f64 * 3.0 * 86_400.0;
             live_earth_sky_note(&moon, moon.earth_frozen_time);
+        }
+        // the Moon itself: before and after a full Moon, so it both grows and shrinks
+        moon.scene = SceneKind::LiveMoon;
+        for t in [1_764_630_840.0, 1_765_149_240.0] {
+            moon.earth_frozen_time = t;
+            live_earth_sky_note(&moon, t);
         }
         for &scene in SceneKind::ALL {
             for p in crate::color_presets::color_presets(scene) {
