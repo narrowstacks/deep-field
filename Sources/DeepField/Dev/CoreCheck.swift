@@ -266,8 +266,8 @@ enum CoreCheck {
     }
 
     /// The Focus filter and Shortcuts scene names (FocusFilter.swift) stay literals, since the
-    /// App Intents metadata build.sh extracts takes only constants, so this keeps them matching the
-    /// catalog's titles and the listed scenes.
+    /// App Intents metadata scripts/build-app.sh extracts takes only constants, so this keeps them
+    /// matching the catalog's titles and the listed scenes.
     private static func focusSceneTitles() -> [String] {
         var failures: [String] = []
         let choices = SceneChoice.allCases.map(\.rawValue), listed = SceneKind.listed.map(\.rawValue)

@@ -1,6 +1,6 @@
 # App icon
 
-`AppIcon.png` (1024x1024) is the icon the app ships with. `build.sh` converts it into
+`AppIcon.png` (1024x1024) is the icon the app ships with. `scripts/build-app.sh` converts it into
 `AppIcon.icns` inside `DeepField.app`. To change the icon, replace this file and rebuild.
 
 The current icon is option 6, "photon ring". All six options came from the scripts here, so

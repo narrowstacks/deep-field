@@ -4,8 +4,8 @@ Everything here is generated, either drawn in code or rendered by the app throug
 so it can be rebuilt after any change to the scenes, the icon or the copy:
 
 ```bash
-Design/Brand/make_media.sh            # builds the app first if build/DeepField.app is missing
-Design/Brand/make_media.sh --skip-ui  # skips the Customize window captures (they open a window)
+just media            # builds the app first if build/DeepField.app is missing
+just media --skip-ui  # skips the Customize window captures (they open a window)
 ```
 
 Requires Python 3 with `numpy` and `Pillow`, and `ffmpeg`. A full run takes under a minute.
@@ -19,7 +19,6 @@ leaves desktop pictures alone).
 
 | File | Makes |
 |---|---|
-| `make_media.sh` | Runs both scripts below. |
 | `brand.py` | Wordmark (PNG and SVG, dark and light), logo lockup, README banner, website heroes, Open Graph and Twitter cards, favicon set. |
 | `media.py` | The scene gallery (`docs/gallery.md`), loops (GIF), customization montages, phone mockups, Customize window shots; the website gallery, MP4 loops with posters, and phone stills. Its `SCENES` list must hold every scene the app lists; the run stops naming any that are missing. |
 | `pixelfont.py` | The two pixel fonts (below). |

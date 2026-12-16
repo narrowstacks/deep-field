@@ -6,7 +6,7 @@ cd "${0:a:h}/../.."
 APP=build/DeepField.app
 OUT=build/release
 DMG="$OUT/DeepField.dmg"
-[[ -d $APP ]] || { echo "error: $APP not found; run ./build.sh first" >&2; exit 1; }
+[[ -d $APP ]] || { echo "error: $APP not found; run just app first" >&2; exit 1; }
 command -v create-dmg >/dev/null || { echo "error: create-dmg not installed (brew install create-dmg)" >&2; exit 1; }
 mkdir -p "$OUT"
 rm -f "$DMG"

@@ -3,26 +3,44 @@
 ## Build
 
 You need the Swift toolchain from Xcode or the Command Line Tools (`xcode-select --install`),
-and Rust ([rustup](https://rustup.rs)) for the core the app shares with the Windows port.
+Rust ([rustup](https://rustup.rs)) for the core the app shares with the Windows port, and
+[just](https://github.com/casey/just) (`brew install just`, `winget install Casey.Just`,
+`cargo install just`), which runs the commands below.
 `rust-toolchain.toml` names the Rust version; rustup installs it on the first build, and CI and
 the release build with the same one.
 
 ```bash
 git clone https://github.com/narrowstacks/deep-field.git && cd deep-field
-./build.sh && open build/DeepField.app
+just run      # just app (scripts/build-app.sh), then open build/DeepField.app
 ```
 
-`build.sh` builds a release binary for this Mac and wraps it into `build/DeepField.app`
+`just` lists every recipe in `justfile` with a line on what it does; each one names the script or
+command it runs, and the scripts still run on their own. The ones you'll use most:
+
+| Recipe | Does |
+|---|---|
+| `just app`, `just run` | Builds `build/DeepField.app` (and opens it) |
+| `just swift` | Quick compile: the core, then `swift build -c release` |
+| `just port` | Builds the Windows and Linux programs, the Customize window too |
+| `just df <flags>` | Runs the dev command line below, on `.build/release` (Mac) or `target/release` |
+| `just snapshot <scene> [out] [size] [time]` | Renders one frame from the default settings |
+| `just check` | The checks that need no build: generated files, source rules, release notes |
+| `just check-shaders`, `just lint`, `just test` | The translator, Clippy and the Rust tests, as CI runs them |
+| `just gen`, `just bless` | Rewrites the generated files, and the golden files after an intended change |
+| `just benchmark [scene]`, `just ab <flags>` | Times scenes; compares two builds (below) |
+| `just parity` | Compares the Mac app with the port (below) |
+
+`scripts/build-app.sh` builds a release binary for this Mac and wraps it into `build/DeepField.app`
 (ad-hoc signed). It also extracts the App Intents metadata (`Contents/Resources/Metadata.appintents`)
 that makes the Focus filter and Shortcuts actions in `App/FocusFilter.swift` visible to macOS.
-Xcode does this step for Xcode projects; SwiftPM doesn't, so `build.sh` compiles with Swift const
+Xcode does this step for Xcode projects; SwiftPM doesn't, so `scripts/build-app.sh` compiles with Swift const
 values (`Resources/AppIntentsProtocols.json` lists the protocols to gather) and runs
 `appintentsmetadataprocessor` itself. A plain `swift build` binary has no Focus filter. `UNIVERSAL=1` adds Intel (`rustup target add x86_64-apple-darwin` first), and `SIGNING_IDENTITY` signs it for distribution.
 
 The app links the Rust core (`crates/core/`, shared with the Windows port) through a small C interface,
 `crates/ffi/` (declared in `crates/ffi/include/deepfield_core.h`, wrapped by `Core/Core.swift`).
-`scripts/build-core.sh` builds it as a static library in `target/apple`, which `build.sh` runs
-first; run it yourself before a bare `swift build`. Configs cross as JSON in the saved config's
+`scripts/build-core.sh` builds it as a static library in `target/apple`, which `scripts/build-app.sh` runs
+first, as `just swift` does before a bare `swift build`. Configs cross as JSON in the saved config's
 format, once per change: the core keeps each as a `DFConfig` handle (`CoreConfig`, which caches
 the last few), and bakes, frames and the settings' questions about a config take the handle.
 Only `DeepFieldKit/Core/` and the `*Core.swift` files call `df_*` functions
@@ -53,15 +71,15 @@ Apple apps), `crates/` every Rust crate, `shaders/` the Metal both apps draw wit
 buffer layouts, `Resources/` what the apps ship beside the code (the Earth maps every platform
 reads, the Mac's entitlements), `scripts/` the build, release, parity and benchmark tools, and
 `Design/` the icon and brand sources. `Cargo.toml` (the main Rust workspace), `Package.swift` and
-`build.sh` stay at the root, so `cargo` and `swift build` run from there and build into `target/`
-and `.build/`. In `crates/`: `core` (the scene logic both apps run), `render-wgpu` (the Windows and
+`justfile` stay at the root, so `cargo`, `swift build` and `just` run from there and build into
+`target/`, `.build/` and `build/`. In `crates/`: `core` (the scene logic both apps run), `render-wgpu` (the Windows and
 Linux renderer), `desktop`, `app`, `windows` and `linux` (the Windows and Linux app), `ffi` (the C
 interface the Mac links the core through), and two workspaces of their own, `customize` (the
 Customize window on Windows and Linux) and `msl2wgsl` (the Metal to WGSL translator).
 
 The shaders are plain Metal in `shaders/metal`, one file per area. `Rendering/ShaderSource.swift`
 joins them in the order `shaders/metal/order.txt` lists and the app compiles them at runtime, so
-the build needs no Metal toolchain. `build.sh` copies them into the app's `Resources/Shaders`; a
+the build needs no Metal toolchain. `scripts/build-app.sh` copies them into the app's `Resources/Shaders`; a
 `swift build` binary finds the repo's copy by walking up from its own path. They're kept out of
 SwiftPM targets, since Xcode's build system would compile them with the Metal toolchain. The Windows port
 translates the same files to WGSL when it builds (`crates/render-wgpu/wgsl/README.md` lists the Metal the
@@ -142,7 +160,7 @@ and Photos code:
 
 The Earth and sky maps for Aurora from Orbit and Live Earth (NASA's Black Marble city lights,
 Blue Marble surface for January and July, the Moon, the Yale Bright Star Catalog and NASA's Milky
-Way map) are prepared into `Resources/Earth` by `Design/Earth/make_earth_maps.py`. `build.sh`
+Way map) are prepared into `Resources/Earth` by `Design/Earth/make_earth_maps.py`. `scripts/build-app.sh`
 copies that folder into the app, and a `swift build` binary finds it by walking up from its own
 path.
 
@@ -337,6 +355,9 @@ and shows a message with the log's path.
 
 ## Dev command line
 
+`just df <flags>` runs any of these on the right binary, with `DYLD_FRAMEWORK_PATH` set for the
+Mac's.
+
 ```bash
 .build/release/DeepField --snapshot out.png --time 444 [--size 3440x1440] [--scene wormhole] \
     [--preset Synthwave] [--config '{"galaxyType": "barred", "darkMatter": false}'] [--no-events] \
@@ -385,8 +406,8 @@ as floats, recorded by `Dev/UniformTap.swift` and `crates/render-wgpu/src/unifor
 field that differs by name, and frames that differ in more than 1% of pixels. Build both first:
 
 ```bash
-scripts/build-core.sh && swift build -c release && cargo build --release
-scripts/parity/compare.py [--scenes galaxy,pulsar] [--times 10,300] [--out dir]
+just swift port
+just parity [--scenes galaxy,pulsar] [--times 10,300] [--out dir]   # scripts/parity/compare.py
 ```
 
 CI runs it on every pull request. A difference that's meant to be there goes in
@@ -487,19 +508,19 @@ leaves the website alone.
 Secrets the release needs: `APPLE_DEVELOPER_ID_P12_B64` and `APPLE_DEVELOPER_ID_P12_PASSWORD`
 (the Developer ID Application certificate), `APPLE_NOTARY_API_KEY_B64`, `APPLE_NOTARY_API_KEY_ID`
 and `APPLE_NOTARY_API_ISSUER_ID` (an App Store Connect API key for notarization), and
-`SPARKLE_ED_PRIVATE_KEY` (the update signing key; its public half is `SUPublicEDKey` in `build.sh`),
+`SPARKLE_ED_PRIVATE_KEY` (the update signing key; its public half is `SUPublicEDKey` in `scripts/build-app.sh`),
 and `WEBSITE_DEPLOY_TOKEN` (pushes the website's deploy commit).
 
 ## App icon, logo and media
 
-The icon lives in `Design/Icons/AppIcon.png`, and `build.sh` turns it into `AppIcon.icns`. The
+The icon lives in `Design/Icons/AppIcon.png`, and `scripts/build-app.sh` turns it into `AppIcon.icns`. The
 scripts that generated it and the other candidate icons are in `Design/Icons/` (see its README).
 
 The wordmark, banner and every image and loop in the README and `docs/gallery.md` are rendered by the app itself and
-regenerated with one script (needs Python 3 with numpy and Pillow, and ffmpeg):
+regenerated with one command (needs Python 3 with numpy and Pillow, and ffmpeg):
 
 ```bash
-Design/Brand/make_media.sh
+just media
 ```
 
 See [`Design/Brand/README.md`](../Design/Brand/README.md) for what it makes and

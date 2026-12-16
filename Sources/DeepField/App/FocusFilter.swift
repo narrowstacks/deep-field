@@ -6,7 +6,7 @@ import Foundation
 // Focus Filters > Deep Field) shows a preset or scene while that Focus is on; the system calls
 // `perform()` as the Focus turns on, and again with empty parameters as it turns off. The same
 // preset and scene choices are Shortcuts actions, for automations the filter doesn't cover.
-// The system reads all of this from Metadata.appintents, which build.sh extracts.
+// The system reads all of this from Metadata.appintents, which scripts/build-app.sh extracts.
 
 /// The listed scenes, for Focus filters and Shortcuts. Its own type rather than SceneKind, since
 /// the hidden nebula scene shouldn't be offered there.
