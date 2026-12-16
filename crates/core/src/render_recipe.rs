@@ -75,6 +75,7 @@ impl SceneKind {
             RingedPlanet => "ringedFragment",
             AuroraOrbit => "auroraFragment",
             LiveEarth => "liveEarthFragment",
+            EarthFromMoon => "earthFromMoonFragment",
             GasGiant => "gasGiantFragment",
             ProtoplanetaryDisk => "protoDiskFragment",
             NeutronMerger => "neutronMergerFragment",

@@ -34,6 +34,7 @@ scene-auroraOrbit = Aurora from Orbit
     .blurb = Aurora curtains over the night side of Earth, seen from orbit. Below, the real city lights of Europe, Asia and North America move past.
 scene-liveEarth = Live Earth
     .blurb = Earth now, from high above a place that you select. It shows real sunlight and seasons, city lights at night, the true phase of the Moon, and live clouds and aurora forecasts.
+    .shared-note = Live Earth shares its Earth, cloud, aurora, star, planet and time settings with Earth from the Moon. If you reset this scene, these settings also reset in Earth from the Moon.
 scene-gasGiant = Gas Giant Storms
     .blurb = A gas giant, close up. The cloud bands move and the storms turn.
 scene-protoplanetaryDisk = Protoplanetary Disk
@@ -57,6 +58,10 @@ scene-comet = Comet
     .blurb = A comet with a coma, jets, a blue ion tail and a curved dust tail.
 scene-stellarSurface = Star Close-up
     .blurb = The edge (limb) of a star, with granulation, spots, loops and eruptions.
+scene-earthFromMoon = Earth from the Moon
+    .blurb = Earth now, from a mountain near the south pole of the Moon. Earth turns above the horizon and shows its true phase, clouds and city lights.
+    .details = The Moon turns one time for each orbit, so Earth stays at almost the same position in its sky. Each month, Earth moves a small distance up, down and to the sides (libration). From the top of Malapert Mountain, Earth is always above the horizon. When the sun is below the horizon, light from Earth falls on the ground.
+    .shared-note = Earth from the Moon shares the Earth, cloud, aurora, star, planet and time settings with Live Earth. If you reset this scene, these settings also reset in Live Earth.
 
 ## The note under a scene's own controls (catalog::scene_note)
 scene-note-star-colors = The star colors follow the star type.
@@ -85,3 +90,8 @@ sky-note-frozen = Frozen
 sky-note-sun-up = The sun is {$degrees}° above the horizon at the place
 sky-note-twilight = Twilight at the place
 sky-note-night = Night at the place
+## Earth from the Moon's Time footer: $when as above, $place sky-note-moon-day or -night, $earth
+## Earth's lit percentage.
+sky-note-moon = {$when}. {$place}. Earth is {$earth}% lit.
+sky-note-moon-day = The sun is above the horizon on the mountain
+sky-note-moon-night = The sun is below the horizon on the mountain

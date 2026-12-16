@@ -24,6 +24,18 @@ pub fn date(c: &WallpaperConfig, t: f64, wall_clock: f64, time_lapse: f64) -> f6
     base + time_lapse * t
 }
 
+/// Where the scene looks at Earth from at `date`: the unit point below the camera and the
+/// distance from Earth's center, Earth radii. A past moment's clouds come from the satellites
+/// that see that side (`cloud_history::source`).
+pub fn viewpoint(c: &WallpaperConfig, date: f64) -> (DVec3, f64) {
+    if c.scene == crate::config::SceneKind::EarthFromMoon {
+        let pos = crate::scenes::earth_from_moon::site(date).pos;
+        (normalize(pos), pos.length())
+    } else {
+        (astronomy::point(c.home_latitude, c.home_longitude), c.earth_distance)
+    }
+}
+
 fn d3(v: [f32; 4]) -> DVec3 {
     DVec3::new(v[0] as f64, v[1] as f64, v[2] as f64)
 }

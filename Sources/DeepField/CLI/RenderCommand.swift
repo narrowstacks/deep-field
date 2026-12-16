@@ -178,7 +178,7 @@ struct MotionPlan {
         let px = config.pixelSize
         let sw = (width + px - 1) / px, sh = (height + px - 1) / px
         // Live Earth's clock follows the scene's, so a time-lapse shows the day going by
-        let lapse = config.scene == .liveEarth ? 1.0 : 0.0
+        let lapse = config.scene.showsLiveEarth ? 1.0 : 0.0
         guard let seq = FrameCapture.Sequence(config: config, width: sw, height: sh, eventsEnabled: events,
                                               earthTimeLapse: lapse) else {
             throw CLIError("couldn't set up the scene")

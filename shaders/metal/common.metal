@@ -130,6 +130,8 @@ struct SceneParams {
     float4 n;
     float4 o;
     float4 p;
+    float4 q;
+    float4 r;
 };
 
 struct Galaxy {

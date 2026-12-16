@@ -13,7 +13,7 @@ import Foundation
 enum SceneChoice: String, AppEnum {
     case blackHole, tidalDisruption, wormhole, binary, trinary, galaxy, pulsar, planetaryNebula, ringedPlanet,
          auroraOrbit, liveEarth, gasGiant, protoplanetaryDisk, neutronMerger, blackHoleMerger, dysonSwarm, roguePlanet,
-         eclipse, quasar, comet, stellarSurface
+         eclipse, quasar, comet, stellarSurface, earthFromMoon
 
     var kind: SceneKind { SceneKind(rawValue: rawValue) ?? .blackHole }
 
@@ -42,6 +42,7 @@ enum SceneChoice: String, AppEnum {
         .quasar: "Quasar",
         .comet: "Comet",
         .stellarSurface: "Star Close-up",
+        .earthFromMoon: "Earth from the Moon",
     ]
 }
 

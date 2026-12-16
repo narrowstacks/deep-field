@@ -121,6 +121,8 @@ struct SceneParams {
     n: vec4<f32>,
     o: vec4<f32>,
     p: vec4<f32>,
+    q: vec4<f32>,
+    r: vec4<f32>,
 }
 
 struct Galaxy {
@@ -179,7 +181,7 @@ struct DSRing {
 }
 
 
-// common.metal:230
+// common.metal:232
 @vertex
 fn fullscreenVertex(@builtin(vertex_index) vid: u32) -> VOut {
     let p = vec2<f32>(f32((vid << 1u) & 2u), f32(vid & 2u));
@@ -188,7 +190,7 @@ fn fullscreenVertex(@builtin(vertex_index) vid: u32) -> VOut {
     return o;
 }
 
-// common.metal:279
+// common.metal:281
 fn bayer8(p: vec2<u32>) -> f32 {
     let x = p.x & 7u;
     let y = p.y & 7u;
@@ -197,7 +199,7 @@ fn bayer8(p: vec2<u32>) -> f32 {
     return (f32(v) + 0.5) / 64.0;
 }
 
-// common.metal:287
+// common.metal:289
 fn bayer4(p: vec2<u32>) -> f32 {
     let x = p.x & 3u;
     let y = p.y & 3u;
@@ -206,26 +208,26 @@ fn bayer4(p: vec2<u32>) -> f32 {
     return (f32(v) + 0.5) / 16.0;
 }
 
-// common.metal:294
+// common.metal:296
 fn bayer2(p: vec2<u32>) -> f32 {
     let x = p.x & 1u;
     let y = p.y & 1u;
     return (f32(((x ^ y) << 1u) | y) + 0.5) / 4.0;
 }
 
-// common.metal:300
+// common.metal:302
 fn blueNoise(p: vec2<u32>) -> f32 {
     return (f32(blueNoise64[(p.y & 63u) * 64u + (p.x & 63u)]) + 0.5) / 256.0;
 }
 
-// common.metal:306
+// common.metal:308
 fn halftone(p: vec2<u32>) -> f32 {
     let q = (vec2<f32>(p) + 0.5) * (3.14159265358979 / 3.0);
     let spot = cos(q.x + q.y) + cos(q.x - q.y);
     return 0.5 - 0.245 * spot;
 }
 
-// common.metal:314
+// common.metal:316
 fn diagonalLines(p: vec2<u32>) -> f32 {
     let across = (p.x + p.y) & 3u;
     let acrossRank = select(select(select(3u, 2u, across == 3u), 1u, across == 1u), 0u, across == 0u);
@@ -234,7 +236,7 @@ fn diagonalLines(p: vec2<u32>) -> f32 {
     return (f32(acrossRank * 4u + alongRank) + 0.5) / 16.0;
 }
 
-// common.metal:323
+// common.metal:325
 fn whiteNoise(p: vec2<u32>) -> f32 {
     var h = (p.x * 0x8da6b343u) ^ (p.y * 0xd8163841u);
     h ^= h >> 15u;
@@ -245,7 +247,7 @@ fn whiteNoise(p: vec2<u32>) -> f32 {
     return (f32(h >> 8u) + 0.5) / 16777216.0;
 }
 
-// common.metal:330
+// common.metal:332
 fn ditherAt(p: vec2<u32>, kind: f32) -> f32 {
     switch (i32(kind + 0.5)) {
         case 0: {
@@ -275,7 +277,7 @@ fn ditherAt(p: vec2<u32>, kind: f32) -> f32 {
     }
 }
 
-// common.metal:346
+// common.metal:348
 fn toneMapped(x_in: vec3<f32>, p: vec2<u32>) -> vec3<f32> {
     var x = x_in;
     let im = F.image;
@@ -297,7 +299,7 @@ fn toneMapped(x_in: vec3<f32>, p: vec2<u32>) -> vec3<f32> {
     return col;
 }
 
-// common.metal:363
+// common.metal:365
 fn quantized(col_in: vec3<f32>, p: vec2<u32>) -> vec4<f32> {
     var col = col_in;
     let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
@@ -308,7 +310,7 @@ fn quantized(col_in: vec3<f32>, p: vec2<u32>) -> vec4<f32> {
     return vec4<f32>(saturate(col), 1.0);
 }
 
-// common.metal:384
+// common.metal:386
 fn brightPart(col: vec3<f32>) -> vec3<f32> {
     var x = max(col, vec3<f32>(0.0)) * F.exposure;
     let l = dot(x, vec3<f32>(0.2126, 0.7152, 0.0722));
@@ -319,7 +321,7 @@ fn brightPart(col: vec3<f32>) -> vec3<f32> {
     return x * smoothstep(F.bloom.y, F.bloom.y + 0.3, lum);
 }
 
-// common.metal:395
+// common.metal:397
 @compute @workgroup_size(8, 8)
 fn bloomBright(@builtin(global_invocation_id) gid3: vec3<u32>) {
     let gid = gid3.xy;
@@ -341,7 +343,7 @@ fn bloomBright(@builtin(global_invocation_id) gid3: vec3<u32>) {
     textureStore(dst, vec2<i32>(gid), vec4<f32>(sum / wsum, 1.0));
 }
 
-// common.metal:418
+// common.metal:420
 @compute @workgroup_size(8, 8)
 fn bloomDown(@builtin(global_invocation_id) gid3: vec3<u32>) {
     let gid = gid3.xy;
@@ -353,7 +355,7 @@ fn bloomDown(@builtin(global_invocation_id) gid3: vec3<u32>) {
     textureStore(dst, vec2<i32>(gid), vec4<f32>(sum * 0.25, 1.0));
 }
 
-// common.metal:431
+// common.metal:433
 @compute @workgroup_size(8, 8)
 fn bloomBlur(@builtin(global_invocation_id) gid3: vec3<u32>) {
     let gid = gid3.xy;
@@ -374,7 +376,7 @@ fn bloomBlur(@builtin(global_invocation_id) gid3: vec3<u32>) {
     textureStore(dst, vec2<i32>(gid), vec4<f32>(sum / wsum, 1.0));
 }
 
-// common.metal:454
+// common.metal:456
 fn smoothGlow_glow(pos: vec2<f32>) -> vec3<f32> {
     let tc = pos - 0.5;
     let i = floor(tc);
@@ -390,7 +392,7 @@ fn smoothGlow_glow(pos: vec2<f32>) -> vec3<f32> {
     return g0.y * (g0.x * textureSampleLevel(glow, linearClamp, vec2<f32>(p0.x, p0.y) / vec2<f32>(textureDimensions(glow)), 0.0).rgb + g1.x * textureSampleLevel(glow, linearClamp, vec2<f32>(p1.x, p0.y) / vec2<f32>(textureDimensions(glow)), 0.0).rgb) + g1.y * (g0.x * textureSampleLevel(glow, linearClamp, vec2<f32>(p0.x, p1.y) / vec2<f32>(textureDimensions(glow)), 0.0).rgb + g1.x * textureSampleLevel(glow, linearClamp, vec2<f32>(p1.x, p1.y) / vec2<f32>(textureDimensions(glow)), 0.0).rgb);
 }
 
-// common.metal:468
+// common.metal:470
 @fragment
 fn imageFragment(in: VOut) -> @location(0) vec4<f32> {
     let p = vec2<u32>(in.pos.xy);

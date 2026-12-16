@@ -49,6 +49,8 @@ SCENES = [
     ("roguePlanet", "Rogue Planet", 60, {}),
     ("eclipse", "Eclipse", 60, {}),
     ("quasar", "Quasar", 60, {}),
+    # 2024-04-29: a half-lit Earth just over the sunlit hills
+    ("earthFromMoon", "Earth from the Moon", 60, {"earthFreezeTime": True, "earthFrozenTime": 1714414400}),
 ]
 
 

@@ -312,6 +312,23 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             r.push(toggle!(s, cx, earth_marker));
             r
         }
+        EarthFromMoon => {
+            let mut r = vec![
+                s.slider_row(slider!("moonViewZoom", moon_view_zoom), w, cx),
+                s.slider_row(slider!("moonViewEarthX", moon_view_earth_x), w, cx),
+                s.slider_row(slider!("moonViewEarthshine", moon_view_earthshine), w, cx),
+                s.slider_row(slider!("earthAtmosphere", earth_atmosphere), w, cx),
+                s.slider_row(slider!("earthStars", earth_stars), w, cx),
+                s.slider_row(slider!("earthMilkyWay", earth_milky_way), w, cx),
+                toggle!(s, cx, earth_planets),
+            ];
+            s.push_slider(&mut r, slider!("earthPlanetSize", earth_planet_size), w, cx);
+            if control_shows(c, "earthPlanetLabels") {
+                r.push(toggle!(s, cx, earth_planet_labels));
+            }
+            r.push(toggle!(s, cx, earth_marker));
+            r
+        }
         GasGiant => vec![
             s.slider_row(slider!("gasWind", gas_wind), w, cx),
             s.slider_row(slider!("gasTurbulence", gas_turbulence), w, cx),
@@ -432,6 +449,77 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
 
 /// The scenes with groups of their own below the first: rings and moons, Earth and view, ground
 /// and air, framing.
+/// Live Earth's groups beyond its Scene rows, which Earth from the Moon shares: the place (when
+/// `with_place`), the time, the live data and the night side.
+fn live_earth_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Context<Settings>,
+                     with_place: bool) -> Vec<Group> {
+    let mut live = vec![toggle!(s, cx, earth_clouds)];
+    s.push_slider(&mut live, slider!("earthCloudAmount", earth_cloud_amount), w, cx);
+    live.push(toggle!(s, cx, earth_aurora));
+    s.push_slider(&mut live, slider!("earthAuroraBrightness", earth_aurora_brightness), w, cx);
+    s.push_slider(&mut live, slider!("earthAuroraSpeed", earth_aurora_speed), w, cx);
+    // LiveEarthSections.swift's Place: this PC's location, kept up to date by the
+    // wallpaper, or a place set by hand
+    let mut place = vec![toggle!(s, cx, home_from_device)];
+    let location = s.location_state.clone();
+    let running = s.wallpaper_running;
+    if c.home_from_device {
+        let updating = location.updating && running;
+        let mut coords = format!("{}, {}", deepfield::sliders::Format::Latitude.text(c.home_latitude),
+            deepfield::sliders::Format::Longitude.text(c.home_longitude));
+        if updating {
+            coords.push_str("  ");
+            coords.push_str(text("customize-location-updating"));
+        }
+        let update = Button::new("location-update")
+            .label(text("customize-location-update"))
+            .small()
+            .disabled(updating || !running)
+            .tooltip(text("customize-location-update.help"))
+            .accessibility_label(text("customize-location-update.label"))
+            .on_click(|_, _, _| {
+                let _ = std::fs::write(platform::location_request_path(), "");
+            });
+        let control = div().flex().items_center().gap(px(12.0))
+            .child(div().text_color(theme::secondary()).child(crate::controls::readable(coords)))
+            .child(update);
+        place.push(row(text("customize-location"), None, control));
+    } else {
+        place.push(s.slider_row(slider!("homeLatitude", home_latitude), w, cx));
+        place.push(s.slider_row(slider!("homeLongitude", home_longitude), w, cx));
+    }
+    let footer = match (&location.problem, c.home_from_device, running) {
+        (_, true, false) => text("customize-location-not-running").to_string(),
+        (Some(problem), true, true) => problem.clone(),
+        _ => text("customize-location-note").to_string(),
+    };
+    // LiveEarthSections.swift's Time: the real clock, or one moment held
+    let mut time = vec![s.toggle_row("earthFreezeTime", text("customize-freeze-time"), c.earth_freeze_time, |c, on| {
+        // only the switch freezes at now: a preset or an outside change keeps its moment
+        if on && !c.earth_freeze_time {
+            c.earth_frozen_time = deepfield::scenes::live_earth::now().round();
+        }
+        c.earth_freeze_time = on;
+    }, None, cx)];
+    if control_shows(c, "earthFrozenTime") {
+        time.push(s.moment_row(c.earth_frozen_time, w, cx));
+    }
+    let mut groups = vec![];
+    if with_place {
+        groups.push(Group::titled(text("customize-place")).rows(place).footer(footer));
+    }
+    groups.extend([
+        Group::titled(text("customize-time")).rows(time).footer(deepfield::catalog::live_earth_sky_note(c, deepfield::scenes::live_earth::now())),
+        Group::titled(text("customize-live-data")).rows(live)
+            .footer(text("customize-live-data-note")),
+        Group::titled(text("customize-night-side")).rows(vec![
+            s.slider_row(slider!("earthCityLights", earth_city_lights), w, cx),
+            s.slider_row(slider!("earthMoonlight", earth_moonlight), w, cx),
+        ]),
+    ]);
+    groups
+}
+
 fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Context<Settings>) -> Vec<Group> {
     use SceneKind::*;
     match c.scene {
@@ -468,69 +556,9 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
                 s.slider_row(slider!("auroraSunrise", aurora_sunrise), w, cx),
             ]),
         ],
-        LiveEarth => {
-            let mut live = vec![toggle!(s, cx, earth_clouds)];
-            s.push_slider(&mut live, slider!("earthCloudAmount", earth_cloud_amount), w, cx);
-            live.push(toggle!(s, cx, earth_aurora));
-            s.push_slider(&mut live, slider!("earthAuroraBrightness", earth_aurora_brightness), w, cx);
-            s.push_slider(&mut live, slider!("earthAuroraSpeed", earth_aurora_speed), w, cx);
-            // LiveEarthSections.swift's Place: this PC's location, kept up to date by the
-            // wallpaper, or a place set by hand
-            let mut place = vec![toggle!(s, cx, home_from_device)];
-            let location = s.location_state.clone();
-            let running = s.wallpaper_running;
-            if c.home_from_device {
-                let updating = location.updating && running;
-                let mut coords = format!("{}, {}", deepfield::sliders::Format::Latitude.text(c.home_latitude),
-                    deepfield::sliders::Format::Longitude.text(c.home_longitude));
-                if updating {
-                    coords.push_str("  ");
-                    coords.push_str(text("customize-location-updating"));
-                }
-                let update = Button::new("location-update")
-                    .label(text("customize-location-update"))
-                    .small()
-                    .disabled(updating || !running)
-                    .tooltip(text("customize-location-update.help"))
-                    .accessibility_label(text("customize-location-update.label"))
-                    .on_click(|_, _, _| {
-                        let _ = std::fs::write(platform::location_request_path(), "");
-                    });
-                let control = div().flex().items_center().gap(px(12.0))
-                    .child(div().text_color(theme::secondary()).child(crate::controls::readable(coords)))
-                    .child(update);
-                place.push(row(text("customize-location"), None, control));
-            } else {
-                place.push(s.slider_row(slider!("homeLatitude", home_latitude), w, cx));
-                place.push(s.slider_row(slider!("homeLongitude", home_longitude), w, cx));
-            }
-            let footer = match (&location.problem, c.home_from_device, running) {
-                (_, true, false) => text("customize-location-not-running").to_string(),
-                (Some(problem), true, true) => problem.clone(),
-                _ => text("customize-location-note").to_string(),
-            };
-            // LiveEarthSections.swift's Time: the real clock, or one moment held
-            let mut time = vec![s.toggle_row("earthFreezeTime", text("customize-freeze-time"), c.earth_freeze_time, |c, on| {
-                // only the switch freezes at now: a preset or an outside change keeps its moment
-                if on && !c.earth_freeze_time {
-                    c.earth_frozen_time = deepfield::scenes::live_earth::now().round();
-                }
-                c.earth_freeze_time = on;
-            }, None, cx)];
-            if control_shows(c, "earthFrozenTime") {
-                time.push(s.moment_row(c.earth_frozen_time, w, cx));
-            }
-            vec![
-                Group::titled(text("customize-place")).rows(place).footer(footer),
-                Group::titled(text("customize-time")).rows(time).footer(deepfield::catalog::live_earth_sky_note(c, deepfield::scenes::live_earth::now())),
-                Group::titled(text("customize-live-data")).rows(live)
-                    .footer(text("customize-live-data-note")),
-                Group::titled(text("customize-night-side")).rows(vec![
-                    s.slider_row(slider!("earthCityLights", earth_city_lights), w, cx),
-                    s.slider_row(slider!("earthMoonlight", earth_moonlight), w, cx),
-                ]),
-            ]
-        }
+        LiveEarth => live_earth_groups(s, c, w, cx, true),
+        // the place on Earth only matters for its marker
+        EarthFromMoon => live_earth_groups(s, c, w, cx, c.earth_marker),
         Eclipse => {
             let mut ground = vec![toggle!(s, cx, eclipse_landscape)];
             if control_shows(c, "eclipseWorld") {
@@ -725,7 +753,7 @@ fn color_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             r.push(color!(s, w, cx, quasar_jet_color));
             r.push(color!(s, w, cx, quasar_lobe_color));
         }
-        Binary | Trinary | StellarSurface | LiveEarth => {}
+        Binary | Trinary | StellarSurface | LiveEarth | EarthFromMoon => {}
     }
     r
 }

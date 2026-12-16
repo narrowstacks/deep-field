@@ -173,8 +173,8 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
         // fetch a span's real clouds (from the config's frozen moment) before rendering it
         let now = crate::scenes::live_earth::now();
         let start = crate::scenes::live_earth::date(&c, 0.0, now, 0.0);
-        let home = crate::astronomy::point(c.home_latitude, c.home_longitude);
-        if !crate::historical_clouds::prefetch(start, span, home, c.earth_distance, now) {
+        let (home, distance) = crate::scenes::live_earth::viewpoint(&c, start);
+        if !crate::historical_clouds::prefetch(start, span, home, distance, now) {
             return Err("no past clouds for that moment".into());
         }
         return Ok(());

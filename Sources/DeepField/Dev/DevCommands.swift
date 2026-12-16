@@ -123,8 +123,8 @@ enum DevCommands {
             // fetch a span's real clouds (from the config's frozen moment) before rendering it in parallel
             let c = args.config()
             let start = LiveEarthClock.date(c)
-            let home = HistoricalClouds.point(latitude: c.homeLatitude, longitude: c.homeLongitude)
-            guard HistoricalClouds.shared.prefetch(from: start, seconds: span, home: home, distance: c.earthDistance) else {
+            let view = CoreConfig.liveEarthViewpoint(c, date: start.timeIntervalSince1970)
+            guard HistoricalClouds.shared.prefetch(from: start, seconds: span, home: view.point, distance: view.distance) else {
                 print("no past clouds for that moment"); exit(1)
             }
             exit(0)

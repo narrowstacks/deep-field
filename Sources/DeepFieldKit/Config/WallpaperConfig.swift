@@ -274,6 +274,14 @@ package struct WallpaperConfig: Codable, Equatable {
     /// follow this Mac's location
     package var homeFromDevice: Bool
 
+    // Earth from the Moon, which shares Live Earth's Earth settings
+    /// how much closer than the default framing, which fits Earth and the horizon
+    package var moonViewZoom: Double
+    /// where Earth sits across the screen, in half-widths
+    package var moonViewEarthX: Double
+    /// how brightly Earth lights the ground, most of all while the sun is down
+    package var moonViewEarthshine: Double
+
     // Gas giant storms
     package var gasWind: Double
     package var gasTurbulence: Double

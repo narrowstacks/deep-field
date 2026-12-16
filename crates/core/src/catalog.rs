@@ -287,7 +287,7 @@ pub fn control_shows(c: &WallpaperConfig, key: &str) -> bool {
 pub fn has_colors(c: &WallpaperConfig) -> bool {
     use SceneKind::*;
     match c.scene {
-        Binary | Trinary | StellarSurface | LiveEarth => false,
+        Binary | Trinary | StellarSurface | LiveEarth | EarthFromMoon => false,
         Pulsar => ["pulsarBeamColor", "pulsarFieldColor", "pulsarRingColor", "pulsarNebulaColor"].iter().any(|k| control_shows(c, k)),
         _ => true,
     }
@@ -321,10 +321,17 @@ pub fn length_title(seconds: f64) -> String {
 
 /// Live Earth's Time footer: whether the moment is live or frozen, day or night at the place,
 /// and the Moon's phase, for the moment it shows at `now` (Unix seconds; LiveEarthSections.swift's
-/// `skyNote`).
+/// `skyNote`). For Earth from the Moon: day or night on the mountain, and Earth's phase.
 pub fn live_earth_sky_note(c: &WallpaperConfig, now: f64) -> String {
     use crate::astronomy;
     let date = crate::scenes::live_earth::date(c, 0.0, now, 0.0);
+    let when = text(if c.earth_freeze_time { "sky-note-frozen" } else { "sky-note-live" });
+    if c.scene == SceneKind::EarthFromMoon {
+        use crate::scenes::earth_from_moon as m;
+        let place = text(if m::sun_up(date) { "sky-note-moon-day" } else { "sky-note-moon-night" });
+        let earth = (m::earth_lit(date) * 100.0).round() as i64;
+        return tr!("sky-note-moon", when = when, place = place, earth = earth);
+    }
     let home = astronomy::point(c.home_latitude, c.home_longitude);
     let up = home.dot(astronomy::sun(date)).clamp(-1.0, 1.0).asin().to_degrees();
     let place = if up > 0.0 {
@@ -335,7 +342,6 @@ pub fn live_earth_sky_note(c: &WallpaperConfig, now: f64) -> String {
         text("sky-note-night").to_string()
     };
     let moon = (astronomy::moon_phase(date) * 100.0).round() as i64;
-    let when = text(if c.earth_freeze_time { "sky-note-frozen" } else { "sky-note-live" });
     tr!("sky-note", when = when, place = &place, moon = moon)
 }
 
@@ -498,6 +504,13 @@ mod tests {
             c.earth_frozen_time = t;
             c.earth_freeze_time = freeze;
             live_earth_sky_note(&c, t);
+        }
+        // from the Moon: every three days for a year, so the sun is both up and down at the summit
+        let mut moon = c.clone();
+        moon.scene = SceneKind::EarthFromMoon;
+        for step in 0..122 {
+            moon.earth_frozen_time = 1_710_936_000.0 + step as f64 * 3.0 * 86_400.0;
+            live_earth_sky_note(&moon, moon.earth_frozen_time);
         }
         for &scene in SceneKind::ALL {
             for p in crate::color_presets::color_presets(scene) {
