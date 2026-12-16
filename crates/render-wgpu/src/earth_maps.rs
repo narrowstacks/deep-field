@@ -239,6 +239,8 @@ pub enum Set {
     Day,
     /// `SkyTextures`
     Sky,
+    /// `MoonTextures`
+    Moon,
 }
 
 /// Reads and mipmaps a set's files, on any thread; None, after saying so, when one is missing.
@@ -252,12 +254,14 @@ fn read_set(set: Set) -> Option<Vec<Mips>> {
             read_mips(&d.join("moon.png"), false)?,
         ]),
         Set::Sky => Some(vec![star_map(&d.join("stars.bin"))?, read_mips(&d.join("milkyway.jpg"), true)?]),
+        Set::Moon => Some(vec![read_mips(&d.join("moon.png"), false)?, read_mips(&d.join("moon-relief.png"), false)?]),
     });
     if maps.is_none() {
         deepfield_core::log_warn!("{}", match set {
             Set::Night => "Earth maps not found, the Aurora scene draws a made-up Earth",
             Set::Day => "daytime Earth maps not found, Live Earth draws a made-up Earth",
             Set::Sky => "star catalog not found, Live Earth shows the usual starfield",
+            Set::Moon => "Moon maps not found, Live Moon draws a made-up Moon",
         });
     }
     maps
@@ -354,6 +358,19 @@ impl From<Vec<wgpu::Texture>> for DayTextures {
     fn from(t: Vec<wgpu::Texture>) -> Self {
         let [january, july, water, moon] = <[_; 4]>::try_from(t).expect("the day maps");
         DayTextures { january, july, water, moon }
+    }
+}
+
+/// Live Moon's maps: the Moon's albedo and its local relief (`moon-relief.png`).
+pub struct MoonTextures {
+    pub albedo: wgpu::Texture,
+    pub relief: wgpu::Texture,
+}
+
+impl From<Vec<wgpu::Texture>> for MoonTextures {
+    fn from(t: Vec<wgpu::Texture>) -> Self {
+        let [albedo, relief] = <[_; 2]>::try_from(t).expect("the Moon maps");
+        MoonTextures { albedo, relief }
     }
 }
 

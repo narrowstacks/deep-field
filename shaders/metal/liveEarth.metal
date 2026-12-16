@@ -126,8 +126,9 @@ static float3 leAuroraEmit(float3 p, float a, float T, texture2d<float> tex, flo
 // The real sky in direction rd (Earth-fixed): the catalog's stars where they are tonight, in
 // their own colors, over the Milky Way's glow. Each star sits in one texel of the map and is
 // spread over the pixels round it by its angular distance, so it glides smoothly as the sky
-// turns instead of hopping from pixel to pixel.
-static float3 leSky(float3 rd, constant SceneParams& S, float pixAng,
+// turns instead of hopping from pixel to pixel. Each star spreads over at least floorTexels of
+// the map's texels, which hides the grid in a wide view.
+static float3 leSky(float3 rd, constant SceneParams& S, float pixAng, float floorTexels,
                     texture2d<float> stars, texture2d<float> milky) {
     constexpr sampler ms(filter::linear, s_address::repeat, t_address::clamp_to_edge);
     float3 c = float3(dot(S.k.xyz, rd), dot(S.l.xyz, rd), dot(S.m.xyz, rd));
@@ -144,7 +145,7 @@ static float3 leSky(float3 rd, constant SceneParams& S, float pixAng,
     // its dust lanes print brown; most of the glow reads as a neutral starlit haze
     float3 col = mix(float3(dot(mw, float3(0.3, 0.5, 0.2))), mw, 0.6) * S.n.y * 0.06;
     float texel = 2.0 * M_PI_F / float(W);
-    float sigma = max(pixAng * 0.75, texel * 0.6);
+    float sigma = max(pixAng * 0.75, texel * floorTexels);
     float reach = 2.2 * sigma;
     int ny = min(int(ceil(reach / texel)), 3);
     int nx = min(int(ceil(reach / (texel * max(cos(dec), 0.05)))), 8);
@@ -293,7 +294,7 @@ static float3 leView(FRAME_ARGS, float3 ro, float3 rd, float3 rdw, float pixAng,
         }
     } else {
         // stars, and the Moon where it really is, unless Earth is in front of it
-        col = S.j.z > 0.5 ? leSky(rd, S, pixAng, starTex, milkyTex) : SKY(p, rdw, false);
+        col = S.j.z > 0.5 ? leSky(rd, S, pixAng, 0.6, starTex, milkyTex) : SKY(p, rdw, false);
         col = skyPlanets(col, rd, pixAng, skyP, int(S.o.x), S.o.y);
         float2 mh = S.f.w > 0.0 ? leSphere(ro, rd, moonC, S.f.w) : float2(1.0, 0.0);
         if (mh.x < mh.y && mh.x > 0.0) {

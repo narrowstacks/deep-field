@@ -177,8 +177,8 @@ struct MotionPlan {
     func render(into sink: FrameSink, progress: ((Int) -> Void)?) throws {
         let px = config.pixelSize
         let sw = (width + px - 1) / px, sh = (height + px - 1) / px
-        // Live Earth's clock follows the scene's, so a time-lapse shows the day going by
-        let lapse = config.scene.showsLiveEarth ? 1.0 : 0.0
+        // the real-sky scenes' clock follows the scene's, so a time-lapse shows the day going by
+        let lapse = config.scene.drawsRealSky ? 1.0 : 0.0
         guard let seq = FrameCapture.Sequence(config: config, width: sw, height: sh, eventsEnabled: events,
                                               earthTimeLapse: lapse) else {
             throw CLIError("couldn't set up the scene")

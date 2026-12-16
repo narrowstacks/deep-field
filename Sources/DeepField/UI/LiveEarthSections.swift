@@ -3,10 +3,11 @@ import SwiftUI
 import simd
 
 /// Live Earth's place, time, live layers and night side, below its view controls. Earth from the
-/// Moon shows them too, with the place only while its marker is on.
+/// Moon shows them too, with the place only while its marker is on. Live Moon shows only the time.
 struct LiveEarthSections: View {
     @ObservedObject var store: ConfigStore
     var showsPlace = true
+    var showsEarth = true
     @ObservedObject private var location = LocationProvider.shared
 
     private var frozenDate: Binding<Date> {
@@ -77,6 +78,10 @@ struct LiveEarthSections: View {
             TimelineView(.periodic(from: .now, by: 60)) { _ in GroupFooter(Self.skyNote(store.config)) }
         }
 
+        if showsEarth { earth }
+    }
+
+    @ViewBuilder private var earth: some View {
         Section {
             Toggle(tr("control-earthClouds"), isOn: $store.config.earthClouds)
             SliderRow("earthCloudAmount", value: $store.config.earthCloudAmount)
@@ -101,15 +106,10 @@ struct LiveEarthSections: View {
         String(format: "%.2f° %@, %.2f° %@", abs(lat), lat >= 0 ? "N" : "S", abs(lon), lon >= 0 ? "E" : "W")
     }
 
-    /// Day or night at the place, and the Moon's phase, for the moment shown.
+    /// What the moment shown looks like: day or night at the place and the Moon's phase, or the
+    /// scene's own (the core's catalog::live_earth_sky_note).
     static func skyNote(_ c: WallpaperConfig) -> String {
-        let date = LiveEarthClock.date(c)
-        let (sunUp, moonLit) = Core.sky(latitude: c.homeLatitude, longitude: c.homeLongitude, at: date)
-        let place = sunUp > 0 ? tr("sky-note-sun-up", ["degrees": Int(sunUp.rounded())])
-            : sunUp > -18 ? tr("sky-note-twilight") : tr("sky-note-night")
-        let moon = Int((moonLit * 100).rounded())
-        let when = c.earthFreezeTime ? tr("sky-note-frozen") : tr("sky-note-live")
-        return tr("sky-note", ["when": when, "place": place, "moon": moon])
+        CoreConfig.liveEarthSkyNote(c, now: Date())
     }
 
     static func feedNote(_ c: WallpaperConfig) -> String {

@@ -302,8 +302,12 @@ package final class Renderer {
             enc.setFragmentTexture(lut ?? placeholder, index: 12)
         }
         var labels: [SIMD4<Float>] = []
-        if c.scene.showsLiveEarth {
-            bindLiveEarth(enc, c, elapsed: elapsed, now: now, timeLapse: earthTimeLapse, &sceneParams)
+        if c.scene.drawsRealSky {
+            if c.scene == .liveMoon {
+                bindLiveMoon(enc, &sceneParams)
+            } else {
+                bindLiveEarth(enc, c, elapsed: elapsed, now: now, timeLapse: earthTimeLapse, &sceneParams)
+            }
             enc.setFragmentTexture(terrain ?? placeholder, index: 23)
             var planets = built.skyPlanets
             labels = built.labels
@@ -421,6 +425,18 @@ package final class Renderer {
         enc.setFragmentTexture(moment?.a ?? placeholder, index: 20)
         enc.setFragmentTexture(moment?.b ?? placeholder, index: 21)
         enc.setFragmentTexture(moment?.flow ?? placeholder, index: 22)
+    }
+
+    /// Live Moon's maps: the Moon's albedo (15) and relief (16), and the real sky (18, 19); the
+    /// flags in h.z and j.z tell the shader which are there.
+    private func bindLiveMoon(_ enc: MTLRenderCommandEncoder, _ s: inout SceneParamsGPU) {
+        let moon = EarthMaps.moonTextures(device, queue)
+        let sky = EarthMaps.skyTextures(device, queue)
+        s.h.z = moon == nil ? 0 : 1
+        s.j.z = sky == nil ? 0 : 1
+        let textures: [MTLTexture?] = [nil, nil, nil, nil, nil, moon?.albedo, moon?.relief, nil, sky?.stars, sky?.milkyWay,
+                                       nil, nil, nil]
+        for (i, t) in textures.enumerated() { enc.setFragmentTexture(t ?? placeholder, index: 10 + i) }
     }
 
     /// Fills the aurora's per-frame table: everything about the curtains that depends only on the

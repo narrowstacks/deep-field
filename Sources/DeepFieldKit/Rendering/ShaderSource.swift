@@ -22,7 +22,8 @@
 //     palette, tone maps, and dithers: lensedFragment (black hole, tidal disruption, wormhole),
 //     systemFragment, galaxyFragment, pulsarFragment, cometFragment, stellarFragment,
 //     nebulaFragment, planetaryFragment, ringedFragment, auroraFragment, liveEarthFragment,
-//     gasGiantFragment, protoDiskFragment, neutronMergerFragment, blackHoleMergerFragment, dysonFragment, rogueFragment, earthFromMoonFragment.
+//     gasGiantFragment, protoDiskFragment, neutronMergerFragment, blackHoleMergerFragment, dysonFragment, rogueFragment, earthFromMoonFragment,
+//     liveMoonFragment.
 //
 // Texture slots (Renderer.Slot). A scene allocates only the ones it uses (Renderer.formats);
 // the rest are bound to a 1x1 placeholder and never read or written.

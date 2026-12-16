@@ -60,6 +60,7 @@ pub const MODULES: &[ModuleSpec] = &[
             "eclipseFragment",
             "quasarFragment",
             "earthFromMoonFragment",
+            "liveMoonFragment",
         ],
         externals: &["blueNoise64"],
         renames: &[
@@ -68,6 +69,7 @@ pub const MODULES: &[ModuleSpec] = &[
             ("earthFromMoonFragment", "lightsTex", "earthLights"),
             ("earthFromMoonFragment", "groundTex", "earthGround"),
             ("earthFromMoonFragment", "terrainTex", "auLut"),
+            ("liveMoonFragment", "reliefTex", "cloudTex"),
         ],
         kernels: &[],
     },

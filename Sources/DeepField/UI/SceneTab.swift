@@ -118,6 +118,20 @@ struct SceneTab: View {
                     Toggle(tr("control-earthHideSunAtNight"), isOn: $store.config.earthHideSunAtNight)
                         .help(tr("control-earthHideSunAtNight.help"))
                     Toggle(tr("control-earthMarker"), isOn: $store.config.earthMarker)
+                case .liveMoon:
+                    SliderRow("liveMoonSize", value: $store.config.liveMoonSize)
+                    SliderRow("liveMoonX", value: $store.config.liveMoonX)
+                    Toggle(tr("control-liveMoonSouthern"), isOn: $store.config.liveMoonSouthern)
+                        .help(tr("control-liveMoonSouthern.help"))
+                    SliderRow("liveMoonEarthshine", value: $store.config.liveMoonEarthshine)
+                    SliderRow("liveMoonRelief", value: $store.config.liveMoonRelief)
+                    SliderRow("earthStars", value: $store.config.earthStars)
+                    SliderRow("earthMilkyWay", value: $store.config.earthMilkyWay)
+                    Toggle(tr("control-earthPlanets"), isOn: $store.config.earthPlanets)
+                        .help(tr("control-earthPlanets.help"))
+                    if store.config.earthPlanets {
+                        Toggle(tr("control-earthPlanetLabels"), isOn: $store.config.earthPlanetLabels)
+                    }
                 case .earthFromMoon:
                     SliderRow("moonViewZoom", value: $store.config.moonViewZoom)
                     SliderRow("moonViewEarthX", value: $store.config.moonViewEarthX)
@@ -272,6 +286,7 @@ struct SceneTab: View {
             if scene == .liveEarth { LiveEarthSections(store: store) }
             // the place on Earth only matters for its marker
             if scene == .earthFromMoon { LiveEarthSections(store: store, showsPlace: store.config.earthMarker) }
+            if scene == .liveMoon { LiveEarthSections(store: store, showsPlace: false, showsEarth: false) }
             if scene == .eclipse { eclipseSections }
             if scene == .stellarSurface {
                 Section {

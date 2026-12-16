@@ -110,8 +110,9 @@ struct FrameGroupKey {
     scene: SceneKind,
     /// the live and past layers, held so a texture can't be freed and another made at its address
     maps: Vec<Option<Rc<wgpu::Texture>>>,
-    /// whether the night, day and sky maps were there (read in the background, they arrive late)
-    earth: [bool; 3],
+    /// whether the night, day, sky and Moon maps were there (read in the background, they arrive
+    /// late)
+    earth: [bool; 4],
     /// the planets', stars', lights' and sky planets' buffers (`Storage::key`)
     storage: [(u64, u64); 4],
 }
@@ -259,6 +260,7 @@ pub struct EarthState {
     night: crate::earth_maps::Loaded<crate::earth_maps::NightTextures>,
     day: crate::earth_maps::Loaded<crate::earth_maps::DayTextures>,
     sky: crate::earth_maps::Loaded<crate::earth_maps::SkyTextures>,
+    moon: crate::earth_maps::Loaded<crate::earth_maps::MoonTextures>,
     pub feeds: crate::live_earth_feeds::LiveEarthFeeds,
     pub history: crate::historical_clouds::HistoricalClouds,
     /// Live Earth's Earth seconds per scene second in this renderer's frames (`--earth-timelapse`,
@@ -1224,6 +1226,7 @@ impl Renderer {
                 scene.g[2] = if night.is_some() { 1.0 } else { 0.0 };
             }
             SceneKind::LiveEarth | SceneKind::EarthFromMoon => maps = self.live_earth_maps(c, &input, &mut scene, background),
+            SceneKind::LiveMoon => self.live_moon_maps(&mut scene, background),
             _ => {}
         }
 
@@ -1232,7 +1235,7 @@ impl Renderer {
             record("planets", &planets);
             record("stars", &stars);
             record("lights", &lights);
-            if c.scene.shows_live_earth() {
+            if c.scene.draws_real_sky() {
                 record("skyPlanets", &sky_planets);
                 record("labels", &labels);
             }
@@ -1254,7 +1257,7 @@ impl Renderer {
         self.write_storage(&mut res.sky_planets, &sky_planets);
         let storage = [res.planets.key(), res.stars.key(), res.lights.key(), res.sky_planets.key()];
         let e = &self.earth;
-        let earth = [e.night.ready().is_some(), e.day.ready().is_some(), e.sky.ready().is_some()];
+        let earth = [e.night.ready().is_some(), e.day.ready().is_some(), e.sky.ready().is_some(), e.moon.ready().is_some()];
         let key = FrameGroupKey { bake: baked.id, scene: c.scene, maps, storage, earth };
         if !res.frame_group.as_ref().is_some_and(|(k, _)| k.same(&key)) {
             let group = self.frame_group(res, baked, c, &key.maps);
@@ -1335,7 +1338,9 @@ impl Renderer {
         let live = c.scene.shows_live_earth();
         let night = if live || c.scene == SceneKind::AuroraOrbit { self.earth.night.ready() } else { None };
         let day = if live { self.earth.day.ready() } else { None };
-        let sky = if live { self.earth.sky.ready() } else { None };
+        let moon_scene = c.scene == SceneKind::LiveMoon;
+        let sky = if live || moon_scene { self.earth.sky.ready() } else { None };
+        let moon = if moon_scene { self.earth.moon.ready() } else { None };
         let map_views: Vec<wgpu::TextureView> = (0..14)
             .map(|i| {
                 let tex: Option<&wgpu::Texture> = match i {
@@ -1344,7 +1349,9 @@ impl Renderer {
                     2 => day.map(|d| &d.january),
                     3 => day.map(|d| &d.july),
                     4 => day.map(|d| &d.water),
+                    5 if moon_scene => moon.map(|m| &m.albedo),
                     5 => day.map(|d| &d.moon),
+                    6 if moon_scene => moon.map(|m| &m.relief),
                     8 => sky.map(|s| &s.stars),
                     9 => sky.map(|s| &s.milky_way),
                     13 if c.scene == SceneKind::AuroraOrbit => Some(&self.aurora_lut),
@@ -1405,6 +1412,16 @@ impl Renderer {
             maps[12] = Some(m.flow);
         }
         maps
+    }
+
+    /// Live Moon's maps: the Moon's albedo and relief, and the real sky (the flags in h.z and j.z
+    /// tell the shader which are there).
+    fn live_moon_maps(&self, s: &mut SceneParamsGpu, background: bool) {
+        let (device, queue) = (&self.device, &self.queue);
+        let moon = self.earth.moon.get(crate::earth_maps::Set::Moon, device, queue, background);
+        s.h[2] = if moon.is_some() { 1.0 } else { 0.0 };
+        let sky = self.earth.sky.get(crate::earth_maps::Set::Sky, device, queue, background);
+        s.j[2] = if sky.is_some() { 1.0 } else { 0.0 };
     }
 
     /// Fills the aurora's per-frame table: everything about the curtains that depends only on

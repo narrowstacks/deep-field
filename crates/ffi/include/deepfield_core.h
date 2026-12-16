@@ -474,6 +474,10 @@ double df_live_earth_date(const DFConfig *c, double elapsed, double wall_clock, 
 /// untouched for a NULL `c`.
 double df_live_earth_viewpoint(const DFConfig *c, double date, double *point);
 
+/// The Time footer of Live Earth, Earth from the Moon and Live Moon for `c`'s scene, for the
+/// moment it shows at `now` (Unix seconds). Freed with df_string_free; NULL for a NULL `c`.
+char *df_live_earth_sky_note(const DFConfig *c, double now);
+
 /// NULL for a NULL `c`. The getters below return empty bytes (NULL, 0) or false for a NULL `b`.
 DFBake *df_bake(const DFConfig *c, uint32_t width, uint32_t height);
 DFBytes df_bake_params(const DFBake *b);   // BakeParams

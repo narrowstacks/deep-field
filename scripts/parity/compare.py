@@ -34,7 +34,7 @@ REL_TOL = 1e-4
 # the real clock unless frozen; a future moment also keeps it on the bundled clouds (a past one
 # would fetch that day's).
 FROZEN = {"earthFreezeTime": True, "earthFrozenTime": 4102444800}   # 2100-01-01
-PATCHES = {"liveEarth": FROZEN, "earthFromMoon": FROZEN}
+PATCHES = {"liveEarth": FROZEN, "earthFromMoon": FROZEN, "liveMoon": FROZEN}
 
 # Events are rare at any given time, so each kind is also forced (--demo ID:START) and caught 12 s
 # in, inside even the shortest (24 s). Ids from crates/core/src/events.rs: the shared sky's supernova and

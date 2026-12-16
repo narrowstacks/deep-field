@@ -312,6 +312,22 @@ fn scene_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             r.push(toggle!(s, cx, earth_marker));
             r
         }
+        LiveMoon => {
+            let mut r = vec![
+                s.slider_row(slider!("liveMoonSize", live_moon_size), w, cx),
+                s.slider_row(slider!("liveMoonX", live_moon_x), w, cx),
+                toggle!(s, cx, live_moon_southern),
+                s.slider_row(slider!("liveMoonEarthshine", live_moon_earthshine), w, cx),
+                s.slider_row(slider!("liveMoonRelief", live_moon_relief), w, cx),
+                s.slider_row(slider!("earthStars", earth_stars), w, cx),
+                s.slider_row(slider!("earthMilkyWay", earth_milky_way), w, cx),
+                toggle!(s, cx, earth_planets),
+            ];
+            if control_shows(c, "earthPlanetLabels") {
+                r.push(toggle!(s, cx, earth_planet_labels));
+            }
+            r
+        }
         EarthFromMoon => {
             let mut r = vec![
                 s.slider_row(slider!("moonViewZoom", moon_view_zoom), w, cx),
@@ -493,7 +509,25 @@ fn live_earth_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: 
         (Some(problem), true, true) => problem.clone(),
         _ => text("customize-location-note").to_string(),
     };
-    // LiveEarthSections.swift's Time: the real clock, or one moment held
+    let mut groups = vec![];
+    if with_place {
+        groups.push(Group::titled(text("customize-place")).rows(place).footer(footer));
+    }
+    groups.extend([
+        time_group(s, c, w, cx),
+        Group::titled(text("customize-live-data")).rows(live)
+            .footer(text("customize-live-data-note")),
+        Group::titled(text("customize-night-side")).rows(vec![
+            s.slider_row(slider!("earthCityLights", earth_city_lights), w, cx),
+            s.slider_row(slider!("earthMoonlight", earth_moonlight), w, cx),
+        ]),
+    ]);
+    groups
+}
+
+/// LiveEarthSections.swift's Time: the real clock, or one moment held, with what the moment
+/// shows in the footer. Live Moon has only this group.
+fn time_group(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Context<Settings>) -> Group {
     let mut time = vec![s.toggle_row("earthFreezeTime", text("customize-freeze-time"), c.earth_freeze_time, |c, on| {
         // only the switch freezes at now: a preset or an outside change keeps its moment
         if on && !c.earth_freeze_time {
@@ -504,20 +538,7 @@ fn live_earth_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: 
     if control_shows(c, "earthFrozenTime") {
         time.push(s.moment_row(c.earth_frozen_time, w, cx));
     }
-    let mut groups = vec![];
-    if with_place {
-        groups.push(Group::titled(text("customize-place")).rows(place).footer(footer));
-    }
-    groups.extend([
-        Group::titled(text("customize-time")).rows(time).footer(deepfield::catalog::live_earth_sky_note(c, deepfield::scenes::live_earth::now())),
-        Group::titled(text("customize-live-data")).rows(live)
-            .footer(text("customize-live-data-note")),
-        Group::titled(text("customize-night-side")).rows(vec![
-            s.slider_row(slider!("earthCityLights", earth_city_lights), w, cx),
-            s.slider_row(slider!("earthMoonlight", earth_moonlight), w, cx),
-        ]),
-    ]);
-    groups
+    Group::titled(text("customize-time")).rows(time).footer(deepfield::catalog::live_earth_sky_note(c, deepfield::scenes::live_earth::now()))
 }
 
 fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Context<Settings>) -> Vec<Group> {
@@ -559,6 +580,7 @@ fn extra_groups(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut 
         LiveEarth => live_earth_groups(s, c, w, cx, true),
         // the place on Earth only matters for its marker
         EarthFromMoon => live_earth_groups(s, c, w, cx, c.earth_marker),
+        LiveMoon => vec![time_group(s, c, w, cx)],
         Eclipse => {
             let mut ground = vec![toggle!(s, cx, eclipse_landscape)];
             if control_shows(c, "eclipseWorld") {
@@ -753,7 +775,7 @@ fn color_rows(s: &mut Settings, c: &WallpaperConfig, w: &mut Window, cx: &mut Co
             r.push(color!(s, w, cx, quasar_jet_color));
             r.push(color!(s, w, cx, quasar_lobe_color));
         }
-        Binary | Trinary | StellarSurface | LiveEarth | EarthFromMoon => {}
+        Binary | Trinary | StellarSurface | LiveEarth | EarthFromMoon | LiveMoon => {}
     }
     r
 }
