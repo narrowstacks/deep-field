@@ -80,7 +80,7 @@ raw_enum!(SceneKind {
     LiveEarth = "liveEarth", GasGiant = "gasGiant", ProtoplanetaryDisk = "protoplanetaryDisk",
     NeutronMerger = "neutronMerger", BlackHoleMerger = "blackHoleMerger", DysonSwarm = "dysonSwarm",
     RoguePlanet = "roguePlanet", Eclipse = "eclipse", Quasar = "quasar", Comet = "comet",
-    StellarSurface = "stellarSurface",
+    StellarSurface = "stellarSurface", EarthFromMoon = "earthFromMoon",
 });
 
 impl SceneKind {
@@ -107,6 +107,7 @@ impl SceneKind {
             RingedPlanet => 11.0,
             AuroraOrbit => 12.0,
             LiveEarth => 21.0,
+            EarthFromMoon => 22.0,
             GasGiant => 13.0,
             ProtoplanetaryDisk => 14.0,
             NeutronMerger => 15.0,
@@ -139,10 +140,16 @@ impl SceneKind {
         }
     }
 
-    /// Draws the real sky, from a camera held over a place on Earth, so the Sky section, the
-    /// shared sky events and the camera tilt have nothing to act on.
+    /// Draws the real sky, from a camera held over a place on Earth or standing on the Moon, so
+    /// the Sky section, the shared sky events and the camera tilt have nothing to act on.
     pub fn draws_real_sky(self) -> bool {
-        self == SceneKind::LiveEarth
+        self.shows_live_earth()
+    }
+
+    /// Draws the real Earth as it is now, with Live Earth's maps, live clouds and aurora forecast,
+    /// real stars and planets, and its Earth settings.
+    pub fn shows_live_earth(self) -> bool {
+        matches!(self, SceneKind::LiveEarth | SceneKind::EarthFromMoon)
     }
 
     /// Scenes with a Tilt slider, which keep their own tilt. The galaxy, tidal disruption and
@@ -409,6 +416,7 @@ impl PhoneFraming {
             RingedPlanet => (0.32, -0.15, 0.0),
             AuroraOrbit => (0.35, -0.1, 0.0),
             LiveEarth => (0.3, 0.0, 0.0),
+            EarthFromMoon => (0.3, 0.0, 0.0),
             GasGiant => (0.3, -0.1, 0.0),
             ProtoplanetaryDisk => (0.42, -0.1, 0.0),
             NeutronMerger => (0.3, -0.12, 0.0),
@@ -851,6 +859,14 @@ config_struct! {
     home_longitude: f64 = -30.0,
     /// follow this Mac's location
     home_from_device: bool = false,
+
+    // Earth from the Moon, which shares Live Earth's Earth settings
+    /// how much closer than the default framing, which fits Earth and the horizon
+    moon_view_zoom: f64 = 1.0,
+    /// where Earth sits across the screen, in half-widths
+    moon_view_earth_x: f64 = 0.3,
+    /// how brightly Earth lights the ground, most of all while the sun is down
+    moon_view_earthshine: f64 = 1.0,
 
     // Gas giant storms
     gas_wind: f64 = 1.0,
@@ -1860,7 +1876,7 @@ mod tests {
 
     #[test]
     fn scene_raw_values() {
-        assert_eq!(SceneKind::ALL.len(), 22);
+        assert_eq!(SceneKind::ALL.len(), 23);
         assert_eq!(serde_json::to_string(&SceneKind::BlackHole).unwrap(), "\"blackHole\"");
         assert_eq!(SceneKind::from_raw("gasGiant"), Some(SceneKind::GasGiant));
         assert_eq!(SceneKind::GasGiant.shader_index(), 13.0);

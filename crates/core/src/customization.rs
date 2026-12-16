@@ -39,6 +39,8 @@ pub fn own_keys(kind: SceneKind) -> (Vec<&'static str>, Vec<&'static str>, Vec<&
         RingedPlanet => (vec!["ringed"], vec!["tilt"], vec![]),
         AuroraOrbit => (vec!["aurora"], vec!["tilt"], vec![]),
         LiveEarth => (vec!["earth"], vec![], vec![]),
+        // Live Earth's settings for how Earth and the sky look, shared
+        EarthFromMoon => (vec!["moonView"], EARTH_FROM_MOON_SHARED.to_vec(), vec![]),
         GasGiant => (vec!["gas"], vec!["tilt"], vec![]),
         ProtoplanetaryDisk => (vec!["proto"], vec!["tilt"], vec![]),
         NeutronMerger => (vec!["merger"], vec!["tilt"], vec![]),
@@ -55,6 +57,13 @@ pub fn own_keys(kind: SceneKind) -> (Vec<&'static str>, Vec<&'static str>, Vec<&
         ),
     }
 }
+
+/// The Live Earth settings Earth from the Moon shows too, so they reset for both.
+const EARTH_FROM_MOON_SHARED: [&str; 16] = [
+    "earthClouds", "earthCloudAmount", "earthAurora", "earthAuroraBrightness", "earthAuroraSpeed", "earthCityLights",
+    "earthMoonlight", "earthAtmosphere", "earthStars", "earthMilkyWay", "earthPlanets", "earthPlanetSize",
+    "earthPlanetLabels", "earthMarker", "earthFreezeTime", "earthFrozenTime",
+];
 
 pub fn owns(kind: SceneKind, key: &str) -> bool {
     let (prefixes, keys, _) = own_keys(kind);
@@ -147,7 +156,7 @@ const SKY_PALETTE: [&str; 5] = ["nebulaA", "nebulaB", "galaxy", "starWarm", "sta
 fn also_draws(kind: SceneKind) -> &'static [&'static str] {
     match kind {
         SceneKind::TidalDisruption => &["photonRing"],
-        SceneKind::LiveEarth => &["homeLatitude", "homeLongitude"],
+        SceneKind::LiveEarth | SceneKind::EarthFromMoon => &["homeLatitude", "homeLongitude"],
         _ => &[],
     }
 }
@@ -318,7 +327,9 @@ mod tests {
             SceneKind::ALL.iter().zip(ka.iter().zip(&kb)).filter(|(_, (x, y))| x != y).map(|(k, _)| *k).collect()
         };
         assert_eq!(changed(|c| c.gas_wind += 0.1), [SceneKind::GasGiant]);
-        assert_eq!(changed(|c| c.earth_clouds = !c.earth_clouds), [SceneKind::LiveEarth]);
+        assert_eq!(changed(|c| c.earth_clouds = !c.earth_clouds), [SceneKind::LiveEarth, SceneKind::EarthFromMoon]);
+        assert_eq!(changed(|c| c.moon_view_zoom = 2.0), [SceneKind::EarthFromMoon]);
+        assert_eq!(changed(|c| c.earth_distance = 6.0), [SceneKind::LiveEarth]);
         assert_eq!(changed(|c| c.pixel_size = 6), []);
         assert_eq!(changed(|c| c.comets = if c.comets == Frequency::ALL[0] { Frequency::ALL[1] } else { Frequency::ALL[0] }), []);
         // the active scene's tilt is its own

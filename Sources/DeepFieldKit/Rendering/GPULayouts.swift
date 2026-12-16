@@ -146,6 +146,8 @@ package struct SceneParamsGPU {
     package var n = SIMD4<Float>(repeating: 0)
     package var o = SIMD4<Float>(repeating: 0)
     package var p = SIMD4<Float>(repeating: 0)
+    package var q = SIMD4<Float>(repeating: 0)
+    package var r = SIMD4<Float>(repeating: 0)
 }
 
 package struct GalaxyGPU {

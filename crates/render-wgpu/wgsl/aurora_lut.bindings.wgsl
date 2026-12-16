@@ -1,5 +1,6 @@
-// Resources of Aurora from Orbit's auroraLUT kernel, its own module: it writes the table of the
-// curtains that the frame module's auroraFragment then samples.
+// Resources of the scenes' table kernels, their own module: Aurora from Orbit's auroraLUT writes
+// the table of the curtains that auroraFragment then samples, and earthFromMoonTerrain writes
+// the Moon's ground once for earthFromMoonFragment.
 
 @group(0) @binding(0) var<uniform> F: FrameParams;
 @group(0) @binding(1) var<uniform> S: SceneParams;

@@ -121,6 +121,8 @@ struct SceneParams {
     n: vec4<f32>,
     o: vec4<f32>,
     p: vec4<f32>,
+    q: vec4<f32>,
+    r: vec4<f32>,
 }
 
 struct Galaxy {
@@ -178,8 +180,17 @@ struct DSRing {
     hw: f32,
 }
 
+const EM_SCALE0: f32 = 6.5;
+const EM_SCALE1: f32 = 26.0;
+const EM_SCALE2: f32 = 105.0;
+const EM_SCALE3: f32 = 420.0;
 
-// common.metal:152
+// common.metal:150
+fn sq(x: f32) -> f32 {
+    return x * x;
+}
+
+// common.metal:154
 fn hash13(p_in: vec3<f32>) -> f32 {
     var p = p_in;
     p = fract(p * 0.1031);
@@ -187,7 +198,7 @@ fn hash13(p_in: vec3<f32>) -> f32 {
     return fract((p.x + p.y) * p.z);
 }
 
-// common.metal:158
+// common.metal:160
 fn noise3(x: vec3<f32>) -> f32 {
     let i = floor(x);
     var f = fract(x);
@@ -203,17 +214,17 @@ fn noise3(x: vec3<f32>) -> f32 {
     return mix(mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y), mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
 }
 
-// common.metal:273
+// common.metal:275
 fn clockPasses() -> i32 {
     return select(1, 2, F.clock.y > 0.0);
 }
 
-// common.metal:274
+// common.metal:276
 fn clockTime(k: i32) -> f32 {
     return select(F.clock.x, F.time, k == 0);
 }
 
-// common.metal:275
+// common.metal:277
 fn clockWeight(k: i32) -> f32 {
     return select(F.clock.y, 1.0 - F.clock.y, k == 0);
 }
@@ -253,5 +264,85 @@ fn auroraLUT(@builtin(global_invocation_id) gid3: vec3<u32>) {
     }
     textureStore(dst, vec2<i32>(vec2<u32>(gid.x, 0u)), row0);
     textureStore(dst, vec2<i32>(vec2<u32>(gid.x, 1u)), row1);
+}
+
+// earthFromMoon.metal:30
+fn emRotate(x: vec2<f32>, a: f32) -> vec2<f32> {
+    let c = cos(a);
+    let s = sin(a);
+    return vec2<f32>(c * x.x - s * x.y, s * x.x + c * x.y);
+}
+
+// earthFromMoon.metal:35
+fn emHash(c: vec2<f32>, seed: f32) -> f32 {
+    return hash13(vec3<f32>(c, seed));
+}
+
+// earthFromMoon.metal:42
+fn emCraters(x: vec2<f32>, cell: f32, seed: f32, fp: f32) -> f32 {
+    let q = emRotate(x, seed * 2.1) / cell;
+    let c = floor(q);
+    let f = q - c;
+    let h0 = emHash(c, seed);
+    if (h0 > 0.62) {
+        return 0.0;
+    }
+    let r = 0.16 + 0.16 * emHash(c, seed + 1.7);
+    let at = 0.5 + (vec2<f32>(emHash(c, seed + 3.1), emHash(c, seed + 4.9)) - 0.5) * (1.0 - 2.6 * r);
+    let d = length(f - at) / r;
+    if (d > 1.9) {
+        return 0.0;
+    }
+    let age = emHash(c, seed + 6.3);
+    let depth = r * cell * mix(0.42, 0.12, age);
+    let soft = mix(0.16, 0.34, age);
+    let bowl = depth * (sq(min(d, 1.0)) - 1.0);
+    let rim = depth * 0.32 * exp(-sq((d - 1.0) / soft));
+    let apron = depth * 0.08 * exp(-max(d - 1.0, 0.0) * 2.5) * step(1.0, d);
+    let fade = 1.0 - smoothstep(0.5, 2.0, fp / (r * cell));
+    return (bowl + rim + apron) * fade;
+}
+
+// earthFromMoon.metal:67
+fn emPeak(x: vec2<f32>) -> f32 {
+    return 5.0 * exp(-sqrt(dot(x, x) + 0.0025) / 15.0);
+}
+
+// earthFromMoon.metal:71
+fn emHeight(x: vec2<f32>, fp: f32) -> f32 {
+    let d = sqrt(dot(x, x) + 0.0025);
+    let massif = emPeak(x) * (0.88 + 0.12 * noise3(vec3<f32>(x * 0.08, 1.3)));
+    let az = atan2(x.x, x.y);
+    let far = smoothstep(60.0, 180.0, d) * smoothstep(0.12, 0.45, abs(sin(az)));
+    let hills = 2.6 * far * sq(noise3(vec3<f32>(x * 0.018, 7.7))) + 0.9 * noise3(vec3<f32>(x * 0.05, 3.1));
+    var h = massif + hills;
+    h += emCraters(x, 38.0, 1.0, fp);
+    h += emCraters(x, 13.0, 2.0, fp);
+    h += emCraters(x, 4.6, 3.0, fp);
+    if (fp < 1.1) {
+        h += emCraters(x, 1.7, 4.0, fp);
+    }
+    if (fp < 0.4) {
+        h += emCraters(x, 0.6, 5.0, fp);
+    }
+    return h;
+}
+
+// earthFromMoon.metal:89
+fn emDetail(uv: vec2<f32>, scale: f32, n: f32) -> f32 {
+    let x = uv * scale;
+    return emHeight(x, 3.0 * scale / n) - emPeak(x);
+}
+
+// earthFromMoon.metal:96
+@compute @workgroup_size(8, 8)
+fn earthFromMoonTerrain(@builtin(global_invocation_id) gid3: vec3<u32>) {
+    let gid = gid3.xy;
+    let n = f32(textureDimensions(dst).x);
+    if ((gid.x >= textureDimensions(dst).x) || (gid.y >= textureDimensions(dst).y)) {
+        return;
+    }
+    let uv = (vec2<f32>(gid) + 0.5) / n * 2.0 - 1.0;
+    textureStore(dst, vec2<i32>(gid), vec4<f32>(emDetail(uv, EM_SCALE0, n), emDetail(uv, EM_SCALE1, n), emDetail(uv, EM_SCALE2, n), emDetail(uv, EM_SCALE3, n)));
 }
 

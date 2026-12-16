@@ -52,6 +52,10 @@ package final class Renderer {
     private let auroraLUTPipeline: MTLComputePipelineState
     /// The aurora's table, built on first use and shared by every view (guarded by `bloomLock`).
     private var auroraLUT: MTLTexture?
+    /// Fills Earth from the Moon's terrain texture (`earthFromMoonTerrain`), once.
+    private let moonTerrainPipeline: MTLComputePipelineState
+    /// The Moon's ground round the summit, built on first use and shared (guarded by `bloomLock`).
+    private var moonTerrain: MTLTexture?
 
     private struct BloomTargets {
         let hdr: MTLTexture       // the scene's linear light, full size
@@ -98,6 +102,7 @@ package final class Renderer {
             bloomBlur = try compute("bloomBlur")
             bloomDown = try compute("bloomDown")
             auroraLUTPipeline = try compute("auroraLUT")
+            moonTerrainPipeline = try compute("earthFromMoonTerrain")
             imagePipeline = try render("imageFragment")
             transitionPipeline = try render("transitionFragment")
         } catch {
@@ -280,6 +285,7 @@ package final class Renderer {
         if lights.isEmpty { lights = [.empty] }
         // the aurora's table pass goes first, since a command buffer has one open encoder at a time
         let lut = c.scene == .auroraOrbit ? encodeAuroraLUT(cb, frame: &f, scene: &sceneParams) : nil
+        let terrain = c.scene == .earthFromMoon ? encodeMoonTerrain(cb, frame: &f, scene: &sceneParams) : nil
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = bloom?.targets.hdr ?? target
         rp.colorAttachments[0].loadAction = .dontCare
@@ -296,8 +302,9 @@ package final class Renderer {
             enc.setFragmentTexture(lut ?? placeholder, index: 12)
         }
         var labels: [SIMD4<Float>] = []
-        if c.scene == .liveEarth {
+        if c.scene.showsLiveEarth {
             bindLiveEarth(enc, c, elapsed: elapsed, now: now, timeLapse: earthTimeLapse, &sceneParams)
+            enc.setFragmentTexture(terrain ?? placeholder, index: 23)
             var planets = built.skyPlanets
             labels = built.labels
             UniformTap.record("skyPlanets", planets)
@@ -381,8 +388,8 @@ package final class Renderer {
         pass.endEncoding()
     }
 
-    /// Live Earth's maps (slots 10 to 22, see ShaderSource) and the live layers that are on; the
-    /// flags in S.h tell the shader which ones it got.
+    /// Live Earth's maps (slots 10 to 22, see ShaderSource) and the live layers that are on, for
+    /// Live Earth and Earth from the Moon; the flags in S.h tell the shader which ones it got.
     private func bindLiveEarth(_ enc: MTLRenderCommandEncoder, _ c: WallpaperConfig, elapsed: Double, now: Double,
                                timeLapse: Double, _ s: inout SceneParamsGPU) {
         let night = EarthMaps.textures(device, queue)
@@ -403,8 +410,11 @@ package final class Renderer {
         var moment: HistoricalClouds.Moment?
         if c.earthClouds && c.earthFreezeTime {
             let date = LiveEarthClock.date(c, elapsed: elapsed, now: now, timeLapse: timeLapse)
-            let home = HistoricalClouds.point(latitude: c.homeLatitude, longitude: c.homeLongitude)
-            moment = HistoricalClouds.shared.moment(date, home: home, distance: c.earthDistance,
+            var view = CoreConfig.liveEarthViewpoint(c, date: date.timeIntervalSince1970)
+            if view.distance <= 0 {
+                view = (HistoricalClouds.point(latitude: c.homeLatitude, longitude: c.homeLongitude), c.earthDistance)
+            }
+            moment = HistoricalClouds.shared.moment(date, home: view.point, distance: view.distance,
                                                     now: Date(timeIntervalSince1970: now), device: device, queue: queue)
         }
         s.p = SIMD4(moment == nil ? 0 : 1, moment?.fraction ?? 0, 0, 0)
@@ -434,6 +444,28 @@ package final class Renderer {
                             threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
         enc.endEncoding()
         return lut
+    }
+
+    /// Earth from the Moon's terrain texture, filled the first time the scene draws: the ground
+    /// never changes, so the marches read it instead of working out every crater at every step.
+    private func encodeMoonTerrain(_ cb: MTLCommandBuffer, frame f: inout FrameParams,
+                                   scene s: inout SceneParamsGPU) -> MTLTexture? {
+        bloomLock.lock()
+        defer { bloomLock.unlock() }
+        if let moonTerrain { return moonTerrain }
+        // half floats, as on Windows and Linux (which can't write wider): the heights are kept
+        // above the smooth peak, small enough for them to hold to well under a meter near the summit
+        guard let tex = makeTexture(.rgba16Float, 1024, 1024),
+              let enc = cb.makeComputeCommandEncoder() else { return nil }
+        enc.setComputePipelineState(moonTerrainPipeline)
+        enc.setTexture(tex, index: 0)
+        enc.setBytes(&f, length: MemoryLayout<FrameParams>.stride, index: 0)
+        enc.setBytes(&s, length: MemoryLayout<SceneParamsGPU>.stride, index: 1)
+        enc.dispatchThreads(MTLSize(width: 1024, height: 1024, depth: 1),
+                            threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+        enc.endEncoding()
+        moonTerrain = tex
+        return tex
     }
 
     /// The scene's linear-light pipeline and the intermediate textures for a target size.

@@ -89,6 +89,32 @@ pub fn moon(date: f64) -> DVec3 {
     to_earth_fixed(ecliptic(lambda, beta), days(date)) * distance
 }
 
+/// The Moon's own axes in Earth-fixed coordinates: x toward 0 N 0 E on the Moon (the mean
+/// direction of Earth), y toward 0 N 90 E, z its north pole. By Cassini's laws: the Moon turns
+/// once per orbit at the rate of its mean longitude, and its equator is tipped 1.54 degrees to the
+/// ecliptic, with its pole on the far side of the ecliptic pole from the orbit's. Its orbit is
+/// elliptic and tipped 5.1 degrees, so the real Earth wanders round x by up to about 8 degrees:
+/// the optical libration.
+pub fn moon_axes(date: f64) -> [DVec3; 3] {
+    let t = (days(date) + 69.0 / 86400.0) / 36525.0;
+    let lp = (218.3164477 + 481267.88123421 * t) * DEG;
+    let node = (125.0445479 - 1934.1362891 * t) * DEG;
+    let tip = 1.54242 * DEG;
+    // ecliptic frame: turn by the mean longitude past the node (plus a half turn, so x faces
+    // Earth), tip about the node line, then turn to the node
+    let (sn, cn) = node.sin_cos();
+    let (si, ci) = tip.sin_cos();
+    let spin = lp - node + std::f64::consts::PI;
+    let axis = |a: DVec3| {
+        let (s, c) = spin.sin_cos();
+        let a = DVec3::new(c * a.x - s * a.y, s * a.x + c * a.y, a.z);
+        let a = DVec3::new(a.x, ci * a.y + si * a.z, -si * a.y + ci * a.z);
+        let a = DVec3::new(cn * a.x - sn * a.y, sn * a.x + cn * a.y, a.z);
+        to_earth_fixed(a, days(date))
+    };
+    [axis(DVec3::X), axis(DVec3::Y), axis(DVec3::Z)]
+}
+
 /// The fraction of the Moon's disk that is lit, 0 new to 1 full.
 pub fn moon_phase(date: f64) -> f64 {
     0.5 * (1.0 - sun(date).dot(crate::math::normalize(moon(date))))

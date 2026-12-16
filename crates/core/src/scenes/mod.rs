@@ -3,6 +3,7 @@ pub mod aurora_orbit;
 pub mod black_hole_merger;
 pub mod comet;
 pub mod dyson_swarm;
+pub mod earth_from_moon;
 pub mod eclipse;
 pub mod galaxy;
 pub mod live_earth;

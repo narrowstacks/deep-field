@@ -26,3 +26,4 @@ dyson.metal
 roguePlanet.metal
 eclipse.metal
 quasar.metal
+earthFromMoon.metal

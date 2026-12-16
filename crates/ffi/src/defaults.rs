@@ -41,7 +41,8 @@ pub extern "C" fn df_star_colors() -> *mut c_char {
 }
 
 /// Each scene's traits, as a JSON object by SceneKind raw value: {"listed", "extraBloom",
-/// "drawsRealSky", "hasTilt", "hasPlanets", "lensing"} (SceneKind's methods of those names).
+/// "drawsRealSky", "showsLiveEarth", "hasTilt", "hasPlanets", "lensing"} (SceneKind's methods of
+/// those names).
 #[no_mangle]
 pub extern "C" fn df_scene_traits() -> *mut c_char {
     guard("df_scene_traits", || {
@@ -50,7 +51,7 @@ pub extern "C" fn df_scene_traits() -> *mut c_char {
             .map(|&s| {
                 let v = json!({
                     "listed": s.is_listed(), "extraBloom": s.extra_bloom(), "drawsRealSky": s.draws_real_sky(),
-                    "hasTilt": s.has_tilt(), "hasPlanets": s.has_planets(), "lensing": s.lensing(),
+                    "showsLiveEarth": s.shows_live_earth(), "hasTilt": s.has_tilt(), "hasPlanets": s.has_planets(), "lensing": s.lensing(),
                 });
                 (s.raw().to_owned(), v)
             })

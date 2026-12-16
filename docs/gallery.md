@@ -41,6 +41,9 @@ all). Back to the [README](../README.md).
     <td><img src="media/gallery/blackHoleMerger.png" alt="Black Hole Merger"><br><b>Black Hole Merger</b><br><sub>Two black holes spiral together, bending the starlight behind them, and merge.</sub></td>
     <td><img src="media/gallery/liveEarth.png" alt="Live Earth"><br><b>Live Earth</b><br><sub>Earth right now over a place you pick, with the real Moon, stars, clouds and aurora forecast.</sub></td>
   </tr>
+  <tr>
+    <td><img src="media/gallery/earthFromMoon.png" alt="Earth from the Moon"><br><b>Earth from the Moon</b><br><sub>Earth now, over the gray hills and craters of a mountain near the Moon's south pole.</sub></td>
+  </tr>
 </table>
 
 ## In motion

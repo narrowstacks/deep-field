@@ -117,6 +117,11 @@ pub fn frame(c: &WallpaperConfig, bake: &Bake, input: &FrameInput) -> Frame {
         sky_planets = crate::scenes::live_earth::planets(c, earth_date, &scene);
         labels = crate::scenes::live_earth::labels(c, &sky_planets, &scene, &camera, width, height);
         scene.o[0] = sky_planets.len() as f32;
+    } else if c.scene == SceneKind::EarthFromMoon {
+        use crate::scenes::earth_from_moon;
+        sky_planets = earth_from_moon::planets(c, earth_date, &scene);
+        labels = earth_from_moon::labels(c, &sky_planets, &scene, &camera, width, height);
+        scene.o[0] = sky_planets.len() as f32;
     }
     Frame {
         camera,
@@ -269,7 +274,7 @@ mod tests {
                 let clock_slots = match kind {
                     SceneKind::BlackHoleMerger | SceneKind::Quasar | SceneKind::RingedPlanet => 4,
                     // the sun and Moon follow the wall clock, which moves on between the two frames
-                    SceneKind::LiveEarth => usize::MAX,
+                    SceneKind::LiveEarth | SceneKind::EarthFromMoon => usize::MAX,
                     _ => 0,
                 };
                 assert!(differ.len() <= clock_slots, "{kind:?} at {t}: {} floats differ", differ.len());

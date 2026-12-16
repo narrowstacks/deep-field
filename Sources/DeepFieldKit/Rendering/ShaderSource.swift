@@ -22,7 +22,7 @@
 //     palette, tone maps, and dithers: lensedFragment (black hole, tidal disruption, wormhole),
 //     systemFragment, galaxyFragment, pulsarFragment, cometFragment, stellarFragment,
 //     nebulaFragment, planetaryFragment, ringedFragment, auroraFragment, liveEarthFragment,
-//     gasGiantFragment, protoDiskFragment, neutronMergerFragment, blackHoleMergerFragment, dysonFragment, rogueFragment.
+//     gasGiantFragment, protoDiskFragment, neutronMergerFragment, blackHoleMergerFragment, dysonFragment, rogueFragment, earthFromMoonFragment.
 //
 // Texture slots (Renderer.Slot). A scene allocates only the ones it uses (Renderer.formats);
 // the rest are bound to a 1x1 placeholder and never read or written.
@@ -39,14 +39,14 @@
 //   10, 11          aurora from orbit: the Earth maps (city lights, ground), see EarthMaps
 //   12              aurora from orbit: the per-frame table of the curtains along the oval
 //                   (8192x2, x = angle round the pole), filled by the auroraLUT kernel
-//   10 to 19        live Earth: city lights, night ground, January and July surface, open water,
+//   10 to 19        live Earth and Earth from the Moon: city lights, night ground, January and July surface, open water,
 //                   the Moon (EarthMaps), the cloud map and the aurora forecast (LiveEarthFeeds),
 //                   the star catalog and the Milky Way (EarthMaps.skyTextures)
-//   20 to 22        live Earth, a past moment: the cloud cover frames either side of it and the
+//   20 to 22        live Earth and Earth from the Moon, a past moment: the cloud cover frames either side of it and the
 //                   motion between them (HistoricalClouds)
 //
 // Fragment buffer 8 (beyond FRAME_INPUTS): the real planets (SkyPlanetGPU), for scenes that draw
-// the real sky; Live Earth binds it.
+// the real sky; Live Earth and Earth from the Moon bind it.
 
 import Foundation
 

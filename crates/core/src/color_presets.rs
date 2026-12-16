@@ -258,7 +258,7 @@ fn scene_presets(scene: SceneKind) -> Vec<ColorPreset> {
             "Natural",
             None,
         ),
-        BlackHole | Wormhole | TidalDisruption | Binary | Trinary | StellarSurface | LiveEarth => vec![],
+        BlackHole | Wormhole | TidalDisruption | Binary | Trinary | StellarSurface | LiveEarth | EarthFromMoon => vec![],
     }
 }
 

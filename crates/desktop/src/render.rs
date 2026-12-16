@@ -82,7 +82,7 @@ pub fn run(argv: &[String], host: &impl Host) -> Result<(), String> {
 
     if let Some(m) = &p.motion {
         // Live Earth's clock follows the scene's, so a time-lapse shows the day going by
-        if p.config.scene == deepfield_core::config::SceneKind::LiveEarth {
+        if p.config.scene.shows_live_earth() {
             r.earth.time_lapse.set(1.0);
         }
         let mut sink: Box<dyn FrameSink> = match format {

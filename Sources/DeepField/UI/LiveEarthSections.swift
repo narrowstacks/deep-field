@@ -2,9 +2,11 @@ import DeepFieldKit
 import SwiftUI
 import simd
 
-/// Live Earth's place, time, live layers and night side, below its view controls.
+/// Live Earth's place, time, live layers and night side, below its view controls. Earth from the
+/// Moon shows them too, with the place only while its marker is on.
 struct LiveEarthSections: View {
     @ObservedObject var store: ConfigStore
+    var showsPlace = true
     @ObservedObject private var location = LocationProvider.shared
 
     private var frozenDate: Binding<Date> {
@@ -25,6 +27,11 @@ struct LiveEarthSections: View {
     }
 
     var body: some View {
+        if showsPlace { place }
+        sections
+    }
+
+    @ViewBuilder private var place: some View {
         Section {
             Toggle(tr("mac-live-earth-sections-use-this-mac-s-location"), isOn: $store.config.homeFromDevice)
             if store.config.homeFromDevice {
@@ -51,7 +58,9 @@ struct LiveEarthSections: View {
         } footer: {
             GroupFooter(location.problem ?? tr("customize-location-note"))
         }
+    }
 
+    @ViewBuilder private var sections: some View {
         Section {
             Toggle(tr("customize-freeze-time"), isOn: freezeTime)
             if store.config.earthFreezeTime {

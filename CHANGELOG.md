@@ -7,6 +7,7 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 - Added: Double-click a `.deepfield` preset file to open it in Deep Field on the Mac, Windows and Linux.
 - Added: When you open or import one preset file, Deep Field shows a still image of its look first. Select Apply to use it, or Add to Presets to keep your current look.
 - Changed: On Windows and Linux, the Import and Export dialogs show only preset files.
+- Added: Earth from the Moon, a new scene. It shows Earth now from a mountain near the south pole of the Moon, with the sunlit or dark gray hills below. During a lunar eclipse, the ground turns red.
 
 ## [0.5.2] - 2026-12-14
 
