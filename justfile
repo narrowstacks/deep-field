@@ -120,6 +120,7 @@ check-sources:
     {{ python }} scripts/check-dev-flags.py
     {{ python }} scripts/check-core-calls.py
     {{ python }} scripts/check-kit-imports.py
+    {{ python }} scripts/check-em-dash.py
 
 # CHANGELOG.md has a section for VERSION
 [group('check')]
