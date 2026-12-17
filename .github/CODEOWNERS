@@ -1,0 +1,15 @@
+# What decides whether a change is correct needs the owner's review: the CI and agent setup, the
+# check scripts, the generated-file definitions and the golden files `just bless` rewrites.
+# Branch protection requires this review once a pull request touches one of these paths.
+
+/.github/                         @narrowstacks
+/.claude/                         @narrowstacks
+/justfile                         @narrowstacks
+/scripts/                         @narrowstacks
+/REVIEW.md                        @narrowstacks
+/CLAUDE.md                        @narrowstacks
+/shaders/gpu_layouts.def          @narrowstacks
+/shaders/generate_layouts.py      @narrowstacks
+/crates/msl2wgsl/tests/golden/    @narrowstacks
+/crates/core/src/golden_frames/   @narrowstacks
+/VERSION                          @narrowstacks
