@@ -19,7 +19,7 @@ exclude = ["crates/customize", "crates/msl2wgsl"]
 resolver = "2"
 
 [workspace.dependencies]
-wgpu = "30"
+wgpu = "31"
 pollster = "1.0"
 glam = { version = "0.34", features = ["serde"] }
 naga = { version = "30", features = ["wgsl-in"] }
