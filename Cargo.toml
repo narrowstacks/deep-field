@@ -22,7 +22,7 @@ resolver = "2"
 wgpu = "30"
 pollster = "1.0"
 glam = { version = "0.34", features = ["serde"] }
-naga = { version = "30", features = ["wgsl-in"] }
+naga = { version = "31", features = ["wgsl-in"] }
 bytemuck = { version = "1", features = ["derive"] }
 png = "0.18"
 jpeg-decoder = { version = "0.3", default-features = false }
