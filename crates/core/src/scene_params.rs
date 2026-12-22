@@ -14,7 +14,7 @@ use crate::palette::level;
 
 /// Builds the per-frame `SceneParamsGpu` slots for the scenes whose state is computed on the CPU.
 /// Scenes without CPU state (black hole, binary, ...) get the zeroed default. `earth_date` is the
-/// moment Live Earth shows (`live_earth::date`); no other scene reads it.
+/// moment Live Earth, Earth from the Moon and Live Moon show (`live_earth::date`); no other scene reads it.
 #[allow(clippy::too_many_arguments)]
 pub fn build(c: &WallpaperConfig, elapsed: f64, clock: ShaderClock, earth_date: f64, cam: &Camera, width: u32,
              height: u32, events: &EventSchedule, demo: &DemoMap) -> SceneParamsGpu {
@@ -39,6 +39,8 @@ pub fn build(c: &WallpaperConfig, elapsed: f64, clock: ShaderClock, earth_date: 
         SceneKind::Galaxy => galaxy::build(c, t, cam, w, h, events, demo),
         SceneKind::AuroraOrbit => aurora_orbit::build(c, t, cam, w, h, events, demo),
         SceneKind::LiveEarth => live_earth::build(c, earth_date, cam, w, h),
+        SceneKind::EarthFromMoon => earth_from_moon::build(c, earth_date, cam, w, h),
+        SceneKind::LiveMoon => live_moon::build(c, earth_date, cam, w, h),
         SceneKind::Nebula => nebula(c),
         // no CPU-side scene state in Swift either
         SceneKind::BlackHole | SceneKind::Wormhole | SceneKind::Binary | SceneKind::Trinary => SceneParamsGpu::default(),

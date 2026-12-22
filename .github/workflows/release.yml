@@ -31,7 +31,7 @@ permissions:
 
 jobs:
   release:
-    # the newest macOS image, as CI's mac job uses; build.sh needs its Xcode for the App Intents
+    # the newest macOS image, as CI's mac job uses; build-app.sh needs its Xcode for the App Intents
     # metadata
     runs-on: macos-26
     outputs:
@@ -111,7 +111,7 @@ jobs:
           BUILD_NUMBER: ${{ steps.ver.outputs.build }}
           SIGNING_IDENTITY: ${{ steps.cert.outputs.identity }}
           UNIVERSAL: 1
-        run: ./build.sh
+        run: scripts/build-app.sh
 
       - name: Both architectures are in the app
         run: |

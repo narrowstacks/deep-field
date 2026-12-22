@@ -81,8 +81,8 @@ pub fn run(argv: &[String], host: &impl Host) -> Result<(), String> {
     r.earth.history.set_blocking(true);
 
     if let Some(m) = &p.motion {
-        // Live Earth's clock follows the scene's, so a time-lapse shows the day going by
-        if p.config.scene == deepfield_core::config::SceneKind::LiveEarth {
+        // the real-sky scenes' clock follows the scene's, so a time-lapse shows the day going by
+        if p.config.scene.draws_real_sky() {
             r.earth.time_lapse.set(1.0);
         }
         let mut sink: Box<dyn FrameSink> = match format {

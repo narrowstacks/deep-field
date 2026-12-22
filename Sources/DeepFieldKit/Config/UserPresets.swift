@@ -36,8 +36,8 @@ package struct UserPreset: Codable, Identifiable, Equatable {
 package final class PresetStore: ObservableObject {
     package static let shared = PresetStore()
     package static let fileExtension = "deepfield"
-    /// The type the app's Info.plist declares (build.sh), so Finder opens these files in Deep
-    /// Field; by extension where it isn't declared (the command line, a test).
+    /// The type the app's Info.plist declares (scripts/build-app.sh), so Finder opens these files
+    /// in Deep Field; by extension where it isn't declared (the command line, a test).
     package static var fileType: UTType {
         UTType("com.narrowstacks.deepfield.preset") ?? UTType(filenameExtension: fileExtension, conformingTo: .json) ?? .json
     }

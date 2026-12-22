@@ -150,6 +150,39 @@ pub unsafe extern "C" fn df_live_earth_date(c: *const WallpaperConfig, elapsed: 
     })
 }
 
+/// Where `c`'s scene looks at Earth from at `date` (Unix seconds): the unit point below the
+/// camera in `point` (x, y, z) and the distance from Earth's center in Earth radii, returned.
+/// Live Earth's chosen place and distance, or the Moon's for Earth from the Moon. 0 and
+/// `point` untouched for a NULL `c`.
+///
+/// # Safety
+/// `c` is NULL or came from `df_config_new` and is live; `point` is NULL or has room for 3 doubles.
+#[no_mangle]
+pub unsafe extern "C" fn df_live_earth_viewpoint(c: *const WallpaperConfig, date: f64, point: *mut f64) -> f64 {
+    guard_or("df_live_earth_viewpoint", 0.0, || {
+        let Some(c) = handle(c) else { return 0.0 };
+        let (p, distance) = deepfield_core::scenes::live_earth::viewpoint(c, date);
+        if !point.is_null() {
+            std::slice::from_raw_parts_mut(point, 3).copy_from_slice(&[p.x, p.y, p.z]);
+        }
+        distance
+    })
+}
+
+/// The Time footer of Live Earth, Earth from the Moon and Live Moon for `c`'s scene, for the
+/// moment it shows at `now` (Unix seconds): `catalog::live_earth_sky_note`. Freed with
+/// `df_string_free`; NULL for a NULL `c`.
+///
+/// # Safety
+/// `c` is NULL or came from `df_config_new` and is live.
+#[no_mangle]
+pub unsafe extern "C" fn df_live_earth_sky_note(c: *const WallpaperConfig, now: f64) -> *mut c_char {
+    guard("df_live_earth_sky_note", || {
+        let Some(c) = handle(c) else { return std::ptr::null_mut() };
+        crate::out(Some(deepfield_core::catalog::live_earth_sky_note(c, now)))
+    })
+}
+
 /// NULL for a NULL `c`.
 ///
 /// # Safety

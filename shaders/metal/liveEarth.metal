@@ -126,8 +126,9 @@ static float3 leAuroraEmit(float3 p, float a, float T, texture2d<float> tex, flo
 // The real sky in direction rd (Earth-fixed): the catalog's stars where they are tonight, in
 // their own colors, over the Milky Way's glow. Each star sits in one texel of the map and is
 // spread over the pixels round it by its angular distance, so it glides smoothly as the sky
-// turns instead of hopping from pixel to pixel.
-static float3 leSky(float3 rd, constant SceneParams& S, float pixAng,
+// turns instead of hopping from pixel to pixel. Each star spreads over at least floorTexels of
+// the map's texels, which hides the grid in a wide view.
+static float3 leSky(float3 rd, constant SceneParams& S, float pixAng, float floorTexels,
                     texture2d<float> stars, texture2d<float> milky) {
     constexpr sampler ms(filter::linear, s_address::repeat, t_address::clamp_to_edge);
     float3 c = float3(dot(S.k.xyz, rd), dot(S.l.xyz, rd), dot(S.m.xyz, rd));
@@ -144,7 +145,7 @@ static float3 leSky(float3 rd, constant SceneParams& S, float pixAng,
     // its dust lanes print brown; most of the glow reads as a neutral starlit haze
     float3 col = mix(float3(dot(mw, float3(0.3, 0.5, 0.2))), mw, 0.6) * S.n.y * 0.06;
     float texel = 2.0 * M_PI_F / float(W);
-    float sigma = max(pixAng * 0.75, texel * 0.6);
+    float sigma = max(pixAng * 0.75, texel * floorTexels);
     float reach = 2.2 * sigma;
     int ny = min(int(ceil(reach / texel)), 3);
     int nx = min(int(ceil(reach / (texel * max(cos(dec), 0.05)))), 8);
@@ -200,15 +201,14 @@ static float3 leMoonColor(float3 q, float3 mc, float rTrue, float3 s, constant S
     return float3(1.0, 0.97, 0.92) * alb * (ndl * 1.6 * lit + earthshine);
 }
 
-static float3 liveEarthScene(FRAME_ARGS, texture2d<float> lightsTex, texture2d<float> groundTex, texture2d<float> dayJan, texture2d<float> dayJul, texture2d<float> waterTex, texture2d<float> moonTex, texture2d<float> cloudTex, texture2d<float> auroraTex, texture2d<float> starTex, texture2d<float> milkyTex, texture2d<float> pastA, texture2d<float> pastB, texture2d<float> pastFlow, constant SkyPlanet* skyP, float T)
+// Earth, its air and aurora, the Moon, the sun and the real sky along one ray: from ro (Earth
+// radii, Earth-fixed) in direction rd. rdw is the bake's own ray, for the plain sky when the star
+// maps aren't there; pixAng is the angle one pixel covers; sunShow scales the sun's disk and
+// glare its glow (0 hides them). Earth from the Moon draws its sky with this too.
+static float3 leView(FRAME_ARGS, float3 ro, float3 rd, float3 rdw, float pixAng, float sunShow, float glare, texture2d<float> lightsTex, texture2d<float> groundTex, texture2d<float> dayJan, texture2d<float> dayJul, texture2d<float> waterTex, texture2d<float> moonTex, texture2d<float> cloudTex, texture2d<float> auroraTex, texture2d<float> starTex, texture2d<float> milkyTex, texture2d<float> pastA, texture2d<float> pastB, texture2d<float> pastFlow, constant SkyPlanet* skyP, float T)
 {
     constexpr sampler sm(filter::linear, mip_filter::linear, s_address::repeat, t_address::clamp_to_edge);
     uint2 p = uint2(in.pos.xy);
-    float3 rdw = octDecode(dirTex.read(p).xy);
-    float3 right = F.camRight.xyz, up = F.camUp.xyz, fwd = cross(right, up);
-    float3 l = float3(dot(rdw, right), dot(rdw, up), dot(rdw, fwd));
-    float3 rd = normalize(l.x * S.b.xyz + l.y * S.c.xyz + l.z * S.d.xyz);
-    float3 ro = S.a.xyz;
     float3 s = S.e.xyz;
     float3 moonC = S.f.xyz;
     bool mapped = S.h.z > 0.5;
@@ -222,7 +222,7 @@ static float3 liveEarthScene(FRAME_ARGS, texture2d<float> lightsTex, texture2d<f
     if (hit) {
         float3 P = ro + rd * ground.x;
         float3 n = P;
-        float fp = F.pixelAngle * ground.x / max(dot(n, -rd), 0.05);
+        float fp = pixAng * ground.x / max(dot(n, -rd), 0.05);
         float2 uv = leUV(n);
         float mu = dot(n, s);
         float3 sun = leSunColor(mu);
@@ -294,19 +294,19 @@ static float3 liveEarthScene(FRAME_ARGS, texture2d<float> lightsTex, texture2d<f
         }
     } else {
         // stars, and the Moon where it really is, unless Earth is in front of it
-        col = S.j.z > 0.5 ? leSky(rd, S, F.pixelAngle, starTex, milkyTex) : SKY(p, rdw, false);
-        col = skyPlanets(col, rd, F.pixelAngle, skyP, int(S.o.x), S.o.y);
-        float2 mh = leSphere(ro, rd, moonC, S.f.w);
+        col = S.j.z > 0.5 ? leSky(rd, S, pixAng, 0.6, starTex, milkyTex) : SKY(p, rdw, false);
+        col = skyPlanets(col, rd, pixAng, skyP, int(S.o.x), S.o.y);
+        float2 mh = S.f.w > 0.0 ? leSphere(ro, rd, moonC, S.f.w) : float2(1.0, 0.0);
         if (mh.x < mh.y && mh.x > 0.0) {
             float3 q = ro + rd * mh.x;
-            float edge = smoothstep(0.0, 1.5, (S.f.w - length(cross(moonC - ro, rd))) / (F.pixelAngle * mh.x));
+            float edge = smoothstep(0.0, 1.5, (S.f.w - length(cross(moonC - ro, rd))) / (pixAng * mh.x));
             col = mix(col, leMoonColor(q, moonC, S.j.y, s, S, moonTex, mapped), edge);
         }
         // the sun itself, with its glare (hidden at night if asked; its light still falls on everything)
-        if (S.e.w > 0.5) {
+        if (sunShow > 0.0) {
             float ang = acos(clamp(dot(rd, s), -1.0, 1.0));
-            float disk = smoothstep(LE_SUN_R + F.pixelAngle, LE_SUN_R - F.pixelAngle * 0.5, ang);
-            col += float3(1.0, 0.96, 0.9) * (disk * 40.0 + 0.5 * exp(-ang / 0.012) + 0.08 * exp(-ang / 0.08));
+            float disk = smoothstep(LE_SUN_R + pixAng, LE_SUN_R - pixAng * 0.5, ang);
+            col += float3(1.0, 0.96, 0.9) * (disk * 40.0 * sunShow + (0.5 * exp(-ang / 0.012) + 0.08 * exp(-ang / 0.08)) * glare);
         }
     }
 
@@ -344,6 +344,17 @@ static float3 liveEarthScene(FRAME_ARGS, texture2d<float> lightsTex, texture2d<f
         col += aur * S.g.y * 18.0;
     }
     return col;
+}
+
+static float3 liveEarthScene(FRAME_ARGS, texture2d<float> lightsTex, texture2d<float> groundTex, texture2d<float> dayJan, texture2d<float> dayJul, texture2d<float> waterTex, texture2d<float> moonTex, texture2d<float> cloudTex, texture2d<float> auroraTex, texture2d<float> starTex, texture2d<float> milkyTex, texture2d<float> pastA, texture2d<float> pastB, texture2d<float> pastFlow, constant SkyPlanet* skyP, float T)
+{
+    uint2 p = uint2(in.pos.xy);
+    float3 rdw = octDecode(dirTex.read(p).xy);
+    float3 right = F.camRight.xyz, up = F.camUp.xyz, fwd = cross(right, up);
+    float3 l = float3(dot(rdw, right), dot(rdw, up), dot(rdw, fwd));
+    float3 rd = normalize(l.x * S.b.xyz + l.y * S.c.xyz + l.z * S.d.xyz);
+    float show = S.e.w > 0.5 ? 1.0 : 0.0;
+    return leView(FRAME_PASS, S.a.xyz, rd, rdw, F.pixelAngle, show, show, lightsTex, groundTex, dayJan, dayJul, waterTex, moonTex, cloudTex, auroraTex, starTex, milkyTex, pastA, pastB, pastFlow, skyP, T);
 }
 
 fragment float4 liveEarthFragment(FRAME_INPUTS,

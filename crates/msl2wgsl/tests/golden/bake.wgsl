@@ -121,6 +121,8 @@ struct SceneParams {
     n: vec4<f32>,
     o: vec4<f32>,
     p: vec4<f32>,
+    q: vec4<f32>,
+    r: vec4<f32>,
 }
 
 struct Galaxy {
@@ -179,7 +181,7 @@ struct DSRing {
 }
 
 
-// common.metal:152
+// common.metal:154
 fn hash13(p_in: vec3<f32>) -> f32 {
     var p = p_in;
     p = fract(p * 0.1031);
@@ -187,7 +189,7 @@ fn hash13(p_in: vec3<f32>) -> f32 {
     return fract((p.x + p.y) * p.z);
 }
 
-// common.metal:158
+// common.metal:160
 fn noise3(x: vec3<f32>) -> f32 {
     let i = floor(x);
     var f = fract(x);
@@ -203,7 +205,7 @@ fn noise3(x: vec3<f32>) -> f32 {
     return mix(mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y), mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
 }
 
-// common.metal:174
+// common.metal:176
 fn fbm(p_in: vec3<f32>) -> f32 {
     var p = p_in;
     var s = 0.0;
@@ -216,7 +218,7 @@ fn fbm(p_in: vec3<f32>) -> f32 {
     return s / 0.9375;
 }
 
-// common.metal:185
+// common.metal:187
 fn fbmLOD(p_in: vec3<f32>, fp: f32) -> f32 {
     var p = p_in;
     var s = 0.0;
@@ -238,7 +240,7 @@ fn fbmLOD(p_in: vec3<f32>, fp: f32) -> f32 {
     return s / 0.9375;
 }
 
-// common.metal:199
+// common.metal:201
 fn octEncode(n_in: vec3<f32>) -> vec2<f32> {
     var n = n_in;
     n /= abs(n.x) + abs(n.y) + abs(n.z);
@@ -249,7 +251,7 @@ fn octEncode(n_in: vec3<f32>) -> vec2<f32> {
     return e;
 }
 
-// common.metal:206
+// common.metal:208
 fn octDecode(e: vec2<f32>) -> vec3<f32> {
     var n = vec3<f32>(e.x, 1.0 - abs(e.x) - abs(e.y), e.y);
     if (n.y < 0.0) {

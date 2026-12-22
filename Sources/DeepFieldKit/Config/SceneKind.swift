@@ -1,7 +1,7 @@
 import Foundation
 
 package enum SceneKind: String, Codable, CaseIterable, Identifiable, CatalogTitled {
-    case blackHole, tidalDisruption, wormhole, binary, trinary, galaxy, pulsar, nebula, planetaryNebula, ringedPlanet, auroraOrbit, liveEarth, gasGiant, protoplanetaryDisk, neutronMerger, blackHoleMerger, dysonSwarm, roguePlanet, eclipse, quasar, comet, stellarSurface
+    case blackHole, tidalDisruption, wormhole, binary, trinary, galaxy, pulsar, nebula, planetaryNebula, ringedPlanet, auroraOrbit, liveEarth, gasGiant, protoplanetaryDisk, neutronMerger, blackHoleMerger, dysonSwarm, roguePlanet, eclipse, quasar, comet, stellarSurface, earthFromMoon, liveMoon
     package var id: String { rawValue }
     package static let catalogKey = "sceneKind"
 
@@ -16,9 +16,13 @@ package enum SceneKind: String, Codable, CaseIterable, Identifiable, CatalogTitl
     /// Glow added to the global bloom setting for scenes whose look leans on it.
     package var extraBloom: Double { traits.extraBloom }
 
-    /// Draws the real sky, from a camera held over a place on Earth, so the Sky section, the shared
-    /// sky events and the camera tilt have nothing to act on.
+    /// Draws the real sky, from a camera held over a place on Earth, standing on the Moon or locked
+    /// on the Moon, so the Sky section, the shared sky events and the camera tilt have nothing to
+    /// act on.
     package var drawsRealSky: Bool { traits.drawsRealSky }
+
+    /// Draws the real Earth now, with Live Earth's maps, live layers, stars and planets.
+    package var showsLiveEarth: Bool { traits.showsLiveEarth }
 
     /// Scenes with a Tilt slider, which keep their own tilt.
     package var hasTilt: Bool { traits.hasTilt }

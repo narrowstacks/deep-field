@@ -1,7 +1,7 @@
 """Deep Field brand art: wordmark, logo lockup, README banner, website heroes, social cards
 and favicons. Scene backgrounds come from the app (dfcli); everything else is drawn here.
 
-    python3 Design/Brand/brand.py        # needs build/DeepField.app (./build.sh)
+    python3 Design/Brand/brand.py        # needs build/DeepField.app (just app)
 """
 import os
 
@@ -15,7 +15,8 @@ ROOT = dfcli.ROOT
 ICON = os.path.join(ROOT, "Design/Icons/AppIcon.png")
 MEDIA = os.path.join(ROOT, "docs/media")
 SITE = os.path.join(ROOT, "docs/site-assets")
-TAGLINE = "ANIMATED SPACE WALLPAPERS FOR MACOS"
+# two lines, so the tagline stays clear of the black hole in the banner and social cards
+TAGLINE = "ANIMATED SPACE WALLPAPERS\nFOR MACOS, WINDOWS AND LINUX"
 
 
 def hexrgb(h):
@@ -106,8 +107,15 @@ def svg(rgba, dot, path):
                 f'shape-rendering="crispEdges"><title>Deep Field</title>\n' + "\n".join(rects) + "\n</svg>\n")
 
 
-def text_image(text, cell, color):
-    m = pixelfont.text_mask(text)
+def text_image(text, cell, color, line_gap=3):
+    """Pixel text, one line per newline, left-aligned with line_gap empty rows between lines."""
+    lines = [pixelfont.text_mask(t) for t in text.split("\n")]
+    W = max(l.shape[1] for l in lines)
+    m = np.zeros((sum(l.shape[0] for l in lines) + line_gap * (len(lines) - 1), W), bool)
+    y = 0
+    for l in lines:
+        m[y:y + l.shape[0], :l.shape[1]] = l
+        y += l.shape[0] + line_gap
     rgba = np.zeros((*m.shape, 4), np.uint8)
     rgba[m] = (*color, 255)
     return scale(rgba, cell)

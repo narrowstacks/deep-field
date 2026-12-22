@@ -121,6 +121,8 @@ struct SceneParams {
     n: vec4<f32>,
     o: vec4<f32>,
     p: vec4<f32>,
+    q: vec4<f32>,
+    r: vec4<f32>,
 }
 
 struct Galaxy {
@@ -179,7 +181,7 @@ struct DSRing {
 }
 
 
-// common.metal:230
+// common.metal:232
 @vertex
 fn fullscreenVertex(@builtin(vertex_index) vid: u32) -> VOut {
     let p = vec2<f32>(f32((vid << 1u) & 2u), f32(vid & 2u));

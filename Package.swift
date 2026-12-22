@@ -12,7 +12,7 @@ let package = Package(
     ],
     targets: [
         // The Rust core (crates/ffi/), linked as the static library scripts/build-core.sh builds into
-        // target/apple; build.sh runs that first.
+        // target/apple; scripts/build-app.sh runs that first.
         .systemLibrary(name: "CDeepFieldCore", path: "crates/ffi/include"),
         // What any Apple platform's app shares: the core's Swift side, the config model and the
         // GPU layouts. It names no library path, so it compiles for iOS and tvOS without a Rust

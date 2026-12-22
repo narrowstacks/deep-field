@@ -49,7 +49,8 @@
 @group(0) @binding(30) var pastA: texture_2d<f32>;
 @group(0) @binding(31) var pastB: texture_2d<f32>;
 @group(0) @binding(32) var pastFlow: texture_2d<f32>;
-// Aurora from Orbit's per-frame table of its curtains (Metal slot 12), filled by auroraLUT
+// Aurora from Orbit's per-frame table of its curtains (Metal slot 12), filled by auroraLUT, or
+// Earth from the Moon's terrain (Metal slot 23), filled once by earthFromMoonTerrain
 @group(0) @binding(33) var auLut: texture_2d<f32>;
 // the real planets (Metal fragment buffer 8), for scenes that draw the real sky
 @group(0) @binding(34) var<storage, read> skyP: array<SkyPlanet>;

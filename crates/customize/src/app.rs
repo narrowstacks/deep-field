@@ -708,7 +708,8 @@ impl Settings {
 
         // the schedule's status names times relative to today, and Live Earth's says where the
         // sun is now
-        let live_earth = self.section == Section::Scene && self.store.config.scene == SceneKind::LiveEarth;
+        let live_earth = self.section == Section::Scene
+            && (self.store.config.scene.shows_live_earth() || self.store.config.scene == SceneKind::LiveMoon);
         if self.section == Section::Schedule || live_earth {
             let minute = (deepfield::schedule::now() / 60.0).floor() as i64;
             if minute != self.shown_minute {

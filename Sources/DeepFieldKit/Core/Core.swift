@@ -119,6 +119,7 @@ package struct SceneTraits: Decodable {
     let listed: Bool
     let extraBloom: Double
     let drawsRealSky: Bool
+    let showsLiveEarth: Bool
     let hasTilt: Bool
     let hasPlanets: Bool
     let lensing: Float
@@ -189,6 +190,19 @@ package final class CoreConfig {
     /// `now` if the core couldn't read `c`.
     static func liveEarthDate(_ c: WallpaperConfig, elapsed: Double, now: Double, timeLapse: Double) -> Double {
         with(c) { df_live_earth_date($0, elapsed, now, timeLapse) }
+    }
+
+    /// Where `c`'s scene looks at Earth from at `date`: the unit point below the camera and the
+    /// distance from Earth's center, in Earth radii (Live Earth's place, or the Moon's).
+    package static func liveEarthViewpoint(_ c: WallpaperConfig, date: Double) -> (point: SIMD3<Double>, distance: Double) {
+        var p = [0.0, 0.0, 1.0]
+        let d = with(c) { df_live_earth_viewpoint($0, date, &p) }
+        return (SIMD3(p[0], p[1], p[2]), d)
+    }
+
+    /// The Time footer for `c`'s scene (Live Earth, Earth from the Moon or Live Moon) at `now`.
+    package static func liveEarthSkyNote(_ c: WallpaperConfig, now: Date) -> String {
+        CoreCall.optionalText(with(c) { df_live_earth_sky_note($0, now.timeIntervalSince1970) }, "sky note", fallback: "")
     }
 
     private static var recent: [CoreConfig] = []

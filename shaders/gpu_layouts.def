@@ -133,6 +133,8 @@ struct SceneParams as SceneParamsGPU / SceneParamsGpu in common.metal
     float4 n;
     float4 o;
     float4 p;
+    float4 q;
+    float4 r;
 
 struct Galaxy as GalaxyGPU / GalaxyGpu in common.metal
     float4 shape;        // type (0 spiral, 1 barred, 2 elliptical, 3 irregular, 4 ring), arm count, tan(pitch), bar length (fraction of radius)

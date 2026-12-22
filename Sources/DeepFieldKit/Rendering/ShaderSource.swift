@@ -1,8 +1,9 @@
 // The Metal shaders, plain files in the repo's shaders/metal, compiled at runtime
-// (`MTLDevice.makeLibrary(source:)`), so the build needs no Metal toolchain. build.sh copies them
-// into the app's Resources/Shaders; a `swift build` binary finds the repo's copy by walking up from
-// its own path, like the Earth maps. `full` joins them in the order shaders/metal/order.txt lists
-// (Metal needs declarations before use), the same order the Windows port translates them in.
+// (`MTLDevice.makeLibrary(source:)`), so the build needs no Metal toolchain. scripts/build-app.sh
+// copies them into the app's Resources/Shaders; a `swift build` binary finds the repo's copy by
+// walking up from its own path, like the Earth maps. `full` joins them in the order
+// shaders/metal/order.txt lists (Metal needs declarations before use), the same order the Windows
+// port translates them in.
 //
 // They aren't in a SwiftPM target: Xcode's build system compiles any .metal file in a target with
 // the Metal toolchain, which the app doesn't need and CI's runners don't have.
@@ -21,7 +22,8 @@
 //     palette, tone maps, and dithers: lensedFragment (black hole, tidal disruption, wormhole),
 //     systemFragment, galaxyFragment, pulsarFragment, cometFragment, stellarFragment,
 //     nebulaFragment, planetaryFragment, ringedFragment, auroraFragment, liveEarthFragment,
-//     gasGiantFragment, protoDiskFragment, neutronMergerFragment, blackHoleMergerFragment, dysonFragment, rogueFragment.
+//     gasGiantFragment, protoDiskFragment, neutronMergerFragment, blackHoleMergerFragment, dysonFragment, rogueFragment, earthFromMoonFragment,
+//     liveMoonFragment.
 //
 // Texture slots (Renderer.Slot). A scene allocates only the ones it uses (Renderer.formats);
 // the rest are bound to a 1x1 placeholder and never read or written.
@@ -38,14 +40,14 @@
 //   10, 11          aurora from orbit: the Earth maps (city lights, ground), see EarthMaps
 //   12              aurora from orbit: the per-frame table of the curtains along the oval
 //                   (8192x2, x = angle round the pole), filled by the auroraLUT kernel
-//   10 to 19        live Earth: city lights, night ground, January and July surface, open water,
+//   10 to 19        live Earth and Earth from the Moon: city lights, night ground, January and July surface, open water,
 //                   the Moon (EarthMaps), the cloud map and the aurora forecast (LiveEarthFeeds),
 //                   the star catalog and the Milky Way (EarthMaps.skyTextures)
-//   20 to 22        live Earth, a past moment: the cloud cover frames either side of it and the
+//   20 to 22        live Earth and Earth from the Moon, a past moment: the cloud cover frames either side of it and the
 //                   motion between them (HistoricalClouds)
 //
 // Fragment buffer 8 (beyond FRAME_INPUTS): the real planets (SkyPlanetGPU), for scenes that draw
-// the real sky; Live Earth binds it.
+// the real sky; Live Earth and Earth from the Moon bind it.
 
 import Foundation
 

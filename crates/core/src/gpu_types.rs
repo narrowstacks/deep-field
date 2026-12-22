@@ -199,6 +199,8 @@ pub struct SceneParamsGpu {
     pub n: V4,
     pub o: V4,
     pub p: V4,
+    pub q: V4,
+    pub r: V4,
 }
 
 #[repr(C)]

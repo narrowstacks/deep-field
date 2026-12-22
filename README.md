@@ -119,11 +119,12 @@ location. `deepfield logs` prints the log from a terminal.
 
 ## Building from source and contributing
 
-On a Mac you need Xcode (or its Command Line Tools) and [Rust](https://rustup.rs):
+On a Mac you need Xcode (or its Command Line Tools), [Rust](https://rustup.rs) and
+[just](https://github.com/casey/just) (`brew install just`):
 
 ```bash
 git clone https://github.com/narrowstacks/deep-field.git && cd deep-field
-./build.sh && open build/DeepField.app
+just run      # build build/DeepField.app and open it; `just` lists the other commands
 ```
 
 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) covers the code layout, how rendering works and the

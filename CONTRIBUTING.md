@@ -4,14 +4,16 @@ Bug reports, ideas and pull requests are welcome.
 
 ## Build and check
 
+The commands go through [just](https://github.com/casey/just) (`brew install just`); `just` lists
+them.
+
 ```bash
-./build.sh
-build/DeepField.app/Contents/MacOS/DeepField --check-customization
-build/DeepField.app/Contents/MacOS/DeepField --check-schedule
+just app                                # build build/DeepField.app
+just check check-core check-customization
 ```
 
-If you changed a scene or a shader, also render a snapshot of it, since shaders compile only when
-the app runs. For any visible change, including to the Customize window, add images to the pull
+If you changed a scene or a shader, also render a snapshot of it (`just swift`, then
+`just snapshot <scene>`), since shaders compile only when the app runs. For any visible change, including to the Customize window, add images to the pull
 request (before and after for changes and fixes), and a short video if a still can't show it.
 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) covers the rest.
 

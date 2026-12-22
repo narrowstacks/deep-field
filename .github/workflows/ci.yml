@@ -43,12 +43,12 @@ jobs:
           any() { grep -Eq "$1" <<<"$files" && echo true || echo false; }
           {
             # the Rust workspace; shaders/ is read by crates/render-wgpu/build.rs
-            echo "rust=$(any '^(crates|shaders|scripts/bench)/|^(Cargo\.(toml|lock)|VERSION|rust-toolchain\.toml|clippy\.toml|rustfmt\.toml)$|^\.cargo/|^\.github/(workflows/ci\.yml|actions/rust/)')"
+            echo "rust=$(any '^(crates|shaders|scripts/bench)/|^(Cargo\.(toml|lock)|VERSION|rust-toolchain\.toml|clippy\.toml|rustfmt\.toml|justfile)$|^\.cargo/|^\.github/(workflows/ci\.yml|actions/rust/)')"
             # the translator and the generated files (generate_layouts.py writes the layouts into the
             # Swift and the core; generate-config-fields.py writes the core's config fields into the Swift)
-            echo "shaders=$(any '^(shaders|crates/render-wgpu|crates/msl2wgsl)/|^Sources/DeepFieldKit/Rendering/GPULayouts\.swift$|^crates/core/src/gpu_types\.rs$|^crates/core/src/config\.rs$|^Sources/DeepFieldKit/Config/WallpaperConfig\.swift$|^scripts/generate-config-fields\.py$|^\.github/workflows/ci\.yml$')"
+            echo "shaders=$(any '^(shaders|crates/render-wgpu|crates/msl2wgsl)/|^Sources/DeepFieldKit/Rendering/GPULayouts\.swift$|^crates/core/src/gpu_types\.rs$|^crates/core/src/config\.rs$|^Sources/DeepFieldKit/Config/WallpaperConfig\.swift$|^scripts/generate-config-fields\.py$|^justfile$|^\.github/workflows/ci\.yml$')"
             # the shared Swift library and what it compiles against (the core's C header)
-            echo "kit=$(any '^Sources/DeepFieldKit/|^Package\.(swift|resolved)$|^crates/ffi/include/|^\.github/workflows/ci\.yml$')"
+            echo "kit=$(any '^Sources/DeepFieldKit/|^Package\.(swift|resolved)$|^crates/ffi/include/|^justfile$|^\.github/workflows/ci\.yml$')"
             # the mac job's parity checks need both apps: anything but docs and the website
             echo "parity=$(grep -Evq '^(docs/|README\.md$|CHANGELOG\.md$|Design/|\.github/(ISSUE_TEMPLATE|workflows/(cla|release|windows)\.yml))' <<<"$files" && echo true || echo false)"
           } >> "$GITHUB_OUTPUT"
@@ -64,7 +64,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0   # build.sh numbers builds by commit count
+          fetch-depth: 0   # build-app.sh numbers builds by commit count
+
+      # the recipes in justfile, which name the commands each check below runs
+      - uses: extractions/setup-just@v4
 
       - name: Select the newest Xcode
         id: xcode
@@ -110,7 +113,7 @@ jobs:
           key: swift-sdk-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.id }}-${{ hashFiles('Package.resolved') }}
 
       - name: Build (ad-hoc signed)
-        run: ./build.sh
+        run: just app
 
       - name: Save the SDK module cache
         # main only, like the Rust cache; a universal build holds both architectures' modules
@@ -123,24 +126,10 @@ jobs:
           key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
 
       - name: Check the bundle
-        run: |
-          plutil -lint build/DeepField.app/Contents/Info.plist
-          if [[ "$UNIVERSAL" == 1 ]]; then ARCHS="x86_64 arm64"; else ARCHS=arm64; fi
-          test "$(lipo -archs build/DeepField.app/Contents/MacOS/DeepField)" = "$ARCHS"
-          test -d build/DeepField.app/Contents/Frameworks/Sparkle.framework
-          codesign --verify --deep --strict build/DeepField.app
-
-      - name: The App Intents metadata lists the Focus filter and both Shortcuts actions
-        # build.sh extracts it (only checking the file exists); without an entry macOS doesn't
-        # offer that intent (App/FocusFilter.swift)
-        run: |
-          python3 - build/DeepField.app/Contents/Resources/Metadata.appintents/extract.actionsdata <<'EOF'
-          import json, sys
-          actions = set(json.load(open(sys.argv[1]))["actions"])
-          missing = {"DeepFieldFocusFilter", "ApplyPresetIntent", "SetSceneIntent"} - actions
-          if missing:
-              sys.exit(f"the App Intents metadata lacks {sorted(missing)}; it lists {sorted(actions)}")
-          EOF
+        # Info.plist, the architectures UNIVERSAL asks for, Sparkle, the signature, and App Intents
+        # metadata that lists the Focus filter and both Shortcuts actions
+        # (scripts/check-app-intents.py; without an entry macOS doesn't offer that intent)
+        run: just check-bundle
 
       - name: Render a frame
         # needs a Metal device; hosted runners have a paravirtual GPU
@@ -168,9 +157,7 @@ jobs:
           test -s "$RUNNER_TEMP/frame-x86_64.png"
 
       - name: Release notes exist for VERSION
-        run: |
-          V=$(tr -d '[:space:]' < VERSION)
-          test -n "$(scripts/release/notes.sh "$V")" || { echo "CHANGELOG.md has no section for $V" >&2; exit 1; }
+        run: just check-notes
 
       # Parity: the Mac app and the Windows port share the Rust core, but the Mac reaches it
       # through its Swift config model and its own Metal renderer; render every scene with both
@@ -181,50 +168,24 @@ jobs:
         if: needs.changes.outputs.parity == 'true'
         run: cargo build --release --locked
 
-      - name: The config survives the core
-        # the Mac's config, read and written back by the Rust core it links (Dev/CoreCheck.swift)
+      - name: The config and the schedule survive the core
+        # the Mac's config, read and written back by the Rust core it links (Dev/CoreCheck.swift),
+        # and the calendar adapter, running the schedule and its saved state, on a throwaway
+        # defaults suite (Dev/ScheduleCheck.swift)
         if: needs.changes.outputs.parity == 'true'
-        run: build/DeepField.app/Contents/MacOS/DeepField --check-core
+        run: just check-core
 
-      - name: The schedule runs through the core
-        # the calendar adapter, running the schedule and its saved state, on a throwaway defaults
-        # suite (Dev/ScheduleCheck.swift)
-        if: needs.changes.outputs.parity == 'true'
-        run: build/DeepField.app/Contents/MacOS/DeepField --check-schedule
-
-      - name: Every dev flag is one the launch check knows
-        run: python3 scripts/check-dev-flags.py
-
-      - name: Only the core's wrappers call it
-        # each call takes CoreCall's failure rule (Sources/DeepFieldKit/Core/CoreCall.swift)
-        run: python3 scripts/check-core-calls.py
-
-      - name: DeepFieldKit imports nothing Mac-only
-        # the library future iOS and tvOS apps share; the Mac's frameworks stay in the app target
-        run: |
-          if grep -rnE '^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+((class|struct|enum|protocol|typealias|func|var|let)[[:space:]]+)?(AppKit|Cocoa|Sparkle|ServiceManagement|AppIntents|Photos)([.[:space:]]|$)' Sources/DeepFieldKit; then
-            echo "Sources/DeepFieldKit imports a Mac-only framework; keep that code in Sources/DeepField" >&2
-            exit 1
-          fi
+      - name: Source rules
+        # every dev flag is one the launch check knows; only the core's wrappers call it, each
+        # through CoreCall's failure rule; DeepFieldKit, the library future iOS and tvOS apps
+        # share, imports nothing Mac-only
+        run: just check-sources
 
       - name: DeepFieldKit builds for iOS and tvOS
         # generic simulator destinations need only the SDKs Xcode ships; the Rust core isn't
-        # linked, as the library names no library path. xcodebuild's "IDERunDestination: Supported
-        # platforms for the buildables in the current scheme is empty" is expected for a SwiftPM
-        # scheme; the object file checked below is what proves the library compiled.
+        # linked, as the library names no library path
         if: needs.changes.outputs.kit == 'true'
-        run: |
-          for platform in iOS:iphonesimulator tvOS:appletvsimulator; do
-            name=${platform%%:*} sdk=${platform#*:}
-            xcodebuild build -scheme DeepFieldKit -destination "generic/platform=$name Simulator" \
-              -derivedDataPath "$RUNNER_TEMP/kit" -quiet
-            obj="$RUNNER_TEMP/kit/Build/Products/Debug-$sdk/DeepFieldKit.o"
-            if [[ ! -s "$obj" ]]; then
-              echo "DeepFieldKit didn't build for the $name simulator: $obj is missing" >&2
-              exit 1
-            fi
-            echo "built $obj"
-          done
+        run: just check-kit "$RUNNER_TEMP/kit"
 
       - name: Core and ffi tests on macOS
         # the platform that links the core; --release reuses the core built above
@@ -233,7 +194,7 @@ jobs:
 
       - name: Compare every scene
         if: needs.changes.outputs.parity == 'true'
-        run: scripts/parity/compare.py --swift build/DeepField.app/Contents/MacOS/DeepField --out "$RUNNER_TEMP/parity"
+        run: just parity --swift build/DeepField.app/Contents/MacOS/DeepField --out "$RUNNER_TEMP/parity"
 
       - name: Keep the renders and dumps
         if: failure() && needs.changes.outputs.parity == 'true'
@@ -254,23 +215,17 @@ jobs:
 
       - uses: ./.github/actions/rust
 
-      - name: The buffer layouts match their definition
-        # shaders/gpu_layouts.def is written into the Metal, Swift and Rust by generate_layouts.py
-        run: python3 shaders/generate_layouts.py --check
+      - uses: extractions/setup-just@v4
 
-      - name: The Mac's config fields match the core's
-        # crates/core/src/config.rs's config_struct! is written into WallpaperConfig.swift by generate-config-fields.py
-        run: python3 scripts/generate-config-fields.py --check
+      - name: The generated files match their definitions
+        # shaders/gpu_layouts.def is written into the Metal, Swift and Rust by generate_layouts.py;
+        # crates/core/src/config.rs's config_struct! into WallpaperConfig.swift by generate-config-fields.py
+        run: just check-generated
 
-      - name: Translate the Metal shaders to WGSL and validate them
-        working-directory: crates/msl2wgsl
-        run: cargo run --release --features check -- --check
-
-      - name: Translator tests and the expected WGSL
+      - name: Translate the Metal shaders to WGSL and validate them, then the translator's tests
         # A shader or translator change that alters the WGSL fails here until the expected files
-        # are rewritten: DEEPFIELD_BLESS=1 cargo test --test golden
-        working-directory: crates/msl2wgsl
-        run: cargo test --release --locked
+        # are rewritten: just bless
+        run: just check-shaders
 
   rust-linux:
     needs: changes
@@ -285,6 +240,8 @@ jobs:
         with:
           components: clippy
 
+      - uses: extractions/setup-just@v4
+
       - uses: Swatinem/rust-cache@v2
         with:
           # only main saves, so PR caches don't evict main's (the repo cache sits at its limit)
@@ -293,14 +250,15 @@ jobs:
       - name: Clippy
         # Warnings fail here only, so a build never breaks on a new toolchain's lints. The Windows
         # host is not linted here.
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: just lint
 
       - name: Build and test
-        # the Linux host links the system's libxcb (x11rb's XCB connection, which wgpu draws through)
+        # the Linux host links the system's libxcb (x11rb's XCB connection, which wgpu draws through);
+        # the tests include scripts/bench/ab.py's statistics and PNG reader
         run: |
           sudo apt-get update -q && sudo apt-get install -yq libxcb1-dev
           cargo build --release --locked
-          cargo test --release --locked --workspace --lib
+          just test
 
       - name: The dev-shaders feature compiles
         # release builds leave it off, so nothing else would notice it rotting
@@ -314,9 +272,8 @@ jobs:
           test -s "$RUNNER_TEMP/frame.png"
 
       - name: The A/B benchmark runs
-        # scripts/bench/ab.py's statistics and PNG reader, then the release build against itself on
-        # lavapipe (a CPU's timings say nothing about a GPU, so only that it runs is checked)
+        # the release build against itself on lavapipe (a CPU's timings say nothing about a GPU,
+        # so only that it runs is checked)
         run: |
-          python3 -m unittest scripts/bench/test_ab.py
           scripts/bench/ab.py --scene blackHole --size 320x180 --rounds 6 --frames 10 --warmup 2 --warmup-runs 0 \
             --pixels --pixel-sizes 320x180 --pixel-times 10

@@ -67,6 +67,31 @@ enum EarthMaps {
         return day
     }
 
+    /// Live Moon's maps: the Moon's albedo and its local relief (moon-relief.png); loaded on first
+    /// use like the others (about 6 MB of GPU memory with mipmaps).
+    struct MoonTextures {
+        let albedo: MTLTexture, relief: MTLTexture
+    }
+
+    private static var moon: MoonTextures?
+    private static var triedMoon = false
+
+    static func moonTextures(_ device: MTLDevice, _ queue: MTLCommandQueue) -> MoonTextures? {
+        lock.lock()
+        defer { lock.unlock() }
+        if !triedMoon {
+            triedMoon = true
+            if let dir = directory(),
+               let albedo = load(dir.appendingPathComponent("moon.png"), device, queue),
+               let relief = load(dir.appendingPathComponent("moon-relief.png"), device, queue) {
+                moon = MoonTextures(albedo: albedo, relief: relief)
+            } else {
+                Log.warning("Moon maps not found, Live Moon draws a made-up Moon")
+            }
+        }
+        return moon
+    }
+
     /// The real sky for Live Earth: the bright star catalog splatted into an equirectangular map
     /// (column 0 at right ascension 0, increasing east; row 0 at declination +90), and the Milky
     /// Way's glow on the same grid.

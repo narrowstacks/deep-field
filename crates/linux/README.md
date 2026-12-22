@@ -153,6 +153,9 @@ cargo build --release                         # deepfield and deepfield-wallpape
 ./target/release/deepfield-wallpaper
 ```
 
+With [just](https://github.com/casey/just), `just run` does all three and `just package` builds the
+release archive.
+
 The Customize window has its own Cargo workspace, so building one never rebuilds the other. A
 program looks for its siblings beside itself, and while developing falls back to the other
 workspace's folder of the same profile. `scripts/release/linux.sh` builds all three with the `dist`

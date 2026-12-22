@@ -8,7 +8,7 @@
 #   SIGNING_IDENTITY   "Developer ID Application: ..." to sign for distribution with the
 #                      hardened runtime and a secure timestamp; empty means ad-hoc (local use)
 set -euo pipefail
-cd "${0:a:h}"
+cd "${0:a:h}/.."
 
 VERSION="${MARKETING_VERSION:-$(tr -d '[:space:]' < VERSION)}"
 BUILD="${BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"

@@ -468,6 +468,16 @@ void df_events_free(DFEvents *e);
 /// time). The frames' formula, for the app outside them; `wall_clock` for a NULL `c`.
 double df_live_earth_date(const DFConfig *c, double elapsed, double wall_clock, double time_lapse);
 
+/// Where `c`'s scene looks at Earth from at `date` (Unix seconds): the unit point below the camera
+/// in `point` (3 doubles: x, y, z) and the distance from Earth's center in Earth radii, returned.
+/// Live Earth's chosen place and distance, or the Moon's for Earth from the Moon. 0 and `point`
+/// untouched for a NULL `c`.
+double df_live_earth_viewpoint(const DFConfig *c, double date, double *point);
+
+/// The Time footer of Live Earth, Earth from the Moon and Live Moon for `c`'s scene, for the
+/// moment it shows at `now` (Unix seconds). Freed with df_string_free; NULL for a NULL `c`.
+char *df_live_earth_sky_note(const DFConfig *c, double now);
+
 /// NULL for a NULL `c`. The getters below return empty bytes (NULL, 0) or false for a NULL `b`.
 DFBake *df_bake(const DFConfig *c, uint32_t width, uint32_t height);
 DFBytes df_bake_params(const DFBake *b);   // BakeParams

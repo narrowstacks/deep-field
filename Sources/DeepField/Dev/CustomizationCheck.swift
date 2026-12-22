@@ -271,11 +271,15 @@ enum CustomizationCheck {
         expectDue(disks.union([.wormhole]), "photon ring") { $0.photonRing = 2 }
         expectDue(planets, "planet count") { $0.planetCount = 1 }
         expectDue([.blackHole], "tilt") { $0.tilt = 20 }
-        expectDue(listed.subtracting([.liveEarth]), "star density") { $0.starDensity = 2 }
-        expectDue(listed.subtracting([.liveEarth]), "nebula color") { $0.palette.nebulaA = RGB(1, 0, 0) }
-        expectDue([.liveEarth], "Live Earth's place") { $0.homeLatitude = 10 }
-        expectDue([.liveEarth], "Live Earth's time") { $0.earthFreezeTime = true; $0.earthFrozenTime += 60 }
-        expect(due(d, d, after: 0.25) == [.liveEarth], "only Live Earth shows the time")
+        let earths: Set<SceneKind> = [.liveEarth, .earthFromMoon], realSky = earths.union([.liveMoon])
+        expectDue(listed.subtracting(realSky), "star density") { $0.starDensity = 2 }
+        expectDue(listed.subtracting(realSky), "nebula color") { $0.palette.nebulaA = RGB(1, 0, 0) }
+        expectDue(earths, "Live Earth's place") { $0.homeLatitude = 10 }
+        expectDue(realSky, "Live Earth's time") { $0.earthFreezeTime = true; $0.earthFrozenTime += 60 }
+        expectDue([.liveEarth], "Live Earth's distance") { $0.earthDistance = 6 }
+        expectDue([.earthFromMoon], "Earth from the Moon's zoom") { $0.moonViewZoom = 2 }
+        expectDue([.liveMoon], "Live Moon's hemisphere") { $0.liveMoonSouthern = true }
+        expect(due(d, d, after: 0.25) == realSky, "only the real-sky scenes show the time")
         expectDue([], "settings no still shows") {
             $0.fps = 60; $0.pixelSize = 6; $0.lockScreenStill = true; $0.lockScreenSmooth = true; $0.homeFromDevice = true
             $0.reduceMotion = .still

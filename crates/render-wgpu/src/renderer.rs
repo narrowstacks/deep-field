@@ -110,8 +110,9 @@ struct FrameGroupKey {
     scene: SceneKind,
     /// the live and past layers, held so a texture can't be freed and another made at its address
     maps: Vec<Option<Rc<wgpu::Texture>>>,
-    /// whether the night, day and sky maps were there (read in the background, they arrive late)
-    earth: [bool; 3],
+    /// whether the night, day, sky and Moon maps were there (read in the background, they arrive
+    /// late)
+    earth: [bool; 4],
     /// the planets', stars', lights' and sky planets' buffers (`Storage::key`)
     storage: [(u64, u64); 4],
 }
@@ -235,6 +236,11 @@ pub struct Renderer {
     /// The aurora's table, shared by every view: frames are encoded one after another, and each
     /// fills it before its own scene pass reads it.
     aurora_lut: wgpu::Texture,
+    /// Fills Earth from the Moon's terrain texture (`earthFromMoonTerrain`, in the auroraLUT module).
+    moon_terrain_pipeline: wgpu::ComputePipeline,
+    /// The Moon's ground round the summit, filled the first time the scene draws (then `moon_terrain_filled`).
+    moon_terrain: wgpu::Texture,
+    moon_terrain_filled: std::cell::Cell<bool>,
     /// Text over finished frames (`labelFragment`), blended onto CELL_FORMAT targets.
     label_layout: wgpu::BindGroupLayout,
     label_pipeline: wgpu::RenderPipeline,
@@ -254,6 +260,7 @@ pub struct EarthState {
     night: crate::earth_maps::Loaded<crate::earth_maps::NightTextures>,
     day: crate::earth_maps::Loaded<crate::earth_maps::DayTextures>,
     sky: crate::earth_maps::Loaded<crate::earth_maps::SkyTextures>,
+    moon: crate::earth_maps::Loaded<crate::earth_maps::MoonTextures>,
     pub feeds: crate::live_earth_feeds::LiveEarthFeeds,
     pub history: crate::historical_clouds::HistoricalClouds,
     /// Live Earth's Earth seconds per scene second in this renderer's frames (`--earth-timelapse`,
@@ -265,6 +272,8 @@ pub struct EarthState {
 /// noise, and two rows. Half floats (Metal uses 32-bit floats where it can filter them; half
 /// keeps the edge wiggle to about 3e-5 rad, far under a curtain sheet's width).
 const AURORA_LUT_WIDTH: u32 = 8192;
+/// Earth from the Moon's terrain texture, texels a side.
+const MOON_TERRAIN_SIZE: u32 = 1024;
 
 fn tex_entry(binding: u32, vis: wgpu::ShaderStages, sample: wgpu::TextureSampleType) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
@@ -672,6 +681,7 @@ impl Renderer {
         let bloom_blur = compute(&bloom_module, &blur_layout, "bloomBlur");
         let image_pipeline = Self::render_pipeline(&device, &bloom_module, &pipeline_layout(&image_layout), "imageFragment", CELL_FORMAT);
         let aurora_lut_pipeline = compute(&aurora_lut_module, &aurora_lut_layout, "auroraLUT");
+        let moon_terrain_pipeline = compute(&aurora_lut_module, &aurora_lut_layout, "earthFromMoonTerrain");
         let transition_pipeline = Self::render_pipeline(&device, &transition_module, &pipeline_layout(&transition_layout),
                                                         "transitionFragment", CELL_FORMAT);
         // labels: solid letters and a soft shadow blended over the finished frame, its alpha kept
@@ -726,6 +736,8 @@ impl Renderer {
         let map_placeholder = small("map placeholder", 1, 1, wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureUsages::TEXTURE_BINDING);
         let aurora_lut = small("auroraLUT", AURORA_LUT_WIDTH, 2, wgpu::TextureFormat::Rgba16Float,
                                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING);
+        let moon_terrain = small("moonTerrain", MOON_TERRAIN_SIZE, MOON_TERRAIN_SIZE, wgpu::TextureFormat::Rgba16Float,
+                                 wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING);
 
         let placeholders = SLOTS
             .iter()
@@ -781,6 +793,9 @@ impl Renderer {
             aurora_lut_layout,
             aurora_lut_pipeline,
             aurora_lut,
+            moon_terrain_pipeline,
+            moon_terrain,
+            moon_terrain_filled: std::cell::Cell::new(false),
             label_layout,
             label_pipeline,
             transition_layout,
@@ -1210,7 +1225,8 @@ impl Renderer {
                 let night = self.night_maps(background);
                 scene.g[2] = if night.is_some() { 1.0 } else { 0.0 };
             }
-            SceneKind::LiveEarth => maps = self.live_earth_maps(c, &input, &mut scene, background),
+            SceneKind::LiveEarth | SceneKind::EarthFromMoon => maps = self.live_earth_maps(c, &input, &mut scene, background),
+            SceneKind::LiveMoon => self.live_moon_maps(&mut scene, background),
             _ => {}
         }
 
@@ -1219,7 +1235,7 @@ impl Renderer {
             record("planets", &planets);
             record("stars", &stars);
             record("lights", &lights);
-            if c.scene == SceneKind::LiveEarth {
+            if c.scene.draws_real_sky() {
                 record("skyPlanets", &sky_planets);
                 record("labels", &labels);
             }
@@ -1241,7 +1257,7 @@ impl Renderer {
         self.write_storage(&mut res.sky_planets, &sky_planets);
         let storage = [res.planets.key(), res.stars.key(), res.lights.key(), res.sky_planets.key()];
         let e = &self.earth;
-        let earth = [e.night.ready().is_some(), e.day.ready().is_some(), e.sky.ready().is_some()];
+        let earth = [e.night.ready().is_some(), e.day.ready().is_some(), e.sky.ready().is_some(), e.moon.ready().is_some()];
         let key = FrameGroupKey { bake: baked.id, scene: c.scene, maps, storage, earth };
         if !res.frame_group.as_ref().is_some_and(|(k, _)| k.same(&key)) {
             let group = self.frame_group(res, baked, c, &key.maps);
@@ -1250,6 +1266,9 @@ impl Renderer {
         if c.scene == SceneKind::AuroraOrbit {
             // the aurora's table pass goes first, so the scene pass reads this frame's table
             self.encode_aurora_lut(enc, res);
+        }
+        if c.scene == SceneKind::EarthFromMoon && !self.moon_terrain_filled.get() {
+            self.encode_moon_terrain(enc, res);
         }
 
         let bloom_targets = if bloom { Some(self.bloom_targets(tw, th)) } else { None };
@@ -1316,10 +1335,12 @@ impl Renderer {
         entries.push(wgpu::BindGroupEntry { binding: 17, resource: res.scene.as_entire_binding() });
         entries.push(wgpu::BindGroupEntry { binding: 18, resource: self.blue_noise.as_entire_binding() });
         entries.push(wgpu::BindGroupEntry { binding: 19, resource: wgpu::BindingResource::Sampler(&self.linear_clamp) });
-        let night = if matches!(c.scene, SceneKind::AuroraOrbit | SceneKind::LiveEarth) { self.earth.night.ready() } else { None };
-        let live = c.scene == SceneKind::LiveEarth;
+        let live = c.scene.shows_live_earth();
+        let night = if live || c.scene == SceneKind::AuroraOrbit { self.earth.night.ready() } else { None };
         let day = if live { self.earth.day.ready() } else { None };
-        let sky = if live { self.earth.sky.ready() } else { None };
+        let moon_scene = c.scene == SceneKind::LiveMoon;
+        let sky = if live || moon_scene { self.earth.sky.ready() } else { None };
+        let moon = if moon_scene { self.earth.moon.ready() } else { None };
         let map_views: Vec<wgpu::TextureView> = (0..14)
             .map(|i| {
                 let tex: Option<&wgpu::Texture> = match i {
@@ -1328,10 +1349,14 @@ impl Renderer {
                     2 => day.map(|d| &d.january),
                     3 => day.map(|d| &d.july),
                     4 => day.map(|d| &d.water),
+                    5 if moon_scene => moon.map(|m| &m.albedo),
                     5 => day.map(|d| &d.moon),
+                    6 if moon_scene => moon.map(|m| &m.relief),
                     8 => sky.map(|s| &s.stars),
                     9 => sky.map(|s| &s.milky_way),
-                    13 => (c.scene == SceneKind::AuroraOrbit).then_some(&self.aurora_lut),
+                    13 if c.scene == SceneKind::AuroraOrbit => Some(&self.aurora_lut),
+                    13 if c.scene == SceneKind::EarthFromMoon => Some(&self.moon_terrain),
+                    13 => None,
                     _ => maps[i].as_deref(),
                 };
                 tex.unwrap_or(&self.map_placeholder).create_view(&Default::default())
@@ -1375,8 +1400,8 @@ impl Renderer {
         let moment = if c.earth_clouds && c.earth_freeze_time {
             // the frame's own moment and clock, so the clouds match the sun and Moon
             let date = input.earth_date(c);
-            let home = crate::astronomy::point(c.home_latitude, c.home_longitude);
-            self.earth.history.moment(date, home, c.earth_distance, input.wall_clock, device, queue)
+            let (home, distance) = crate::scenes::live_earth::viewpoint(c, date);
+            self.earth.history.moment(date, home, distance, input.wall_clock, device, queue)
         } else {
             None
         };
@@ -1387,6 +1412,16 @@ impl Renderer {
             maps[12] = Some(m.flow);
         }
         maps
+    }
+
+    /// Live Moon's maps: the Moon's albedo and relief, and the real sky (the flags in h.z and j.z
+    /// tell the shader which are there).
+    fn live_moon_maps(&self, s: &mut SceneParamsGpu, background: bool) {
+        let (device, queue) = (&self.device, &self.queue);
+        let moon = self.earth.moon.get(crate::earth_maps::Set::Moon, device, queue, background);
+        s.h[2] = if moon.is_some() { 1.0 } else { 0.0 };
+        let sky = self.earth.sky.get(crate::earth_maps::Set::Sky, device, queue, background);
+        s.j[2] = if sky.is_some() { 1.0 } else { 0.0 };
     }
 
     /// Fills the aurora's per-frame table: everything about the curtains that depends only on
@@ -1408,6 +1443,26 @@ impl Renderer {
         pass.set_pipeline(&self.aurora_lut_pipeline);
         pass.set_bind_group(0, &*group, &[]);
         pass.dispatch_workgroups(AURORA_LUT_WIDTH.div_ceil(64), 1, 1);
+    }
+
+    /// Fills Earth from the Moon's terrain texture, once: the ground never changes, so the
+    /// marches read it instead of working out every crater at every step.
+    fn encode_moon_terrain(&self, enc: &mut wgpu::CommandEncoder, res: &FrameResources) {
+        let view = self.moon_terrain.create_view(&Default::default());
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("moonTerrain"),
+            layout: &self.aurora_lut_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: res.frame.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: res.scene.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&view) },
+            ],
+        });
+        let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("moonTerrain"), timestamp_writes: None });
+        pass.set_pipeline(&self.moon_terrain_pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.dispatch_workgroups(MOON_TERRAIN_SIZE.div_ceil(8), MOON_TERRAIN_SIZE.div_ceil(8), 1);
+        self.moon_terrain_filled.set(true);
     }
 
     /// Draws labels over the finished frame in `target`: solid letters and a soft shadow blended
