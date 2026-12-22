@@ -27,6 +27,7 @@ pub mod backend;
 pub mod control;
 mod kwin;
 mod portal;
+mod power;
 pub mod plasma;
 mod ffmpeg;
 mod file_type;

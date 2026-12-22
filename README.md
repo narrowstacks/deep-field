@@ -107,8 +107,9 @@ deepfield render shot.png --size 5120x2880
 ## Light on your battery
 
 Deep Field draws at a third of your screen's resolution at 24 frames a second, and less in Low
-Power Mode. It stops entirely when the desktop is covered, when the displays sleep, or when you
-switch users. Most scenes take under a millisecond of GPU time per frame.
+Power Mode, or on battery power on Windows and Linux. It stops entirely when the desktop is
+covered, when the displays sleep, or when you switch users. Most scenes take under a millisecond
+of GPU time per frame.
 
 ## Reporting a bug
 
