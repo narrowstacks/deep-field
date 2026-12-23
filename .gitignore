@@ -5,9 +5,11 @@ screenshots/
 .DS_Store
 .swiftpm/
 Design/Icons/output/
-# Local Claude settings stay out; shared skills under .claude/skills/ are committed.
+# Local Claude settings and worktrees stay out; the shared skills, hooks and settings.json are committed.
 .claude/*
 !.claude/skills/
+!.claude/hooks/
+!.claude/settings.json
 Design/Brand/output/
 __pycache__/
 !docs/site-assets/loops/*.mp4

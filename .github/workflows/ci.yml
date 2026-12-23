@@ -277,3 +277,20 @@ jobs:
         run: |
           scripts/bench/ab.py --scene blackHole --size 320x180 --rounds 6 --frames 10 --warmup 2 --warmup-runs 0 \
             --pixels --pixel-sizes 320x180 --pixel-times 10
+
+  ci-ok:
+    # The one job branch protection requires. The jobs above skip when a change can't affect them,
+    # and a skipped required job counts as passed, so this job runs always and fails if any of
+    # them failed or was cancelled. Add a new job to its needs.
+    needs: [changes, mac, shaders, rust-linux]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every needed job passed or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do
+            [[ "$r" == success || "$r" == skipped ]] || { echo "A needed job ended in $r" >&2; exit 1; }
+          done
