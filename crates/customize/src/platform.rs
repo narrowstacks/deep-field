@@ -198,7 +198,7 @@ pub fn reduce_motion_setting() -> &'static str {
     deepfield::text::text(if cfg!(windows) { "customize-reduce-motion-windows" } else { "customize-reduce-motion-gnome" })
 }
 
-/// The note under the frame rate. Only Windows limits the rate on battery power.
+/// The note under the frame rate. Only Windows also slows a display that windows partly cover.
 pub fn performance_note() -> &'static str {
     deepfield::text::text(if cfg!(windows) { "customize-performance-note-windows" } else { "customize-performance-note" })
 }

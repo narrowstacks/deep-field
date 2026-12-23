@@ -81,6 +81,11 @@ loads a small KWin script (`src/kwin_occlusion.js`) that sends it the windows on
 desktop over D-Bus, and cuts them out of each display as on X11. The tray's Troubleshooting menu has Draw When Windows Cover the Desktop, and
 `DEEPFIELD_IGNORE_OCCLUSION=1` does the same.
 
+On battery power, or with the power-saver profile on, it draws at 12 fps or less (`src/power.rs`). It
+listens on the system bus to UPower's `OnBattery` and to the `ActiveProfile` of
+power-profiles-daemon (or tuned-ppd), so without those services it keeps the frame rate you chose.
+The live wallpaper asks for the integrated GPU, and `DEEPFIELD_GPU=high` picks the discrete one.
+
 ## Install
 
 Each release has `DeepField-<version>-Linux-x86_64.tar.gz` and `-Linux-arm64.tar.gz`. Nothing is
@@ -182,5 +187,5 @@ software one.
   `deepfield_desktop`'s too.
 - `src/tray.rs`: the StatusNotifierItem (`ksni`); `src/control.rs`: the Unix socket the command line
   and the Customize window reach the wallpaper through.
-- `src/visibility.rs`, `src/lock_screen.rs`, `src/schedule.rs` (the system time zone and clock
-  format), `src/ffmpeg.rs`, and `src/host.rs`, which ties them to `Host`.
+- `src/visibility.rs`, `src/power.rs`, `src/lock_screen.rs`, `src/schedule.rs` (the system time
+  zone and clock format), `src/ffmpeg.rs`, and `src/host.rs`, which ties them to `Host`.

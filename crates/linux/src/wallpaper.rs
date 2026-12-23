@@ -60,6 +60,7 @@ pub fn run() -> Result<(), String> {
     let mut app_state = crate::app_state::Watcher::new();
     let backend = Rc::new(Backend::connect(&wake)?);
     super::visibility::watch_lock();
+    super::power::watch();
     quit_on_signals(wake.clone());
     let mut lp = WallpaperLoop::load(on_desktop, SystemCalendar);
     // with the Plasma plugin, selecting it is what makes its displays ask for frames
@@ -220,7 +221,8 @@ pub fn run() -> Result<(), String> {
             let draw_on = r.as_ref().filter(|_| !hidden && screens.wants_frame(held));
             drawing = draw_on.is_some();
             if let Some(r) = draw_on {
-                next = next_frame(next, now, frame_interval(lp.store.config.fps, fastest_display, r.software()));
+                let slow = super::power::power_saving() || r.software();
+                next = next_frame(next, now, frame_interval(lp.store.config.fps, fastest_display, slow));
                 demos.poll(r.elapsed());
                 let demo = demos.demo(r.elapsed());
                 let pass = screens.draw_pass(r, &lp.store, &events, r.elapsed(), &demo, held, None);
