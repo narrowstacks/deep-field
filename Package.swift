@@ -8,7 +8,7 @@ let package = Package(
         .library(name: "DeepFieldKit", targets: ["DeepFieldKit"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.1"),
     ],
     targets: [
         // The Rust core (crates/ffi/), linked as the static library scripts/build-core.sh builds into
