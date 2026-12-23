@@ -23,7 +23,7 @@ ureq.workspace = true
 # rustls, given the ring provider)
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-root-certs = "1"
-rustls-native-certs = "0.7"
+rustls-native-certs = "0.8"
 serde.workspace = true
 serde_json.workspace = true
 
