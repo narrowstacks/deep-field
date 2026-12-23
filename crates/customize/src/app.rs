@@ -703,7 +703,7 @@ impl Settings {
 
         if self.thumbs_due.is_some_and(|t| Instant::now() >= t) {
             self.thumbs_due = None;
-            self.request_thumbnails(window);
+            changed |= self.request_thumbnails(window);
         }
 
         // the schedule's status names times relative to today, and Live Earth's says where the
@@ -834,7 +834,8 @@ impl Settings {
         c
     }
 
-    fn request_thumbnails(&mut self, window: &Window) {
+    /// Asks for the stills whose settings changed. True when saved stills were put up meanwhile.
+    fn request_thumbnails(&mut self, window: &Window) -> bool {
         let (w, h) = self.thumb_size();
         let s = window.scale_factor();
         let shown = ((w * s).round() as u32, (h * s).round() as u32);
@@ -851,17 +852,39 @@ impl Settings {
         let base = self.still_base();
         let minute = (deepfield::schedule::now() / 60.0).floor();
         let keys = deepfield::customization::still_keys(&base, &order);
+        let dir = deepfield::thumbnail_cache::dir(&deepfield::config_store::cache_dir());
+        let mut loaded = false;
         for (kind, mut key) in order.into_iter().zip(keys) {
             if let (true, serde_json::Value::Object(m)) = (kind.draws_real_sky(), &mut key) {
                 m.insert("minute".into(), minute.into());
             }
-            if self.thumb_sent.get(&kind).is_some_and(|s| s.0 == key && s.1 == shown) {
+            let sent = self.thumb_sent.get(&kind);
+            if sent.is_some_and(|s| s.0 == key && s.1 == shown) {
                 continue;
+            }
+            let hash = deepfield::thumbnail_cache::key(deepfield::cli::version(), &key, cells);
+            // Nothing shown yet at this size: the still saved by an earlier window shows at once,
+            // and is the final one when nothing it depends on has changed since. A slow GPU
+            // otherwise leaves the gallery empty for seconds while every scene bakes.
+            if sent.is_none_or(|s| s.1 != shown) {
+                if let Some((saved, rgba)) = deepfield::thumbnail_cache::load(&dir, kind, cells) {
+                    let frame = crate::render::nearest(&rgba, cells.0, cells.1, shown);
+                    if let Some(old) = self.thumbs.insert(kind, to_image(frame)) {
+                        self.retired.push(old);
+                    }
+                    loaded = true;
+                    if saved == hash {
+                        self.thumb_sent.insert(kind, (key, shown, self.thumb_generation));
+                        continue;
+                    }
+                }
             }
             self.thumb_sent.insert(kind, (key, shown, self.thumb_generation));
             let config = Self::thumb_config(&base, kind);
-            let _ = self.jobs.send(Job::Thumbnail { kind, config, cells, shown, generation: self.thumb_generation });
+            let save = (dir.clone(), hash);
+            let _ = self.jobs.send(Job::Thumbnail { kind, config, cells, shown, generation: self.thumb_generation, save });
         }
+        loaded
     }
 
     // MARK: rendering

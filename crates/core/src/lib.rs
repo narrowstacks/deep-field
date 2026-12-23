@@ -54,6 +54,7 @@ pub mod still;
 #[cfg(feature = "system-calendar")]
 pub mod system_calendar;
 pub mod text;
+pub mod thumbnail_cache;
 pub mod transition;
 pub mod tweaks;
 #[cfg(test)]

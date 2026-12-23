@@ -5,7 +5,7 @@ import SwiftUI
 /// Small baked stills of every listed scene with the current settings, for the scene gallery.
 /// Each is rendered at one shaded pixel per point, so shown 1:1 with nearest-neighbor it has
 /// the wallpaper's dither look. Offscreen stills, not live views: the window keeps exactly one
-/// live renderer.
+/// live renderer. Each still is also saved (ThumbnailCache), so the next window shows it at once.
 final class SceneThumbnails: ObservableObject {
     @Published private(set) var images: [SceneKind: CGImage] = [:]
     /// The size in pixels of the window's screen, which the preview renders. Kept here alone, so
@@ -119,12 +119,26 @@ final class SceneThumbnails: ObservableObject {
 
     private func refresh() {
         let settings = ConfigStore.shared.config.stillSettings(SceneKind.listed, at: Date())
+        let (w, h) = (size.width, size.height)
         for kind in SceneKind.listed {
             if let new = settings[kind], rendered[kind] == new { continue }
+            let key = settings[kind]?.cacheKey(version: CLI.version, width: w, height: h)
+            // Nothing rendered at this size yet: the still an earlier window saved shows at once,
+            // and is the final one when nothing it depends on has changed since.
+            if rendered[kind] == nil, let saved = ThumbnailCache.load(kind, width: w, height: h) {
+                images[kind] = saved.image
+                if let new = settings[kind], new.lasts, saved.key == key {
+                    rendered[kind] = new
+                    continue
+                }
+            }
             rendered[kind] = settings[kind]
             let gen = (generation[kind] ?? 0) + 1
             generation[kind] = gen
-            Self.render(config(for: kind), width: size.width, height: size.height) { [weak self] image in
+            Self.render(config(for: kind), width: w, height: h) { [weak self] image in
+                if let image, let key {
+                    DispatchQueue.global(qos: .utility).async { ThumbnailCache.save(image, kind: kind, key: key) }
+                }
                 DispatchQueue.main.async {
                     guard let self, self.generation[kind] == gen else { return }
                     // a failed render stays due at the next refresh
