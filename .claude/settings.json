@@ -1,7 +1,8 @@
 {
   "permissions": {
     "deny": [
-      "Bash(git reset --hard*)",
+      "Read(.env)",
+      "Read(.env.*)",
       "Bash(git * --hard*)",
       "Bash(git checkout -- *)",
       "Bash(git checkout .)",
@@ -21,8 +22,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/on-stop.sh\"",
-            "timeout": 600
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/on-stop.sh",
+            "timeout": 900
           }
         ]
       }

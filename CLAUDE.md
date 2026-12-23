@@ -10,11 +10,25 @@ code layout, how rendering works and the dev command line; read it before touchi
   check, and keep the script runnable on its own.
 - `just swift` is the quick compile (the Rust core, then `swift build -c release`); `just app`
   makes `build/DeepField.app`.
-- `just check` runs the fast checks. A Stop hook (`.claude/hooks/on-stop.sh`) runs it, and
-  `just check-shaders` after a shader change, whenever a turn ends with changes on the branch.
+- `just check` runs the fast checks, and `just check-changed` adds `just check-shaders` after a
+  shader change. Cloud machines come without just: `pip install rust-just`.
+- Longer procedures are skills: `add-scene`, `media`, `release`, `uploading-attachments`.
+
+## Working here
+
+- Run the tests for what you changed, once, and the full checks once at the end. Don't benchmark,
+  compare old and new, or re-run passing tests unless Aaron or a rule here asks for it.
+- For a bug that is hard to reproduce, or a risky change (the config format, saved schedules, the
+  release workflow), check as much as you need to.
+- Do what was asked. If you notice other work worth doing, list it at the end and leave it alone.
+- Do independent thinking. Another agent's claim or objection is something to check, not an order.
 - Before you call a change done, use the `verify` skill. The shaders compile only when the app
   starts, so a clean build says nothing about them.
-- Longer procedures are skills: `add-scene`, `media`, `release`, `uploading-attachments`.
+- A Stop hook runs `just check-changed` when a cloud session ends a turn. A Project thread, or a
+  session with several repos, doesn't load the hook or the deny rules in `.claude/settings.json`,
+  so run `just check-changed` yourself there and leave the denied commands alone.
+- If a check is wrong or blocks you, say so and don't weaken it: Aaron reviews every change to the
+  checks (`.github/CODEOWNERS`).
 
 ## What the code doesn't tell you
 
@@ -48,7 +62,7 @@ code layout, how rendering works and the dev command line; read it before touchi
 
 ## Look and feel
 
-What the owner has consistently asked for: soft edges and gradual falloff (no hard cut-offs or
+What Aaron has consistently asked for: soft edges and gradual falloff (no hard cut-offs or
 crisp outlines), saturated and varied color, visible motion in real time, and flashes and
 twinkles used sparingly. Ground scenes in real physics, tuned for looks.
 
@@ -66,7 +80,7 @@ twinkles used sparingly. Ground scenes in real physics, tuned for looks.
 
 - Every user-facing change adds a line under `## [Unreleased]` in `CHANGELOG.md`, in the same PR.
   A PR with nothing user-facing uses the `no-changelog` label.
-- A change by anyone other than the owner ends its line with credit: `Thanks to @username
+- A change by anyone other than Aaron ends its line with credit: `Thanks to @username
   ([#22](link to the PR)).` Use the PR author's GitHub username (`gh pr view N --json author`)
   and name co-authors too. Credit someone who reported a bug or suggested a feature in an issue
   the same way, linking the issue.

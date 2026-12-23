@@ -108,6 +108,12 @@ bless $DEEPFIELD_BLESS="1":
 [group('check')]
 check: check-generated check-sources check-notes
 
+# The fast checks on what this branch changed (the Stop hook in cloud sessions runs it)
+[group('check')]
+[unix]
+check-changed:
+    scripts/check-changed.sh
+
 # The generated layouts and config fields are up to date
 [group('check')]
 check-generated:
