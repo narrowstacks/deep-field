@@ -7,9 +7,10 @@ works.
 
 Every finding names a file and a line as evidence, and says what goes wrong: the input or the
 scene and time, and the wrong output. A finding you can't tie to a line is a question, so ask it
-as one.
+as one. If a bug is part of a pattern, say so, so every case gets fixed.
 
-These are failures in this repo:
+The worst failure here is a scene that renders wrong or an app that won't start on someone's
+desktop. That is always Important. So are these:
 
 - A generated file edited by hand: the Swift config fields between the markers in
   `WallpaperConfig.swift`, `GPULayouts.swift`, `crates/core/src/gpu_types.rs` and the Metal
@@ -30,6 +31,11 @@ These are failures in this repo:
 - A visual change with no before and after images in the PR body.
 - A claim that the change is faster or slower without `just ab` output.
 - Hard edges, crisp outlines or frequent flashes in a scene ("Look and feel" in `CLAUDE.md`).
+
+## What to skip
+
+Lock files, the files `just gen` and `just bless` rewrite (read them only to check they match the
+change), and anything CI already checks.
 
 ## Nits
 

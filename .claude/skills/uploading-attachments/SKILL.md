@@ -1,43 +1,54 @@
 ---
 name: uploading-attachments
-description: Attach screenshots, GIFs or videos to a GitHub PR or issue with gh's --attach flag. Use when a PR or issue needs images, such as the screenshots CLAUDE.md requires for visual changes.
+description: Attach screenshots, GIFs or videos to a GitHub PR, issue or comment, from a computer or a cloud session. Use when a PR or issue needs images, such as the before and after shots that visual changes require.
 ---
 
-# Uploading Attachments
+# Uploading attachments
 
-Attach the files at `$ARGUMENTS` to a GitHub PR or issue with the GitHub CLI's built-in
-`--attach` flag. No browser, cookies or scripts are needed.
+Get the files at `$ARGUMENTS` (PNG, JPEG, GIF, WebP or video) into a GitHub PR or issue without
+committing them to the PR branch, where they would end up in `main`. If no paths were given, use
+the images you just made for the change.
 
-**Heads up:** Uploaded assets **cannot be deleted** from GitHub's CDN. Check with the user
-before uploading sensitive screenshots.
+GitHub can't delete an uploaded file, so ask before you upload anything private.
 
-## Workflow
+## On a computer
 
-1. If `$ARGUMENTS` is empty, ask for one or more file paths. Use PNG, JPEG, GIF, WebP or video files.
-2. Run `gh auth status`. If it fails, tell the user to run `gh auth login`.
-3. Check that this gh has the flag: `gh pr create --help | grep -- --attach`. If nothing prints,
-   gh is too old; update it (for example `brew upgrade gh`) before going on.
-4. Attach the files with one of these commands (up to 50 files each; repeat `--attach`):
+`gh` uploads with its `--attach` flag, up to 50 files a call. `gh pr edit --help | grep -- --attach`
+shows whether this `gh` has it; if not, it needs an update.
 
-   | Target | Command |
-   |--------|---------|
-   | New PR | `gh pr create --body-file body.md --attach ...` |
-   | PR comment | `gh pr comment <n> --body-file body.md --attach ...` |
-   | Existing PR body | `gh pr edit <n> --attach ...` (appends to the body) |
-   | New issue | `gh issue create --body-file body.md --attach ...` |
-   | Issue comment | `gh issue comment <n> --body-file body.md --attach ...` |
+| Target | Command |
+| --- | --- |
+| New PR or issue | `gh pr create --body-file body.md --attach ...` (or `gh issue create`) |
+| Existing PR body | `gh pr edit <n> --attach ...` (appends to the body) |
+| Comment | `gh pr comment <n> --body-file body.md --attach ...` (or `gh issue comment`) |
 
-5. Put alt text after `#`: `--attach './login.png#The login error state'`.
-6. To place an image in the text (for example a before/after table), reference it in the
-   body as `![alt](./before.png)` and pass the same file with `--attach`. gh rewrites the
-   reference to the uploaded URL. Paths in a `--body-file` are relative to its directory,
-   then the working directory. Attached files the body does not reference are appended
-   (for `gh pr edit`, appended to the existing body).
-7. Confirm the upload. Read the posted body back and look for the asset URLs:
+- Repeat `--attach` for each file, with alt text after `#`: `--attach './login.png#The error state'`.
+- To place an image in the text, such as a before and after table, write `![alt](./before.png)` in
+  the body and pass the same file with `--attach`. gh swaps in the uploaded URL. Paths in a
+  `--body-file` are relative to its folder, then the working directory.
 
-   ```bash
-   gh pr view <n> --json body --jq .body | grep -o 'https://github.com/user-attachments/assets/[^) ]*'
-   ```
+## In a cloud session
 
-   Use `gh issue view` for issues, or `gh pr view <n> --json comments --jq '.comments[-1].body'` for a comment.
-   If no URL shows, the upload failed.
+`gh pr` and `gh issue` don't work there (GitHub's GraphQL API is blocked), so neither does
+`--attach`.
+
+- **Public repo**: push the images to the `screenshots` branch, which holds only images and never
+  merges, and link the raw files.
+
+  ```sh
+  git worktree add --detach /tmp/shots && cd /tmp/shots
+  if git fetch origin screenshots; then git checkout -B screenshots FETCH_HEAD
+  else git checkout --orphan screenshots && git rm -rqf .; fi   # first use only
+  mkdir -p <branch> && cp <images> <branch>/
+  git add -A && git commit -m "screenshots: <branch>" && git push origin screenshots
+  ```
+
+  Link each one as
+  `![What it shows](https://raw.githubusercontent.com/narrowstacks/<repo>/screenshots/<branch>/after.png)`.
+- **Private repo, or the push is refused**: raw links need a sign-in there, so attach the images to
+  your reply to Aaron and say in the PR that they are there.
+
+## Check it worked
+
+Read the posted body back (`gh api repos/narrowstacks/<repo>/pulls/<n> --jq .body`) and look for the
+image URLs. A `./` path still in the body means the upload failed.
