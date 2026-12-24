@@ -226,9 +226,8 @@ const LM_MOON_KM: f32 = 1737.4;
 const LM_RELIEF_KM: f32 = 4.2;
 const LM_MAP_W: f32 = 2048.0;
 const LM_RELIEF_GAIN: f32 = 2.5;
-const LM_STAR_LIGHT: f32 = 40.0;
+const LM_STAR_LIGHT: f32 = 8.0;
 const LM_STAR_MAX: f32 = 0.6;
-const LM_STAR_GRID: f32 = 450.0;
 
 // Metal's round: halves away from zero
 fn metal_round_vec2f32(x: vec2<f32>) -> vec2<f32> {
@@ -6578,43 +6577,16 @@ fn lmSunSeen_cloudTex(n: vec3<f32>, s: vec3<f32>, h0: f32, lod: f32, X: vec3<f32
     return smoothstep(-1.0, 1.0, seen);
 }
 
-// liveMoon.metal:73
-fn lmFaintStars(c: vec3<f32>, pixAng: f32) -> vec3<f32> {
-    let a = abs(c);
-    let axis = select(select(2, 1, a.y >= a.z), 0, (a.x >= a.y) && (a.x >= a.z));
-    let q = select(select(c.zxy, c.yzx, axis == 1), c, axis == 0);
-    let side = select(1.0, -1.0, q.x < 0.0);
-    let cell = floor(q.yz / abs(q.x) * LM_STAR_GRID);
-    let face = f32(axis) * 2.0 + select(0.0, 1.0, side > 0.0);
-    let id = vec3<f32>(cell + LM_STAR_GRID + 1.0, face * 17.0 + 3.0);
-    let at = (cell + 0.12 + 0.76 * vec2<f32>(hash13(id), hash13(id + 41.0))) / LM_STAR_GRID;
-    let sf = normalize(vec3<f32>(side, at));
-    let sd = select(select(sf.yzx, sf.zxy, axis == 1), sf, axis == 0);
-    let off = sd - c;
-    let d2 = dot(off, off);
-    let sigma = pixAng * 0.75;
-    if (d2 > sq(3.0 * sigma)) {
-        return vec3<f32>(0.0);
-    }
-    let band = smoothstep(0.0, 0.05, dot(leMilkyWay_milkyTex(leSkyUV(sd)), vec3<f32>(0.3, 0.5, 0.2)));
-    if (hash13(id + 83.0) > mix(0.45, 0.95, band)) {
-        return vec3<f32>(0.0);
-    }
-    let mag = max(11.0 + 2.1 * 0.30103 * log2(max(hash13(id + 127.0), 1e-3)), 7.0);
-    let tint = mix(vec3<f32>(1.0, 0.8, 0.6), vec3<f32>(0.7, 0.82, 1.0), hash13(id + 211.0));
-    return tint * exp2(-0.9966 * mag) * exp(-d2 / sq(sigma));
-}
-
-// liveMoon.metal:100
+// liveMoon.metal:70
 fn lmSky(rd: vec3<f32>, pixAng: f32) -> vec3<f32> {
     let c = vec3<f32>(dot(S.k.xyz, rd), dot(S.l.xyz, rd), dot(S.m.xyz, rd));
     let uv = leSkyUV(c);
-    var st = (leStars_starTex(c, uv, pixAng, 0.0) + lmFaintStars(c, pixAng)) * S.n.x * 4.0 * LM_STAR_LIGHT;
+    var st = leStars_starTex(c, uv, pixAng, 0.0) * S.n.x * 4.0 * LM_STAR_LIGHT;
     st /= 1.0 + max(st.r, max(st.g, st.b)) / LM_STAR_MAX;
     return leMilkyWay_milkyTex(uv) * S.n.y * 0.06 + st;
 }
 
-// liveMoon.metal:109
+// liveMoon.metal:79
 fn liveMoonScene_cloudTex(in: VOut, T: f32) -> vec3<f32> {
     let p = vec2<u32>(in.pos.xy);
     let rdw = octDecode(textureLoad(dirTex, vec2<i32>(p), 0).xy);
@@ -6703,7 +6675,7 @@ fn liveMoonScene_cloudTex(in: VOut, T: f32) -> vec3<f32> {
     return mix(col, c, edge);
 }
 
-// liveMoon.metal:212
+// liveMoon.metal:182
 @fragment
 fn liveMoonFragment(in: VOut) -> @location(0) vec4<f32> {
     var col = vec3<f32>(0.0);
