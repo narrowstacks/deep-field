@@ -45,8 +45,12 @@ static float3 leSunColor(float mu) {
 // A sphere at center c, radius r: (enter, exit), empty when enter >= exit.
 static float2 leSphere(float3 ro, float3 rd, float3 c, float r) {
     float3 oc = ro - c;
-    float b = dot(oc, rd), cc = dot(oc, oc) - r * r;
-    float h = b * b - cc;
+    float b = dot(oc, rd);
+    // From the ray's nearest point to the center, not b * b - dot(oc, oc) + r * r: 60 Earth radii
+    // away, those squares are near 3600, and their rounding is a pixel or more on the Moon. It
+    // changes every frame as Earth turns, so the whole disk would shimmer.
+    float3 near = oc - b * rd;
+    float h = r * r - dot(near, near);
     if (h < 0.0) return float2(1.0, 0.0);
     h = sqrt(h);
     return float2(-b - h, -b + h);
@@ -123,27 +127,32 @@ static float3 leAuroraEmit(float3 p, float a, float T, texture2d<float> tex, flo
          + soft * (float3(1.0, 0.1, 0.32) * red + float3(0.5, 0.3, 1.0) * sunlitTop);
 }
 
-// The real sky in direction rd (Earth-fixed): the catalog's stars where they are tonight, in
-// their own colors, over the Milky Way's glow. Each star sits in one texel of the map and is
-// spread over the pixels round it by its angular distance, so it glides smoothly as the sky
-// turns instead of hopping from pixel to pixel. Each star spreads over at least floorTexels of
-// the map's texels, which hides the grid in a wide view.
-static float3 leSky(float3 rd, constant SceneParams& S, float pixAng, float floorTexels,
-                    texture2d<float> stars, texture2d<float> milky) {
-    constexpr sampler ms(filter::linear, s_address::repeat, t_address::clamp_to_edge);
-    float3 c = float3(dot(S.k.xyz, rd), dot(S.l.xyz, rd), dot(S.m.xyz, rd));
-    float dec = asin(clamp(c.z, -1.0, 1.0));
+// Where the star catalog's direction c falls on the sky's maps.
+static float2 leSkyUV(float3 c) {
     float ra = atan2(c.y, c.x);
     if (ra < 0.0) ra += 2.0 * M_PI_F;
-    int W = int(stars.get_width()), H = int(stars.get_height());
-    float2 uv = float2(ra / (2.0 * M_PI_F), 0.5 - dec / M_PI_F);
+    return float2(ra / (2.0 * M_PI_F), 0.5 - asin(clamp(c.z, -1.0, 1.0)) / M_PI_F);
+}
+
+// The Milky Way's glow at uv on its map.
+static float3 leMilkyWay(float2 uv, texture2d<float> milky) {
+    constexpr sampler ms(filter::linear, s_address::repeat, t_address::clamp_to_edge);
     // Half the map sits below about 12% gray (faint stars and sky glow, in linear light about
     // 0.012). Fading that out with a soft knee leaves the Milky Way's band, with soft edges,
     // instead of a haze over the whole sky.
     float3 mw = milky.sample(ms, uv, level(0.0)).rgb;
     mw *= smoothstep(0.006, 0.04, dot(mw, float3(0.3, 0.5, 0.2)));
     // its dust lanes print brown; most of the glow reads as a neutral starlit haze
-    float3 col = mix(float3(dot(mw, float3(0.3, 0.5, 0.2))), mw, 0.6) * S.n.y * 0.06;
+    return mix(float3(dot(mw, float3(0.3, 0.5, 0.2))), mw, 0.6);
+}
+
+// The catalog's stars round its direction c, at uv on the map. Each star sits in one texel of the
+// map and is spread over the pixels round it by its angular distance, so it glides smoothly as the
+// sky turns instead of hopping from pixel to pixel. Each star spreads over at least floorTexels
+// of the map's texels, which hides the grid in a wide view.
+static float3 leStars(float3 c, float2 uv, float pixAng, float floorTexels, texture2d<float> stars) {
+    float dec = (0.5 - uv.y) * M_PI_F;
+    int W = int(stars.get_width()), H = int(stars.get_height());
     float texel = 2.0 * M_PI_F / float(W);
     float sigma = max(pixAng * 0.75, texel * floorTexels);
     float reach = 2.2 * sigma;
@@ -161,14 +170,28 @@ static float3 leSky(float3 rd, constant SceneParams& S, float pixAng, float floo
             float sra = (float(x) + 0.5) / float(W) * 2.0 * M_PI_F;
             float sdec = (0.5 - (float(y) + 0.5) / float(H)) * M_PI_F;
             float3 sd = float3(cos(sdec) * cos(sra), cos(sdec) * sin(sra), sin(sdec));
-            float d2 = 2.0 * max(1.0 - dot(sd, c), 0.0);     // the angle squared
+            // the angle squared, from the difference: 1 - dot(sd, c) can't tell angles under about
+            // an arcminute apart, which in Live Moon's narrow view smears a star into a patch of
+            // scattered pixels
+            float3 off = sd - c;
+            float d2 = dot(off, off);
             // brightness from the magnitude, a little compressed (flux to the 0.75) so the
             // faintest naked-eye stars still show next to Sirius
             float v = 7.0 - 9.0 * t.a;
             acc += t.rgb * exp2(-0.9966 * v) * exp(-d2 / sq(sigma));
         }
     }
-    return col + acc * S.n.x * 4.0;
+    return acc;
+}
+
+// The real sky in direction rd (in the scene's frame, which S.k, S.l and S.m turn to the
+// catalog's): the catalog's stars where they are tonight, in their own colors, over the Milky
+// Way's glow.
+static float3 leSky(float3 rd, constant SceneParams& S, float pixAng, float floorTexels,
+                    texture2d<float> stars, texture2d<float> milky) {
+    float3 c = float3(dot(S.k.xyz, rd), dot(S.l.xyz, rd), dot(S.m.xyz, rd));
+    float2 uv = leSkyUV(c);
+    return leMilkyWay(uv, milky) * S.n.y * 0.06 + leStars(c, uv, pixAng, floorTexels, stars) * S.n.x * 4.0;
 }
 
 static float3 leMoonColor(float3 q, float3 mc, float rTrue, float3 s, constant SceneParams& S,

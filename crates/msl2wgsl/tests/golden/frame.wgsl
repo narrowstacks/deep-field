@@ -226,6 +226,8 @@ const LM_MOON_KM: f32 = 1737.4;
 const LM_RELIEF_KM: f32 = 4.2;
 const LM_MAP_W: f32 = 2048.0;
 const LM_RELIEF_GAIN: f32 = 2.5;
+const LM_STAR_LIGHT: f32 = 8.0;
+const LM_STAR_MAX: f32 = 0.6;
 
 // Metal's round: halves away from zero
 fn metal_round_vec2f32(x: vec2<f32>) -> vec2<f32> {
@@ -3173,8 +3175,8 @@ fn leSunColor(mu: f32) -> vec3<f32> {
 fn leSphere(ro: vec3<f32>, rd: vec3<f32>, c: vec3<f32>, r: f32) -> vec2<f32> {
     let oc = ro - c;
     let b = dot(oc, rd);
-    let cc = dot(oc, oc) - r * r;
-    var h = b * b - cc;
+    let near = oc - b * rd;
+    var h = r * r - dot(near, near);
     if (h < 0.0) {
         return vec2<f32>(1.0, 0.0);
     }
@@ -3182,7 +3184,7 @@ fn leSphere(ro: vec3<f32>, rd: vec3<f32>, c: vec3<f32>, r: f32) -> vec2<f32> {
     return vec2<f32>(-b - h, -b + h);
 }
 
-// liveEarth.metal:57
+// liveEarth.metal:61
 fn leEclipse(p: vec3<f32>, s: vec3<f32>, moon: vec3<f32>, rm: f32) -> f32 {
     let v = moon - p;
     let dv = length(v);
@@ -3196,7 +3198,7 @@ fn leEclipse(p: vec3<f32>, s: vec3<f32>, moon: vec3<f32>, rm: f32) -> f32 {
     return covered * min(sq(am / LE_SUN_R), 1.0);
 }
 
-// liveEarth.metal:72
+// liveEarth.metal:76
 fn leAuroraMap_auroraTex(n: vec3<f32>) -> f32 {
     let lat = asin(clamp(n.z, -1.0, 1.0)) * (180.0 / 3.14159265358979);
     let lon = atan2(n.y, n.x) * (180.0 / 3.14159265358979);
@@ -3204,7 +3206,7 @@ fn leAuroraMap_auroraTex(n: vec3<f32>) -> f32 {
     return textureSampleLevel(auroraTex, mipRepeat, uv, 0.0).r;
 }
 
-// liveEarth.metal:85
+// liveEarth.metal:89
 fn leAuroraEmit_auroraTex(p: vec3<f32>, a: f32, T: f32, s: vec3<f32>) -> vec3<f32> {
     let n = p / (1.0 + a);
     let chance = leAuroraMap_auroraTex(n);
@@ -3237,19 +3239,26 @@ fn leAuroraEmit_auroraTex(p: vec3<f32>, a: f32, T: f32, s: vec3<f32>) -> vec3<f3
 }
 
 // liveEarth.metal:131
-fn leSky_starTex_milkyTex(rd: vec3<f32>, pixAng: f32, floorTexels: f32) -> vec3<f32> {
-    let c = vec3<f32>(dot(S.k.xyz, rd), dot(S.l.xyz, rd), dot(S.m.xyz, rd));
-    let dec = asin(clamp(c.z, -1.0, 1.0));
+fn leSkyUV(c: vec3<f32>) -> vec2<f32> {
     var ra = atan2(c.y, c.x);
     if (ra < 0.0) {
         ra += 2.0 * 3.14159265358979;
     }
-    let W = i32(textureDimensions(starTex).x);
-    let H = i32(textureDimensions(starTex).y);
-    let uv = vec2<f32>(ra / (2.0 * 3.14159265358979), 0.5 - dec / 3.14159265358979);
+    return vec2<f32>(ra / (2.0 * 3.14159265358979), 0.5 - asin(clamp(c.z, -1.0, 1.0)) / 3.14159265358979);
+}
+
+// liveEarth.metal:138
+fn leMilkyWay_milkyTex(uv: vec2<f32>) -> vec3<f32> {
     var mw = textureSampleLevel(milkyTex, mipRepeat, uv, 0.0).rgb;
     mw *= smoothstep(0.006, 0.04, dot(mw, vec3<f32>(0.3, 0.5, 0.2)));
-    let col = mix(vec3<f32>(dot(mw, vec3<f32>(0.3, 0.5, 0.2))), mw, 0.6) * S.n.y * 0.06;
+    return mix(vec3<f32>(dot(mw, vec3<f32>(0.3, 0.5, 0.2))), mw, 0.6);
+}
+
+// liveEarth.metal:153
+fn leStars_starTex(c: vec3<f32>, uv: vec2<f32>, pixAng: f32, floorTexels: f32) -> vec3<f32> {
+    let dec = (0.5 - uv.y) * 3.14159265358979;
+    let W = i32(textureDimensions(starTex).x);
+    let H = i32(textureDimensions(starTex).y);
     let texel = 2.0 * 3.14159265358979 / f32(W);
     let sigma = max(pixAng * 0.75, texel * floorTexels);
     let reach = 2.2 * sigma;
@@ -3271,15 +3280,23 @@ fn leSky_starTex_milkyTex(rd: vec3<f32>, pixAng: f32, floorTexels: f32) -> vec3<
             let sra = (f32(x) + 0.5) / f32(W) * 2.0 * 3.14159265358979;
             let sdec = (0.5 - (f32(y) + 0.5) / f32(H)) * 3.14159265358979;
             let sd = vec3<f32>(cos(sdec) * cos(sra), cos(sdec) * sin(sra), sin(sdec));
-            let d2 = 2.0 * max(1.0 - dot(sd, c), 0.0);
+            let off = sd - c;
+            let d2 = dot(off, off);
             let v = 7.0 - 9.0 * t.a;
             acc += t.rgb * exp2(-0.9966 * v) * exp(-d2 / sq(sigma));
         }
     }
-    return col + acc * S.n.x * 4.0;
+    return acc;
 }
 
-// liveEarth.metal:174
+// liveEarth.metal:190
+fn leSky_starTex_milkyTex(rd: vec3<f32>, pixAng: f32, floorTexels: f32) -> vec3<f32> {
+    let c = vec3<f32>(dot(S.k.xyz, rd), dot(S.l.xyz, rd), dot(S.m.xyz, rd));
+    let uv = leSkyUV(c);
+    return leMilkyWay_milkyTex(uv) * S.n.y * 0.06 + leStars_starTex(c, uv, pixAng, floorTexels) * S.n.x * 4.0;
+}
+
+// liveEarth.metal:197
 fn leMoonColor(q: vec3<f32>, mc: vec3<f32>, rTrue: f32, s: vec3<f32>, mapped: bool) -> vec3<f32> {
     let n = normalize(q - mc);
     let xm = normalize(-mc);
@@ -3309,7 +3326,7 @@ fn leMoonColor(q: vec3<f32>, mc: vec3<f32>, rTrue: f32, s: vec3<f32>, mapped: bo
     return vec3<f32>(1.0, 0.97, 0.92) * alb * (ndl * 1.6 * lit + earthshine);
 }
 
-// liveEarth.metal:208
+// liveEarth.metal:231
 fn leView_earthLights_earthGround(in: VOut, ro: vec3<f32>, rd: vec3<f32>, rdw: vec3<f32>, pixAng: f32, sunShow: f32, glare: f32, T: f32) -> vec3<f32> {
     let p = vec2<u32>(in.pos.xy);
     let s = S.e.xyz;
@@ -3449,7 +3466,7 @@ fn leView_earthLights_earthGround(in: VOut, ro: vec3<f32>, rd: vec3<f32>, rdw: v
     return col;
 }
 
-// liveEarth.metal:349
+// liveEarth.metal:372
 fn liveEarthScene_earthLights_earthGround(in: VOut, T: f32) -> vec3<f32> {
     let p = vec2<u32>(in.pos.xy);
     let rdw = octDecode(textureLoad(dirTex, vec2<i32>(p), 0).xy);
@@ -3462,7 +3479,7 @@ fn liveEarthScene_earthLights_earthGround(in: VOut, T: f32) -> vec3<f32> {
     return leView_earthLights_earthGround(in, S.a.xyz, rd, rdw, F.pixelAngle, show, show, T);
 }
 
-// liveEarth.metal:360
+// liveEarth.metal:383
 @fragment
 fn liveEarthFragment(in: VOut) -> @location(0) vec4<f32> {
     var col = vec3<f32>(0.0);
@@ -6560,7 +6577,16 @@ fn lmSunSeen_cloudTex(n: vec3<f32>, s: vec3<f32>, h0: f32, lod: f32, X: vec3<f32
     return smoothstep(-1.0, 1.0, seen);
 }
 
-// liveMoon.metal:64
+// liveMoon.metal:70
+fn lmSky(rd: vec3<f32>, pixAng: f32) -> vec3<f32> {
+    let c = vec3<f32>(dot(S.k.xyz, rd), dot(S.l.xyz, rd), dot(S.m.xyz, rd));
+    let uv = leSkyUV(c);
+    var st = leStars_starTex(c, uv, pixAng, 0.0) * S.n.x * 4.0 * LM_STAR_LIGHT;
+    st /= 1.0 + max(st.r, max(st.g, st.b)) / LM_STAR_MAX;
+    return leMilkyWay_milkyTex(uv) * S.n.y * 0.06 + st;
+}
+
+// liveMoon.metal:79
 fn liveMoonScene_cloudTex(in: VOut, T: f32) -> vec3<f32> {
     let p = vec2<u32>(in.pos.xy);
     let rdw = octDecode(textureLoad(dirTex, vec2<i32>(p), 0).xy);
@@ -6576,7 +6602,7 @@ fn liveMoonScene_cloudTex(in: VOut, T: f32) -> vec3<f32> {
     let mapped = S.h.z > 0.5;
     var _t1: vec3<f32>;
     if (S.j.z > 0.5) {
-        _t1 = leSky_starTex_milkyTex(rd, pixAng, 0.0);
+        _t1 = lmSky(rd, pixAng);
     } else {
         _t1 = skyColor(textureLoad(skyTex, vec2<i32>(p), 0), textureLoad(idTex, vec2<i32>(p), 0).r, rdw, false, T);
     }
@@ -6649,7 +6675,7 @@ fn liveMoonScene_cloudTex(in: VOut, T: f32) -> vec3<f32> {
     return mix(col, c, edge);
 }
 
-// liveMoon.metal:167
+// liveMoon.metal:182
 @fragment
 fn liveMoonFragment(in: VOut) -> @location(0) vec4<f32> {
     var col = vec3<f32>(0.0);

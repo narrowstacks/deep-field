@@ -47,27 +47,38 @@ pub fn waxing(date: f64) -> bool {
 /// Live Earth's slots: a.w = the view's field of view against the bake's, f.w = the Moon's true
 /// radius, q = the Moon's own x axis (toward 0 N 0 E on the Moon) and the earthshine, r = its
 /// y axis (toward 0 N 90 E) and the relief.
+///
+/// Every direction is in the view's own frame (x right, y up, z back toward the viewer), not
+/// Earth-fixed as in Live Earth. A pixel here is about 2 arcseconds and Earth turns 15 a second, so
+/// Earth-fixed numbers would round differently in the shader every frame and the picture would
+/// shimmer. In the view's frame they stay put, apart from the Moon's own slow motion. They are
+/// turned here in f64, since rounding to f32 first would keep the shimmer.
 pub fn build(c: &WallpaperConfig, date: f64, cam: &Camera, width: u32, height: u32) -> SceneParamsGpu {
     let mut p = live_earth::build(c, date, cam, width, height);
     let aspect = width as f64 / height.max(1) as f64;
     let (right, up, fwd, tan_v) = view(c, date, aspect);
     let scale = tan_v / cam.tan_half;
+    let turned = |v: DVec3, w: f64| v4w(DVec3::new(v.dot(right), v.dot(up), -v.dot(fwd)), w as f32);
     // the bake's rays lean with the camera's roll: turn the axes back by it, and shrink them by
     // the scale so the same rays cover the narrower view
     let (sr, cr) = cam.roll.sin_cos();
     p.a = v4w(DVec3::ZERO, scale as f32);
-    p.b = v4w((right * cr - up * sr) * scale, 0.0);
-    p.c = v4w((right * sr + up * cr) * scale, 0.0);
-    p.d = v4w(fwd, 0.0);
+    p.b = v4w(DVec3::new(cr, -sr, 0.0) * scale, 0.0);
+    p.c = v4w(DVec3::new(sr, cr, 0.0) * scale, 0.0);
+    p.d = v4w(-DVec3::Z, 0.0);
     // the sun draws when it's in view (in a solar eclipse, behind the Moon)
-    p.e[3] = 1.0;
-    p.f[3] = (MOON_KM / EARTH_KM) as f32;
+    p.e = turned(astronomy::sun(date), 1.0);
+    p.f = turned(astronomy::moon(date), MOON_KM / EARTH_KM);
+    let sky = astronomy::earth_fixed_to_j2000(date);
+    p.k = turned(sky[0], 0.0);
+    p.l = turned(sky[1], 0.0);
+    p.m = turned(sky[2], 0.0);
     // the planets at their true size: through a telescope's narrow view, Jupiter and Saturn show
     // as small disks
     p.o[1] = 1.0;
     let axes = astronomy::moon_axes(date);
-    p.q = v4w(axes[0], c.live_moon_earthshine as f32);
-    p.r = v4w(axes[1], c.live_moon_relief as f32);
+    p.q = turned(axes[0], c.live_moon_earthshine);
+    p.r = turned(axes[1], c.live_moon_relief);
     p
 }
 
@@ -123,5 +134,38 @@ mod tests {
         let full = 1_764_890_040.0;
         assert!(waxing(full - 3.0 * 86_400.0));
         assert!(!waxing(full + 3.0 * 86_400.0));
+    }
+
+    /// Every number the shader gets holds almost still for a second. When they turned with Earth,
+    /// each frame rounded them differently and the picture shimmered.
+    #[test]
+    fn the_view_holds_still_as_earth_turns() {
+        let c = config(false);
+        let cam = Camera::new(&c, 16.0 / 9.0);
+        for step in 0..30 {
+            let t = 1_765_000_000.0 + step as f64 * 86_400.0;
+            let (p, q) = (build(&c, t, &cam, 1600, 900), build(&c, t + 1.0, &cam, 1600, 900));
+            // Earth turns 7.3e-5 radians in a second, the Moon along its orbit 2.7e-6
+            for (a, b) in [(p.b, q.b), (p.c, q.c), (p.d, q.d), (p.e, q.e), (p.k, q.k), (p.l, q.l), (p.m, q.m), (p.q, q.q), (p.r, q.r)] {
+                assert!((0..4).all(|i| (a[i] - b[i]).abs() < 4e-6), "{t}: {a:?} {b:?}");
+            }
+            // the Moon's center moves only by its distance changing, Earth radii
+            assert!((0..4).all(|i| (p.f[i] - q.f[i]).abs() < 3e-5), "{t}: {:?} {:?}", p.f, q.f);
+        }
+    }
+
+    /// The view's frame is a turn of the Earth-fixed one, not a mirror image, so the shader's
+    /// cross products (the Moon's pole from its two axes) still point the right way.
+    #[test]
+    fn the_view_frame_is_right_handed() {
+        for southern in [false, true] {
+            let c = config(southern);
+            let p = build(&c, 1_765_000_000.0, &Camera::new(&c, 1.6), 1600, 1000);
+            let v = |a: [f32; 4]| DVec3::new(a[0] as f64, a[1] as f64, a[2] as f64);
+            assert!((v(p.k).cross(v(p.l)) - v(p.m)).length() < 1e-6);
+            // the Moon ahead, its north pole up from the north and down from the south
+            assert!(v(p.f).z < -50.0);
+            assert_eq!(v(p.q).cross(v(p.r)).y > 0.0, !southern);
+        }
     }
 }

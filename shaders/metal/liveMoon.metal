@@ -61,6 +61,21 @@ static float lmSunSeen(texture2d<float> reliefTex, float3 n, float3 s, float h0,
     return smoothstep(-1.0, 1.0, seen);
 }
 
+constant float LM_STAR_LIGHT = 8.0;    // the light a telescope gathers, against the eye alone
+constant float LM_STAR_MAX = 0.6;      // as bright as a star gets, below where bloom would ring it
+
+// The sky behind the Moon: the Milky Way and the catalog's stars, with the brightest held down so
+// none grows a ring of bloom. The view is about a square degree, so most nights it has no star the
+// catalog lists (to magnitude 6.5, about the faintest the eye sees).
+static float3 lmSky(float3 rd, constant SceneParams& S, float pixAng, texture2d<float> starTex,
+                    texture2d<float> milkyTex) {
+    float3 c = float3(dot(S.k.xyz, rd), dot(S.l.xyz, rd), dot(S.m.xyz, rd));
+    float2 uv = leSkyUV(c);
+    float3 st = leStars(c, uv, pixAng, 0.0, starTex) * S.n.x * 4.0 * LM_STAR_LIGHT;
+    st /= 1.0 + max(st.r, max(st.g, st.b)) / LM_STAR_MAX;
+    return leMilkyWay(uv, milkyTex) * S.n.y * 0.06 + st;
+}
+
 static float3 liveMoonScene(FRAME_ARGS, texture2d<float> moonTex, texture2d<float> reliefTex,
                             texture2d<float> starTex, texture2d<float> milkyTex, constant SkyPlanet* skyP, float T)
 {
@@ -80,7 +95,7 @@ static float3 liveMoonScene(FRAME_ARGS, texture2d<float> moonTex, texture2d<floa
     // is a point at the center of its star map texel (within about 3 arcminutes of where it
     // really is), not spread over the texel as in Live Earth's wide view, where that hides the
     // grid.
-    float3 col = S.j.z > 0.5 ? leSky(rd, S, pixAng, 0.0, starTex, milkyTex) : SKY(p, rdw, false);
+    float3 col = S.j.z > 0.5 ? lmSky(rd, S, pixAng, starTex, milkyTex) : SKY(p, rdw, false);
     col = skyPlanets(col, rd, pixAng, skyP, int(S.o.x), S.o.y);
     float sunAng = acos(clamp(dot(rd, s), -1.0, 1.0));
     if (sunAng < 0.2) {
