@@ -61,6 +61,51 @@ static float lmSunSeen(texture2d<float> reliefTex, float3 n, float3 s, float h0,
     return smoothstep(-1.0, 1.0, seen);
 }
 
+constant float LM_STAR_LIGHT = 40.0;   // the light a telescope gathers, against the eye alone
+constant float LM_STAR_MAX = 0.6;      // as bright as a star gets, below where bloom would ring it
+constant float LM_STAR_GRID = 450.0;   // cells from the middle of a cube's face to its edge, 0.13 degrees each
+
+// The faint stars a telescope adds, about magnitude 7 to 11, in the star catalog's direction c.
+// The catalog stops at magnitude 6.5, about the faintest the eye sees, which leaves this view (a
+// square degree or so) empty most nights. These are made up, but fixed on the sky, so the Moon
+// moves past them, and about as many as there really are: a few tens in each square degree, more
+// along the Milky Way.
+static float3 lmFaintStars(float3 c, float pixAng, texture2d<float> milkyTex) {
+    // the cube's face c points through, and where on it
+    float3 a = abs(c);
+    int axis = a.x >= a.y && a.x >= a.z ? 0 : (a.y >= a.z ? 1 : 2);
+    float3 q = axis == 0 ? c : (axis == 1 ? c.yzx : c.zxy);
+    float side = q.x < 0.0 ? -1.0 : 1.0;
+    float2 cell = floor(q.yz / abs(q.x) * LM_STAR_GRID);
+    float face = float(axis) * 2.0 + (side > 0.0 ? 1.0 : 0.0);
+    float3 id = float3(cell + LM_STAR_GRID + 1.0, face * 17.0 + 3.0);
+    // one star at most in each cell, clear of its edges so it's never cut off
+    float2 at = (cell + 0.12 + 0.76 * float2(hash13(id), hash13(id + 41.0))) / LM_STAR_GRID;
+    float3 sf = normalize(float3(side, at));
+    float3 sd = axis == 0 ? sf : (axis == 1 ? sf.zxy : sf.yzx);
+    float3 off = sd - c;
+    float d2 = dot(off, off);
+    float sigma = pixAng * 0.75;
+    if (d2 > sq(3.0 * sigma)) return float3(0.0);
+    float band = smoothstep(0.0, 0.05, dot(leMilkyWay(leSkyUV(sd), milkyTex), float3(0.3, 0.5, 0.2)));
+    if (hash13(id + 83.0) > mix(0.45, 0.95, band)) return float3(0.0);
+    // about three times as many stars at each fainter magnitude (a tenth as many 2.1 brighter)
+    float mag = max(11.0 + 2.1 * 0.30103 * log2(max(hash13(id + 127.0), 1e-3)), 7.0);
+    float3 tint = mix(float3(1.0, 0.8, 0.6), float3(0.7, 0.82, 1.0), hash13(id + 211.0));
+    return tint * exp2(-0.9966 * mag) * exp(-d2 / sq(sigma));
+}
+
+// The sky behind the Moon: the Milky Way, the catalog's stars and the faint ones between them, with
+// the brightest held down so none grows a ring of bloom.
+static float3 lmSky(float3 rd, constant SceneParams& S, float pixAng, texture2d<float> starTex,
+                    texture2d<float> milkyTex) {
+    float3 c = float3(dot(S.k.xyz, rd), dot(S.l.xyz, rd), dot(S.m.xyz, rd));
+    float2 uv = leSkyUV(c);
+    float3 st = (leStars(c, uv, pixAng, 0.0, starTex) + lmFaintStars(c, pixAng, milkyTex)) * S.n.x * 4.0 * LM_STAR_LIGHT;
+    st /= 1.0 + max(st.r, max(st.g, st.b)) / LM_STAR_MAX;
+    return leMilkyWay(uv, milkyTex) * S.n.y * 0.06 + st;
+}
+
 static float3 liveMoonScene(FRAME_ARGS, texture2d<float> moonTex, texture2d<float> reliefTex,
                             texture2d<float> starTex, texture2d<float> milkyTex, constant SkyPlanet* skyP, float T)
 {
@@ -80,7 +125,7 @@ static float3 liveMoonScene(FRAME_ARGS, texture2d<float> moonTex, texture2d<floa
     // is a point at the center of its star map texel (within about 3 arcminutes of where it
     // really is), not spread over the texel as in Live Earth's wide view, where that hides the
     // grid.
-    float3 col = S.j.z > 0.5 ? leSky(rd, S, pixAng, 0.0, starTex, milkyTex) : SKY(p, rdw, false);
+    float3 col = S.j.z > 0.5 ? lmSky(rd, S, pixAng, starTex, milkyTex) : SKY(p, rdw, false);
     col = skyPlanets(col, rd, pixAng, skyP, int(S.o.x), S.o.y);
     float sunAng = acos(clamp(dot(rd, s), -1.0, 1.0));
     if (sunAng < 0.2) {
