@@ -16,8 +16,10 @@ WallpaperItem {
     readonly property int port: root.configuration.Port
     readonly property string token: root.configuration.Token
     readonly property string fallback: root.configuration.Fallback
-    // the window's ratio is the fractional scale (1.25); the screen's is rounded up to a whole number
-    readonly property real dpr: root.Window.window ? root.Window.window.devicePixelRatio : Screen.devicePixelRatio
+    // the window's ratio is the fractional scale (1.25); the screen's is rounded up to a whole
+    // number, but is all there is before the window exists, and on Qt 6.10, whose windows don't
+    // give QML theirs
+    readonly property real dpr: root.Window.window?.devicePixelRatio || Screen.devicePixelRatio
     // a frame came in the last few seconds
     property bool live: false
     property int requests: 0

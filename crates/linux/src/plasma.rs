@@ -14,14 +14,21 @@
 //! desktop, after writing the server's port, a token that keeps other programs from asking, and the
 //! picture each desktop had, which the plugin shows while Deep Field isn't running. Hiding the
 //! wallpaper or quitting selects each desktop's old plugin again.
+//!
+//! plasmashell can restart, and applying a global theme with its layout makes every desktop anew,
+//! with the theme's own wallpaper. So a thread (`keep_selected`) looks at the desktops again after
+//! either, and selects the plugin on those that never had it from this run. A desktop that did, and
+//! shows another plugin now, was given that by the user and keeps it.
 
 use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use zbus::blocking::{Connection, Proxy};
+use zbus::blocking::{connection, Connection, Proxy};
 
 use super::backend::Happening;
 use super::kwin::KwinFeed;
@@ -34,6 +41,12 @@ pub const PLUGIN: &str = "org.deepfield.wallpaper";
 const LONG_POLL: Duration = Duration::from_secs(2);
 /// A display that hasn't asked for this long no longer shows the plugin.
 const STALE: Duration = Duration::from_secs(5);
+/// How often and how many times the desktops are looked at after plasmashell restarts or a display
+/// stops asking: it takes its name on the bus before it has loaded its desktops.
+const CHECK_EVERY: Duration = Duration::from_secs(1);
+const CHECKS: u32 = 20;
+/// How long plasmashell may take to answer, so one that hangs can't hold the loop for good.
+const SHELL_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// A display as its plugin describes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +60,9 @@ struct Key {
 
 struct Slot {
     key: Key,
+    /// Which slot this is, of all there have been. One that replaces another is a new display to
+    /// `Screens`, also at the same place: it has no surface yet.
+    born: u64,
     asked: Instant,
     /// The newest frame, as a PPM file, and its number.
     frame: Option<Arc<Vec<u8>>>,
@@ -59,37 +75,61 @@ struct Slot {
 struct Shared {
     slots: Mutex<Vec<Slot>>,
     fresh: Condvar,
+    born: AtomicU64,
 }
 
 impl Shared {
     fn slots(&self) -> MutexGuard<'_, Vec<Slot>> {
         self.slots.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// Notes that the display `key` asked. True when it is new, or came back at another size, scale
+    /// or place, and so needs a screen.
+    fn ask(&self, slots: &mut Vec<Slot>, key: &Key) -> bool {
+        if let Some(s) = slots.iter_mut().find(|s| s.key == *key) {
+            s.asked = Instant::now();
+            return false;
+        }
+        // a display that changed size or moved replaces its old entry
+        slots.retain(|s| s.key.name != key.name || key.name.is_empty());
+        let born = self.born.fetch_add(1, Ordering::Relaxed);
+        slots.push(Slot { key: key.clone(), born, asked: Instant::now(), frame: None, seq: 0, served: 0, surface: None });
+        true
+    }
+
+    /// The displays whose plugin asked within `STALE`, in order of position, each with its slot.
+    fn asking(&self) -> Vec<(Rect, u64)> {
+        let mut slots = self.slots();
+        slots.retain(|s| s.asked.elapsed() < STALE);
+        let mut list: Vec<(Rect, u64)> = slots.iter().map(|s| (s.key.rect, s.born)).collect();
+        list.sort_by_key(|(r, born)| (r.x, r.y, *born));
+        list
+    }
 }
 
 pub struct Plasma {
     shared: Arc<Shared>,
-    port: u16,
-    token: String,
-    conn: Connection,
+    selection: Arc<Selection>,
+    /// Asks `keep_selected` to look at the desktops again.
+    check: Sender<()>,
     kwin: Option<KwinFeed>,
-    /// Whether our plugin is selected, and each desktop's plugin before it was.
-    selected: RefCell<Option<Vec<(String, String)>>>,
-    /// The displays as `monitors` last listed them, for `Happening::DisplaysChanged`.
-    listed: RefCell<Vec<Rect>>,
+    /// The displays as `poll_events` last listed them, for `Happening::DisplaysChanged`.
+    listed: RefCell<Vec<(Rect, u64)>>,
     next_id: Cell<u32>,
 }
 
 impl Plasma {
     /// Installs the plugin and starts the frame server. An error outside Plasma.
     pub fn connect(wake: &Waker) -> Result<Plasma, String> {
-        let conn = Connection::session().map_err(|e| e.to_string())?;
+        let conn = connection::Builder::session()
+            .and_then(|b| b.method_timeout(SHELL_TIMEOUT).build())
+            .map_err(|e| e.to_string())?;
         evaluate(&conn, "print('ok')").map_err(|e| format!("no plasmashell ({e})"))?;
         install_package().map_err(|e| format!("couldn't install the Plasma wallpaper plugin: {e}"))?;
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let token = token();
-        let shared = Arc::new(Shared { slots: Mutex::new(Vec::new()), fresh: Condvar::new() });
+        let shared = Arc::new(Shared { slots: Mutex::new(Vec::new()), fresh: Condvar::new(), born: AtomicU64::new(0) });
         {
             let (shared, token, wake) = (shared.clone(), token.clone(), wake.clone());
             std::thread::Builder::new()
@@ -98,13 +138,14 @@ impl Plasma {
                 .map_err(|e| e.to_string())?;
         }
         log_info!("drawing through the Plasma wallpaper plugin (frames on 127.0.0.1:{port})");
+        let selection = Arc::new(Selection { conn, port, token, state: Mutex::new(Selected::default()) });
+        let (check, checks) = channel();
+        keep_selected(&selection, &check, checks).map_err(|e| e.to_string())?;
         let plasma = Plasma {
             shared,
-            port,
-            token,
-            conn,
+            selection,
+            check,
             kwin: KwinFeed::start(wake.clone()),
-            selected: RefCell::new(None),
             listed: RefCell::new(Vec::new()),
             next_id: Cell::new(1),
         };
@@ -113,24 +154,21 @@ impl Plasma {
 
     /// Show on Desktop: selects the plugin on every desktop, or each desktop's own again.
     pub fn set_on_desktop(&self, on: bool) {
-        let mut selected = self.selected.borrow_mut();
-        if on && selected.is_none() {
-            match select(&self.conn, self.port, &self.token) {
-                Ok(before) => *selected = Some(before),
-                Err(e) => log_error!("couldn't select the Plasma wallpaper plugin: {e}"),
-            }
-        } else if !on {
-            if let Some(before) = selected.take() {
-                restore(&self.conn, &before);
-            }
+        if !self.selection.set(on) {
+            // plasmashell may be starting
+            let _ = self.check.send(());
         }
     }
 
     /// The displays whose plugin asked lately, and whether the list changed since the last call.
     pub fn poll_events(&self) -> Vec<Happening> {
-        let now = self.monitors();
+        let now = self.shared.asking();
         let mut listed = self.listed.borrow_mut();
         if *listed != now {
+            if listed.iter().any(|d| !now.contains(d)) {
+                // its desktop may have been made anew without our plugin
+                let _ = self.check.send(());
+            }
             *listed = now;
             return vec![Happening::DisplaysChanged];
         }
@@ -139,10 +177,7 @@ impl Plasma {
 
     /// The displays whose plugin asked within `STALE`, in order of position.
     pub fn monitors(&self) -> Vec<Rect> {
-        let mut slots = self.shared.slots();
-        slots.retain(|s| s.asked.elapsed() < STALE);
-        let mut list: Vec<Rect> = slots.iter().map(|s| s.key.rect).collect();
-        list.sort_by_key(|r| (r.x, r.y));
+        let mut list: Vec<Rect> = self.shared.asking().into_iter().map(|(r, _)| r).collect();
         list.dedup();
         list
     }
@@ -315,14 +350,8 @@ fn percent_decode(s: &str) -> String {
 fn wait_for_frame(shared: &Shared, key: Key, wake: &Waker) -> Option<Arc<Vec<u8>>> {
     let deadline = Instant::now() + LONG_POLL;
     let mut slots = shared.slots();
-    match slots.iter_mut().find(|s| s.key == key) {
-        Some(s) => s.asked = Instant::now(),
-        None => {
-            // a display that changed size or moved replaces its old entry
-            slots.retain(|s| s.key.name != key.name || key.name.is_empty());
-            slots.push(Slot { key: key.clone(), asked: Instant::now(), frame: None, seq: 0, served: 0, surface: None });
-            wake.wake();
-        }
+    if shared.ask(&mut slots, &key) {
+        wake.wake();
     }
     loop {
         let slot = slots.iter_mut().find(|s| s.key == key)?;
@@ -358,8 +387,123 @@ fn token() -> String {
 
 // MARK: plasmashell
 
+/// Each desktop's id and its plugin before ours.
+type Before = Vec<(String, String)>;
+
+/// Our plugin's selection on plasmashell's desktops, which the loop and `keep_selected` change.
+struct Selection {
+    conn: Connection,
+    port: u16,
+    token: String,
+    state: Mutex<Selected>,
+}
+
+#[derive(Default)]
+struct Selected {
+    /// Show on Desktop is on.
+    wanted: bool,
+    /// What each desktop had, once our plugin was selected.
+    before: Option<Before>,
+}
+
+impl Selection {
+    fn state(&self) -> MutexGuard<'_, Selected> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Selects the plugin on every desktop, or each desktop's own again. False when it couldn't
+    /// select ours.
+    fn set(&self, on: bool) -> bool {
+        let mut state = self.state();
+        state.wanted = on;
+        if !on {
+            if let Some(before) = state.before.take() {
+                restore(&self.conn, &before);
+            }
+        } else if state.before.is_none() {
+            match select(&self.conn, self.port, &self.token, false) {
+                Ok(before) => {
+                    log_info!("selected the Plasma wallpaper plugin on {} desktop(s)", before.len());
+                    save_before(&before);
+                    state.before = Some(before);
+                }
+                Err(e) => {
+                    log_error!("couldn't select the Plasma wallpaper plugin: {e}");
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Selects the plugin on the desktops made since it was last selected, while Show on Desktop
+    /// is on.
+    fn check(&self) {
+        let mut state = self.state();
+        if !state.wanted {
+            return;
+        }
+        match select(&self.conn, self.port, &self.token, true) {
+            Ok(new) if !new.is_empty() => {
+                log_info!("Plasma has {} desktop(s) without our wallpaper plugin; selected it there", new.len());
+                let before = merged(state.before.take().unwrap_or_default(), new);
+                save_before(&before);
+                state.before = Some(before);
+            }
+            Ok(_) => {}
+            // plasmashell is down or starting
+            Err(e) => log_debug!("couldn't look at Plasma's desktops: {e}"),
+        }
+    }
+}
+
+/// `before` with the desktops in `new` added, or replaced where Plasma used an id again.
+fn merged(mut before: Before, new: Before) -> Before {
+    before.retain(|(id, _)| !new.iter().any(|(n, _)| n == id));
+    before.extend(new);
+    before
+}
+
+/// Looks at the desktops again whenever plasmashell (re)starts or `checks` asks, on a thread of its
+/// own, since plasmashell answers slowly while it starts.
+fn keep_selected(selection: &Arc<Selection>, check: &Sender<()>, checks: Receiver<()>) -> std::io::Result<()> {
+    let (conn, check) = (selection.conn.clone(), check.clone());
+    std::thread::Builder::new().name("deepfield-plasma-owner".into()).spawn(move || {
+        let owners = Proxy::new(&conn, SHELL, "/PlasmaShell", "org.kde.PlasmaShell").and_then(|p| p.receive_owner_changed());
+        match owners {
+            Ok(owners) => {
+                for owner in owners.flatten() {
+                    log_info!("plasmashell started ({owner}); looking at its desktops");
+                    if check.send(()).is_err() {
+                        return;
+                    }
+                }
+            }
+            Err(e) => log_warn!("can't tell when plasmashell restarts: {e}"),
+        }
+    })?;
+    let selection = selection.clone();
+    std::thread::Builder::new().name("deepfield-plasma-desktops".into()).spawn(move || {
+        while checks.recv().is_ok() {
+            let mut left = CHECKS;
+            while left > 0 {
+                selection.check();
+                std::thread::sleep(CHECK_EVERY);
+                left -= 1;
+                // asked again meanwhile: count from now
+                if checks.try_iter().count() > 0 {
+                    left = CHECKS;
+                }
+            }
+        }
+    })?;
+    Ok(())
+}
+
+const SHELL: &str = "org.kde.plasmashell";
+
 fn evaluate(conn: &Connection, script: &str) -> Result<String, String> {
-    let shell = Proxy::new(conn, "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell").map_err(|e| e.to_string())?;
+    let shell = Proxy::new(conn, SHELL, "/PlasmaShell", "org.kde.PlasmaShell").map_err(|e| e.to_string())?;
     shell.call("evaluateScript", &(script,)).map_err(|e| e.to_string())
 }
 
@@ -369,12 +513,17 @@ fn js(s: &str) -> String {
 }
 
 /// Selects the plugin on every desktop (each activity's and display's), after writing where the
-/// frames are and the picture each had. Each desktop's id and plugin before.
-fn select(conn: &Connection, port: u16, token: &str) -> Result<Vec<(String, String)>, String> {
+/// frames are and the picture each had. With `only_new`, leaves out the desktops this run selected
+/// it on before, which have its token. The id and the plugin before of each desktop it selected.
+fn select(conn: &Connection, port: u16, token: &str, only_new: bool) -> Result<Before, String> {
     let saved = load_before();
     let script = format!(
         r#"var out = [];
 desktops().forEach(function (d) {{
+    if ({only_new}) {{
+        d.currentConfigGroup = ["Wallpaper", {plugin}, "General"];
+        if (d.readConfig("Token") === {token}) return;
+    }}
     var before = d.wallpaperPlugin;
     var picture = "";
     if (before === "org.kde.image") {{
@@ -395,7 +544,7 @@ print(out.join("\n"));"#,
         plugin = js(PLUGIN),
         token = js(token),
     );
-    let before: Vec<(String, String)> = evaluate(conn, &script)?
+    Ok(evaluate(conn, &script)?
         .lines()
         .filter_map(|l| l.split_once('\t'))
         .map(|(id, plugin)| {
@@ -407,10 +556,7 @@ print(out.join("\n"));"#,
             };
             (id.to_string(), plugin)
         })
-        .collect();
-    save_before(&before);
-    log_info!("selected the Plasma wallpaper plugin on {} desktop(s)", before.len());
-    Ok(before)
+        .collect())
 }
 
 /// Selects each desktop's plugin from before again (its settings were kept under its own name).
@@ -491,6 +637,30 @@ mod tests {
         assert!(request("/xyz/frame?screen=a&x=0&y=0&w=1&h=1&pw=1&ph=1", "abc").is_none());
         assert!(request("/abc/other?screen=a&x=0&y=0&w=1&h=1&pw=1&ph=1", "abc").is_none());
         assert!(request("/abc/frame?screen=a&x=0&y=0&w=0&h=1&pw=1&ph=1", "abc").is_none());
+    }
+
+    #[test]
+    fn a_display_back_at_the_same_place_is_a_new_one() {
+        let shared = Shared { slots: Mutex::new(Vec::new()), fresh: Condvar::new(), born: AtomicU64::new(0) };
+        let key = Key { name: "DP-1".into(), rect: Rect { x: 0, y: 0, w: 2752, h: 1152 }, pixels: (3440, 1440) };
+        assert!(shared.ask(&mut shared.slots(), &key));
+        let before = shared.asking();
+        assert!(!shared.ask(&mut shared.slots(), &key));
+        assert_eq!(shared.asking(), before);
+        // plasmashell restarts: its first request has the scale rounded up, the next the true one
+        assert!(shared.ask(&mut shared.slots(), &Key { pixels: (5504, 2304), ..key.clone() }));
+        assert!(shared.ask(&mut shared.slots(), &key));
+        let after = shared.asking();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].0, before[0].0);
+        assert_ne!(after, before);
+    }
+
+    #[test]
+    fn a_desktop_id_used_again_keeps_its_newest_plugin() {
+        let d = |id: &str, plugin: &str| (id.to_string(), plugin.to_string());
+        assert_eq!(merged(vec![d("1", "org.kde.image"), d("2", "org.kde.color")], vec![d("2", "org.kde.image"), d("16", "org.kde.slideshow")]),
+                   vec![d("1", "org.kde.image"), d("2", "org.kde.image"), d("16", "org.kde.slideshow")]);
     }
 
     #[test]
