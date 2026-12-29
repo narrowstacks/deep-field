@@ -100,10 +100,12 @@ tar xzf DeepField-*-Linux-*.tar.gz && cd DeepField-*/
 ```
 
 The archive holds `deepfield` (the command line), `deepfield-wallpaper`, `deepfield-settings` (the
-Customize window), the `Earth` maps Aurora from Orbit and Live Earth read, the license and a short
-`README.txt`. `deepfield launch` starts the wallpaper from a terminal and returns, and
-`deepfield customize` opens the Customize window; starting `deepfield-wallpaper` again while it
-runs opens the Customize window instead, and the tray menu has Customize too.
+Customize window), the `Earth` maps Aurora from Orbit and Live Earth read, the license, a short
+`README.txt`, and a desktop entry and icon (from `assets/`). The Homebrew cask installs those two
+under `~/.local/share`, with `Exec` set to Homebrew's `bin`, so Deep Field is in the app launcher;
+an unpacked archive does not install them. `deepfield launch` starts the wallpaper from a terminal
+and returns, and `deepfield customize` opens the Customize window; starting `deepfield-wallpaper`
+again while it runs opens the Customize window instead, and the tray menu has Customize too.
 
 `deepfield install` makes `~/.local/bin/deepfield` a symbolic link to the program (`--dir` picks
 another folder, `--remove` takes the link out). Most distributions put `~/.local/bin` on the PATH

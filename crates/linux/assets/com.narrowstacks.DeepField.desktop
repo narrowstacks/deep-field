@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=Deep Field
+GenericName=Animated Wallpaper
+Comment=Animated, pixel-dithered space scenes as the desktop wallpaper
+Exec=deepfield-wallpaper
+TryExec=deepfield-wallpaper
+Icon=com.narrowstacks.DeepField
+StartupWMClass=DeepField.Settings
+StartupNotify=false
+Terminal=false
+Categories=Utility;
+Keywords=wallpaper;space;background;scene;
+Actions=customize;quit;
+
+[Desktop Action customize]
+Name=Customize
+Exec=deepfield customize
+
+[Desktop Action quit]
+Name=Quit Deep Field
+Exec=deepfield quit

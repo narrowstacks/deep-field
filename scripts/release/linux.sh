@@ -7,8 +7,9 @@
 #
 # The archive holds one folder with deepfield, deepfield-wallpaper and deepfield-settings side by
 # side (each finds the others there), the Earth maps beside them (where render-wgpu looks first),
-# the license and a short README. Nothing is installed system-wide: `deepfield install` links the
-# command into ~/.local/bin and `deepfield login on` writes the XDG autostart entry.
+# the license, a short README, and the app launcher entry and icon the Homebrew cask installs.
+# Nothing is installed system-wide: `deepfield install` links the command into ~/.local/bin and
+# `deepfield login on` writes the XDG autostart entry.
 # Env: MARKETING_VERSION (defaults to VERSION).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -40,6 +41,7 @@ mkdir -p "$STAGE"
 install -m 755 target/dist/deepfield target/dist/deepfield-wallpaper crates/customize/target/dist/deepfield-settings "$STAGE/"
 cp -R Resources/Earth "$STAGE/Earth"
 cp LICENSE "$STAGE/LICENSE"
+install -m 644 crates/linux/assets/com.narrowstacks.DeepField.{desktop,png} "$STAGE/"
 cat > "$STAGE/README.txt" <<TXT
 Deep Field $VERSION for Linux ($ARCH)
 https://github.com/narrowstacks/deep-field
