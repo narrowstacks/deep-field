@@ -250,6 +250,11 @@ pub trait Host: Sync {
     /// Asks for a dark title bar on the Customize window, to match its contents.
     fn customize_dark_title_bar(&self) {}
 
+    /// Ends the Customize process once its window is gone and its changes are saved.
+    fn end_customize(&self) -> ! {
+        std::process::exit(0)
+    }
+
     // MARK: the network
 
     /// The proxy the system names for HTTPS ("host:port"), for Live Earth's downloads when no

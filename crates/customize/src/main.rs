@@ -70,6 +70,7 @@ fn main() {
         platform::error_box(&supervise::crash_text(&what, log.as_deref()));
         std::process::exit(1);
     }
+    platform::end_process()
 }
 
 /// How long a Customize request waits for this window to start: long enough for a slow cold

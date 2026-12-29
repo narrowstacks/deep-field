@@ -240,6 +240,12 @@ impl Host for Linux {
         hidden
     }
 
+    /// Without the libraries' exit handlers: NVIDIA's libGLX can wait forever in its own, and the
+    /// process, with no window left, would keep the instance lock, so Customize couldn't open again.
+    fn end_customize(&self) -> ! {
+        unsafe { libc::_exit(0) }
+    }
+
     fn run_wallpaper(&self) -> Result<(), String> {
         // off the wallpaper's own start: it may run the desktop's cache tools
         std::thread::spawn(crate::file_type::register);
