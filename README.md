@@ -39,9 +39,9 @@ On macOS and Linux you can also install Deep Field with [Homebrew](https://brew.
 brew install --cask narrowstacks/deep-field/deep-field
 ```
 
-That also puts the `deepfield` command on your PATH. On Linux, `brew upgrade` is how you get new
-versions. On the Mac, Deep Field keeps updating itself as before, and `brew upgrade --greedy`
-updates it too.
+That also puts the `deepfield` command on your PATH. On Linux, it adds Deep Field to your app
+launcher, and `brew upgrade` is how you get new versions. On the Mac, Deep Field keeps updating
+itself as before, and `brew upgrade --greedy` updates it too.
 
 ### macOS
 

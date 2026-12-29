@@ -2,6 +2,12 @@
 
 `AppIcon.png` (1024x1024) is the icon the app ships with. `scripts/build-app.sh` converts it into
 `AppIcon.icns` inside `DeepField.app`. To change the icon, replace this file and rebuild.
+The Linux launcher icon, `crates/linux/assets/com.narrowstacks.DeepField.png`, is this file at 512x512;
+make it again after a change:
+
+```bash
+python3 -c 'from PIL import Image; Image.open("Design/Icons/AppIcon.png").convert("RGBA").resize((512, 512), Image.LANCZOS).save("crates/linux/assets/com.narrowstacks.DeepField.png", optimize=True)'
+```
 
 The current icon is option 6, "photon ring". All six options came from the scripts here, so
 any of them can be tweaked and regenerated:

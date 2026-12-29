@@ -46,12 +46,36 @@ cask "deep-field" do
       "~/Library/Logs/DeepField",
       "~/Library/Preferences/com.narrowstacks.DeepField.plist",
     ]
+
+    caveats <<~EOS
+      Start Deep Field from Applications.
+      To start it when you sign in:
+        deepfield login on
+    EOS
   end
   on_linux do
     # the three programs find each other and the Earth maps beside them in the unpacked folder
     binary "DeepField-#{version}-Linux-#{arch}/deepfield"
     binary "DeepField-#{version}-Linux-#{arch}/deepfield-wallpaper"
     binary "DeepField-#{version}-Linux-#{arch}/deepfield-settings"
+
+    # The app launcher's entry and icon. The entry names the links in Homebrew's bin, because that
+    # folder is often not on the graphical session's PATH and the Caskroom's path changes at each
+    # upgrade. Copies replace what is there, so an entry made by hand does not stop an upgrade.
+    postflight_steps do
+      inreplace "DeepField-{{version}}-Linux-{{arch}}/com.narrowstacks.DeepField.desktop",
+                /^(Try)?Exec=/, "\\0{{HOMEBREW_PREFIX}}/bin/"
+      copy "DeepField-{{version}}-Linux-{{arch}}/com.narrowstacks.DeepField.desktop",
+           ".local/share/applications/com.narrowstacks.DeepField.desktop", target_base: :home
+      copy "DeepField-{{version}}-Linux-{{arch}}/com.narrowstacks.DeepField.png",
+           ".local/share/icons/hicolor/512x512/apps/com.narrowstacks.DeepField.png", target_base: :home
+    end
+    uninstall_postflight_steps do
+      remove [
+        ".local/share/applications/com.narrowstacks.DeepField.desktop",
+        ".local/share/icons/hicolor/512x512/apps/com.narrowstacks.DeepField.png",
+      ], base: :home
+    end
 
     zap trash: [
       "~/.cache/deepfield",
@@ -60,12 +84,12 @@ cask "deep-field" do
       "~/.local/share/plasma/wallpapers/org.deepfield.wallpaper",
       "~/.local/state/deepfield",
     ]
-  end
 
-  caveats <<~EOS
-    Start Deep Field with:
-      deepfield-wallpaper
-    To start it when you sign in:
-      deepfield login on
-  EOS
+    caveats <<~EOS
+      Start Deep Field from your app launcher, or with:
+        deepfield-wallpaper
+      To start it when you sign in:
+        deepfield login on
+    EOS
+  end
 end

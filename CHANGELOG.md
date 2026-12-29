@@ -11,6 +11,7 @@ All notable changes to Deep Field. Versions follow [Semantic Versioning](https:/
 - Added: Live Moon, a new scene. It shows the Moon now, close up, with its true phase and libration, the shadows of the craters near the line between day and night, earthshine and lunar eclipses. You can show it as seen from the northern or the southern hemisphere.
 - Changed: On Linux, Deep Field limits the wallpaper to 12 frames per second on battery power or when the power-saver profile is on. It keeps a lower rate if you set one.
 - Changed: Customize keeps the scene images in its gallery between uses. When you open Customize again, the gallery shows immediately, also on a slow computer.
+- Fixed: On Linux, Homebrew now adds Deep Field to your application launcher, with its icon. `brew uninstall` removes it.
 
 ## [0.5.2] - 2026-12-14
 
