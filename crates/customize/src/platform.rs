@@ -77,6 +77,11 @@ pub fn dark_title_bar() {
     host().customize_dark_title_bar()
 }
 
+/// Ends the process once the window is gone and its changes are saved.
+pub fn end_process() -> ! {
+    host().end_customize()
+}
+
 /// The window is minimized, so the preview can stop.
 pub fn is_minimized() -> bool {
     host().customize_minimized()
