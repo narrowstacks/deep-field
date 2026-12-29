@@ -21,7 +21,9 @@ This is an early preview.
     through plasmashell's scripting service. Each display's plugin asks `deepfield-wallpaper` for
     frames on 127.0.0.1 (with a random token), drawn offscreen at the shaded size and scaled up
     with nearest-neighbor filtering. Hiding the wallpaper or quitting selects each desktop's own
-    plugin again, and the plugin shows the old picture while Deep Field isn't running. Plasma keeps
+    plugin again, and the plugin shows the old picture while Deep Field isn't running. When
+    plasmashell restarts, or a global theme makes the desktops anew, the plugin is selected again on
+    those that lost it; a desktop you gave another wallpaper in Plasma's settings keeps that. Plasma keeps
     a plugin's QML in memory, so a new version of it shows after plasmashell restarts (or the next
     login). plasmashell draws its desktop at a whole-number scale, so at 125% KWin scales the frame
     down a little.
